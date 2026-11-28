@@ -24,7 +24,7 @@ import fleet_session
 import site_move_commands
 import sleep_watch
 from command_router import COMMAND_DEFERRED, CommandRouter
-from keep_awake import KeepAwake
+from keep_awake import KeepAwake, on_mains_power, reachable_backend
 from screenshot_capture import ScreenshotCaptureError, capture_and_upload
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 import logging
@@ -190,6 +190,10 @@ ROOST_SCRUB_CHECK_ITERATIONS = max(1, ROOST_SCRUB_CHECK_INTERVAL_SECONDS // SLEE
 # report every minute, so a session hold shows within half a minute of it.
 DISPLAY_AWAKE_CHECK_INTERVAL_SECONDS = 30
 DISPLAY_AWAKE_CHECK_ITERATIONS = max(1, DISPLAY_AWAKE_CHECK_INTERVAL_SECONDS // SLEEP_INTERVAL)
+# whether a machine that can be swooped into should stay reachable is worked out
+# this often: unplugging a laptop lets it sleep within half a minute.
+STAY_REACHABLE_CHECK_INTERVAL_SECONDS = 30
+STAY_REACHABLE_CHECK_ITERATIONS = max(1, STAY_REACHABLE_CHECK_INTERVAL_SECONDS // SLEEP_INTERVAL)
 # What the desktop app holds of keep screens awake in the user's session
 # (desktop/src-tauri/src/awake.rs): a JSON object carrying `held` (bool) and
 # `at` (unix seconds), rewritten on every change and every minute as the
@@ -1324,8 +1328,6 @@ class OwletteService:
         # Single-flight handle for the off-loop reboot-pending check.
         self._reboot_pending_future = None
         self._shutting_down = False  # Suppresses crash alerts during reboot/shutdown
-        self._live_view_active = False
-        self._live_view_stop_time = 0
         # swoop: built in main() after the Firebase client starts. The shutdown
         # event exists from here so graceful_shutdown can set it whether or not
         # swoop ever came up.
@@ -1354,6 +1356,15 @@ class OwletteService:
         self._desktop_freeze_counter = 0
         self._desktop_restart_thread = None
         self._desktop_restarted_at = None
+        # stay reachable for swoop (_check_stay_reachable), macOS only: the
+        # system alone, while swoop is on here (the doorbell's enable bit) and
+        # the Mac is on mains power. The counter starts full so the first tick
+        # decides.
+        self.stay_reachable = (
+            KeepAwake(backend=reachable_backend(), label='stay reachable')
+            if sys.platform == 'darwin' else None)
+        self._stay_reachable_wanted = False
+        self._stay_reachable_counter = STAY_REACHABLE_CHECK_ITERATIONS
 
         # Checked BEFORE handle_firebase_command's legacy if/elif chain, falling
         # through when a type isn't registered. Register new handlers here.
@@ -1969,14 +1980,15 @@ class OwletteService:
         except Exception as e:
             logging.debug(f"[SHUTDOWN] Final status write failed: {e}")
 
-        # After the writes that matter: the hold would go with the process
-        # anyway, and release() waits up to two seconds for the let-go.
-        keep_awake = getattr(self, 'keep_awake', None)
-        if keep_awake is not None:
-            try:
-                keep_awake.release()
-            except Exception as e:
-                logging.debug(f"[SHUTDOWN] keep-awake release failed: {e}")
+        # After the writes that matter: the holds would go with the process
+        # anyway, and release() waits up to two seconds for each let-go.
+        for name in ('keep_awake', 'stay_reachable'):
+            holder = getattr(self, name, None)
+            if holder is not None:
+                try:
+                    holder.release()
+                except Exception as e:
+                    logging.debug(f"[SHUTDOWN] {name} release failed: {e}")
 
         elapsed = time.monotonic() - started
         if elapsed > SCM_STOP_GRACE_SECONDS:
@@ -3389,6 +3401,34 @@ class OwletteService:
         )
         thread.start()
         self._display_awake_thread = thread
+
+    def _check_stay_reachable(self):
+        """Keep a Mac with swoop on from sleeping while it is on mains power,
+        so a session reaches it with nobody there. Only the system is held:
+        the display still sleeps and the screen still locks, and a session
+        wakes them. Runs on the 5s tick at its own 30 s pace; the power source
+        is a quick read, and set_wanted returns at once.
+
+        Not on Windows: a PC whose only lock is the one on waking from sleep
+        would stop locking.
+        """
+        if self.stay_reachable is None or not self.is_alive:
+            # not a Mac; or graceful_shutdown has let go, and a tick still
+            # under way must not take the hold back.
+            return
+        self._stay_reachable_counter += 1
+        if self._stay_reachable_counter < STAY_REACHABLE_CHECK_ITERATIONS:
+            return
+        self._stay_reachable_counter = 0
+        # the current doorbell's word: a stopped one reads off, so an unpaired
+        # machine is let go even before its client is.
+        doorbell = self.swoop_doorbell
+        wanted = (self.firebase_client is not None
+                  and doorbell is not None and doorbell.enabled
+                  and on_mains_power())
+        if wanted != self._stay_reachable_wanted:
+            self.stay_reachable.set_wanted(wanted)
+            self._stay_reachable_wanted = wanted
 
     def _mirror_display_awake(self, client, daemon):
         """Write displayAwake onto the machine document when it has changed.
@@ -6544,12 +6584,6 @@ class OwletteService:
             elif cmd_type == 'provision_cortex_key':
                 return self._handle_provision_cortex_key(cmd_data)
 
-            elif cmd_type == 'start_live_view':
-                return self._handle_start_live_view(cmd_data)
-
-            elif cmd_type == 'stop_live_view':
-                return self._handle_stop_live_view(cmd_data)
-
             elif cmd_type == 'apply_display_topology':
                 # validate → snapshot → apply, synchronously, arming a revert
                 # watchdog before returning: without an ack_display_topology
@@ -6643,7 +6677,7 @@ class OwletteService:
                         q = result.get('query_ms', 0)
                         v = result.get('validate_ms', 0)
                         return (
-                            f"Self-test ok — {seen} monitors, "
+                            f"self-test ok — {seen} monitors, "
                             f"query {q}ms, validate {v}ms"
                         )
                     return _display_error_result(result)
@@ -8631,7 +8665,7 @@ class OwletteService:
 
         `budget` (max_width / quality / capture_timeout_s /
         max_upload_attempts) is forwarded to capture_and_upload, which holds the
-        on-demand defaults; the crash and live-view callers pass their own.
+        on-demand defaults; the crash caller passes its own.
         """
         fb = self.firebase_client
         site_id = getattr(fb, 'site_id', None)
@@ -8781,92 +8815,6 @@ class OwletteService:
             return {'error': f"Screenshot failed: {e}"}
         except Exception as e:
             return {'error': f"Screenshot failed: {type(e).__name__}: {e}"}
-
-    def _handle_start_live_view(self, command_data):
-        """Start periodic screenshot capture for live view."""
-        try:
-            interval = command_data.get('interval', 10)
-            interval = max(5, min(60, int(interval)))
-            duration = command_data.get('duration', 600)
-            duration = max(60, min(1800, int(duration)))
-
-            if self._live_view_active:
-                return "Live view already active"
-
-            self._live_view_active = True
-            self._live_view_stop_time = time.time() + duration
-
-            if self.firebase_client and self.firebase_client.is_connected():
-                self.firebase_client.set_machine_flag('liveView', {
-                    'active': True,
-                    'interval': interval,
-                    'startedAt': time.time(),
-                    'expiresAt': self._live_view_stop_time,
-                })
-
-            thread = threading.Thread(
-                target=self._live_view_loop,
-                args=(interval,),
-                daemon=True,
-                name='LiveViewLoop',
-            )
-            thread.start()
-
-            logging.info(f"Live view started: interval={interval}s, duration={duration}s")
-            return f"Live view started (interval: {interval}s, duration: {duration}s)"
-
-        except Exception as e:
-            self._live_view_active = False
-            return f"Error starting live view: {e}"
-
-    def _handle_stop_live_view(self, command_data):
-        """Stop the live view screenshot loop."""
-        self._live_view_active = False
-
-        if self.firebase_client and self.firebase_client.is_connected():
-            self.firebase_client.set_machine_flag('liveView', {'active': False})
-
-        logging.info("Live view stopped")
-        return "Live view stopped"
-
-    def _live_view_loop(self, interval):
-        """Background loop that captures and uploads screenshots periodically."""
-        try:
-            logging.info(f"Live view loop started (interval={interval}s)")
-
-            while self._live_view_active and time.time() < self._live_view_stop_time:
-                try:
-                    # A refreshing modal frame every 5-60s does not need the
-                    # full-resolution on-demand image, and a frame that is
-                    # slow to land is worth dropping rather than retrying:
-                    # the next one is already due.
-                    self._run_capture_pipeline(
-                        max_width=1920,
-                        quality=50,
-                        capture_timeout_s=10,
-                        request_timeout_s=10,
-                        max_upload_attempts=1,
-                    )
-                except ScreenshotCaptureError as e:
-                    logging.debug(f"Live view capture failed: {e}")
-                except Exception as e:
-                    logging.warning(f"Live view capture error: {e}")
-
-                # Sleep in small increments so we can stop promptly
-                sleep_end = time.time() + interval
-                while self._live_view_active and time.time() < sleep_end and time.time() < self._live_view_stop_time:
-                    time.sleep(1)
-
-        except Exception as e:
-            logging.error(f"Live view loop crashed: {e}")
-        finally:
-            self._live_view_active = False
-            if self.firebase_client and self.firebase_client.is_connected():
-                try:
-                    self.firebase_client.set_machine_flag('liveView', {'active': False})
-                except Exception:
-                    pass
-            logging.info("Live view loop ended")
 
     def _handle_uninstall_app_bundle(self, cmd_id, cmd_data):
         """Uninstall an application on macOS: quit it, then remove its bundle.
@@ -10140,6 +10088,7 @@ class OwletteService:
 
                 # The site's keep screens awake switch, read the same way.
                 self._check_keep_awake()
+                self._check_stay_reachable()
 
                 self.current_time = datetime.datetime.now()
 

@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '@/App'
 import type { PathStatus } from '@/lib/ipc'
@@ -22,6 +23,7 @@ const host = vi.hoisted(() => ({
   externalUrl: vi.fn(),
   agentCli: vi.fn(),
   synced: [] as ((event: { payload: unknown }) => void)[],
+  agentLines: [] as ((event: { payload: unknown }) => void)[],
 }))
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -78,6 +80,7 @@ vi.mock('@tauri-apps/api/event', () => ({
   listen: async (event: string, handler: (event: { payload: unknown }) => void) => {
     if (event === 'owlette://file-changed') host.fileChanged.push(handler)
     if (event === 'hoot://tools-synced') host.synced.push(handler)
+    if (event === 'owlette://agent-cli') host.agentLines.push(handler)
     return () => {}
   },
 }))
@@ -156,6 +159,7 @@ beforeEach(() => {
   host.externalUrl.mockReset().mockResolvedValue(null)
   host.agentCli.mockReset().mockResolvedValue('run-1')
   host.synced = []
+  host.agentLines = []
 })
 
 /** the settings window, opened from the menu with the keyboard: jsdom has no PointerEvent. */
@@ -236,6 +240,23 @@ describe('hoot mcp in settings', () => {
     expect(await screen.findByText('waiting for a site admin to allow it.')).toBeTruthy()
   })
 
+  it('says hoot mcp is on once a site admin allows it', async () => {
+    pairedConfig()
+    host.fleet = OFF
+    render(<App />)
+    fireEvent.click(await hootSwitch())
+    fireEvent.click(await screen.findByRole('button', { name: 'open admin panel' }))
+    expect(await screen.findByText('waiting for a site admin to allow it.')).toBeTruthy()
+
+    host.fleet = GRANTED
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+
+    expect(await screen.findByText('hoot mcp is on')).toBeTruthy()
+    expect(screen.getByText('restart your ai tools to load its tools.')).toBeTruthy()
+  })
+
   it('says so when the server has not been heard from, and opens nothing', async () => {
     pairedConfig()
     host.fleet = { ...OFF, adminUrl: null }
@@ -270,7 +291,9 @@ describe('hoot mcp in settings', () => {
     fireEvent.click(await hootSwitch())
 
     const confirm = await screen.findByText('turn off hoot mcp?')
-    expect(confirm.closest('[role="dialog"]')!.textContent).toContain('TEST-BOX stops acting on other machines')
+    expect(confirm.closest('[role="dialog"]')!.textContent).toContain(
+      'TEST-BOX stops acting on other machines. ai tools on this computer keep hoot, which then says it is off.',
+    )
     expect(host.holdOff).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: 'turn off' }))
@@ -290,7 +313,7 @@ describe('hoot mcp in settings', () => {
     expect(screen.getByText('the host could not write the hold')).toBeTruthy()
   })
 
-  it('toasts what the host added when the grant lands, and what it could not', async () => {
+  it('toasts what the host added to the ai tools, and what it could not', async () => {
     render(<App />)
     await waitFor(() => expect(host.synced.length).toBeGreaterThan(0))
 
@@ -298,17 +321,16 @@ describe('hoot mcp in settings', () => {
       for (const handler of host.synced) {
         handler({
           payload: {
-            granted: true,
             added: ['claude code', 'cursor'],
             removed: [],
-            failed: [{ label: 'vs code', error: 'mcp.json has comments' }],
+            failed: [{ label: 'vs code', action: 'add', error: 'mcp.json has comments' }],
           },
         })
       }
     })
 
-    expect(await screen.findByText('hoot mcp is on')).toBeTruthy()
-    expect(screen.getByText('added to claude code and cursor. restart them to use it.')).toBeTruthy()
+    expect(await screen.findByText('hoot is in your ai tools')).toBeTruthy()
+    expect(screen.getByText('added to claude code and cursor. restart them to see it.')).toBeTruthy()
     expect(screen.getByText('could not add hoot to vs code')).toBeTruthy()
     expect(screen.getByText('mcp.json has comments')).toBeTruthy()
   })
@@ -319,11 +341,73 @@ describe('hoot mcp in settings', () => {
 
     act(() => {
       for (const handler of host.synced) {
-        handler({ payload: { granted: false, added: [], removed: [], failed: [{ label: 'codex', error: 'busy' }] } })
+        handler({
+          payload: { added: [], removed: [], failed: [{ label: 'codex', action: 'remove', error: 'busy' }] },
+        })
       }
     })
 
     expect(await screen.findByText('could not remove hoot from codex')).toBeTruthy()
+  })
+})
+
+describe('joining and leaving a site', () => {
+  // sonner keeps undismissed toasts in a module-level store and replays them to
+  // every new toaster, so an earlier test's toast would otherwise show up here.
+  beforeEach(() => {
+    toast.dismiss()
+  })
+
+  /** one line from the agent run the dialog started; `null` is its exit. */
+  function say(event: unknown) {
+    const payload =
+      event === null
+        ? { run: 'run-1', stream: 'exit', line: null, code: 0 }
+        : { run: 'run-1', stream: 'stdout', line: JSON.stringify(event), code: null }
+    act(() => {
+      for (const handler of host.agentLines) handler({ payload })
+    })
+  }
+
+  async function openMenuItem(testId: string) {
+    fireEvent.keyDown(await screen.findByTestId('app-menu-trigger'), { key: 'Enter' })
+    fireEvent.click(await screen.findByTestId(testId))
+  }
+
+  it('lets the join dialog alone say the machine is paired, with no toast beside it', async () => {
+    render(<App />)
+    await openMenuItem('menu-join-site')
+    await waitFor(() => expect(host.agentCli).toHaveBeenCalledWith('join'))
+
+    say({
+      event: 'phrase',
+      value: {
+        pairPhrase: 'silver-compass-drift',
+        pairingUrl: 'https://owlette.app/add?code=silver-compass-drift',
+        verificationUri: 'https://owlette.app/add',
+        expiresIn: 600,
+      },
+    })
+    say({ event: 'authorized', value: { siteId: 'default_site', serviceRestarted: false } })
+
+    expect((await screen.findByTestId('join-status')).textContent).toBe('paired')
+    await act(async () => {})
+    expect(document.querySelector('[data-sonner-toast]')).toBeNull()
+  })
+
+  it('lets the leave dialog alone say the machine left, with no toast beside it', async () => {
+    host.config = { processes: [PLAYER], firebase: { enabled: true, site_id: 'lab' } }
+    render(<App />)
+    await openMenuItem('menu-leave-site')
+    fireEvent.click(await screen.findByRole('button', { name: 'leave site' }))
+    await waitFor(() => expect(host.agentCli).toHaveBeenCalledWith('leave'))
+
+    say({ event: 'done', value: { siteId: 'lab', deregistered: true } })
+    say(null)
+
+    expect(await screen.findByText(/has left lab and is no longer monitored/)).toBeTruthy()
+    await act(async () => {})
+    expect(document.querySelector('[data-sonner-toast]')).toBeNull()
   })
 })
 

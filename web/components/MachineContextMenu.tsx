@@ -2,7 +2,7 @@
 
 import { useState, useSyncExternalStore, type ComponentType } from 'react';
 import Link from 'next/link';
-import { MoreVertical, Trash2, KeyRound, RotateCcw, Power, Camera, Settings2, Eye, BellOff, Bell, XCircle, Monitor, MonitorPlay, MonitorOff } from 'lucide-react';
+import { MoreVertical, Trash2, KeyRound, RotateCcw, Power, Camera, Settings2, BellOff, Bell, XCircle, Monitor, MonitorPlay, MonitorOff } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -28,6 +28,7 @@ import { ASK_OWNER, siteBillingPath } from '@/components/plan/UpgradeGate';
 import { cn } from '@/lib/utils';
 import { hootMachineHref } from '@/lib/hoot/machineLink';
 import { useAuth } from '@/contexts/AuthContext';
+import { useMemberLock } from '@/hooks/useMemberLock';
 import RestartScheduleDialog from '@/components/RestartScheduleDialog';
 import { MachinePowerConfirm, usePowerCommand } from '@/components/MachinePowerConfirm';
 import type { RestartSchedule } from '@/hooks/useFirestore';
@@ -72,11 +73,10 @@ interface MachineContextMenuProps {
   activeHoursGuard?: ActiveHoursGuard | null;
   onCancelRestart?: () => Promise<void>;
   onScreenshot?: () => void;
-  onLiveView?: () => void;
   /**
    * `capabilities.swoop === 1` from the heartbeat: the machine has a streamer
-   * installed. Swoop then replaces live view in the online block, unless the
-   * site has swoop off (`swoopOff`) or the viewer has none (`noSwoop`). Whether
+   * installed. Swoop then leads the online block, unless the site has swoop
+   * off (`swoopOff`) or the viewer has none (`noSwoop`). Whether
    * this user may actually get a session is still decided server-side (site
    * enablement, membersMayWatch, step-up); `swoopOff` and `noSwoop` only stop
    * the menu offering one the server refuses.
@@ -86,7 +86,7 @@ interface MachineContextMenuProps {
    * live swoop viewers, mirrored onto the machine doc by the server from the
    * session records. counted on the swoop row and on the trigger only while the
    * machine is online, swoop-capable and its site has swoop on, so a stale
-   * mirror never badges live view.
+   * mirror never badges a row that opens nothing.
    */
   swoopViewers?: number;
   onSwoop?: () => void;
@@ -119,7 +119,7 @@ interface MachineContextMenuProps {
   /**
    * the site's plan leaves out control: restart and shutdown collapse into
    * one row linking to the site's billing section (the owner) or telling the
-   * viewer to ask the owner, and live view and screenshot go.
+   * viewer to ask the owner, and screenshot goes.
    * cancelling and scheduling restarts stay, as every plan may.
    */
   controlLocked?: boolean;
@@ -188,7 +188,6 @@ export function MachineContextMenu({
   activeHoursGuard,
   onCancelRestart,
   onScreenshot,
-  onLiveView,
   swoopCapable,
   swoopViewers,
   onSwoop,
@@ -212,20 +211,24 @@ export function MachineContextMenu({
   const [isSendingCommand, setIsSendingCommand] = useState(false);
   const [showRestartScheduleDialog, setShowRestartScheduleDialog] = useState(false);
   const power = usePowerCommand(siteId);
-  const { userPreferences, updateUserPreferences } = useAuth();
+  const { userPreferences, updateUserPreferences, isSuperadmin, isSiteMember } = useAuth();
+  // a superadmin reaches every site, but a site's screenshots are for its members
+  const seesScreenshots = !isSuperadmin || isSiteMember(siteId);
+  // nor changes it, but for the allowlist: restarting, revoking the token (adr 0021)
+  const memberLocked = useMemberLock(siteId);
   const isMuted = userPreferences.mutedMachines.includes(machineId);
   const offersSwoop = swoopCapable && !noSwoop;
   const watching = isOnline && offersSwoop && !swoopOff ? (swoopViewers ?? 0) : 0;
   const showScreen = isOnline && !planLocked && (offersSwoop || !controlLocked);
   const showViewDisplays = !!onViewDisplays && !planLocked;
-  const scheduleRestartsItem = (
+  const scheduleRestartsItem = memberLocked ? null : (
     <DropdownMenuItem
       onClick={(e) => {
         e.stopPropagation();
         setShowRestartScheduleDialog(true);
       }}
       data-testid="machine-context-menu-schedule-restarts"
-      className="text-warning focus:bg-warning-surface focus:text-warning cursor-pointer"
+      className="text-warning focus:text-warning cursor-pointer"
     >
       <Settings2 className="mr-2 h-4 w-4" />
       schedule restarts
@@ -326,7 +329,7 @@ export function MachineContextMenu({
       }}
       disabled={isSendingCommand}
       data-testid="machine-context-menu-cancel-reboot"
-      className="text-danger focus:bg-danger-surface focus:text-danger cursor-pointer"
+      className="text-danger focus:text-danger-bright cursor-pointer"
     >
       <XCircle className="mr-2 h-4 w-4" />
       cancel restart
@@ -383,7 +386,7 @@ export function MachineContextMenu({
                   }}
                   disabled={isSendingCommand}
                   data-testid="machine-context-menu-cancel-shutdown"
-                  className="text-danger focus:bg-danger-surface focus:text-danger cursor-pointer"
+                  className="text-danger focus:text-danger-bright cursor-pointer"
                 >
                   <XCircle className="mr-2 h-4 w-4" />
                   cancel shutdown
@@ -412,11 +415,13 @@ export function MachineContextMenu({
                         setShowRestartDialog(true);
                       }}
                       data-testid="machine-context-menu-reboot"
-                      className="flex-1 whitespace-nowrap text-warning focus:bg-warning-surface focus:text-warning cursor-pointer"
+                      className="flex-1 whitespace-nowrap text-warning focus:text-warning cursor-pointer"
                     >
                       <RotateCcw className="mr-2 h-4 w-4" />
                       restart machine
                     </DropdownMenuItem>
+                    {!memberLocked && (
+                    <>
                     <div aria-hidden className="my-1.5 w-px bg-border" />
                     <Tooltip>
                       <TooltipTrigger asChild>
@@ -430,7 +435,7 @@ export function MachineContextMenu({
                           }}
                           aria-label="schedule restarts"
                           data-testid="machine-context-menu-schedule-restarts-gear"
-                          className="w-8 justify-center px-0 text-muted-foreground focus:bg-warning-surface focus:text-warning cursor-pointer"
+                          className="w-8 justify-center px-0 text-muted-foreground focus:text-warning cursor-pointer"
                         >
                           <Settings2 className="h-3.5 w-3.5 text-current" />
                         </DropdownMenuItem>
@@ -439,24 +444,28 @@ export function MachineContextMenu({
                         <p>schedule restarts</p>
                       </TooltipContent>
                     </Tooltip>
+                    </>
+                    )}
                   </div>
-                  <DropdownMenuItem
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setShowShutdownDialog(true);
-                    }}
-                    data-testid="machine-context-menu-shutdown"
-                    className="text-accent-warm-hover focus:bg-accent-warm/10 focus:text-accent-warm-hover cursor-pointer"
-                  >
-                    <Power className="mr-2 h-4 w-4" />
-                    shutdown machine
-                  </DropdownMenuItem>
+                  {!memberLocked && (
+                    <DropdownMenuItem
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShowShutdownDialog(true);
+                      }}
+                      data-testid="machine-context-menu-shutdown"
+                      className="text-accent-warm-hover focus:text-accent-warm-hover cursor-pointer"
+                    >
+                      <Power className="mr-2 h-4 w-4" />
+                      shutdown machine
+                    </DropdownMenuItem>
+                  )}
                 </>
               )}
               <DropdownMenuSeparator className="bg-border" />
             </>
           )}
-          {!isOnline && isMachineAdmin && !planLocked && (
+          {!isOnline && isMachineAdmin && !planLocked && !memberLocked && (
             <>
               {/* Offline machines can still be scheduled: the restart schedule is
                   written to the config doc and the agent applies it from local
@@ -468,22 +477,21 @@ export function MachineContextMenu({
           )}
           {showScreen && (
             <>
-              {/* Swoop supersedes live view on a machine that can stream; the
-                  slideshow stays for every agent that can't, so the menu never
-                  loses its screen entry. It leads: the live picture is the
-                  entry people reach for, the still is the fallback. It alone
-                  wears the brand colour, so the eye lands on it first. With
-                  the site's swoop off, live view comes back and the swoop row
-                  says how to turn it on. A plan without swoop links to the plan
-                  page instead, since turning the switch on would not help. */}
-              {offersSwoop && swoopOff && !swoopLocked && (isSiteAdmin ? (
+              {/* Swoop leads on a machine that can stream: the live picture is
+                  the entry people reach for, the screenshot is the still. It
+                  alone wears the brand colour, so the eye lands on it first.
+                  With the site's swoop off, the swoop row says how to turn it
+                  on. A plan without swoop links to the plan page instead,
+                  since turning the switch on would not help. A machine that
+                  can't stream offers the screenshot alone. */}
+              {offersSwoop && swoopOff && !swoopLocked && (isSiteAdmin && !memberLocked ? (
                 <DropdownMenuItem
                   onClick={(e) => {
                     e.stopPropagation();
                     onSiteSettings?.();
                   }}
                   data-testid="machine-context-menu-swoop-off"
-                  className="text-primary font-medium focus:bg-primary/15 focus:text-primary cursor-pointer"
+                  className="text-primary font-medium focus:text-primary cursor-pointer"
                 >
                   <MonitorPlay className="mr-2 h-4 w-4" />
                   turn on swoop…
@@ -501,7 +509,7 @@ export function MachineContextMenu({
                 <UpgradeMenuItem
                   icon={MonitorPlay}
                   label="swoop"
-                  tier="pro"
+                  tier="core"
                   testId="machine-context-menu-swoop-upgrade"
                   planSite={planSite}
                 />
@@ -515,7 +523,7 @@ export function MachineContextMenu({
                     }}
                     disabled={onThisMachine}
                     data-testid="machine-context-menu-swoop"
-                    className="flex-1 text-primary font-medium focus:bg-primary/15 focus:text-primary cursor-pointer"
+                    className="flex-1 text-primary font-medium focus:text-primary cursor-pointer"
                   >
                     <MonitorPlay className="mr-2 h-4 w-4" />
                     swoop
@@ -541,7 +549,7 @@ export function MachineContextMenu({
                             }}
                             aria-label="open in the owlette swoop desktop app"
                             data-testid="machine-context-menu-swoop-app"
-                            className="w-8 justify-center px-0 text-muted-foreground focus:bg-primary/15 focus:text-primary cursor-pointer"
+                            className="w-8 justify-center px-0 text-muted-foreground focus:text-primary cursor-pointer"
                           >
                             <Monitor className="h-3.5 w-3.5 text-current" />
                           </DropdownMenuItem>
@@ -553,27 +561,15 @@ export function MachineContextMenu({
                     </>
                   )}
                 </div>
-              ) : !controlLocked && (
-                <DropdownMenuItem
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onLiveView?.();
-                  }}
-                  data-testid="machine-context-menu-live-view"
-                  className="text-info focus:bg-info-surface focus:text-info cursor-pointer"
-                >
-                  <Eye className="mr-2 h-4 w-4" />
-                  live view
-                </DropdownMenuItem>
-              )}
-              {!controlLocked && (
+              ) : null}
+              {!controlLocked && seesScreenshots && (
                 <DropdownMenuItem
                   onClick={(e) => {
                     e.stopPropagation();
                     onScreenshot?.();
                   }}
                   data-testid="machine-context-menu-screenshot"
-                  className="text-info focus:bg-info-surface focus:text-info cursor-pointer"
+                  className="text-info focus:text-info-bright cursor-pointer"
                 >
                   <Camera className="mr-2 h-4 w-4" />
                   screenshot
@@ -588,7 +584,7 @@ export function MachineContextMenu({
                 onViewDisplays?.();
               }}
               data-testid="machine-context-menu-view-displays"
-              className="text-[var(--series-display)] focus:bg-info-surface focus:text-[var(--series-display)] cursor-pointer"
+              className="text-[var(--series-display)] focus:text-series-display-bright cursor-pointer"
             >
               <Monitor className="mr-2 h-4 w-4" />
               view displays
@@ -611,7 +607,7 @@ export function MachineContextMenu({
                   asChild
                   onClick={(e) => e.stopPropagation()}
                   data-testid="machine-context-menu-hoot"
-                  className="text-foreground focus:bg-accent focus:text-foreground cursor-pointer"
+                  className="text-foreground focus:text-foreground cursor-pointer"
                 >
                   <Link href={hootMachineHref(siteId, machineId)}>
                     <HootIcon className="mr-2 h-4 w-4" />
@@ -627,7 +623,7 @@ export function MachineContextMenu({
               e.stopPropagation();
               handleToggleMute();
             }}
-            className="text-muted-foreground focus:bg-accent focus:text-foreground cursor-pointer"
+            className="text-muted-foreground focus:text-foreground cursor-pointer"
           >
             {isMuted ? <Bell className="mr-2 h-4 w-4" /> : <BellOff className="mr-2 h-4 w-4" />}
             {isMuted ? 'unmute alerts' : 'mute alerts'}
@@ -641,7 +637,7 @@ export function MachineContextMenu({
                   setShowRevokeDialog(true);
                 }}
                 data-testid="machine-context-menu-revoke-token"
-                className="text-danger focus:bg-danger-surface focus:text-danger cursor-pointer"
+                className="text-danger focus:text-danger-bright cursor-pointer"
               >
                 <KeyRound className="mr-2 h-4 w-4" />
                 revoke token
@@ -649,17 +645,19 @@ export function MachineContextMenu({
               {/* No separator: revoking the token and removing the machine are
                   the same kind of act — they sever this machine from the site —
                   so they read as one destructive group. */}
-              <DropdownMenuItem
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onRemoveMachine();
-                }}
-                data-testid="machine-context-menu-remove"
-                className="text-danger focus:bg-danger-surface focus:text-danger cursor-pointer"
-              >
-                <Trash2 className="mr-2 h-4 w-4" />
-                remove machine
-              </DropdownMenuItem>
+              {!memberLocked && (
+                <DropdownMenuItem
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onRemoveMachine();
+                  }}
+                  data-testid="machine-context-menu-remove"
+                  className="text-danger focus:text-danger-bright cursor-pointer"
+                >
+                  <Trash2 className="mr-2 h-4 w-4" />
+                  remove machine
+                </DropdownMenuItem>
+              )}
             </>
           )}
         </DropdownMenuContent>

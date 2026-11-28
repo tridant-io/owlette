@@ -22,14 +22,16 @@
 
 import crypto from 'crypto';
 import { test, expect, devices, type Locator, type Page } from '@playwright/test';
+import type { WriteBatch } from 'firebase-admin/firestore';
 import { authenticator } from 'otplib';
 import { getAdminAuth, getAdminDb } from '../../helpers/emulator';
 import { dedicatedUser, seedDedicatedUser } from '../../helpers/coverageSeed';
-import { grantMembership, seedMachine, seedSite, type TestUser } from '../../helpers/seed';
+import { grantMembership, seedMachine, seedSite, seedUser, type TestUser } from '../../helpers/seed';
 import { ageSignInCeremony } from '../../helpers/signInCeremony';
 import { unspentTotp } from '../../helpers/totp';
 import { mintApiKey, revokeApiKey } from '../../helpers/apiKey';
 import { FakeSwoopHost, HOST_COLOUR, presentedPicture } from '../../helpers/swoopHost';
+import { WEBAUTHN_BASE_URL, addVirtualAuthenticator } from '../../helpers/webauthn';
 
 authenticator.options = { step: 30, window: 1 };
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -98,10 +100,13 @@ let demotableSecret = '';
 // a member of the site only until the revocation spec removes them
 let removable: TestUser;
 
-async function seedTotpUser(suffix: string): Promise<{ user: TestUser; secret: string }> {
-  const user = await seedDedicatedUser(dedicatedUser('member', suffix));
+/** a member of site-A with an authenticator; its firestore writes wait on `batch` */
+async function seedTotpUser(suffix: string, batch: WriteBatch): Promise<{ user: TestUser; secret: string }> {
+  const user = dedicatedUser('member', suffix);
+  await seedUser(user, batch);
   const secret = authenticator.generateSecret();
-  await getAdminDb().collection('users').doc(user.uid).set(
+  batch.set(
+    getAdminDb().collection('users').doc(user.uid),
     {
       mfaEnrolled: true,
       requiresMfaSetup: false,
@@ -222,81 +227,80 @@ test.beforeAll(async () => {
   await getAdminDb().doc(`sites/${SITE_ID}/machines/${RETURNING_ID}`).set({ online: false }, { merge: true });
   await swoopSettings({ enabled: true, excludedMachineIds: [EXCLUDED_ID], membersMayWatch: true, indicator: 'banner' });
 
-  const seeded = await seedTotpUser(`swoop-operator-${SUFFIX}`);
+  // the people go in one commit (helpers/seed.ts put()): by this file's place in a
+  // full run, their ~80 writes one by one outlasted the hook's 30 s
+  const people = getAdminDb().batch();
+  const seeded = await seedTotpUser(`swoop-operator-${SUFFIX}`, people);
   operator = seeded.user;
   operatorSecret = seeded.secret;
-  await grantMembership(SITE_ID, operator.uid, 'admin');
+  await grantMembership(SITE_ID, operator.uid, 'admin', undefined, people);
 
-  const pointerSeeded = await seedTotpUser(`swoop-pointer-${SUFFIX}`);
+  const pointerSeeded = await seedTotpUser(`swoop-pointer-${SUFFIX}`, people);
   pointerOperator = pointerSeeded.user;
   pointerOperatorSecret = pointerSeeded.secret;
-  await grantMembership(SITE_ID, pointerOperator.uid, 'admin');
+  await grantMembership(SITE_ID, pointerOperator.uid, 'admin', undefined, people);
 
-  const fitSeeded = await seedTotpUser(`swoop-fit-${SUFFIX}`);
+  const fitSeeded = await seedTotpUser(`swoop-fit-${SUFFIX}`, people);
   fitOperator = fitSeeded.user;
   fitOperatorSecret = fitSeeded.secret;
-  await grantMembership(SITE_ID, fitOperator.uid, 'admin');
+  await grantMembership(SITE_ID, fitOperator.uid, 'admin', undefined, people);
 
-  const phoneSeeded = await seedTotpUser(`swoop-phone-${SUFFIX}`);
+  const phoneSeeded = await seedTotpUser(`swoop-phone-${SUFFIX}`, people);
   phoneOperator = phoneSeeded.user;
   phoneOperatorSecret = phoneSeeded.secret;
-  await grantMembership(SITE_ID, phoneOperator.uid, 'admin');
+  await grantMembership(SITE_ID, phoneOperator.uid, 'admin', undefined, people);
 
-  const sharedSeeded = await seedTotpUser(`swoop-shared-${SUFFIX}`);
+  const sharedSeeded = await seedTotpUser(`swoop-shared-${SUFFIX}`, people);
   sharedOperator = sharedSeeded.user;
   sharedOperatorSecret = sharedSeeded.secret;
-  await grantMembership(SITE_ID, sharedOperator.uid, 'admin');
+  await grantMembership(SITE_ID, sharedOperator.uid, 'admin', undefined, people);
 
-  const revokingSeeded = await seedTotpUser(`swoop-revoking-${SUFFIX}`);
+  const revokingSeeded = await seedTotpUser(`swoop-revoking-${SUFFIX}`, people);
   revokingOperator = revokingSeeded.user;
   revokingOperatorSecret = revokingSeeded.secret;
-  await grantMembership(SITE_ID, revokingOperator.uid, 'admin');
+  await grantMembership(SITE_ID, revokingOperator.uid, 'admin', undefined, people);
 
-  const leavingSeeded = await seedTotpUser(`swoop-leaving-${SUFFIX}`);
+  const leavingSeeded = await seedTotpUser(`swoop-leaving-${SUFFIX}`, people);
   leavingOperator = leavingSeeded.user;
   leavingOperatorSecret = leavingSeeded.secret;
-  await grantMembership(SITE_ID, leavingOperator.uid, 'admin');
+  await grantMembership(SITE_ID, leavingOperator.uid, 'admin', undefined, people);
 
-  const demotingSeeded = await seedTotpUser(`swoop-demoting-${SUFFIX}`);
+  const demotingSeeded = await seedTotpUser(`swoop-demoting-${SUFFIX}`, people);
   demotingOperator = demotingSeeded.user;
   demotingOperatorSecret = demotingSeeded.secret;
-  await grantMembership(SITE_ID, demotingOperator.uid, 'admin');
+  await grantMembership(SITE_ID, demotingOperator.uid, 'admin', undefined, people);
 
-  const demotableSeeded = await seedTotpUser(`swoop-demotable-${SUFFIX}`);
+  const demotableSeeded = await seedTotpUser(`swoop-demotable-${SUFFIX}`, people);
   demotable = demotableSeeded.user;
   demotableSecret = demotableSeeded.secret;
-  await grantMembership(SITE_ID, demotable.uid, 'admin');
+  await grantMembership(SITE_ID, demotable.uid, 'admin', undefined, people);
 
-  watcher = await seedDedicatedUser(dedicatedUser('member', `swoop-watcher-${SUFFIX}`));
-  removable = await seedDedicatedUser(dedicatedUser('member', `swoop-removable-${SUFFIX}`));
+  // no second factor, as seedUser leaves them
+  watcher = dedicatedUser('member', `swoop-watcher-${SUFFIX}`);
+  removable = dedicatedUser('member', `swoop-removable-${SUFFIX}`);
   for (const member of [watcher, removable]) {
-    await getAdminDb()
-      .collection('users')
-      .doc(member.uid)
-      .set({ mfaEnrolled: false, requiresMfaSetup: false, mfaFactors: { totp: false, passkeys: 0 } }, { merge: true });
-    await grantMembership(SITE_ID, member.uid, 'member');
+    await seedUser(member, people);
+    await grantMembership(SITE_ID, member.uid, 'member', undefined, people);
   }
 
   await seedMachine(SITE_ID, MODE_CONTROL_ID, { displayName: `mode control box ${SUFFIX}` });
   await seedMachine(SITE_ID, MODE_VIEW_ID, { displayName: `mode view box ${SUFFIX}` });
   await seedMachine(SITE_ID, MODE_NONE_ID, { displayName: `mode none box ${SUFFIX}` });
 
-  const modeSeeded = await seedTotpUser(`swoop-mode-control-${SUFFIX}`);
+  const modeSeeded = await seedTotpUser(`swoop-mode-control-${SUFFIX}`, people);
   modeOperator = modeSeeded.user;
   modeOperatorSecret = modeSeeded.secret;
-  await grantMembership(SITE_ID, modeOperator.uid, 'member', { swoop: 'control' });
+  await grantMembership(SITE_ID, modeOperator.uid, 'member', { swoop: 'control' }, people);
 
-  const heldSeeded = await seedTotpUser(`swoop-mode-view-${SUFFIX}`);
+  const heldSeeded = await seedTotpUser(`swoop-mode-view-${SUFFIX}`, people);
   heldAdmin = heldSeeded.user;
   heldAdminSecret = heldSeeded.secret;
-  await grantMembership(SITE_ID, heldAdmin.uid, 'admin', { swoop: 'view' });
+  await grantMembership(SITE_ID, heldAdmin.uid, 'admin', { swoop: 'view' }, people);
 
-  offMember = await seedDedicatedUser(dedicatedUser('member', `swoop-mode-none-${SUFFIX}`));
-  await getAdminDb()
-    .collection('users')
-    .doc(offMember.uid)
-    .set({ mfaEnrolled: false, requiresMfaSetup: false, mfaFactors: { totp: false, passkeys: 0 } }, { merge: true });
-  await grantMembership(SITE_ID, offMember.uid, 'member', { swoop: 'none' });
+  offMember = dedicatedUser('member', `swoop-mode-none-${SUFFIX}`);
+  await seedUser(offMember, people);
+  await grantMembership(SITE_ID, offMember.uid, 'member', { swoop: 'none' }, people);
+  await people.commit();
 });
 
 test.describe('the viewer page', () => {
@@ -1549,26 +1553,31 @@ test.describe('machine scope', () => {
     // seedMachine writes without merge, so the swoop field lands after it: the dashboard offers swoop only where it streams
     await getAdminDb().doc(`sites/${SITE_ID}/machines/${SCOPE_IN}`).set({ capabilities: { swoop: 1 } }, { merge: true });
 
-    const controller = await seedTotpUser(`scope-ctl-${SUFFIX}`);
+    // one commit, as the seeding at the top of the file
+    const people = getAdminDb().batch();
+    const controller = await seedTotpUser(`scope-ctl-${SUFFIX}`, people);
     scopedController = controller.user;
     scopedControllerSecret = controller.secret;
-    await grantMembership(SITE_ID, scopedController.uid, 'member', { swoop: 'control', machineIds: [SCOPE_IN] });
+    await grantMembership(SITE_ID, scopedController.uid, 'member', { swoop: 'control', machineIds: [SCOPE_IN] }, people);
 
-    const admin = await seedTotpUser(`scope-admin-${SUFFIX}`);
+    const admin = await seedTotpUser(`scope-admin-${SUFFIX}`, people);
     scopedAdmin = admin.user;
     scopedAdminSecret = admin.secret;
-    await grantMembership(SITE_ID, scopedAdmin.uid, 'admin', { machineIds: [SCOPE_IN] });
+    await grantMembership(SITE_ID, scopedAdmin.uid, 'admin', { machineIds: [SCOPE_IN] }, people);
 
-    const narrowing = await seedTotpUser(`scope-narrowing-${SUFFIX}`);
+    const narrowing = await seedTotpUser(`scope-narrowing-${SUFFIX}`, people);
     narrowingOperator = narrowing.user;
     narrowingOperatorSecret = narrowing.secret;
-    await grantMembership(SITE_ID, narrowingOperator.uid, 'admin');
+    await grantMembership(SITE_ID, narrowingOperator.uid, 'admin', undefined, people);
 
     // no second factor. `sites: []`, so this site is their only one and the picker and the dashboard open on it
-    scopedWatcher = await seedDedicatedUser({ ...dedicatedUser('member', `scope-watcher-${SUFFIX}`), sites: [] });
-    await grantMembership(SITE_ID, scopedWatcher.uid, 'member', { machineIds: [SCOPE_IN] });
-    wholeAdmin = await seedDedicatedUser({ ...dedicatedUser('member', `scope-whole-${SUFFIX}`), sites: [] });
-    await grantMembership(SITE_ID, wholeAdmin.uid, 'admin');
+    scopedWatcher = { ...dedicatedUser('member', `scope-watcher-${SUFFIX}`), sites: [] };
+    await seedUser(scopedWatcher, people);
+    await grantMembership(SITE_ID, scopedWatcher.uid, 'member', { machineIds: [SCOPE_IN] }, people);
+    wholeAdmin = { ...dedicatedUser('member', `scope-whole-${SUFFIX}`), sites: [] };
+    await seedUser(wholeAdmin, people);
+    await grantMembership(SITE_ID, wholeAdmin.uid, 'admin', undefined, people);
+    await people.commit();
   });
 
   test.afterAll(async () => {
@@ -1837,7 +1846,7 @@ test.describe('machine scope', () => {
     }
   });
 
-  test('a scoped member set to no swoop gets live view on their machine, and swoop once they may watch', async ({
+  test('a scoped member set to no swoop gets the screenshot on their machine, and swoop once they may watch', async ({
     page,
   }) => {
     // a heartbeat over five minutes old reads as offline, and an offline machine offers no screen
@@ -1848,7 +1857,7 @@ test.describe('machine scope', () => {
     await signIn(page, scopedWatcher);
 
     const none = await machineMenu(page, SCOPE_IN);
-    await expect(none.getByTestId('machine-context-menu-live-view')).toBeVisible();
+    await expect(none.getByTestId('machine-context-menu-screenshot')).toBeVisible();
     await expect(none.getByTestId('machine-context-menu-swoop')).toHaveCount(0);
     await expect(none.getByTestId('machine-context-menu-swoop-off')).toHaveCount(0);
     await page.keyboard.press('Escape');
@@ -1857,6 +1866,279 @@ test.describe('machine scope', () => {
     await memberRow(scopedWatcher.uid).set({ swoop: 'view' }, { merge: true });
     const watch = await machineMenu(page, SCOPE_IN);
     await expect(watch.getByTestId('machine-context-menu-swoop')).toBeVisible();
-    await expect(watch.getByTestId('machine-context-menu-live-view')).toHaveCount(0);
+  });
+});
+
+/**
+ * the step-up asks only for the factors the account holds, and a refused
+ * answer is said in the dialog, which stays open for another: never a page
+ * whose only way on is back to the dashboard. each account and machine is its
+ * own, so no spec spends a code or a seat another needs.
+ */
+test.describe('the step-up asks only for what the account holds', () => {
+  const TOTP_ID = `mach-factors-totp-${SUFFIX}`;
+  const PASSKEY_ID = `mach-factors-passkey-${SUFFIX}`;
+  const BOTH_ID = `mach-factors-both-${SUFFIX}`;
+  const REAL_PASSKEY_ID = `mach-factors-real-passkey-${SUFFIX}`;
+  const NONE_ID = `mach-factors-none-${SUFFIX}`;
+  const SPENT_ID = `mach-factors-spent-${SUFFIX}`;
+  const hash = (code: string) => crypto.createHash('sha256').update(code).digest('hex');
+
+  test.beforeAll(async () => {
+    for (const id of [TOTP_ID, PASSKEY_ID, BOTH_ID, REAL_PASSKEY_ID, NONE_ID, SPENT_ID]) {
+      await seedMachine(SITE_ID, id, { displayName: `factors box ${id}` });
+    }
+  });
+
+  /** an admin of the site holding exactly these factors and backup codes, and its authenticator secret. */
+  async function seedAdmin(
+    tag: string,
+    factors: { totp: boolean; passkeys: number },
+    codes = ['ABCDEF12', 'BCDEF123'],
+  ) {
+    const user = await seedDedicatedUser(dedicatedUser('member', `swoop-factors-${tag}-${SUFFIX}`));
+    const secret = authenticator.generateSecret();
+    await getAdminDb()
+      .collection('users')
+      .doc(user.uid)
+      .set(
+        {
+          mfaEnrolled: true,
+          requiresMfaSetup: false,
+          ...(factors.totp ? { mfaSecret: secret } : {}),
+          mfaFactors: { ...factors, backupCodes: codes.length },
+          backupCodes: codes.map(hash),
+        },
+        { merge: true },
+      );
+    await grantMembership(SITE_ID, user.uid, 'admin');
+    return { user, secret };
+  }
+
+  /** the dialog's own error line. */
+  const dialogAlert = (dialog: Locator) => dialog.locator('p[role="alert"]');
+
+  test('an authenticator-only account gets its code, no passkey; a wrong code is said in the dialog and the right one still works', async ({
+    page,
+  }) => {
+    const { user, secret } = await seedAdmin('totp', { totp: true, passkeys: 0 });
+    await signIn(page, user, secret);
+    await page.goto(`/swoop/${SITE_ID}/${TOTP_ID}`);
+
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText(/confirm it.s you/i, { timeout: 20_000 });
+    await expect(dialog.getByLabel('authenticator code')).toBeVisible();
+    await expect(dialog.getByRole('checkbox', { name: 'use a backup code instead' })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'use a passkey' })).toHaveCount(0);
+    await expect(dialog.getByText('or enter a code')).toHaveCount(0);
+
+    // a code one off the real one: the server refuses it, and the dialog says so in place
+    const real = await unspentTotp(page, secret);
+    const wrong = String((Number(real) + 1) % 1_000_000).padStart(6, '0');
+    const refused = page.waitForResponse(
+      (r) => r.url().endsWith(`/machines/${TOTP_ID}/swoop/sessions`) && r.request().method() === 'POST',
+    );
+    await dialog.getByLabel('authenticator code').fill(wrong);
+    await dialog.getByRole('button', { name: 'confirm' }).click();
+    expect((await refused).status()).toBe(400);
+    await expect(dialogAlert(dialog)).toHaveText("that code didn't work. try again.");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByLabel('authenticator code')).toHaveValue('');
+    await expect(dialog.getByLabel('authenticator code')).toBeFocused();
+    // nothing settled behind it: no notice on the stage, so no dead end to land on
+    await expect(page.locator('main p[role="alert"]')).toHaveCount(0);
+
+    const minted = page.waitForResponse(
+      (r) => r.url().endsWith(`/machines/${TOTP_ID}/swoop/sessions`) && r.request().method() === 'POST' && r.status() === 201,
+      { timeout: 45_000 },
+    );
+    await dialog.getByLabel('authenticator code').fill(real);
+    await dialog.getByRole('button', { name: 'confirm' }).click();
+    expect(((await (await minted).json()) as { data: { ctl: boolean } }).data.ctl).toBe(true);
+    await expect(dialog).toBeHidden();
+    await page.getByRole('button', { name: /end session/i }).click();
+  });
+
+  test('a passkey-only account is offered its passkey and a backup code, never an authenticator code, and a backup code takes control', async ({
+    page,
+  }) => {
+    const { user } = await seedAdmin('passkey', { totp: false, passkeys: 1 });
+
+    // the sign-in's second factor: the passkey, or a backup code behind its link
+    await page.goto('/login');
+    await page.getByLabel(/email/i).fill(user.email);
+    await page.getByLabel(/password/i).first().fill(user.password);
+    await page.getByRole('button', { name: /sign in with email/i }).click();
+    await expect(page).toHaveURL(/\/verify-2fa/, { timeout: 20_000 });
+    await expect(page.getByRole('button', { name: 'use a passkey' })).toBeVisible();
+    await expect(page.getByPlaceholder('000000')).toHaveCount(0);
+    await page.getByRole('button', { name: 'use a backup code instead' }).click();
+    await page.getByPlaceholder('backup code').fill('ABCDEF12');
+    await page.getByRole('button', { name: /^verify$/i }).click();
+    await expect(page).toHaveURL(/\/dashboard/, { timeout: 20_000 });
+    await ageSignInCeremony(page);
+
+    await page.goto(`/swoop/${SITE_ID}/${PASSKEY_ID}`);
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText(/confirm it.s you/i, { timeout: 20_000 });
+    await expect(dialog.getByRole('button', { name: 'use a passkey' })).toBeVisible();
+    await expect(dialog.getByLabel('authenticator code')).toHaveCount(0);
+    await expect(dialog.getByText('or enter a code')).toHaveCount(0);
+
+    await dialog.getByRole('button', { name: 'use a backup code instead' }).click();
+    await dialog.getByLabel('backup code').fill('ZZZZ9999');
+    await dialog.getByRole('button', { name: 'confirm' }).click();
+    await expect(dialogAlert(dialog)).toHaveText("that code didn't work. try again.");
+    await expect(dialog).toBeVisible();
+
+    const minted = page.waitForResponse(
+      (r) => r.url().endsWith(`/machines/${PASSKEY_ID}/swoop/sessions`) && r.request().method() === 'POST' && r.status() === 201,
+      { timeout: 45_000 },
+    );
+    await dialog.getByLabel('backup code').fill('BCDEF123');
+    await dialog.getByRole('button', { name: 'confirm' }).click();
+    expect(((await (await minted).json()) as { data: { ctl: boolean } }).data.ctl).toBe(true);
+    await expect(dialog).toBeHidden();
+    await page.getByRole('button', { name: /end session/i }).click();
+  });
+
+  test('a passkey-only account takes control with its passkey', async ({ page }) => {
+    // the credential comes from a real ceremony, as a seeded document has no private key,
+    // and passkeys run only on WEBAUTHN_BASE_URL (helpers/webauthn.ts)
+    const user = await seedDedicatedUser(dedicatedUser('member', `swoop-factors-real-passkey-${SUFFIX}`));
+    await getAdminDb()
+      .collection('users')
+      .doc(user.uid)
+      .set({ mfaEnrolled: false, requiresMfaSetup: true, mfaFactors: { totp: false, passkeys: 0 } }, { merge: true });
+    await grantMembership(SITE_ID, user.uid, 'admin');
+    // /login's autofill ceremony would answer itself from the authenticator
+    await page.addInitScript(() => {
+      const pkc = (globalThis as { PublicKeyCredential?: { isConditionalMediationAvailable?: () => Promise<boolean> } })
+        .PublicKeyCredential;
+      if (pkc) pkc.isConditionalMediationAvailable = () => Promise.resolve(false);
+    });
+    const virtual = await addVirtualAuthenticator(page);
+    try {
+      await page.goto(`${WEBAUTHN_BASE_URL}/login`);
+      await page.getByLabel(/email/i).fill(user.email);
+      await page.getByLabel(/password/i).first().fill(user.password);
+      await page.getByRole('button', { name: /sign in with email/i }).click();
+      await expect(page).toHaveURL(/\/setup-2fa/, { timeout: 20_000 });
+      await page.getByRole('button', { name: /passkey/i }).first().click();
+      await page.getByRole('button', { name: /^create passkey$/i }).click();
+      await expect(page.getByText(/passkey added/i)).toBeVisible({ timeout: 20_000 });
+      await page.getByRole('button', { name: /skip for now/i }).click();
+      await expect(page).toHaveURL(/\/dashboard/, { timeout: 20_000 });
+      await ageSignInCeremony(page, undefined, WEBAUTHN_BASE_URL);
+
+      await page.goto(`${WEBAUTHN_BASE_URL}/swoop/${SITE_ID}/${REAL_PASSKEY_ID}`);
+      const dialog = page.getByRole('dialog');
+      await expect(dialog).toContainText(/confirm it.s you/i, { timeout: 20_000 });
+      await expect(dialog.getByLabel('authenticator code')).toHaveCount(0);
+      // setup was skipped before its backup codes, so there are none to offer
+      await expect(dialog.getByRole('button', { name: 'use a passkey' })).toBeVisible();
+      await expect(dialog.getByRole('button', { name: 'use a backup code instead' })).toHaveCount(0);
+
+      const minted = page.waitForResponse(
+        (r) => r.url().endsWith(`/machines/${REAL_PASSKEY_ID}/swoop/sessions`) && r.request().method() === 'POST' && r.status() === 201,
+        { timeout: 45_000 },
+      );
+      await dialog.getByRole('button', { name: 'use a passkey' }).click();
+      const grant = await minted;
+      expect(grant.request().postDataJSON()).toHaveProperty('mfaProof.credential');
+      expect(((await grant.json()) as { data: { ctl: boolean } }).data.ctl).toBe(true);
+      await expect(dialog).toBeHidden();
+      await page.getByRole('button', { name: /end session/i }).click();
+    } finally {
+      await virtual.remove().catch(() => undefined);
+    }
+  });
+
+  test('an account with both gets the passkey and the code; cancelling offers the same confirmation again', async ({ page }) => {
+    const { user, secret } = await seedAdmin('both', { totp: true, passkeys: 1 });
+    await signIn(page, user, secret);
+    await page.goto(`/swoop/${SITE_ID}/${BOTH_ID}`);
+
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText(/confirm it.s you/i, { timeout: 20_000 });
+    await expect(dialog.getByRole('button', { name: 'use a passkey' })).toBeVisible();
+    await expect(dialog.getByText('or enter a code')).toBeVisible();
+    await expect(dialog.getByLabel('authenticator code')).toBeVisible();
+
+    await dialog.getByRole('button', { name: 'cancel' }).click();
+    await expect(dialog).toBeHidden();
+    const notice = page.locator('p[role="alert"]').filter({ hasText: 'session ended' });
+    await expect(notice.getByRole('button', { name: 'try again' })).toBeVisible();
+    await notice.getByRole('button', { name: 'try again' }).click();
+    await expect(page.getByRole('dialog')).toContainText(/confirm it.s you/i, { timeout: 20_000 });
+    await expect(page).toHaveURL(new RegExp(`/swoop/${SITE_ID}/${BOTH_ID}$`));
+  });
+
+  test('an authenticator account with no backup codes left is offered its code alone, at sign-in and at the step-up', async ({
+    page,
+  }) => {
+    const { user, secret } = await seedAdmin('spent', { totp: true, passkeys: 0 }, []);
+
+    await page.goto('/login');
+    await page.getByLabel(/email/i).fill(user.email);
+    await page.getByLabel(/password/i).first().fill(user.password);
+    await page.getByRole('button', { name: /sign in with email/i }).click();
+    await expect(page).toHaveURL(/\/verify-2fa/, { timeout: 20_000 });
+    await expect(page.getByPlaceholder('000000')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'use backup code instead' })).toHaveCount(0);
+    await page.getByPlaceholder('000000').fill(await unspentTotp(page, secret));
+    await page.getByRole('button', { name: /^verify$/i }).click();
+    await expect(page).toHaveURL(/\/dashboard/, { timeout: 20_000 });
+    await ageSignInCeremony(page);
+
+    await page.goto(`/swoop/${SITE_ID}/${SPENT_ID}`);
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText(/confirm it.s you/i, { timeout: 20_000 });
+    await expect(dialog.getByLabel('authenticator code')).toBeVisible();
+    await expect(dialog.getByRole('checkbox', { name: 'use a backup code instead' })).toHaveCount(0);
+  });
+
+  test('a passkey-only account on the browser verify page gets its passkey and a backup code, never an authenticator code', async ({
+    page,
+  }) => {
+    const { user } = await seedAdmin('verify-page', { totp: false, passkeys: 1 });
+    await page.goto('/login');
+    await page.getByLabel(/email/i).fill(user.email);
+    await page.getByLabel(/password/i).first().fill(user.password);
+    await page.getByRole('button', { name: /sign in with email/i }).click();
+    await expect(page).toHaveURL(/\/verify-2fa/, { timeout: 20_000 });
+    await page.getByRole('button', { name: 'use a backup code instead' }).click();
+    await page.getByPlaceholder('backup code').fill('ABCDEF12');
+    await page.getByRole('button', { name: /^verify$/i }).click();
+    await expect(page).toHaveURL(/\/dashboard/, { timeout: 20_000 });
+
+    await page.goto(`/swoop/${SITE_ID}/${PASSKEY_ID}/verify`);
+    await expect(page.getByRole('heading', { name: `allow control of ${PASSKEY_ID}?` })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'use a passkey' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'enter a code instead' })).toHaveCount(0);
+    await expect(page.getByLabel('authenticator code')).toHaveCount(0);
+    await page.getByRole('button', { name: 'use a backup code instead' }).click();
+    await expect(page.getByLabel('backup code')).toBeVisible();
+  });
+
+  test('an account with no second factor is sent to set one up, with nothing to enter', async ({ page }) => {
+    const user = await seedDedicatedUser(dedicatedUser('member', `swoop-factors-none-${SUFFIX}`));
+    await getAdminDb()
+      .collection('users')
+      .doc(user.uid)
+      .set(
+        { mfaEnrolled: false, requiresMfaSetup: false, mfaFactors: { totp: false, passkeys: 0, backupCodes: 0 } },
+        { merge: true },
+      );
+    await grantMembership(SITE_ID, user.uid, 'admin');
+    await signIn(page, user);
+
+    await page.goto(`/swoop/${SITE_ID}/${NONE_ID}`);
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('this account has none enrolled', { timeout: 20_000 });
+    await expect(dialog.getByRole('link', { name: 'security settings' })).toHaveAttribute('href', '/setup-2fa');
+    await expect(dialog.getByLabel(/code/)).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'use a passkey' })).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'confirm' })).toHaveCount(0);
   });
 });

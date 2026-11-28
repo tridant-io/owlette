@@ -6,21 +6,25 @@
  * narrows it to that site, and picking it switches the dashboard there; escape
  * clears the filter before it closes the switcher. owlette swoop's picker
  * (`/swoop`) has the same filter in its site list, where enter picks the first
- * match. keys are pressed one at a time, as a person types them: a menu takes
- * a typed key as typeahead unless the filter keeps it. the filter is a search
- * row whose x clears it; the report keeps pictures of the open switcher, dark
- * and light, and of swoop's list, because the look is the owner's to judge.
+ * match, and so does the admin panel's site picker (`/admin/hoot`, one of the
+ * pages it is on). keys are pressed one at a time, as a person types them: a
+ * menu takes a typed key as typeahead unless the filter keeps it. the filter is
+ * a search row whose x clears it; the report keeps pictures of the open
+ * switcher, dark and light, and of swoop's and the admin panel's lists, because
+ * the look is the owner's to judge.
  *
  * the sites are released after the file and the superadmin's saved site put
  * back: the suite runs one worker, so either would carry into later specs.
  */
 
 import crypto from 'crypto';
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { FieldValue } from 'firebase-admin/firestore';
 import { getAdminDb } from '../../helpers/emulator';
+import { attachPicture } from '../../helpers/picture';
 import { roleState } from '../../helpers/roles';
 import { releaseFixtureSite, seedSite, TEST_USERS } from '../../helpers/seed';
+import { sitePickerList, sitePickerRow, sitePickerTrigger } from '../../helpers/sitePicker';
 
 test.use(roleState('superadmin'));
 
@@ -58,13 +62,6 @@ async function openSwitcher(page: Page) {
   return filter;
 }
 
-// the open surface and 16 px around it, so its edges and shadow are in the picture
-async function attachPicture(page: Page, surface: Locator, name: string) {
-  const box = (await surface.boundingBox())!;
-  const clip = { x: box.x - 16, y: box.y - 16, width: box.width + 32, height: box.height + 32 };
-  await test.info().attach(name, { body: await page.screenshot({ clip }), contentType: 'image/png' });
-}
-
 test("the header's switcher opens on a filter, and picking a match switches to that site", async ({ page }) => {
   const filter = await openSwitcher(page);
 
@@ -73,7 +70,8 @@ test("the header's switcher opens on a filter, and picking a match switches to t
   await expect(filter).toHaveValue(`kestrel ${SUFFIX}`);
   await expect(runSites(page)).toHaveCount(1);
   await expect(page.getByRole('menuitem', { name: 'Site A (Assigned)' })).toHaveCount(0);
-  const match = page.getByRole('menuitem', { name: KESTREL.name, exact: true });
+  // anchored, not exact: the row's name runs on into its machine count
+  const match = page.getByRole('menuitem', { name: new RegExp(`^${KESTREL.name}`) });
   await expect(match.locator('mark')).toHaveText(`kestrel ${SUFFIX}`);
 
   const menu = page.getByRole('menu');
@@ -125,7 +123,7 @@ test("owlette swoop's picker has the same filter in its site list, and enter pic
   await filter.pressSequentially(`lagoon ${SUFFIX}`);
   // this run's sites: the filter's x is a button in the list too
   await expect(list.getByRole('button', { name: new RegExp(SUFFIX) })).toHaveCount(1);
-  await expect(list.getByRole('button', { name: LAGOON.name, exact: true })).toBeVisible();
+  await expect(list.getByRole('button', { name: new RegExp(`^${LAGOON.name}`) })).toBeVisible();
   await attachPicture(page, list, 'picker site list, dark');
 
   await filter.press('Enter');
@@ -134,4 +132,23 @@ test("owlette swoop's picker has the same filter in its site list, and enter pic
   await expect(trigger).toContainText(LAGOON.name);
   await expect(page.getByText('no machines in this site yet')).toBeVisible();
   await expect.poll(savedSiteId).toBe(LAGOON.id);
+});
+
+test("the admin panel's site picker has the same filter, and picking a match shows that site", async ({ page }) => {
+  await page.goto('/admin/hoot');
+  await sitePickerTrigger(page).click();
+
+  const list = sitePickerList(page);
+  const filter = list.getByRole('textbox', { name: 'filter sites', exact: true });
+  await expect(filter).toBeFocused();
+  await filter.pressSequentially(`kestrel ${SUFFIX}`);
+  await expect(list.locator('[data-site-item]')).toHaveCount(1);
+  await expect(sitePickerRow(page, KESTREL.name).locator('mark')).toHaveText(`kestrel ${SUFFIX}`);
+  await attachPicture(page, list, 'admin site picker, dark');
+
+  await sitePickerRow(page, KESTREL.name).click();
+
+  await expect(list).toHaveCount(0);
+  await expect(sitePickerTrigger(page)).toContainText(KESTREL.name);
+  await expect.poll(savedSiteId).toBe(KESTREL.id);
 });

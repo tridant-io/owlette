@@ -29,6 +29,8 @@ Roughly prioritized. Not a commitment — just a living list of what's next.
 
 ## infrastructure / ops
 
+- **Firestore backups (prod)** — on since 2026-11-28: a daily backup kept 14 days, point-in-time recovery (7 days) and delete protection, recorded in `docs/runbooks/manual-infrastructure.md`. Dev is deliberately not backed up. Still open: rehearse one restore into a scratch database. Optional add-on: a weekly export copied off Google (about $1 a month), the only cover against losing the Google project itself; it puts customer data outside the hosting the privacy policy names, so settle that first.
+
 - **Log TTL** — site event logs (`sites/{id}/logs`) are pruned after 400 days by `/api/cron/retention`; machine logs (`sites/{id}/machines/{id}/logs`) still have no expiry. Add them to that sweep. Low urgency (negligible cost), good hygiene.
 
 - **Reduce single-points-of-failure across the stack.** 2026-05-19 Railway platform outage took both `owlette.app` and `dev.owlette.app` offline simultaneously — *every* API route returned 404, agents went into deep token-refresh backoff, and customers had no operational dashboard. Audit each vendor relationship for what happens when they go down, then prioritize the cheapest reductions in blast radius. Specific lines to think through:

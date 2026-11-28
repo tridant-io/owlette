@@ -47,9 +47,9 @@ import {
  * be reflected here. Shown on the role cards and inside the change-role dialog.
  */
 const ROLE_DESCRIPTIONS: Record<UserRole, string> = {
-  member: 'read-only access to assigned sites — view machines, capture screenshots, open live view, and set their own alert preferences. no commands, no config edits.',
+  member: 'read-only access to assigned sites — view machines, capture screenshots, and set their own alert preferences. no commands, no config edits.',
   admin: 'site-scoped elevated tier — everything a member can do, plus dispatch commands and restarts, edit machine and process settings, remove machines, author talons, run deployments, and manage presets, webhooks, and members on assigned sites.',
-  superadmin: 'platform-wide god-mode — every admin power on every site, plus manage users and roles, revoke agent tokens, upload installers, and configure alerts and global settings. reserve for platform operators.',
+  superadmin: 'platform-wide — every admin power on the sites they are a member of, and on every other site read access plus updates, restarts, process control, cancelling deployments and killing or kicking swoop sessions. also manage users and roles, revoke agent tokens, upload installers, and configure alerts and global settings. reserve for platform operators.',
 };
 
 const ROLE_LABELS: Record<UserRole, string> = {
@@ -198,6 +198,18 @@ export default function UserManagementPage() {
       cancelled = true;
     };
   }, []);
+
+  // the member lock's "add yourself" link (`?sites=me`) opens the viewer's own site access, once
+  const [ownAccessOpened, setOwnAccessOpened] = useState(false);
+  useEffect(() => {
+    if (ownAccessOpened || !currentUser) return;
+    if (new URLSearchParams(window.location.search).get('sites') !== 'me') return;
+    const me = users.find((u) => u.uid === currentUser.uid);
+    if (!me) return;
+    setOwnAccessOpened(true);
+    setSelectedUser({ uid: me.uid, email: me.email, role: me.role, sites: me.sites || [] });
+    setManageSiteAccessOpen(true);
+  }, [users, currentUser, ownAccessOpened]);
 
   const handleOpenManageSiteAccess = (userId: string, email: string, role: UserRole, sites: string[]) => {
     setSelectedUser({ uid: userId, email, role, sites });
@@ -611,7 +623,7 @@ export default function UserManagementPage() {
                           <DropdownMenuContent align="end" className="bg-card border-border">
                             <DropdownMenuItem
                               onClick={() => handleOpenManageSiteAccess(user.uid, user.email, user.role, user.sites || [])}
-                              className="text-foreground hover:bg-accent cursor-pointer focus:bg-accent focus:text-foreground"
+                              className="text-foreground cursor-pointer focus:text-foreground"
                             >
                               <Settings className="h-4 w-4 mr-2" />
                               manage site access
@@ -619,7 +631,7 @@ export default function UserManagementPage() {
                             <DropdownMenuItem
                               onClick={() => handleOpenRoleChangeDialog(user.uid, user.email, user.role)}
                               disabled={updatingUser === user.uid || (user.uid === currentUser?.uid && user.role === 'superadmin')}
-                              className="text-foreground hover:bg-accent cursor-pointer focus:bg-accent focus:text-foreground"
+                              className="text-foreground cursor-pointer focus:text-foreground"
                             >
                               {updatingUser === user.uid ? (
                                 <>
@@ -637,7 +649,7 @@ export default function UserManagementPage() {
                             <DropdownMenuItem
                               onClick={() => handleOpenMfaResetDialog(user.uid, user.email)}
                               disabled={resettingMfaUser === user.uid || user.uid === currentUser?.uid}
-                              className="text-danger cursor-pointer focus:bg-danger-surface focus:text-danger"
+                              className="text-danger cursor-pointer focus:text-danger-bright"
                             >
                               {resettingMfaUser === user.uid ? (
                                 <>
@@ -654,7 +666,7 @@ export default function UserManagementPage() {
                             <DropdownMenuItem
                               onClick={() => handleOpenDeleteDialog(user.uid, user.email)}
                               disabled={deletingUser === user.uid || user.uid === currentUser?.uid}
-                              className="text-danger cursor-pointer focus:bg-danger-surface focus:text-danger"
+                              className="text-danger cursor-pointer focus:text-danger-bright"
                             >
                               {deletingUser === user.uid ? (
                                 <>
@@ -830,19 +842,19 @@ export default function UserManagementPage() {
                 <SelectValue placeholder="select a role" />
               </SelectTrigger>
               <SelectContent className="bg-card border-border">
-                <SelectItem value="member" className="text-foreground focus:bg-accent focus:text-foreground">
+                <SelectItem value="member" className="text-foreground focus:text-foreground">
                   <div className="flex items-center gap-2">
                     <Users className="h-4 w-4 text-muted-foreground" />
                     member
                   </div>
                 </SelectItem>
-                <SelectItem value="admin" className="text-foreground focus:bg-accent focus:text-foreground">
+                <SelectItem value="admin" className="text-foreground focus:text-foreground">
                   <div className="flex items-center gap-2">
                     <ShieldAlert className="h-4 w-4 text-success" />
                     admin
                   </div>
                 </SelectItem>
-                <SelectItem value="superadmin" className="text-foreground focus:bg-accent focus:text-foreground">
+                <SelectItem value="superadmin" className="text-foreground focus:text-foreground">
                   <div className="flex items-center gap-2">
                     <Crown className="h-4 w-4 text-danger" />
                     superadmin
