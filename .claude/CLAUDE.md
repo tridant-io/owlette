@@ -2,7 +2,7 @@
 
 Owlette is a cloud-connected process management and remote deployment system for Windows, macOS and Linux machines: TouchDesigner installations, digital signage, kiosks, and media servers. Monorepo: Python agent service (agent; a Windows service, a launchd daemon on macOS, a systemd unit on Linux) + Next.js web dashboard (web) + Firebase/Firestore backend.
 
-**Version**: 4.2.4 | **License**: FSL-1.1-Apache-2.0
+**Version**: 4.2.8 | **License**: FSL-1.1-Apache-2.0
 
 **Words and settled decisions:** use the terms in `GLOSSARY.md` (and none of the synonyms it lists under _Avoid_), and read the ADRs in `docs/adr/` for the area you touch. Output that contradicts an ADR says so and argues the reversal; it never overrides one quietly.
 
@@ -140,7 +140,7 @@ Agents authenticate via a device code flow — no browser login on the target ma
 - **Read-only by default.** GETs and other non-mutating calls need no approval — prefer one over asking the user to check for you.
 - **Mutating calls need an explicit ask.** Installer finalize / `setAsLatest`, remote commands to agents, config pushes, key revocation, deletes — never fire these off to confirm something. Get the user's go-ahead first, prod especially.
 
-**IMPORTANT — installer release order (do not reorder):** bump the version (`node scripts/sync-versions.js X.Y.Z`) **and** add the `## [X.Y.Z] - YYYY-MM-DD` entry to `docs/changelog.md`, then commit — *before* building. `build_installer_full.bat` bakes the version into the exe filename and binary, and an installer must never ship without a matching changelog entry. Then build before anything is pushed: nothing goes to GitHub (no push, PR merge or tag) until all three installers are built, uploaded to dev and their downloads verified, because a pushed bump with no installer behind it is a release that does not exist yet.
+**IMPORTANT — installer release order (do not reorder):** bump the version (`node scripts/sync-versions.js X.Y.Z`), add the `## [X.Y.Z] - YYYY-MM-DD` entry to `docs/changelog.md` **and** bring `/demo` up to date with the release's dashboard changes (`web/lib/demo-data.ts`), then commit — *before* building. `build_installer_full.bat` bakes the version into the exe filename and binary, and an installer must never ship without a matching changelog entry. Then build before anything is pushed: nothing goes to GitHub (no push, PR merge or tag) until all three installers are built, uploaded to dev and their downloads verified, because a pushed bump with no installer behind it is a release that does not exist yet.
 
 **Full release recipe** — the non-interactive build invocation (the `pause`-hang gotcha) plus the 3-step signed-URL upload → finalize API flow — lives in the build-system skill (`.claude/skills/build-system/SKILL.md`) → "Agent Installer Release". Its description triggers it on installer, release and version work.
 
@@ -272,4 +272,4 @@ detail that changes a decision.
 
 ---
 
-**Last Updated**: 2026-11-22
+**Last Updated**: 2026-11-27

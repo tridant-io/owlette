@@ -619,13 +619,13 @@ describe.each([
   async function call(
     capability: Capability,
     machineId: string | null,
-    extra: { apiKeyScope?: { resource: 'machine'; idParam: string } } = {},
+    { method, ...extra }: { apiKeyScope?: { resource: 'machine'; idParam: string }; method?: string } = {},
   ) {
     const handler = makeSiteHandler(async () => NextResponse.json({ ok: true }));
     const wrapped = authorizedSiteHandler({ capability, siteIdParam: 'path', ...extra })(handler);
     const res = machineId === null
-      ? await wrapped(makeRequest(), pathParamsFor('site-a'))
-      : await wrapped(makeRequest(`http://localhost/api/sites/site-a/machines/${machineId}/test`), machineParamsFor(machineId));
+      ? await wrapped(makeRequest(undefined, method), pathParamsFor('site-a'))
+      : await wrapped(makeRequest(`http://localhost/api/sites/site-a/machines/${machineId}/test`, method), machineParamsFor(machineId));
     return { res, handler };
   }
 
@@ -754,13 +754,19 @@ describe.each([
     expect(deny()?.denyReason).toBe('capability_missing');
   });
 
-  it('a superadmin with no row runs on m2', async () => {
+  // no machine scope holds them, and no member row: they read, and change nothing (adr 0021)
+  it('a superadmin with no row reads m2, and is refused a change there with 403 members_only', async () => {
     userDoc = { exists: true, data: () => ({ role: 'superadmin', sites: [] }) };
     memberDoc = { exists: false, data: () => undefined };
-    const { res, handler } = await call('MACHINE_EXEC_COMMAND', 'm2');
+    const read = await call('MACHINE_VIEW', 'm2', { method: 'GET' });
+    const change = await call('MACHINE_EXEC_COMMAND', 'm2');
 
-    expect(res.status).toBe(200);
-    expect(handler).toHaveBeenCalledTimes(1);
+    expect(read.res.status).toBe(200);
+    expect(read.handler).toHaveBeenCalledTimes(1);
+    expect(change.res.status).toBe(403);
+    expect((await change.res.json()).code).toBe('members_only');
+    expect(change.handler).not.toHaveBeenCalled();
+    expect(deny()?.denyReason).toBe('members_only');
   });
 
   it('a whole-site admin is unchanged: MACHINE_REMOVE on m2 and SITE_MEMBER_MANAGE with no machineId run', async () => {
@@ -1023,7 +1029,12 @@ describe('authorizedSiteHandler — plan lockout', () => {
     },
     epoch: 0,
   };
-  const CORE = { ...FREE, resolved: true, standing: 'active', ent: { ...FREE.ent, 'owlette.control': '1' } };
+  const CORE = {
+    ...FREE,
+    resolved: true,
+    standing: 'active',
+    ent: { ...FREE.ent, 'owlette.control': '1', 'owlette.swoop': '1' },
+  };
 
   beforeEach(() => {
     for (const key of ENV_KEYS) savedEnv[key] = process.env[key];
@@ -1157,33 +1168,55 @@ describe('authorizedSiteHandler — plan lockout', () => {
     expect(rows('allow')).toHaveLength(1);
   });
 
-  it.each([
-    ['DEPLOYMENT_MANAGE', 'owlette.deployments'],
-    ['MACHINE_REMOTE_CONTROL', 'owlette.swoop'],
-    ['MACHINE_REMOTE_VIEW', 'owlette.swoop'],
-  ] as const)('core: refuses a %s write on the pro key %s', async (capability, entitlement) => {
+  it('core: refuses a DEPLOYMENT_MANAGE write on the pro key owlette.deployments', async () => {
     mockGetSiteEntitlements.mockResolvedValue(CORE);
     const handler = makeSiteHandler(async () => NextResponse.json({ ok: true }));
-    const wrapped = authorizedSiteHandler({ capability, siteIdParam: 'path' })(handler);
+    const wrapped = authorizedSiteHandler({ capability: 'DEPLOYMENT_MANAGE', siteIdParam: 'path' })(handler);
 
     const res = await wrapped(makeRequest(), pathParamsFor('site-a'));
 
     expect(res.status).toBe(402);
-    expect(await res.json()).toMatchObject({ entitlement, detail: PLAN_REQUIRED_DETAIL[entitlement] });
+    expect(await res.json()).toMatchObject({
+      entitlement: 'owlette.deployments',
+      detail: PLAN_REQUIRED_DETAIL['owlette.deployments'],
+    });
     expect(handler).not.toHaveBeenCalled();
   });
 
-  it('pro: a deployment and a swoop write go through', async () => {
-    mockGetSiteEntitlements.mockResolvedValue({
-      ...CORE,
-      ent: { ...CORE.ent, 'owlette.deployments': '1', 'owlette.swoop': '1' },
-    });
+  it.each(['MACHINE_REMOTE_CONTROL', 'MACHINE_REMOTE_VIEW'] as const)(
+    'owlette free: refuses a %s write on owlette.swoop',
+    async (capability) => {
+      const handler = makeSiteHandler(async () => NextResponse.json({ ok: true }));
+      const wrapped = authorizedSiteHandler({ capability, siteIdParam: 'path' })(handler);
+
+      const res = await wrapped(makeRequest(), pathParamsFor('site-a'));
+
+      expect(res.status).toBe(402);
+      expect(await res.json()).toMatchObject({
+        entitlement: 'owlette.swoop',
+        detail: PLAN_REQUIRED_DETAIL['owlette.swoop'],
+      });
+      expect(handler).not.toHaveBeenCalled();
+    },
+  );
+
+  it('core: a swoop write goes through on owlette.swoop', async () => {
+    mockGetSiteEntitlements.mockResolvedValue(CORE);
     const handler = makeSiteHandler(async () => NextResponse.json({ ok: true }));
-    for (const capability of ['DEPLOYMENT_MANAGE', 'MACHINE_REMOTE_CONTROL'] as const) {
+    for (const capability of ['MACHINE_REMOTE_CONTROL', 'MACHINE_REMOTE_VIEW'] as const) {
       const wrapped = authorizedSiteHandler({ capability, siteIdParam: 'path' })(handler);
       expect((await wrapped(makeRequest(), pathParamsFor('site-a'))).status).toBe(200);
     }
     expect(handler).toHaveBeenCalledTimes(2);
+  });
+
+  it('pro: a deployment write goes through', async () => {
+    mockGetSiteEntitlements.mockResolvedValue({ ...CORE, ent: { ...CORE.ent, 'owlette.deployments': '1' } });
+    const handler = makeSiteHandler(async () => NextResponse.json({ ok: true }));
+    const wrapped = authorizedSiteHandler({ capability: 'DEPLOYMENT_MANAGE', siteIdParam: 'path' })(handler);
+
+    expect((await wrapped(makeRequest(), pathParamsFor('site-a'))).status).toBe(200);
+    expect(handler).toHaveBeenCalledTimes(1);
   });
 
   it('enforcement off: a gated write goes through without any plan lookup', async () => {
