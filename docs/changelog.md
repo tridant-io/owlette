@@ -11,6 +11,10 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+### changed
+
+- the admin panel's site pickers have a **site** label beside them, and moving a machine to another site offers the header switcher's site filter.
+
 ### fixed
 
 - a display layout's **test** result reads in lowercase, as the rest of the dashboard does.

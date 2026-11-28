@@ -4,8 +4,8 @@ import { Suspense, useMemo, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
 import { useSites } from '@/hooks/useFirestore';
-import { SitePicker } from '@/components/SitePicker';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
+import { AdminSitePicker } from '@/components/admin/AdminSitePicker';
 import { HootSiteSettings } from '@/components/admin/HootSiteSettings';
 
 function HootSettings() {
@@ -56,12 +56,7 @@ function HootSettings() {
           description="how far hoot may go on a site"
           toolbar={
             sites.length > 1 && (
-              <SitePicker
-                sites={sites}
-                value={selectedSiteId}
-                onChange={handleSiteChange}
-                className="min-w-32 flex-1 sm:w-[180px] sm:flex-none"
-              />
+              <AdminSitePicker sites={sites} value={selectedSiteId} onChange={handleSiteChange} />
             )
           }
         />

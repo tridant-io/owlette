@@ -40,6 +40,7 @@ import {
   seedSite,
   TEST_USERS,
 } from '../../helpers/seed';
+import { sitePickerList, sitePickerRow } from '../../helpers/sitePicker';
 
 // both sort after site-A by name, so neither becomes a fixture's current site
 const SOURCE = { id: 'site-move-source', name: 'Site Move Source' };
@@ -127,12 +128,13 @@ async function openMoveDialog(page: Page, machineId: string) {
   return dialog;
 }
 
-/** pick a site in the dialog's `move to` select and press `move machine`. */
+/** pick a site in the dialog's `move to` site picker and press `move machine`. */
 async function moveTo(page: Page, machineId: string, siteName: string) {
   const dialog = await openMoveDialog(page, machineId);
   await dialog.getByRole('combobox', { name: 'move to', exact: true }).click();
-  // the select's list is portalled, so outside the dialog
-  await page.getByRole('option', { name: siteName, exact: true }).click();
+  // the picker's list is portalled, so outside the dialog
+  await sitePickerRow(page, siteName).click();
+  await expect(sitePickerList(page)).toHaveCount(0);
   await dialog.getByRole('button', { name: 'move machine', exact: true }).click();
   return dialog;
 }
@@ -430,10 +432,10 @@ test.describe('an admin of both sites', () => {
     const dialog = await openMoveDialog(page, BOTH);
     await dialog.getByRole('combobox', { name: 'move to', exact: true }).click();
     // site-A is theirs from the baseline; site-B and the long-named site are not
-    await expect(page.getByRole('option', { name: 'Site A (Assigned)', exact: true })).toBeVisible();
-    await expect(page.getByRole('option', { name: 'Site B (Unassigned)', exact: true })).toHaveCount(0);
-    await expect(page.getByRole('option', { name: LONG_TARGET.name, exact: true })).toHaveCount(0);
-    await page.getByRole('option', { name: TARGET.name, exact: true }).click();
+    await expect(sitePickerRow(page, 'Site A (Assigned)')).toBeVisible();
+    await expect(sitePickerRow(page, 'Site B (Unassigned)')).toHaveCount(0);
+    await expect(sitePickerRow(page, LONG_TARGET.name)).toHaveCount(0);
+    await sitePickerRow(page, TARGET.name).click();
     await dialog.getByRole('button', { name: 'move machine', exact: true }).click();
 
     await expect(page.getByText('move requested', { exact: true })).toBeVisible();

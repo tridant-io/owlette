@@ -13,7 +13,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { SitePicker } from '@/components/SitePicker';
 import { useMachineMove } from '@/hooks/useMachineMove';
 import type { SiteMachine } from '@/hooks/useSiteMachines';
 import { canFollowMove, MOVE_OFFLINE, MOVE_TOO_OLD } from '@/lib/machineMove';
@@ -100,19 +100,19 @@ export function MoveMachineDialog({
           )}
 
           <div className="space-y-2">
-            <Label htmlFor="move-machine-target">move to</Label>
-            <Select value={target?.id ?? ''} onValueChange={setTargetSiteId} disabled={busy || !canMove}>
-              <SelectTrigger id="move-machine-target" className="w-full border-border bg-secondary text-foreground">
-                <SelectValue placeholder="pick a site" />
-              </SelectTrigger>
-              <SelectContent className="border-border bg-card">
-                {targetSites.map((site) => (
-                  <SelectItem key={site.id} value={site.id} className="text-foreground focus:text-foreground">
-                    {site.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <Label id="move-machine-target-label" htmlFor="move-machine-target">
+              move to
+            </Label>
+            <SitePicker
+              id="move-machine-target"
+              aria-labelledby="move-machine-target-label"
+              sites={targetSites}
+              value={target?.id ?? ''}
+              onChange={setTargetSiteId}
+              disabled={busy || !canMove}
+              placeholder="pick a site"
+              className="w-full bg-secondary"
+            />
           </div>
         </div>
 
