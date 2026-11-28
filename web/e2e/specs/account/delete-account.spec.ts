@@ -6,8 +6,10 @@
  * unpairs. The tokens of a site the deletion takes with it go.
  *
  * The delete is live, so the sites and the user are the spec's own, never site-A, whose
- * token list admin/tokens.spec.ts reads. No refresh is sent: past the token lookup the
- * route mints through Google's real endpoint, which the rig cannot reach.
+ * token list admin/tokens.spec.ts reads. After it, each token is refreshed the way a
+ * pre-rotation agent does (no version header, so nothing rotates): a token that is gone
+ * answers 401, the answer an agent unpairs on. Past the lookup the route mints through
+ * Google's real endpoint, which the rig cannot reach, so a kept token fails there instead.
  */
 
 import crypto from 'crypto';
@@ -24,9 +26,10 @@ const MEMBER_SITE = `e2e-selfdelete-member-${RUN}`;
 const OWN_SITE = `e2e-selfdelete-own-${RUN}`;
 const MACHINE_ID = 'e2e-selfdelete-machine';
 
-/** a token doc in the shape pairing writes; only its hash names it. */
-async function seedAgentToken(siteId: string, createdBy: string): Promise<string> {
-  const hash = crypto.createHash('sha256').update(crypto.randomBytes(32)).digest('hex');
+/** a token doc in the shape pairing writes, named by the hash of the token an agent holds. */
+async function seedAgentToken(siteId: string, createdBy: string): Promise<{ token: string; hash: string }> {
+  const token = crypto.randomBytes(32).toString('base64url');
+  const hash = crypto.createHash('sha256').update(token).digest('hex');
   await getAdminDb().collection('agent_refresh_tokens').doc(hash).set({
     siteId,
     machineId: MACHINE_ID,
@@ -36,7 +39,12 @@ async function seedAgentToken(siteId: string, createdBy: string): Promise<string
     lastUsed: FieldValue.serverTimestamp(),
     agentUid: `agent_${siteId}_${MACHINE_ID}`.replace(/[^a-zA-Z0-9_]/g, '_'),
   });
-  return hash;
+  return { token, hash };
+}
+
+async function refreshStatus(request: APIRequestContext, refreshToken: string): Promise<number> {
+  const res = await request.post('/api/agent/auth/refresh', { data: { refreshToken, machineId: MACHINE_ID } });
+  return res.status();
 }
 
 async function passwordIdToken(request: APIRequestContext, email: string, password: string): Promise<string> {
@@ -69,12 +77,14 @@ test("deleting your account keeps the machines you paired on a site you don't ow
     expect(res.status(), body).toBe(200);
     expect(JSON.parse(body).deletedCounts).toMatchObject({ sites: 1, agentRefreshTokens: 1 });
 
-    expect((await tokens.doc(kept).get()).exists, "the token on the site they don't own").toBe(true);
-    expect((await tokens.doc(gone).get()).exists, 'the token on the site the deletion took').toBe(false);
+    expect((await tokens.doc(kept.hash).get()).exists, "the token on the site they don't own").toBe(true);
+    expect((await tokens.doc(gone.hash).get()).exists, 'the token on the site the deletion took').toBe(false);
+    expect([401, 403], "the kept token's refresh gets past the lookup").not.toContain(await refreshStatus(request, kept.token));
+    expect(await refreshStatus(request, gone.token), "the deleted token's refresh").toBe(401);
   } finally {
     await Promise.allSettled([
-      tokens.doc(kept).delete(),
-      tokens.doc(gone).delete(),
+      tokens.doc(kept.hash).delete(),
+      tokens.doc(gone.hash).delete(),
       db.recursiveDelete(db.collection('sites').doc(MEMBER_SITE)),
       db.recursiveDelete(db.collection('sites').doc(OWN_SITE)),
       db.collection('site_ids').doc(OWN_SITE).delete(),
