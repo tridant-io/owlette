@@ -314,11 +314,14 @@ Enforced in code, not configuration:
 - **No real machine.** The stub registers only `smoke-stub-01` in `smoke-live` and deletes it on
   the way out.
 - **No alerts.** Every alert preference of every smoke user is off, and seed empties `smoke-live`'s
-  threshold rules. Seed also holds `sites/smoke-live.owner` at `smoke-siteadmin`: alert delivery
-  still finds a site's users only through that legacy field (and `users.sites[]`), and a site with
-  none counts as orphaned, so its alerts would go to the dev admin address instead. The field grants
-  nothing; access is the member row. So an alert about `smoke-live`, such as the offline alert for a
-  stub stranded by a forced exit, has no recipient.
+  threshold rules. Alert delivery finds `smoke-live`'s users through their member rows, so the site
+  is not orphaned and its alerts never fall back to the dev admin address. So an alert about
+  `smoke-live`, such as the offline alert for a stub stranded by a forced exit, has no recipient.
+- **No payer.** Seed holds `sites/smoke-live.owner` absent. Dev enforces plans, and a site with no
+  owner has no payer, so no plan applies to it (`no_payer` in `web/lib/plan.server.ts`) and hoot
+  answers. With an owner it would read as that account's plan in tridant id: `smoke-siteadmin`'s
+  trial ended on 2026-11-26 and every hoot check then failed `402 plan_required`. The field grants
+  no access; the member row does.
 - **No secrets in the console.** Passwords are random per run and held in memory. The LLM key
   reaches Playwright's environment only. Text echoed from the browser is redacted of API keys, a
   failed login saves a screenshot rather than page HTML, and no message quotes a share link's
@@ -358,6 +361,7 @@ nothing — so moving it is a workflow file plus secrets.
 | `holds a second factor` | a persistent smoke user has enrolled one; remove it by hand |
 | `dev's auth rate limit … refused` | something else on this IP spent the budget; wait two minutes and re-run |
 | `has no hoot LLM key` | set `SMOKE_LLM_API_KEY` — see [the hoot LLM key](#the-hoot-llm-key) |
+| `POST /api/hoot answered 402` | `smoke-live` has an owner again, so dev enforces that account's plan on it ([no payer](#safety-chain)); `--seed --dry-run` shows the drift |
 | `the tool-call turn ended error (…)` | the provider rejected the turn; often the stored key is revoked, out of credit, or saved under the wrong provider — replace it with `SMOKE_LLM_REPLACE_KEY=1` ([the hoot LLM key](#the-hoot-llm-key)) |
 | `inconclusive: the stop landed … into the hold` | the page attached to the turn late, so the cancel check could not tell the runner's abort from the tool's own timeout; its retry usually settles it |
 | `the held command was still in … commands/pending` | the cancelled turn kept running on dev: the runner's heartbeat → abort → tool-poll path is broken |
