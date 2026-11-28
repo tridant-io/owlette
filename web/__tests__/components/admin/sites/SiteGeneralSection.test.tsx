@@ -30,7 +30,9 @@ type User = ReturnType<typeof userEvent.setup>;
 const SITE: Site = { id: 'site-a', name: 'Site A', timezone: 'Europe/Berlin' };
 
 function renderSection(site: Site = SITE, onSave = jest.fn(async (_siteId: string, _updates: Updates) => {})) {
-  const user = userEvent.setup();
+  // no real setTimeout(0) after each key and click: windows rounds each up to
+  // its 15.6 ms timer tick, and every rename and timezone search is typed
+  const user = userEvent.setup({ delay: null });
   render(<SiteGeneralSection site={site} onSave={onSave} />);
   return { user, onSave };
 }
