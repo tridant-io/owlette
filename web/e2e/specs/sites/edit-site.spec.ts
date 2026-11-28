@@ -10,12 +10,16 @@
  * swoop switch in the site's row on admin panel → swoop (/admin/swoop). both
  * act at once, with no save, so the spec flips each and reads back
  * sites/site-to-rename/settings/{display,swoop}.
+ *
+ * each section's title is measured against the settings under it, by computed
+ * font size.
  */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { roleState } from '../../helpers/roles';
 import { getAdminDb } from '../../helpers/emulator';
 import { grantMembership, releaseFixtureSite, revokeMembership, seedSite, TEST_USERS } from '../../helpers/seed';
+import { expectTitleLarger } from '../../helpers/typeScale';
 
 test.use(roleState('superadmin'));
 
@@ -76,6 +80,37 @@ test('saving an empty name shows an error and writes nothing', async ({ page }) 
   const snap = await getAdminDb().collection('sites').doc(RENAMEABLE_SITE_ID).get();
   expect(snap.data()!.name).toBe(ORIGINAL_NAME);
 });
+
+// owner review 2026-11-28: the machines title read at the size of keep screens awake under it.
+// billing is measured in jest alone: it shows only where plans are enforced or the site is billed
+const SECTION_SETTINGS: [section: string, title: string, settings: (panel: Locator) => Locator[]][] = [
+  [
+    'general',
+    'general',
+    (panel) => [panel.getByText('site name', { exact: true }), panel.getByText('timezone', { exact: true })],
+  ],
+  [
+    'members',
+    'members',
+    (panel) => [
+      panel.getByRole('columnheader', { name: 'member', exact: true }),
+      panel
+        .getByRole('row')
+        .filter({ hasText: TEST_USERS.superadmin.email })
+        .getByText(TEST_USERS.superadmin.displayName!, { exact: true }),
+    ],
+  ],
+  ['machines', 'machines', (panel) => [panel.getByText('keep screens awake', { exact: true })]],
+  ['danger', 'danger zone', (panel) => [panel.getByText('delete this site', { exact: true })]],
+];
+
+for (const [section, title, settings] of SECTION_SETTINGS) {
+  test(`the ${title} section's title renders larger than its settings`, async ({ page }) => {
+    await page.goto(`/admin/sites/${RENAMEABLE_SITE_ID}?section=${section}`);
+    const panel = page.getByRole('region', { name: title, exact: true });
+    await expectTitleLarger(panel.getByRole('heading', { level: 2, name: title, exact: true }), ...settings(panel));
+  });
+}
 
 test.describe("the site's switches", () => {
   const settingsDoc = (name: 'swoop' | 'display') =>

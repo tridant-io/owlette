@@ -22,6 +22,7 @@ import { getAdminDb } from '../../helpers/emulator';
 import { assertNoHorizontalOverflow, expectFullyWithinViewport } from '../../helpers/mobile';
 import { roleState } from '../../helpers/roles';
 import { TEST_USERS, grantMembership, releaseFixtureSite, seedMachine, seedSite } from '../../helpers/seed';
+import { expectTitleLarger } from '../../helpers/typeScale';
 
 // all lowercase: the create dialog downcases what is typed, so the baseline's
 // site-A and site-B can never collide
@@ -152,10 +153,15 @@ test("a site's settings fit, section by section", async ({ page }) => {
 
   await expectFullyWithinViewport(page, page.getByLabel('site name', { exact: true }), 'the site name input');
   await expectFullyWithinViewport(page, page.getByRole('button', { name: 'save', exact: true }), 'save');
+  // each section's title renders larger than the settings under it
+  const panel = (name: string) => page.getByRole('region', { name, exact: true });
+  const sectionTitle = (name: string) => panel(name).getByRole('heading', { level: 2, name, exact: true });
+  await expectTitleLarger(sectionTitle('general'), panel('general').getByText('site name', { exact: true }));
 
   await sections.getByRole('button', { name: 'members', exact: true }).tap();
   await expectFullyWithinViewport(page, page.getByRole('button', { name: 'add member', exact: true }), 'add member');
   const row = page.getByRole('row').filter({ hasText: ROW_USER.email });
+  await expectTitleLarger(sectionTitle('members'), row.getByText(ROW_USER.email, { exact: true }));
   await expectFullyWithinViewport(
     page,
     row.getByRole('button', { name: `options for ${ROW_USER.email}`, exact: true }),
@@ -172,6 +178,7 @@ test("a site's settings fit, section by section", async ({ page }) => {
     page.getByRole('switch', { name: 'keep screens awake', exact: true }),
     'the keep screens awake switch',
   );
+  await expectTitleLarger(sectionTitle('machines'), panel('machines').getByText('keep screens awake', { exact: true }));
   const machine = page.getByRole('listitem').filter({ hasText: MACHINE_ID });
   for (const action of ['restart', 'remove']) {
     await expectFullyWithinViewport(
@@ -188,6 +195,7 @@ test("a site's settings fit, section by section", async ({ page }) => {
 
   await sections.getByRole('button', { name: 'danger zone', exact: true }).tap();
   await expectFullyWithinViewport(page, page.getByRole('button', { name: 'delete site', exact: true }), 'delete site');
+  await expectTitleLarger(sectionTitle('danger zone'), panel('danger zone').getByText('delete this site', { exact: true }));
   await assertNoHorizontalOverflow(page);
 });
 

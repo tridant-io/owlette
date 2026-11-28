@@ -15,6 +15,7 @@ import { getAdminDb } from '../../helpers/emulator';
 import { grantMembership, revokeMembership, seedSite, TEST_USERS } from '../../helpers/seed';
 import { pickSite } from '../../helpers/sitePicker';
 import { expectSweepSize, sweptContrast } from '../../helpers/sweep';
+import { expectTitleLarger } from '../../helpers/typeScale';
 
 test.use(roleState('superadmin'));
 
@@ -92,6 +93,17 @@ test('lists a seeded rule with its severity badge and summary line', async ({ pa
   await expect(row).toContainText('> 80');
   await expect(row).toContainText('email');
   await expect(row).toContainText('cooldown 30m');
+});
+
+// owner review 2026-11-28: the section titles read at the size of the settings under them
+test("each section's title renders larger than what it holds", async ({ page }) => {
+  await setAlertRules([SEEDED_RULE]);
+  await gotoAlertsForSeededSite(page);
+
+  const title = (name: string | RegExp) => page.getByRole('heading', { level: 2, name });
+  await expectTitleLarger(title(/^built-in/), page.getByText('alert emails arrive', { exact: true }));
+  await expectTitleLarger(title(/^platform/), page.getByText('activity findings', { exact: true }));
+  await expectTitleLarger(title(/^custom rules$/), page.getByText(SEEDED_RULE.name, { exact: true }));
 });
 
 test('creating a rule adds it to the Firestore rules array', async ({ page }) => {

@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
+import { SECTION_TITLE_CLASS } from '@/components/admin/Panel';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { MultiSelect } from '@/components/ui/multi-select';
@@ -12,6 +13,7 @@ import { useFleetSettingsWrite } from '@/hooks/useFleetSettingsWrite';
 import type { SiteMachine } from '@/hooks/useSiteMachines';
 import { storedFleetGrant, type StoredFleetGrant } from '@/lib/fleet/grant';
 import { toast } from '@/lib/toast';
+import { cn } from '@/lib/utils';
 import { useMemberLock } from '@/hooks/useMemberLock';
 
 type Reach = keyof typeof FLEET_COPY.reaches;
@@ -81,7 +83,7 @@ export function AllowMachineCard({
       className="rounded-xl border border-border bg-card p-4 sm:p-5 space-y-4"
     >
       <div>
-        <h2 id="hoot-allow-machine" className="text-sm font-semibold text-foreground wrap-anywhere">
+        <h2 id="hoot-allow-machine" className={cn(SECTION_TITLE_CLASS, 'text-foreground wrap-anywhere')}>
           {FLEET_COPY.allowTitle(machine.name)}
         </h2>
         <p className="mt-0.5 text-xs text-muted-foreground wrap-anywhere">{FLEET_COPY.allowBody(machine.name)}</p>

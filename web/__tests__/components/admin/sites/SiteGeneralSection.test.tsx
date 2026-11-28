@@ -10,6 +10,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from '@/lib/toast';
 import { SiteGeneralSection } from '@/components/admin/sites/SiteGeneralSection';
+import { SECTION_TITLE_CLASS } from '@/components/admin/Panel';
 
 // jsdom ships no ResizeObserver; radix's popover positioning constructs one
 // when the timezone select opens.
@@ -66,6 +67,17 @@ describe('the general section', () => {
     expect(nameField()).toHaveValue('Site A');
     expect(timezoneField()).toHaveAttribute('id', 'site-settings-timezone');
     expect(timezoneField()).toHaveTextContent('Berlin (CET)');
+  });
+
+  it('sets its title above its settings', () => {
+    renderSection();
+
+    const panel = screen.getByRole('region', { name: 'general' });
+    expect(within(panel).getByRole('heading', { level: 2, name: 'general' })).toHaveClass(SECTION_TITLE_CLASS);
+    for (const label of ['site name', 'timezone']) {
+      expect(within(panel).getByText(label, { exact: true })).toHaveClass('text-sm');
+    }
+    expect(within(panel).getAllByRole('heading')).toHaveLength(1);
   });
 });
 

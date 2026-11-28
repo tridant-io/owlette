@@ -20,6 +20,7 @@ import { authenticator } from 'otplib';
 import { getAdminAuth, getAdminDb } from '../../helpers/emulator';
 import { assertNoHorizontalOverflow } from '../../helpers/mobile';
 import { roleState } from '../../helpers/roles';
+import { expectTitleLarger } from '../../helpers/typeScale';
 import {
   TEST_SITES,
   TEST_USERS,
@@ -352,6 +353,16 @@ test.describe('mobile responsive acceptance — authenticated routes', () => {
     await expect(
       page.getByRole('heading', { name: 'manage alerts', exact: true }),
     ).toBeVisible({ timeout: 10_000 });
+    await assertNoHorizontalOverflow(page);
+  });
+
+  // the titles are measured too: the owner found them at the size of the settings under them
+  test('/admin/alerts does not scroll horizontally, and titles its sections above them', async ({ page }) => {
+    await page.goto('/admin/alerts');
+    const builtIn = page.getByRole('heading', { level: 2, name: /^built-in/ });
+    await expect(builtIn).toBeVisible({ timeout: 10_000 });
+    await expectTitleLarger(builtIn, page.getByText('alert emails arrive', { exact: true }));
+    await expect(page.getByRole('heading', { level: 2, name: /^custom rules$/ })).toBeVisible();
     await assertNoHorizontalOverflow(page);
   });
 
