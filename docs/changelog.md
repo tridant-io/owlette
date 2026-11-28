@@ -11,6 +11,10 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+### changed
+
+- **admin panel → sites** and `GET /api/sites` list every site you are a member of, with its machines.
+
 ### fixed
 
 - a display layout's **test** result reads in lowercase, as the rest of the dashboard does.

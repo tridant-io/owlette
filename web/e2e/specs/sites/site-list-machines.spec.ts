@@ -10,11 +10,13 @@
  * it, reads 4 with 1 offline and 1 asleep, and the card lists the dead one as
  * last seen 18d ago, not online. a member limited to two of the machines (and
  * an id with no machine) reads 2, the count the site switcher gives them. a
- * phone puts the count on the row's second line with no card, and a tap opens
- * the card on a tablet, where a tooltip would ignore it.
+ * member whose member rows are their only route to the sites (no legacy
+ * `users.sites[]` entry) reads all 4 too. a phone puts the count on the row's
+ * second line with no card, and a tap opens the card on a tablet, where a
+ * tooltip would ignore it.
  *
  * the report keeps pictures of the open card, dark and light. afterAll deletes
- * the sites, machines, member rows and the member.
+ * the sites, machines, member rows and the members.
  */
 
 import crypto from 'crypto';
@@ -25,7 +27,14 @@ import { getAdminAuth, getAdminDb } from '../../helpers/emulator';
 import { attachPicture } from '../../helpers/picture';
 import { signIn } from '../../helpers/plans';
 import { roleState } from '../../helpers/roles';
-import { grantMembership, releaseFixtureSite, seedMachine, seedSite, type TestUser } from '../../helpers/seed';
+import {
+  grantMembership,
+  releaseFixtureSite,
+  seedMachine,
+  seedMemberRow,
+  seedSite,
+  type TestUser,
+} from '../../helpers/seed';
 
 const SUFFIX = crypto.randomBytes(4).toString('hex');
 const OWNER = 'someone-else';
@@ -42,6 +51,7 @@ const MACHINES = [FRESH, STUCK, ASLEEP, LEGACY];
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 let scoped: TestUser;
+let rowsOnly: TestUser;
 
 const machinePath = (machineId: string) => `sites/${SITE.id}/machines/${machineId}`;
 const configPath = (machineId: string) => `config/${SITE.id}/machines/${machineId}`;
@@ -70,17 +80,22 @@ test.beforeAll(async () => {
   scoped = await seedDedicatedUser({ ...dedicatedUser('member', `mcol-${SUFFIX}`), sites: [] });
   await grantMembership(HOME.id, scoped.uid, 'admin');
   await grantMembership(SITE.id, scoped.uid, 'member', { machineIds: [FRESH, STUCK, `mach-mcol-gone-${SUFFIX}`] });
+  // the same two sites through member rows alone: an admin of HOME, a member of SITE whole
+  rowsOnly = await seedDedicatedUser({ ...dedicatedUser('member', `mcol-rows-${SUFFIX}`), sites: [] });
+  await seedMemberRow(HOME.id, rowsOnly.uid, 'admin');
+  await seedMemberRow(SITE.id, rowsOnly.uid, 'member');
 });
 
 test.afterAll(async () => {
   const db = getAdminDb();
   await Promise.all([...MACHINES.map((id) => db.doc(machinePath(id)).delete()), db.doc(configPath(FRESH)).delete()]);
   for (const site of [SITE, HOME]) {
-    await releaseFixtureSite(site.id, scoped.uid);
-    await releaseFixtureSite(site.id, OWNER);
+    for (const uid of [scoped.uid, rowsOnly.uid, OWNER]) await releaseFixtureSite(site.id, uid);
   }
-  await db.doc(`users/${scoped.uid}`).delete();
-  await getAdminAuth().deleteUser(scoped.uid);
+  for (const user of [scoped, rowsOnly]) {
+    await db.doc(`users/${user.uid}`).delete();
+    await getAdminAuth().deleteUser(user.uid);
+  }
 });
 
 /** the machines cell of a site's row, md up, by the summary it reads out */
@@ -188,6 +203,20 @@ test.describe('as a member limited to some machines', () => {
       new RegExp(`^${STUCK}last seen 18d ago`),
       new RegExp(`^${FRESH}online`),
     ]);
+    await expect(rowOf(page, HOME.name).getByTitle('no machines on this site')).toHaveText('0no machines');
+  });
+});
+
+test.describe('as a member through member rows alone', () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+  // signing in through /login, which a cold emulator can stretch past the default
+  test.setTimeout(60_000);
+
+  test("the cell counts the site's machines, with no legacy site entry to list it", async ({ page }) => {
+    await signIn(page, rowsOnly);
+
+    await page.goto('/admin/sites');
+    await expect(cellOf(page, SITE.name, '4 machines: 2 online, 1 asleep, 1 offline')).toBeVisible();
     await expect(rowOf(page, HOME.name).getByTitle('no machines on this site')).toHaveText('0no machines');
   });
 });
