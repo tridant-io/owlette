@@ -2,7 +2,8 @@
  * the grant that lets a machine act on other machines of its site (ADR 0017),
  * on the admin panel's hoot page. raising a machine's tier takes a session that
  * passed a second factor, so a site admin who signs in with totp turns it on,
- * adds a sender at tier 2 with one machine, and finds it kept after a reload.
+ * adds a sender at tier 2 with one machine, and finds it kept after a reload. a
+ * row reads "may act on others" only while its own switch is on.
  * the owner fixture holds no factor: its raise is refused and the grant keeps
  * its tier. a member is turned away from the admin panel, so never sees the page.
  */
@@ -87,7 +88,12 @@ test.describe('an admin of site-C who passed a second factor', () => {
     await expect(page.getByText('turn this on to choose which machines may act.')).toHaveCount(0);
 
     const row = page.getByTestId(`fleet-sender-${SENDER}`);
+    // off, the row claims nothing: the server grants only a row that is on
+    const mayAct = row.getByText('may act on others', { exact: true });
+    await expect(row.getByRole('switch')).toHaveAttribute('aria-checked', 'false');
+    await expect(mayAct).toHaveCount(0);
     await row.getByRole('switch').click();
+    await expect(mayAct).toBeVisible();
     // a new sender starts at the lowest tier, picking its machines, and says it reaches none yet
     await expect(row.getByRole('combobox', { name: `${SENDER} on which machines` })).toHaveText('chosen machines');
     await expect(row.getByTestId(`fleet-sender-${SENDER}-machines`)).toBeVisible();
