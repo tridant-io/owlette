@@ -19,6 +19,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 - a machine card's open displays no longer say "no display data reported" and then jump as the page loads.
 - menus, side navs and pickers across the dashboard, the admin panel and the docs sweep on rollover like its buttons.
 - a Mac's desktop app that macOS suspended and never resumed is restarted after two minutes. [more](https://owlette.app/docs/agent#on-macos)
+- a machine whose agent stopped without saying so is refused commands and swoop, as the dashboard already shows it offline, and so is an asleep one.
 
 ## [4.2.8] - 2026-11-28
 

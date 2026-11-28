@@ -176,7 +176,7 @@ function baseDocs(): Record<string, Record<string, unknown> | null> {
         toolcall_abc: { [MACHINE]: { commandId: TARGET_CMD } },
       },
     },
-    [`sites/${SITE}/machines/${MACHINE}`]: { online: true },
+    [`sites/${SITE}/machines/${MACHINE}`]: { online: true, lastHeartbeat: new Date() },
   };
 }
 
@@ -435,7 +435,7 @@ describe('POST /api/hoot/cancel-tool — machine scope', () => {
         },
       },
     };
-    docs[`sites/${SITE}/machines/${OTHER}`] = { online: true };
+    docs[`sites/${SITE}/machines/${OTHER}`] = { online: true, lastHeartbeat: new Date() };
     return docs;
   }
 

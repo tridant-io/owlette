@@ -194,6 +194,7 @@ describe('DELETE /api/sites/{siteId}/machines/{machineId}/reboot-pending', () =>
   it('relays the agent command when the machine is online, carrying the process name', async () => {
     seedMachine({
       online: true,
+      lastHeartbeat: new Date(),
       rebootPending: { active: true, processName: 'lab-sleep', reason: 'crashed', timestamp: 1 },
     });
 
@@ -211,6 +212,7 @@ describe('DELETE /api/sites/{siteId}/machines/{machineId}/reboot-pending', () =>
   it('omits process_name from the relay when the flag carried none', async () => {
     seedMachine({
       online: true,
+      lastHeartbeat: new Date(),
       rebootPending: { active: true, processName: null, reason: null, timestamp: null },
     });
 

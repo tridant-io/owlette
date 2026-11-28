@@ -25,7 +25,15 @@ import { clearSiteLogs, dedicatedUser, seedDedicatedUser, seedLogEvents } from '
 import { getAdminAuth, getAdminDb } from '../../helpers/emulator';
 import { pinDashboardContext, seedMachineWithProcesses } from '../../helpers/processConfig';
 import { roleState } from '../../helpers/roles';
-import { revokeMembership, seedMachine, seedMemberRow, seedSite, TEST_USERS, type TestUser } from '../../helpers/seed';
+import {
+  heartbeatOnlineMachines,
+  revokeMembership,
+  seedMachine,
+  seedMemberRow,
+  seedSite,
+  TEST_USERS,
+  type TestUser,
+} from '../../helpers/seed';
 import type { TalonDoc } from '@/lib/talons/types';
 
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -54,6 +62,8 @@ let admin: TestUser;
 let empty: TestUser;
 let mixed: TestUser;
 let apiKey: MintedApiKey | undefined;
+
+test.beforeEach(() => heartbeatOnlineMachines(SITE));
 
 test.beforeAll(async () => {
   const db = getAdminDb();

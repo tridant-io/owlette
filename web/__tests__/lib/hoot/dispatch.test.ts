@@ -128,7 +128,7 @@ function buildFakeDb(opts: {
               docPath[0] === 'sites' &&
               docPath[2] === 'machines'
             ) {
-              return { exists: true, data: () => opts.machine ?? { online: true } };
+              return { exists: true, data: () => opts.machine ?? { online: true, lastHeartbeat: new Date() } };
             }
             return { exists: false, data: () => undefined };
           }),
@@ -479,7 +479,7 @@ describe('dispatchExistingCommandAsSystem', () => {
       completedResults: new Proxy({}, {
         get: () => ({ status: 'success', result: 'rebooting' }),
       }) as Record<string, Record<string, unknown>>,
-      machine: { online: true, agent_version: '4.1.21', capabilities: { activeHoursGuard: 1 } },
+      machine: { online: true, lastHeartbeat: new Date(), agent_version: '4.1.21', capabilities: { activeHoursGuard: 1 } },
     });
 
     await dispatchExistingCommandAsSystem(
@@ -496,7 +496,7 @@ describe('dispatchExistingCommandAsSystem', () => {
   });
 
   it('refuses a held restart an agent without the guard would run at once, and queues nothing', async () => {
-    const { db, sets } = buildFakeDb({ machine: { online: true } });
+    const { db, sets } = buildFakeDb({ machine: { online: true, lastHeartbeat: new Date() } });
 
     await expect(
       dispatchExistingCommandAsSystem(

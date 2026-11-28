@@ -125,7 +125,7 @@ function liveSession(mfaSatisfiedBy?: string) {
 
 let idemCounter = 0;
 
-async function post(call: Record<string, unknown>, machine: Record<string, unknown> | null = { online: true }) {
+async function post(call: Record<string, unknown>, machine: Record<string, unknown> | null = { online: true, lastHeartbeat: new Date() }) {
   const params = { tool_params: VALID_PARAMS[call.tool_name as string], ...call };
   mocks.get.mockReset();
   mocks.get.mockResolvedValueOnce(docSnapshot('idem', null));
@@ -313,7 +313,7 @@ describe("the machine's hoot switch", () => {
     ['a person', () => authedSession()],
   ])('%s is refused while hoot is off on the machine, and nothing is queued', async (_label, auth) => {
     mockResolveAuth.mockResolvedValue(auth());
-    const res = await post({ tool_name: TIER_1_TOOL }, { online: true, cortexEnabled: false });
+    const res = await post({ tool_name: TIER_1_TOOL }, { online: true, lastHeartbeat: new Date(), cortexEnabled: false });
     expect(res.status).toBe(423);
     expect((await res.json()).code).toBe('hoot_disabled');
     expect(queuedCommands()).toHaveLength(0);
@@ -322,7 +322,7 @@ describe("the machine's hoot switch", () => {
 
   it('a machine that never set the field runs the call', async () => {
     mockResolveAuth.mockResolvedValue(authedSession());
-    const res = await post({ tool_name: TIER_1_TOOL }, { online: true });
+    const res = await post({ tool_name: TIER_1_TOOL }, { online: true, lastHeartbeat: new Date() });
     expect(res.status).toBe(202);
   });
 });

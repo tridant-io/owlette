@@ -13,6 +13,7 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { emitMutation } from '@/lib/auditLogClient';
 import { writeCommandFanOut } from '@/lib/commandLifecycle';
 import logger from '@/lib/logger';
+import { onlineMachineIds } from '@/lib/machineStatus.server';
 import {
   DISPLAY_SETTINGS_DOC,
   parseDisplaySettings,
@@ -99,13 +100,7 @@ async function refreshOnlineMachines(
   db: ReturnType<typeof getAdminDb>,
   options: SetDisplaySettingsOptions,
 ): Promise<string[]> {
-  const online = await db
-    .collection('sites')
-    .doc(ctx.siteId)
-    .collection('machines')
-    .where('online', '==', true)
-    .get();
-  const machineIds = online.docs.map((d) => d.id);
+  const machineIds = await onlineMachineIds(db, ctx.siteId);
 
   const results = await writeCommandFanOut(
     ctx.siteId,

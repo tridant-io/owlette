@@ -27,7 +27,7 @@ import { test, expect, type Browser, type BrowserType, type Locator, type Page }
 import { authenticator } from 'otplib';
 import { getAdminDb } from '../../helpers/emulator';
 import { dedicatedUser, seedDedicatedUser } from '../../helpers/coverageSeed';
-import { grantMembership, seedMachine, seedSite, type TestUser } from '../../helpers/seed';
+import { grantMembership, heartbeatOnlineMachines, seedMachine, seedSite, type TestUser } from '../../helpers/seed';
 import { FakeSwoopHost, HOST_COLOUR, waitForFrameSize } from '../../helpers/swoopHost';
 
 authenticator.options = { step: 30, window: 1 };
@@ -44,6 +44,8 @@ const RIGS = ['snap', 'smooth', 'dpr2', 'dpr15'] as const;
 type Rig = (typeof RIGS)[number];
 const machineOf = (rig: Rig) => `mach-clarity-${rig}-${SUFFIX}`;
 const operators = new Map<Rig, { user: TestUser; secret: string }>();
+
+test.beforeEach(() => heartbeatOnlineMachines(SITE_ID));
 
 test.beforeAll(async () => {
   await seedSite({ id: SITE_ID, name: `Clarity ${SUFFIX}`, owner: 'someone-else', timezone: 'UTC' });

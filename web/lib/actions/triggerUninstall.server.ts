@@ -13,6 +13,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { buildUninstallCommand } from '@/lib/actions/uninstallCommand.server';
 import { TERMINAL_DEPLOYMENT_STATUSES } from '@/lib/deploymentStatuses';
+import { machineOnlineState } from '@/lib/machineOnline';
 
 export interface TriggerUninstallResult {
   siteId: string;
@@ -246,15 +247,13 @@ export async function triggerUninstall(
       `machine ${machineId} not found on site ${siteId}`,
     );
   }
-  if (options.requireOnline) {
-    const machineData = machineSnap.data() ?? {};
-    if (machineData.online === false) {
-      throw new TriggerUninstallError(
-        'machine_offline',
-        `machine ${machineId} is currently offline; uninstall cannot be queued ` +
-          `until it reconnects`,
-      );
-    }
+  // offline as the dashboard reads it, asleep included
+  if (options.requireOnline && machineOnlineState(machineSnap.data() ?? {}, Math.floor(now / 1000)) !== 'online') {
+    throw new TriggerUninstallError(
+      'machine_offline',
+      `machine ${machineId} is currently offline; uninstall cannot be queued ` +
+        `until it reconnects`,
+    );
   }
 
   const deploymentId =

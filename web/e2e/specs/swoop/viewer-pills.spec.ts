@@ -28,7 +28,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import { authenticator } from 'otplib';
 import { getAdminDb } from '../../helpers/emulator';
 import { dedicatedUser, seedDedicatedUser } from '../../helpers/coverageSeed';
-import { grantMembership, seedMachine, seedSite, type TestUser } from '../../helpers/seed';
+import { grantMembership, heartbeatOnlineMachines, seedMachine, seedSite, type TestUser } from '../../helpers/seed';
 import { FakeSwoopHost } from '../../helpers/swoopHost';
 import { unspentTotp } from '../../helpers/totp';
 
@@ -57,6 +57,8 @@ async function signIn(page: Page, user: TestUser, secret?: string): Promise<void
   }
   await expect(page).toHaveURL(/\/dashboard/, { timeout: 20_000 });
 }
+
+test.beforeEach(() => heartbeatOnlineMachines(SITE_ID));
 
 test.beforeAll(async () => {
   await seedSite({ id: SITE_ID, name: `Pills ${SUFFIX}`, owner: 'someone-else', timezone: 'UTC' });

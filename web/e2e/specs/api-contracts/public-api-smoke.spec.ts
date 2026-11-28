@@ -8,7 +8,7 @@ import {
   type MintedApiKey,
 } from '../../helpers/apiKey';
 import { getAdminDb } from '../../helpers/emulator';
-import { seedChunks, seedMachine, seedMemberRow } from '../../helpers/seed';
+import { heartbeatOnlineMachines, seedChunks, seedMachine, seedMemberRow } from '../../helpers/seed';
 
 const SUFFIX = crypto.randomBytes(4).toString('hex');
 const SITE_ID = `site-smoke-${SUFFIX}`;
@@ -45,6 +45,8 @@ function minimalVersionEnvelope() {
 }
 
 test.describe.serial('public API smoke', () => {
+  test.beforeEach(() => heartbeatOnlineMachines(SITE_ID));
+
   test.beforeAll(async () => {
     const db = getAdminDb();
     await db.collection('sites').doc(SITE_ID).set({

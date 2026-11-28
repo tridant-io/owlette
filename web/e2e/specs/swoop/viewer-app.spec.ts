@@ -32,7 +32,7 @@ import { authenticator } from 'otplib';
 import { E2E_BASE_URL, getAdminDb } from '../../helpers/emulator';
 import { dedicatedUser, seedDedicatedUser } from '../../helpers/coverageSeed';
 import { roleState } from '../../helpers/roles';
-import { grantMembership, seedMachine, seedSite } from '../../helpers/seed';
+import { grantMembership, heartbeatOnlineMachines, seedMachine, seedSite } from '../../helpers/seed';
 import { expectSignedInFooterOnOneLine } from '../../helpers/signedInFooter';
 
 const SITE_ID = 'site-A';
@@ -47,6 +47,8 @@ const MAC_APP_UA =
 const BAR_CONTROLS = ':scope > [data-testid="window-controls"]';
 
 const machineDoc = () => getAdminDb().doc(`sites/${SITE_ID}/machines/${MACHINE_ID}`);
+
+test.beforeEach(() => heartbeatOnlineMachines(SITE_ID));
 
 test.beforeAll(async () => {
   // no monitors: the hardware subdoc would outlive the machine doc's delete.
@@ -588,6 +590,8 @@ test.describe('inside owlette swoop — the step-up passed in the browser', () =
   const STEP_SITE = `site-stepup-${SUFFIX}`;
   const STEP_MACHINE = `mach-stepup-${SUFFIX}`;
   const STEP_SESSION = `/swoop/${STEP_SITE}/${STEP_MACHINE}`;
+
+  test.beforeEach(() => heartbeatOnlineMachines(STEP_SITE));
 
   test.beforeAll(async () => {
     await seedSite({ id: STEP_SITE, name: `step-up ${SUFFIX}`, owner: 'someone-else', timezone: 'UTC' });
