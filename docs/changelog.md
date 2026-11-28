@@ -11,6 +11,10 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+### added
+
+- **admin** → **swoop** shows each site's owner and filters its sites, as **admin** → **sites** does.
+
 ### fixed
 
 - the **Low Disk** alert preset fires on a nearly full disk, not an empty one; edit older ones to `>` 90. [more](https://owlette.app/docs/dashboard/admin/email-alerts#threshold-alert-rules)

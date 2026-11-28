@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useSites } from '@/hooks/useFirestore';
 import { formatTimeOnly, getBrowserTimezone } from '@/lib/timeUtils';
@@ -23,6 +23,7 @@ import { AdminButton } from '@/components/admin/AdminButton';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
 import { CompactButton } from '@/components/admin/CompactButton';
 import { SwoopSiteTable } from '@/components/admin/SwoopSiteTable';
+import { SiteFilter } from '@/components/admin/sites/SiteFilter';
 
 /** One viewer, as `GET /api/sites/{siteId}/swoop/sessions` answers it. */
 interface SwoopViewerInfo {
@@ -69,8 +70,13 @@ function formatDuration(ms: number): string {
 }
 
 export default function SwoopPage() {
-  const { user, isSuperadmin, userSites, userPreferences } = useAuth();
+  const { user, isSuperadmin, isSiteAdmin, userSites, userPreferences } = useAuth();
   const { sites, loading: sitesLoading } = useSites(user?.uid, userSites, isSuperadmin);
+  // the switch's route takes a whole-site owner or admin, so only their sites are listed
+  const switchable = useMemo(() => sites.filter((site) => isSiteAdmin(site.id)), [sites, isSiteAdmin]);
+  const [filter, setFilter] = useState('');
+  // the filter shows only with two or more sites, so a hidden one never narrows the list
+  const query = switchable.length > 1 ? filter.trim() : '';
   const [sessions, setSessions] = useState<SessionRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -169,6 +175,7 @@ export default function SwoopPage() {
           className="mb-4 md:mb-6"
           title="swoop"
           description="turn swoop on for each of your sites, and see who is in a session"
+          toolbar={switchable.length > 1 && <SiteFilter value={filter} onChange={setFilter} />}
           actions={
             <IconButton
               label="refresh sessions"
@@ -183,7 +190,7 @@ export default function SwoopPage() {
         />
 
         <h2 className="mb-3 text-sm font-medium text-foreground">sites</h2>
-        <SwoopSiteTable sites={sites} loading={sitesLoading} />
+        <SwoopSiteTable sites={switchable} loading={sitesLoading} query={query} />
 
         <h2 className="mt-6 mb-3 text-sm font-medium text-foreground md:mt-8">live sessions</h2>
         <Card className="bg-card border-border py-3 md:py-6">
