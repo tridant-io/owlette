@@ -2,8 +2,8 @@
  * Server-side cascade for `DELETE /api/users/me` (security-boundary-migration wave 3.10
  * + CRIT-A6). Replaces the old client-side writeBatch in AuthContext.deleteAccount.
  *
- * Site handling: sole-owner sites are hard-deleted with their machines/deployments/logs
- * and their machines' screenshots;
+ * Site handling: sole-owner sites are hard-deleted with their agent tokens, their
+ * machines/deployments/logs and their machines' screenshots;
  * member-only sites are left intact; owned-but-shared sites refuse with `needs_successor`
  * — ownership must be transferred first (mirrors the admin cascade's `orphan_sites` guard).
  * Each deleted site's billing is stopped first and the site removed from tridant id, as
@@ -12,7 +12,7 @@
  *
  * Also drained so a self-deleted user leaves no residue: users/{uid}/{passkeys,
  * trustedDevices,verified_networks,api_keys}, top-level api_keys lookups, mfa_pending/{uid},
- * agent_refresh_tokens by createdBy, chats by userId, and Storage users/{uid}/*.
+ * chats by userId, and Storage users/{uid}/*.
  * The Firebase Auth user is revoked + deleted server-side afterwards; the client's own
  * post-response deleteUser() raced that and should be dropped.
  *
@@ -330,13 +330,14 @@ async function drainApiKeys(
 
 /**
  * Delete docs matching a query on a top-level collection (agent_refresh_tokens by
- * `createdBy`, chats by `userId`). Firestore does not cascade subcollections, so callers
+ * `siteId`, chats by `userId`). Firestore does not cascade subcollections, so callers
  * pass `drainSubcollection='messages'` for chats. Returns docs deleted (or counted).
  */
-async function drainQueryWhereEqualsUser(
+async function drainQueryWhereEquals(
   ctx: CascadeContext,
   collectionPath: string,
   fieldName: string,
+  value: string,
   options?: { drainSubcollection?: string },
 ): Promise<{ deleted: number; subDeleted: number }> {
   const colRef = ctx.db.collection(collectionPath);
@@ -345,7 +346,7 @@ async function drainQueryWhereEqualsUser(
 
   for (;;) {
     const snap = await colRef
-      .where(fieldName, '==', ctx.userId)
+      .where(fieldName, '==', value)
       .limit(BATCH_SIZE)
       .get();
     if (snap.empty) break;
@@ -732,11 +733,13 @@ export async function deleteOwnAccount(
     }
   }
 
-  // 4. Per-site cascade: sole-owner sites drain machines/deployments/logs + the site doc;
-  // member sites stay (step 6 deletes the user doc anyway) but are counted for the audit.
+  // 4. Per-site cascade: sole-owner sites drain agent tokens, machines/deployments/logs +
+  // the site doc; member sites stay (step 6 deletes the user doc anyway) but are counted
+  // for the audit.
   const totals: SiteScanCounts = emptyCounts();
   let sitesDeleted = 0;
   let memberSitesRemoved = 0;
+  let agentRefreshTokens = 0;
 
   for (const entry of classification) {
     if (entry.kind === 'missing') continue;
@@ -750,6 +753,10 @@ export async function deleteOwnAccount(
     if (!dryRun) await removeTridantSite(entry.siteId);
     // a pending move into the site could otherwise mint it a token after it is gone
     if (!dryRun) await cancelMovesForSite(db, entry.siteId);
+    // by site, never by who paired the machine: a token the person made on a site they
+    // don't own belongs to that site, and an agent refused a refresh unpairs
+    const tokens = await drainQueryWhereEquals(ctx, 'agent_refresh_tokens', 'siteId', entry.siteId);
+    agentRefreshTokens += tokens.deleted;
     for (const sub of SITE_SUBCOLLECTIONS) {
       const n = await drainSiteSubcollection(
         db,
@@ -795,12 +802,7 @@ export async function deleteOwnAccount(
   const { apiKeys, apiKeyLookups } = await drainApiKeys(ctx);
   const mfaPending = await deleteMfaPending(ctx);
   const alertDigests = await drainAlertDigest(ctx);
-  const agentTokens = await drainQueryWhereEqualsUser(
-    ctx,
-    'agent_refresh_tokens',
-    'createdBy',
-  );
-  const chats = await drainQueryWhereEqualsUser(ctx, 'chats', 'userId', {
+  const chats = await drainQueryWhereEquals(ctx, 'chats', 'userId', ctx.userId, {
     drainSubcollection: 'messages',
   });
   const storageObjects = await drainUserStorage(ctx);
@@ -835,7 +837,7 @@ export async function deleteOwnAccount(
     apiKeyLookups,
     mfaPending,
     alertDigests,
-    agentRefreshTokens: agentTokens.deleted,
+    agentRefreshTokens,
     chats: chats.deleted,
     chatMessages: chats.subDeleted,
     storageObjects,
