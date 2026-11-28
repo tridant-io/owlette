@@ -4,13 +4,18 @@ import { useMemo, useRef, useState, type FocusEvent, type KeyboardEvent as React
 import { Check } from 'lucide-react';
 import { highlightMatch } from '@/components/admin/sites/highlightMatch';
 import { SearchRow } from '@/components/SearchRow';
+import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
-import { CHECKBOX_ROW } from '@/components/ui/multi-select';
+import { checkboxRow } from '@/components/ui/multi-select';
 import { cn } from '@/lib/utils';
 
 /** past this many sites the list has a filter */
 export const SITE_FILTER_THRESHOLD = 10;
+
+/** the header's menus' panel, which the site picker's popover wears too, so every site list looks alike */
+export const MENU_SURFACE =
+  'border-border bg-raised dark:bg-raised/85 backdrop-blur-sm shadow-2xl shadow-elevation-shadow ring-1 ring-elevation-ring';
 
 const FILTER_SELECTOR = '[data-site-filter]';
 const ITEM_SELECTOR = '[data-site-item]';
@@ -19,27 +24,28 @@ type Surface = 'menu' | 'drawer' | 'popover';
 
 // the filter is a SearchRow, whose rule runs edge to edge, so `filter` holds only what a surface
 // adds to it: the menu's row takes back the p-1 its menu pads with, and the drawer's lines up
-// with its px-4 rows. a menu marks the focused item, which the pointer focuses too; the
-// lists mark the hovered one. over that accent fill in dark the cyan marks and the muted id
-// miss aa, so the marked row takes the stronger tone, as in the add-member search
+// with its px-4 rows. every row sweeps as a menu row does: a menu's on the item radix
+// focuses, which the pointer focuses too; the lists' on hover and keyboard focus. over the
+// sweep in dark the cyan marks and the muted id miss aa, so the swept row takes the stronger
+// tone, as in the add-member search
 const SURFACE: Record<Surface, { filter: string; list?: string; item: string; id: string; empty: string }> = {
   menu: {
     filter: '-mx-1 -mt-1 mb-1',
-    item: 'group flex cursor-pointer items-center justify-between text-foreground focus:bg-accent focus:text-foreground dark:focus:[&_mark]:text-accent-foreground',
+    item: 'group flex cursor-pointer items-center justify-between text-foreground focus:text-foreground dark:focus:[&_mark]:text-accent-foreground',
     id: 'group-focus:text-accent-foreground/80',
     empty: 'px-2 py-1.5',
   },
   drawer: {
     filter: 'px-4',
-    item: 'group flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-left text-sm text-foreground transition-colors hover:bg-accent dark:hover:[&_mark]:text-accent-foreground',
-    id: 'group-hover:text-accent-foreground/80',
+    item: 'btn-sweep group flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-left text-sm text-foreground dark:hover:[&_mark]:text-accent-foreground dark:focus-visible:[&_mark]:text-accent-foreground',
+    id: 'group-hover:text-accent-foreground/80 group-focus-visible:text-accent-foreground/80',
     empty: 'px-4 py-2.5',
   },
   popover: {
     filter: '',
     list: 'max-h-72 overflow-y-auto p-1',
-    item: 'group flex w-full cursor-pointer items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-sm text-foreground transition-colors hover:bg-accent dark:hover:[&_mark]:text-accent-foreground',
-    id: 'group-hover:text-accent-foreground/80',
+    item: 'btn-sweep group flex w-full cursor-pointer items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-sm text-foreground dark:hover:[&_mark]:text-accent-foreground dark:focus-visible:[&_mark]:text-accent-foreground',
+    id: 'group-hover:text-accent-foreground/80 group-focus-visible:text-accent-foreground/80',
     empty: 'px-2 py-1.5',
   },
 };
@@ -81,6 +87,7 @@ export const siteFilterHostProps = {
  * query is typed, so enter always picks a match. those filters take several at
  * once: given `checkedIds`, each row is the multi-select's checkbox row with those
  * ids checked, and `full` stops an unchecked row other than `leading` being picked.
+ * `counts` puts a machine count at the end of each site row that has one.
  */
 export function SiteSwitcherList({
   sites,
@@ -91,6 +98,7 @@ export function SiteSwitcherList({
   leading,
   checkedIds,
   full = false,
+  counts,
 }: {
   sites: readonly { id: string; name: string }[];
   currentSiteId?: string;
@@ -100,6 +108,7 @@ export function SiteSwitcherList({
   leading?: { id: string; name: string };
   checkedIds?: readonly string[];
   full?: boolean;
+  counts?: Readonly<Record<string, number>>;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -206,11 +215,10 @@ export function SiteSwitcherList({
                 <label
                   key={site.id}
                   className={cn(
-                    CHECKBOX_ROW,
-                    // over its hover fill the marks take the stronger tone, for the reason given above SURFACE
-                    'dark:hover:[&_mark]:text-accent-foreground',
-                    // a blocked row takes no fill, so its marks keep their resting tone
-                    blocked && 'cursor-not-allowed opacity-50 hover:bg-transparent dark:hover:[&_mark]:text-accent-cyan',
+                    checkboxRow(!blocked),
+                    // over its sweep the marks take the stronger tone, for the reason given above
+                    // SURFACE. a blocked row takes no sweep, so its marks keep their resting tone
+                    blocked ? 'cursor-not-allowed opacity-50' : 'dark:hover:[&_mark]:text-accent-foreground',
                   )}
                 >
                   <Checkbox
@@ -227,10 +235,20 @@ export function SiteSwitcherList({
               );
             }
             const current = site.id === currentSiteId;
+            const count = counts?.[site.id];
             const content = (
               <>
                 {name}
-                {current && <Check className="h-4 w-4 flex-shrink-0 text-accent-cyan" />}
+                {/* the count is last, so the counts make one column whatever row holds the check */}
+                <span className="flex flex-shrink-0 items-center gap-2">
+                  {current && <Check className="h-4 w-4 flex-shrink-0 text-accent-cyan" />}
+                  {count !== undefined && (
+                    <Badge className="border border-border bg-secondary text-muted-foreground tabular-nums">
+                      {count}
+                      <span className="sr-only">{count === 1 ? ' machine' : ' machines'}</span>
+                    </Badge>
+                  )}
+                </span>
               </>
             );
             return surface === 'menu' ? (

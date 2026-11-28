@@ -4,8 +4,7 @@
  * idempotency, api-key scope, RFC 7807 errors and the 202 envelope are all
  * unchanged public contract.
  */
-import type { NextRequest } from 'next/server';
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { problem, problemFromError, problemValidation, ProblemType } from '@/lib/apiErrors';
 import { commandErrorToProblem, unsupportedCommandType } from '@/lib/machineCommandProblem';
 import { applyAuthDeprecations, readAndParseJsonBody } from '../../../../../_shared';
@@ -24,6 +23,7 @@ import {
   ALLOWED_COMMAND_TYPES,
   executeMachineCommand,
   ExecuteMachineCommandError,
+  nonMemberCommandRefusal,
   parseActiveHoursOverride,
 } from '@/lib/actions/executeMachineCommand.server';
 
@@ -230,11 +230,6 @@ function normalizeCommandBody(body: CommandBody): NormalizedCommand {
   } else if (cmdType === 'dismiss_reboot_pending') {
     const error = copyOptionalString(inputParams, payload, 'process_name');
     if (error) return { ok: false, response: error };
-  } else if (cmdType === 'start_live_view') {
-    for (const key of ['interval', 'duration']) {
-      const error = copyOptionalPositiveInteger(inputParams, payload, key, 1);
-      if (error) return { ok: false, response: error };
-    }
   } else if (
     cmdType === 'restart_process' ||
     cmdType === 'start_process' ||
@@ -372,11 +367,7 @@ function normalizeCommandBody(body: CommandBody): NormalizedCommand {
  * behind the read-class MACHINE_VIEW (which members hold on their sites)
  * instead of MACHINE_EXEC_COMMAND. Everything else stays admin/superadmin.
  */
-const VIEW_COMMAND_TYPES: ReadonlySet<string> = new Set<string>([
-  'capture_screenshot',
-  'start_live_view',
-  'stop_live_view',
-]);
+const VIEW_COMMAND_TYPES: ReadonlySet<string> = new Set<string>(['capture_screenshot']);
 
 /**
  * Who may run this tool here. An api key runs up to its `maxToolTier`; a person
@@ -449,6 +440,10 @@ const coreHandler: SiteRouteHandler<RouteParams> = async (request, ctx, { params
         const normalized = normalizeCommandBody(body);
         if (!normalized.ok) return normalized.response;
 
+        // executeMachineCommand refuses it too; asked first so a tier-3 call is not sent to step-up for nothing
+        const nonMember = nonMemberCommandRefusal(ctx.actor, siteId, normalized.type, normalized.payload);
+        if (nonMember) return commandErrorToProblem(nonMember);
+
         if (normalized.type === 'mcp_tool_call') {
           const refusal = await toolCallRefusal(
             request,
@@ -507,6 +502,8 @@ const coreHandler: SiteRouteHandler<RouteParams> = async (request, ctx, { params
 
 const sharedHandlerOptions = {
   siteIdParam: 'path' as const,
+  // a person without a member row queues only the allowlisted types (executeMachineCommand)
+  admitsNonMembers: true,
   targetKind: 'machine' as const,
   targetIdParam: 'machineId',
   apiKeyScope: {
@@ -533,16 +530,34 @@ export async function POST(
   request: NextRequest,
   routeContext: { params: Promise<RouteParams> },
 ): Promise<NextResponse> {
-  // Peek on a CLONE so the chosen handler still gets an unconsumed body.
-  // Anything not a view command — including unparseable or unknown — routes to
-  // the stricter handler, which also emits the right 400.
-  let cmdType = '';
+  // One read of the body. Peeking at `type` on a clone and letting the handler
+  // read the original again is two reads of one streamed body, which refused
+  // every update in a 10-machine batch in production ("could not read request
+  // body", 2026-11-26), as it did swoop sessions before. The bytes are read here
+  // once and handed on in a fresh request. Anything not a view command,
+  // unparseable or unknown included, routes to the stricter handler, which also
+  // emits the right 400.
+  let raw: string | null = null;
   try {
-    const peek = (await request.clone().json()) as { type?: unknown };
-    if (typeof peek?.type === 'string') cmdType = peek.type.trim();
+    raw = await request.text();
   } catch {
-    // execHandler's coreHandler emits the proper validation error.
+    // Unreadable here is unreadable there: let the handler report it.
+  }
+  let cmdType = '';
+  if (raw !== null) {
+    try {
+      const peek = JSON.parse(raw) as { type?: unknown };
+      if (typeof peek?.type === 'string') cmdType = peek.type.trim();
+    } catch {
+      // execHandler's coreHandler emits the proper validation error.
+    }
   }
   const handler = VIEW_COMMAND_TYPES.has(cmdType) ? viewHandler : execHandler;
-  return handler(request, routeContext);
+  if (raw === null) return handler(request, routeContext);
+  const replay = new NextRequest(request.url, {
+    method: request.method,
+    headers: request.headers,
+    body: raw,
+  });
+  return handler(replay, routeContext);
 }

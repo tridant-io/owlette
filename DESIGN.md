@@ -222,6 +222,8 @@ the same room by day: cool paper with a faint hue-250 cast, white panels, and na
 
 status colours come from token families rather than raw palette classes: `danger`, `warning`, `success` and `info`, each with `-surface`, `-border`, `-solid` and `-solid-foreground`. charts and load bars use `--band-*` and `--series-*`. every family is defined for both themes in `web/app/globals.css`, and `web/__tests__/styles/theme-contrast.test.ts` holds both themes to WCAG AA.
 
+`danger-bright`, `info-bright` and `series-display-bright` are hover steps, like `sodium-amber-bright`: the text colour of a highlighted menu row or select option, and of a hovered `ghost-destructive` or `row-destructive` button. at night the hover sweep lifts the surface enough that the base tones fall under AA (danger to 3.6:1 on a menu), so each step keeps its hue and is lighter. by day each one equals its base.
+
 ### Status and load
 - **Online Green** (`online-green`): the online dot.
 - **Offline Red** (`offline-red`): the offline pill and the restarting / shutting-down countdown pill (which pulses).
@@ -298,7 +300,7 @@ corners are small and engineered. the base radius is 6px (`--radius: 0.375rem`).
 quiet and precise. the fill is flat at rest and wakes up with a directional sweep.
 - **Shape:** gently squared (4px). default height 36px, small 32px, large 40px, and extra small 28px for a toggle inside a segmented control. icon buttons are square at the default, small and large heights.
 - **Primary:** signal cyan fill, cyan-ink text, control type.
-- **Hover / Focus:** `.btn-sweep` draws a translucent tint across the button from left to right over 200ms (`cubic-bezier(0.4, 0, 0.2, 1)`), and on exit the tint keeps travelling right. the tint is a scrim, not a colour: blue (`oklch(0.62 0.16 250)` at 26%) in dark mode, so it brightens any base without fighting it. keyboard focus adds a faint ring on top of the sweep (see Keyboard Focus). disabled sits at 50% opacity.
+- **Hover / Focus:** `.btn-sweep` draws a translucent tint across the button from left to right over 200ms (`cubic-bezier(0.4, 0, 0.2, 1)`), and on exit the tint keeps travelling right. the tint is a scrim, not a colour: blue (`oklch(0.62 0.16 250)` at 26%) in dark mode, so it brightens any base without fighting it. keyboard focus adds a faint ring on top of the sweep (see Keyboard Focus). a button that opens a menu, popover or dialog stays swept while it is open, as a sub-menu's trigger does. the header's site, page, help and user triggers are ghost buttons too. disabled sits at 50% opacity.
 - **Outline:** input-navy fill with a hairline-blue border. never revert it to the old `--input` border, which is invisible on a card.
 - **Secondary / Ghost:** control-navy fill, or no fill. ghost picks up only the sweep tint, except as a toggle that is on (`aria-pressed`), which takes the accent fill.
 - **Destructive:** alarm coral at 60% with white text. `ghost-destructive` is a red glyph with no fill, for icon-only deletes.
@@ -348,6 +350,7 @@ the signature loaders: charts plot a miniature line graph on a loop (2.4s), and 
 - **Do** separate surfaces by lightness steps within hue 250 and hairline-blue borders.
 - **Do** colour a readout only when it crosses a threshold, using the usage bands or the warning/critical temperature colours.
 - **Do** standardize button styling in `web/components/ui/button.tsx` variants. hover feedback comes from `.btn-sweep`, not per-instance `hover:bg-*`.
+- **Do** let a menu row or select option highlight through `.menu-sweep` alone: no flat `focus:bg-*` fill, and a tinted row's highlighted text takes its `-bright` step.
 - **Do** use `MENU_SURFACE` for any floating menu, on web and desktop alike.
 - **Do** define every new colour token in both the `:root` (light) and `.dark` blocks of `globals.css`. the contrast test fails if a dark token has no light value.
 - **Do** use `IconButton` for every icon-only control, with a lowercase label that names the action.

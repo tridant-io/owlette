@@ -8,9 +8,10 @@ import { useAuth } from '@/contexts/AuthContext';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { UserAvatar } from '@/components/UserAvatar';
 import { Button } from '@/components/ui/button';
+import { IconButton } from '@/components/ui/icon-button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { ArrowRight, ChevronDown, Settings, LogOut, Shield, Crown, LayoutDashboard, Zap, Rocket, FolderSync, ScrollText, CircleHelp, Bug, BookOpen, Menu, X, CreditCard, SlidersHorizontal, Plus } from 'lucide-react';
-import { SiteSwitcherList, filterClaimsEscape, siteFilterHostProps } from '@/components/SiteSwitcherList';
+import { MENU_SURFACE, SiteSwitcherList, filterClaimsEscape, siteFilterHostProps } from '@/components/SiteSwitcherList';
 import { getUserShortName } from '@/lib/userUtils';
 import { siteSettingsPath } from '@/lib/siteSettingsPath';
 import { OwletteEyeIcon } from '@/components/landing/OwletteEye';
@@ -18,16 +19,16 @@ import { ReportBugDialog } from '@/components/ReportBugDialog';
 import { HootIcon } from '@/components/icons/HootIcon';
 import { VerifyEmailBanner } from '@/components/VerifyEmailBanner';
 import { TrialBanner, planBannerKind } from '@/components/plan/TrialBanner';
+import { MemberLockBanner } from '@/components/MemberLock';
 import { usePlan } from '@/hooks/usePlan';
 import { createSite } from '@/hooks/useFirestore';
+import { useSiteMachineCounts } from '@/hooks/useSiteMachineCounts';
 
 // out of the first bundle of every page the header is on: few people are offered "new site".
 const CreateSiteDialog = dynamic(
   () => import('@/components/CreateSiteDialog').then((m) => ({ default: m.CreateSiteDialog })),
   { ssr: false, loading: () => null },
 );
-
-const MENU_SURFACE = 'border-border bg-raised dark:bg-raised/85 backdrop-blur-sm shadow-2xl shadow-elevation-shadow ring-1 ring-elevation-ring';
 
 /** between the breadcrumb's parts: a straight rule, not a slash glyph. */
 const CRUMB_DIVIDER = <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-muted-foreground/60" />;
@@ -137,6 +138,7 @@ export function PageHeader({
   const [openMenuCount, setOpenMenuCount] = useState(0);
   const [navDrawerOpen, setNavDrawerOpen] = useState(false);
   const [drawerSitesOpen, setDrawerSitesOpen] = useState(false);
+  const [siteMenuOpen, setSiteMenuOpen] = useState(false);
   const feedbackIndex = useRef(0);
   const drawerRef = useRef<HTMLDivElement>(null);
   const drawerTriggerRef = useRef<HTMLButtonElement>(null);
@@ -226,6 +228,11 @@ export function PageHeader({
     canManageSites ? { label: 'manage sites', icon: Settings, onSelect: () => router.push('/admin/sites') } : null,
     canCreateSite ? { label: 'new site', icon: Plus, onSelect: () => setCreateSiteOpen(true) } : null,
   ].filter((entry) => entry !== null);
+  const machineCounts = useSiteMachineCounts(
+    sites.map((s) => s.id),
+    machineScope,
+    !!selectSite && (siteMenuOpen || (navDrawerOpen && drawerSitesOpen)),
+  );
   const scopedHere = !!currentSiteId && machineScope(currentSiteId) !== null;
   const navItems = NAV_ITEMS.filter((item) => !(scopedHere && item.wholeSiteOnly));
   const PageIcon = PAGE_ICONS[currentPage.toLowerCase()];
@@ -250,19 +257,21 @@ export function PageHeader({
           {/* Below `md` the breadcrumb switchers can't fit beside the avatar and
               action buttons, so they collapse into the drawer this opens. */}
           {!disableNav && (
-            <button
+            <IconButton
               ref={drawerTriggerRef}
-              type="button"
-              aria-label="menu"
+              variant="ghost"
+              size="icon-sm"
+              label="menu"
+              tooltip={false}
               aria-expanded={navDrawerOpen}
               onClick={() => {
                 setDrawerSitesOpen(false);
                 setNavDrawerOpen(true);
               }}
-              className="md:hidden inline-flex items-center justify-center h-8 w-8 flex-shrink-0 rounded-md hover:bg-secondary transition-colors cursor-pointer"
+              className="md:hidden"
             >
-              <Menu className="h-5 w-5 text-muted-foreground" />
-            </button>
+              <Menu className="size-5 text-muted-foreground" />
+            </IconButton>
           )}
 
           {/* the site stays in view below `md`, where its switcher lives in the
@@ -278,24 +287,27 @@ export function PageHeader({
             {selectSite && (
               <>
                 {CRUMB_DIVIDER}
-                <DropdownMenu onOpenChange={handleMenuOpenChange}>
+                <DropdownMenu onOpenChange={(open) => { setSiteMenuOpen(open); handleMenuOpenChange(open); }}>
                   <DropdownMenuTrigger asChild>
-                    <button
+                    {/* shrink, not the button's shrink-0: a long site name truncates on a narrow header.
+                        lit (hovered, focused or open), the quiet name takes the full tone */}
+                    <Button
+                      variant="ghost"
                       data-testid="site-switcher-trigger"
-                      className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground transition-colors px-1.5 py-1 rounded-md hover:bg-secondary cursor-pointer truncate max-w-[200px] md:max-w-[320px]"
+                      className="h-auto max-w-[200px] shrink gap-1 truncate px-1.5 py-1 font-normal text-muted-foreground hover:text-foreground focus-visible:text-foreground aria-expanded:text-foreground has-[>svg]:px-1.5 md:max-w-[320px]"
                     >
                       <span className="truncate">{currentSiteName}</span>
-                      <ChevronDown className="h-3.5 w-3.5 flex-shrink-0 opacity-60" />
-                    </button>
+                      <ChevronDown className="size-3.5 flex-shrink-0 opacity-60" />
+                    </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="start" className={`${MENU_SURFACE} w-64`} {...siteFilterHostProps}>
-                    <SiteSwitcherList surface="menu" sites={sites} currentSiteId={currentSiteId} onPick={selectSite} />
+                    <SiteSwitcherList surface="menu" sites={sites} currentSiteId={currentSiteId} onPick={selectSite} counts={machineCounts} />
                     {siteEntries.length > 0 && <DropdownMenuSeparator className="bg-border" />}
                     {siteEntries.map(({ label, icon: EntryIcon, onSelect }) => (
                       <DropdownMenuItem
                         key={label}
                         onClick={onSelect}
-                        className="text-muted-foreground focus:bg-accent focus:text-foreground cursor-pointer"
+                        className="text-muted-foreground focus:text-foreground cursor-pointer"
                       >
                         <EntryIcon className="mr-2 h-4 w-4" />
                         {label}
@@ -316,11 +328,14 @@ export function PageHeader({
             ) : (
             <DropdownMenu onOpenChange={handleMenuOpenChange}>
               <DropdownMenuTrigger asChild>
-                <button className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground hover:text-foreground transition-colors px-1.5 py-1 rounded-md hover:bg-secondary cursor-pointer">
-                  {PageIcon ? <PageIcon className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground translate-y-[0.5px]" /> : null}
+                <Button
+                  variant="ghost"
+                  className="h-auto gap-1.5 px-1.5 py-1 text-foreground hover:text-foreground has-[>svg]:px-1.5"
+                >
+                  {PageIcon ? <PageIcon className="size-3.5 flex-shrink-0 text-muted-foreground translate-y-[0.5px]" /> : null}
                   <span className="lowercase">{currentPage}</span>
-                  <ChevronDown className="h-3.5 w-3.5 flex-shrink-0 opacity-60" />
-                </button>
+                  <ChevronDown className="size-3.5 flex-shrink-0 opacity-60" />
+                </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className={`${MENU_SURFACE} w-72`}>
                 {navItems.map((item) => {
@@ -329,12 +344,14 @@ export function PageHeader({
                     <DropdownMenuItem
                       key={item.href}
                       onClick={() => router.push(item.href)}
-                      className="text-foreground focus:bg-accent focus:text-foreground cursor-pointer py-3 px-3 flex items-start gap-3"
+                      className="group text-foreground focus:text-foreground cursor-pointer py-3 px-3 flex items-start gap-3"
                     >
                       <ItemIcon className="h-4 w-4 mt-0.5 flex-shrink-0 text-muted-foreground" />
                       <div className="flex flex-col gap-0.5">
                         <span className="font-medium">{item.name}</span>
-                        <span className="text-xs text-muted-foreground font-normal">
+                        {/* muted misses aa on the swept row in dark, so the marked row's
+                            line takes the stronger tone, as the site switcher's id does */}
+                        <span className="text-xs text-muted-foreground font-normal group-data-[highlighted]:text-accent-foreground/80">
                           {item.description}
                         </span>
                       </div>
@@ -353,15 +370,12 @@ export function PageHeader({
           {!disableNav && (
             <DropdownMenu onOpenChange={(open) => { setHelpMenuOpen(open); handleMenuOpenChange(open); }}>
               <DropdownMenuTrigger asChild>
-                <button
-                  aria-label="help"
-                  className="inline-flex items-center justify-center h-8 w-8 rounded-md hover:bg-secondary transition-colors cursor-pointer"
-                >
-                  <CircleHelp className="h-4 w-4 text-muted-foreground" />
-                </button>
+                <Button variant="ghost" size="icon-sm" aria-label="help">
+                  <CircleHelp className="size-4 text-muted-foreground" />
+                </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className={`w-56 ${MENU_SURFACE}`}>
-                <DropdownMenuItem asChild className="text-foreground focus:bg-accent focus:text-foreground cursor-pointer">
+                <DropdownMenuItem asChild className="text-foreground focus:text-foreground cursor-pointer">
                   <Link href="/docs">
                     <BookOpen className="mr-2 h-4 w-4" />
                     docs
@@ -369,7 +383,7 @@ export function PageHeader({
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   onClick={() => setReportBugOpen(true)}
-                  className="text-foreground focus:bg-accent focus:text-foreground cursor-pointer"
+                  className="text-foreground focus:text-foreground cursor-pointer"
                 >
                   <Bug className="mr-2 h-4 w-4 flex-shrink-0" />
                   <span className="transition-opacity duration-300" style={{ opacity: feedbackFading ? 0 : 1 }}>
@@ -397,9 +411,10 @@ export function PageHeader({
           ) : (
           <DropdownMenu onOpenChange={handleMenuOpenChange}>
             <DropdownMenuTrigger asChild>
-              <button
+              <Button
+                variant="ghost"
                 data-testid="user-menu-trigger"
-                className="inline-flex items-center gap-2 py-1.5 px-2 rounded-md hover:bg-secondary transition-colors cursor-pointer"
+                className="h-auto gap-2 px-2 py-1.5 font-normal has-[>svg]:px-2"
               >
                 <UserAvatar user={user} size="sm" />
                 {user?.displayName && (
@@ -412,14 +427,14 @@ export function PageHeader({
                     className="hidden sm:inline-flex items-center rounded-full bg-danger-solid/15 border border-danger-solid/40 text-danger text-[10px] font-medium tracking-wide px-1.5 py-0.5 leading-none overflow-hidden group/superadmin"
                     aria-label="signed in as superadmin"
                   >
-                    <Crown className="h-2.5 w-2.5 shrink-0" />
+                    <Crown className="size-2.5 shrink-0" />
                     <span className="max-w-0 group-hover/superadmin:max-w-20 group-hover/superadmin:ml-1 overflow-hidden whitespace-nowrap transition-all duration-200 ease-out">
                       superadmin
                     </span>
                   </span>
                 )}
-                <ChevronDown className="h-3.5 w-3.5 text-muted-foreground hidden sm:block" />
-              </button>
+                <ChevronDown className="size-3.5 text-muted-foreground hidden sm:block" />
+              </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className={`w-56 ${MENU_SURFACE}`}>
               <div className="px-3 py-2.5">
@@ -437,7 +452,7 @@ export function PageHeader({
               {(isSuperadmin || administersAnySite) && (
                 <DropdownMenuItem
                   onClick={() => router.push(isSuperadmin ? '/admin/installers' : '/admin/sites')}
-                  className="text-foreground focus:bg-accent focus:text-foreground cursor-pointer"
+                  className="text-foreground focus:text-foreground cursor-pointer"
                 >
                   <Shield className="mr-2 h-4 w-4" />
                   admin panel
@@ -446,7 +461,7 @@ export function PageHeader({
               {onAccountSettings && (
                 <DropdownMenuItem
                   onClick={onAccountSettings}
-                  className="text-foreground focus:bg-accent focus:text-foreground cursor-pointer"
+                  className="text-foreground focus:text-foreground cursor-pointer"
                 >
                   <Settings className="mr-2 h-4 w-4" />
                   account settings
@@ -455,7 +470,7 @@ export function PageHeader({
               {plan?.enforced && (
                 <DropdownMenuItem
                   onClick={() => router.push('/settings/plan')}
-                  className="text-foreground focus:bg-accent focus:text-foreground cursor-pointer"
+                  className="text-foreground focus:text-foreground cursor-pointer"
                 >
                   <CreditCard className="mr-2 h-4 w-4" />
                   plan
@@ -466,7 +481,7 @@ export function PageHeader({
                   await signOut();
                   router.push('/');
                 }}
-                className="text-foreground focus:bg-accent focus:text-foreground cursor-pointer"
+                className="text-foreground focus:text-foreground cursor-pointer"
               >
                 <LogOut className="mr-2 h-4 w-4" />
                 sign out
@@ -482,6 +497,7 @@ export function PageHeader({
     {planBannerKind(plan) !== 'unverified' && <VerifyEmailBanner />}
     {/* owlette free is a site's plan, so it shows only on a page about one site; the demo's site has none */}
     <TrialBanner siteId={disableNav ? undefined : currentSiteId} />
+    <MemberLockBanner siteId={disableNav ? undefined : currentSiteId} />
 
     {/* Mobile nav drawer — carries the site + page switchers that the `md`
         bar shows inline. Plain fixed positioning rather
@@ -505,14 +521,15 @@ export function PageHeader({
               <OwletteEyeIcon size={24} className="translate-y-[1px]" />
               <span className="text-base font-semibold text-foreground translate-y-[1px]">owlette</span>
             </div>
-            <button
-              type="button"
-              aria-label="close menu"
+            <IconButton
+              variant="ghost"
+              size="icon-sm"
+              label="close menu"
+              tooltip={false}
               onClick={() => setNavDrawerOpen(false)}
-              className="inline-flex items-center justify-center h-8 w-8 rounded-md hover:bg-accent transition-colors cursor-pointer"
             >
-              <X className="h-4 w-4 text-muted-foreground" />
-            </button>
+              <X className="size-4 text-muted-foreground" />
+            </IconButton>
           </div>
 
           {selectSite && (
@@ -523,7 +540,7 @@ export function PageHeader({
                   <button
                     type="button"
                     data-testid="drawer-site-toggle"
-                    className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm hover:bg-accent transition-colors cursor-pointer"
+                    className="btn-sweep flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm cursor-pointer"
                   >
                     <span className="text-xs text-muted-foreground">site</span>
                     <span className="min-w-0 flex-1 truncate text-foreground">{currentSiteName}</span>
@@ -544,6 +561,7 @@ export function PageHeader({
                       selectSite(siteId);
                       setNavDrawerOpen(false);
                     }}
+                    counts={machineCounts}
                   />
                 </CollapsibleContent>
               </Collapsible>
@@ -555,7 +573,7 @@ export function PageHeader({
                     setNavDrawerOpen(false);
                     onSelect();
                   }}
-                  className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
+                  className="btn-sweep flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm text-muted-foreground hover:text-foreground focus-visible:text-foreground cursor-pointer"
                 >
                   <EntryIcon className="h-4 w-4 flex-shrink-0" />
                   {label}
@@ -578,14 +596,20 @@ export function PageHeader({
                     router.push(item.href);
                     setNavDrawerOpen(false);
                   }}
+                  // a row sweeps like the page menu's. the current page doesn't: under the
+                  // sweep its cyan label drops below aa on the light tint
                   className={`flex w-full items-start gap-3 px-4 py-2.5 text-left transition-colors cursor-pointer ${
-                    isCurrent ? 'bg-accent-cyan/10 text-accent-cyan' : 'text-foreground hover:bg-accent'
+                    isCurrent ? 'bg-accent-cyan/10 text-accent-cyan' : 'btn-sweep group text-foreground'
                   }`}
                 >
                   <ItemIcon className={`h-4 w-4 mt-0.5 flex-shrink-0 ${isCurrent ? 'text-accent-cyan' : 'text-muted-foreground'}`} />
                   <span className="flex flex-col gap-0.5">
                     <span className="text-sm font-medium">{item.name}</span>
-                    <span className="text-xs text-muted-foreground font-normal">{item.description}</span>
+                    {/* muted misses aa on the swept row in dark, so a swept row's line takes the
+                        stronger tone, as the page menu's does */}
+                    <span className="text-xs text-muted-foreground font-normal group-hover:text-accent-foreground/80 group-focus-visible:text-accent-foreground/80">
+                      {item.description}
+                    </span>
                   </span>
                 </button>
               );

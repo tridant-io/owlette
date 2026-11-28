@@ -106,14 +106,32 @@ alerts that were already fixed on `dev` is what made nobody look. The
 
 **IMPORTANT: Always version up AND update the changelog BEFORE building the installer.** Bump with `node scripts/sync-versions.js X.Y.Z` and commit BEFORE running `build_installer_full.bat` — the installer bakes the version into the exe filename and binary.
 
-**IMPORTANT: the changelog MUST be updated before every installer build.** Add a new `## [X.Y.Z] - YYYY-MM-DD` section summarising all changes since the last release. Never build or upload an installer without a matching changelog entry.
+**IMPORTANT: the changelog MUST be updated before every installer build.** Add a new `## [X.Y.Z] - YYYY-MM-DD` section. Never build or upload an installer without a matching changelog entry.
+
+**Release notes are short: about 150 words a release.** The section is what customers read on the changelog page and on the tridant id app page, and the owner cut the whole log to a fifth on 2026-11-23 because nobody read it. Use the `release-notes` skill when it is installed; until then, this is the rule:
+
+- One bullet per change a user would notice. One line, about 15 words: what is different for them, in their words (the screen, the button, the email they get).
+- Group under `### added`, `### changed`, `### fixed` (`### removed` and `### security` when needed). Skip an empty heading.
+- No why, no mechanism, no list of every place a fix reaches, no compatibility notes unless the user must act. More to say? End the bullet with `[more](url)` to the docs page that says it.
+- Leave out what users can't see: refactors, tests, CI, dependency bumps, internal docs.
+- A dozen changes or more: merge related ones, keep the ten a user is likeliest to notice, end with "and N smaller fixes."
+- Security: nothing before it ships (the repo is public), then one line, never how it worked.
+- Count the section with `wc -w`; over budget, cut again. The same applies to `## [Unreleased]` entries as they are added.
 
 **Build before anything is pushed.** Nothing goes to GitHub for a release (no push, PR merge or tag) until all three installers are built, uploaded to dev with `--set-latest` and their downloads verified. The owner set this for 4.1.9 and it has held since: a pushed bump with no installer behind it is a release that does not exist yet. Work on a `release/X.Y.Z` branch in its own worktree, so the bump commit stays local until step 6.
 
 **BOTH changelogs, always.** `docs/changelog.md` is internal; `web/content/docs/changelog.mdx` is the one customers actually read at `/docs/changelog`. They carry the same entries and drift the moment one is updated alone — which is what every checklist that named only the first has been causing.
 
+**/demo follows the dashboard, every release.** The public demo at `/demo` renders the dashboard's own components on sample data, so a new machine field, state or control shows there only once `web/lib/demo-data.ts` carries it. Nothing failed while it fell seven weeks behind (the switcher read 0, and Macs, Linux and the asleep state were missing). Before the `release: X.Y.Z` commit, read what the release changed since the previous tag:
+
 ```bash
-# 1. Update changelog, bump version, commit. Do not push yet (see step 6).
+git diff "$(git describe --tags --abbrev=0)"..HEAD -- web/app/dashboard web/components web/hooks web/contexts
+```
+
+For each change a visitor would see on the dashboard, make `/demo` show it in the same commit: sample data in `web/lib/demo-data.ts`, and a prop in `web/app/demo/page.tsx` where the dashboard page wires one the demo does not. A new `Machine` field already fails `tsc` in `demo-data.ts` until it is set or named as left out. Then run `e2e/specs/public/demo.spec.ts` and look at `/demo` in dark mode.
+
+```bash
+# 1. Update changelog, bring /demo up to date (above), bump version, commit. Do not push yet (see step 6).
 # Edit docs/changelog.md AND web/content/docs/changelog.mdx → add [X.Y.Z] section to both
 node scripts/sync-versions.js X.Y.Z
 # `git add -u`, not `-A`: only the tracked files the bump changed, never another
@@ -282,13 +300,13 @@ Web dashboard sends update_owlette (refused without checksum_sha256)
     if the service is not RUNNING
 ```
 
-**Safety**: If the update fails, the old installation is untouched and the service host restarts the agent from whatever is on disk.
+**Safety**: an update that fails before the copy leaves the old installation as it was, and the service restarts. One that fails during the copy rolls back, and since `[InstallDelete]` has already emptied `site-packages`, the agent is left without its packages and offline until someone reinstalls it at the machine.
 
 ---
 
 ## Upgrades In Place
 
-There is no config backup/restore: `[Files]` never touches `config\config.json` or `.tokens.enc`, so they survive as they are. What makes an upgrade safe is `InitializeSetup`: parking the desktop exe and closing the desktop app and owlette swoop first (a 3.2.0 app answers a stopped service with an elevated restart, ADR 0005), then `net stop OwletteService` (synchronous) and a check that it reached Stopped, then killing owlette-host/nssm, owlette-swoop, owlette-desktop, owlette-swoop-viewer and the install's python/pythonw, removing the legacy `R0python` services, and polling up to 30s for `libcrypto-3.dll` to unlock before any file is copied. `DeinitializeSetup` settles a parked exe: deleted once the new one is in place, put back when an upgrade ends before the copy.
+There is no config backup/restore: `[Files]` never touches `config\config.json` or `.tokens.enc`, so they survive as they are. What makes an upgrade safe is `InitializeSetup`: parking the desktop exe and closing the desktop app and owlette swoop first (a 3.2.0 app answers a stopped service with an elevated restart, ADR 0005), then `net stop OwletteService` (synchronous) and a check that it reached Stopped, then killing owlette-host/nssm, owlette-swoop, owlette-desktop, owlette-swoop-viewer and the install's python/pythonw, ending any self-update watchdog the old agent left (`OwletteRecovery_*`, a task that net-starts the service 300 s after the update starts and so, on a slow install, mid-copy), removing the legacy `R0python` services, and polling up to 30s for `libcrypto-3.dll` to unlock before any file is copied. `DeinitializeSetup` settles a parked exe: deleted once the new one is in place, put back when an upgrade ends before the copy.
 
 **This is the most fragile part of the build system.** Reordering that stop/kill/unlock sequence is how upgrades end in "DeleteFile failed" mid-copy.
 

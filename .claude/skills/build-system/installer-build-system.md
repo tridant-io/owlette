@@ -102,7 +102,7 @@ import site          # Enables site.main() for pip
 
 ### Installation Steps (in order)
 
-**Before files are copied — `InitializeSetup`**: on an upgrade, first park `app\owlette-desktop.exe` as `owlette-desktop.exe.upgrading` (no service version relaunches a missing exe) and close the desktop app and owlette swoop, so a 3.2.0 app never sees the stop and asks for elevation (ADR 0005); then `net stop OwletteService` (synchronous) and a check that it reached Stopped; kill owlette-host/nssm, owlette-swoop, owlette-desktop, owlette-swoop-viewer and the install's python/pythonw (by path, then by module); stop and delete the legacy `R0python`/`R0pythonw` kernel services; poll up to 30s for `libcrypto-3.dll` to unlock. `[InstallDelete]` then wipes `{app}\python\Lib\site-packages`, the dead `gui.log`/`tray.log` files and retired shortcuts before the copy. `DeinitializeSetup` then settles the parked exe ahead of its service restart: deleted once the new exe is in place, put back when the upgrade ended before the copy. It is never in `[InstallDelete]`, which runs before the copy: a copy that aborts rolls the new exe back as a new file.
+**Before files are copied — `InitializeSetup`**: on an upgrade, first park `app\owlette-desktop.exe` as `owlette-desktop.exe.upgrading` (no service version relaunches a missing exe) and close the desktop app and owlette swoop, so a 3.2.0 app never sees the stop and asks for elevation (ADR 0005); then `net stop OwletteService` (synchronous) and a check that it reached Stopped; kill owlette-host/nssm, owlette-swoop, owlette-desktop, owlette-swoop-viewer and the install's python/pythonw (by path, then by module); end any self-update watchdog the old agent left, the `OwletteRecovery_*` task and every `cmd` whose command line carries that name. It net-starts the service 300 s after the update starts, so a slower install had the service up mid-copy, a locked `owlette-host.exe`, a silent Abort, and a rollback that left `site-packages` empty (TEC-A4D, 2026-11-25). It is ended only now, once the old agent is dead, because the agent creates it after starting the installer; the aborts before this point keep it as their only restart. Then stop and delete the legacy `R0python`/`R0pythonw` kernel services; poll up to 30s for `libcrypto-3.dll` to unlock. `[InstallDelete]` then wipes `{app}\python\Lib\site-packages`, the dead `gui.log`/`tray.log` files and retired shortcuts before the copy. `DeinitializeSetup` then settles the parked exe ahead of its service restart: deleted once the new exe is in place, put back when the upgrade ended before the copy. It is never in `[InstallDelete]`, which runs before the copy: a copy that aborts rolls the new exe back as a new file.
 
 **Defender exclusion RETRACTION** (`[Run]`, logged to `logs\defender_setup.log`):
 ```powershell
@@ -124,7 +124,9 @@ Remove-MpPreference -ExclusionPath '{app}\python\python.sys'   # ...and the othe
 
 `ShouldConfigureSite()` is true when `/ADD=` was passed, config.json is missing or unreadable, it lacks a non-empty `site_id` with `"enabled": true`, or an explicit `/SERVER=` conflicts with the config's `environment` (or the environment can't be determined). Interactive mode alone does not trigger pairing. Flags tracked: `PairingSucceeded` (log only), `AppOpenedByHandoff`, `InstallSucceeded`, `ServiceWasStopped`.
 
-**AI tools page** (`HootPage`, created in `InitializeWizard` after the directory page): one unticked checkbox, "Add hoot to the AI tools on this computer". `ShouldSkipPage` hides it when silent, when `/ADD=` is set, or when `not ShouldConfigureSite()` (an upgrade of a paired machine: no pairing follows to carry the answer), so a skipped page is always unticked. `ShouldConfigureSite()` only reads config.json, so it is safe at wizard time. Ticked, `RunPairingHandoff` appends ` --hoot` to the desktop `--pair` handoff and ` --wants-hoot` to the console fallback (not the `/ADD=` branch), and the ready page lists it. The page never changes whether or how pairing runs.
+**AI tools page** (`HootPage`, created in `InitializeWizard` after the directory page): one unticked checkbox, "Ask a site admin to let AI tools here act on other machines" (the desktop app adds hoot to the AI tools either way). `ShouldSkipPage` hides it when silent, when `/ADD=` is set, or when `not ShouldConfigureSite()` (an upgrade of a paired machine: no pairing follows to carry the answer), so a skipped page is always unticked. `ShouldConfigureSite()` only reads config.json, so it is safe at wizard time. Ticked, `RunPairingHandoff` appends ` --hoot` to the desktop `--pair` handoff and ` --wants-hoot` to the console fallback (not the `/ADD=` branch), and the ready page lists it. The page never changes whether or how pairing runs.
+
+**Uninstall and hoot** (`RemoveHootFromAiTools`, at `usUninstall`, before `[UninstallRun]`, whose older entries an upgraded machine's log still holds and which kill the app at once): only a user's own desktop app edits their AI tool configs, so the uninstaller checks `ipc\fleet` is the service's folder (a real directory owned by SYSTEM or Administrators, never a planted link), writes `uninstalling` there, and waits up to 45 s for the running apps, which remove hoot and quit (`hoot_sync.rs`). The marker counts for 10 minutes; `usPostUninstall` deletes it when this run wrote it, and `[InstallDelete]` drops a leftover one.
 
 ### Upgrades
 
@@ -284,10 +286,12 @@ Triggered by the `update_owlette` command from the web dashboard; handled by `Ow
    - a paired machine's silent install skips pairing (ShouldConfigureSite returns false)
    - install.bat runs → owlette-host install → service starts
 5. A second SYSTEM task, OwletteRecovery_<ts>, waits 300s and runs `net start OwletteService`
-   if `sc query` does not show it RUNNING; a detached process deletes both tasks after 300s
+   if `sc query` does not show it RUNNING; a detached process deletes both tasks after 300s.
+   An installer that gets past its stop-and-kill sequence ends this task (`InitializeSetup`),
+   so it only restarts a service the update left down before that point
 ```
 
-**Safety**: If the update fails, the old installation is untouched and the service host restarts the agent from whatever is on disk.
+**Safety**: an update that fails before the copy leaves the old installation as it was, and the service restarts. One that fails during the copy rolls back, and since `[InstallDelete]` has already emptied `site-packages`, the agent is left without its packages and offline until someone reinstalls it at the machine.
 
 ---
 

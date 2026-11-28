@@ -13,7 +13,9 @@
 import { test, expect, type Page } from '@playwright/test';
 import { roleState } from '../../helpers/roles';
 import { getAdminDb } from '../../helpers/emulator';
-import { seedSite } from '../../helpers/seed';
+import { grantMembership, revokeMembership, seedSite, TEST_USERS } from '../../helpers/seed';
+import { pickSite } from '../../helpers/sitePicker';
+import { expectSweepSize, sweptContrast } from '../../helpers/sweep';
 import { DEFAULT_LOW_DISK_RULE } from '@/lib/defaultAlertRules';
 
 test.use(roleState('superadmin'));
@@ -64,6 +66,8 @@ async function getAlertRules(): Promise<AlertRule[]> {
 
 test.beforeEach(async () => {
   await seedSite({ id: SITE_ID, name: SITE_NAME, owner: 'someone-else', timezone: 'UTC' });
+  // the superadmin changes a site only as its member (adr 0021)
+  await grantMembership(SITE_ID, TEST_USERS.superadmin.uid, 'admin');
   // Reset to empty; each test seeds what it needs.
   await setAlertRules([]);
 });
@@ -75,10 +79,7 @@ async function gotoAlertsForSeededSite(page: Page) {
   await expect(
     page.getByRole('heading', { name: 'alerts', exact: true }),
   ).toBeVisible({ timeout: 10_000 });
-  const siteSelect = page.getByRole('combobox').first();
-  await siteSelect.click();
-  await page.getByRole('option', { name: SITE_NAME, exact: true }).click();
-  await expect(siteSelect).toContainText(SITE_NAME);
+  await pickSite(page, SITE_NAME);
 }
 
 test('lists a seeded rule with its severity badge and summary line', async ({ page }) => {
@@ -213,7 +214,12 @@ test('deleting a rule removes it from the Firestore rules array', async ({ page 
   await gotoAlertsForSeededSite(page);
 
   const row = page.locator('div.rounded-lg.border').filter({ hasText: SEEDED_RULE.name });
-  await row.locator('button:has(svg.lucide-trash-2)').click();
+  const trash = row.locator('button:has(svg.lucide-trash-2)');
+  // a ghost-destructive button: swept, its glyph takes danger-bright, which clears aa at night
+  await trash.hover();
+  await expectSweepSize(trash, '100% 100%', 'the delete button should sweep in');
+  await expect.poll(() => sweptContrast(trash), { message: 'the swept delete glyph clears aa' }).toBeGreaterThanOrEqual(4.5);
+  await trash.click();
 
   const confirm = page.getByRole('dialog', { name: /^delete alert rule$/i });
   await expect(confirm).toBeVisible();
@@ -224,4 +230,8 @@ test('deleting a rule removes it from the Firestore rules array', async ({ page 
 
   const rules = await getAlertRules();
   expect(rules.find((r) => r.id === SEEDED_RULE.id)).toBeUndefined();
+});
+
+test.afterAll(async () => {
+  await revokeMembership(SITE_ID, TEST_USERS.superadmin.uid);
 });
