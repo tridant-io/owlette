@@ -17,6 +17,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 - a display layout's **test** result reads in lowercase, as the rest of the dashboard does.
 - a machine card's open displays no longer say "no display data reported" and then jump as the page loads.
 - menus, side navs and pickers across the dashboard, the admin panel and the docs sweep on rollover like its buttons.
+- a Mac's desktop app that macOS suspended and never resumed is restarted after two minutes. [more](https://owlette.app/docs/agent#on-macos)
 
 ## [4.2.8] - 2026-11-28
 
