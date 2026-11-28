@@ -14,6 +14,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 ### fixed
 
 - a display layout's **test** result reads in lowercase, as the rest of the dashboard does.
+- a display layout's **test** shows why it failed, and stops spinning after 45 seconds when the machine never answers.
 - a machine card's open displays no longer say "no display data reported" and then jump as the page loads.
 - menus, side navs and pickers across the dashboard, the admin panel and the docs sweep on rollover like its buttons.
 
