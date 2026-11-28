@@ -16,6 +16,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 - a display layout's **test** result reads in lowercase, as the rest of the dashboard does.
 - a machine card's open displays no longer say "no display data reported" and then jump as the page loads.
 - menus, side navs and pickers across the dashboard, the admin panel and the docs sweep on rollover like its buttons.
+- admin → alerts no longer goes blank while a site's rules load, which also lost an address being typed into activity emails.
 
 ## [4.2.8] - 2026-11-28
 

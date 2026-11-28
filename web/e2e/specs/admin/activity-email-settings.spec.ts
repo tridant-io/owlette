@@ -16,6 +16,8 @@ import { test, expect, type Page } from '@playwright/test';
 import { getAdminDb } from '../../helpers/emulator';
 import { assertNoHorizontalOverflow, expectFullyWithinViewport } from '../../helpers/mobile';
 import { roleState } from '../../helpers/roles';
+import { TEST_USERS } from '../../helpers/seed';
+import { pickSite } from '../../helpers/sitePicker';
 
 const STATE = () => getAdminDb().collection('global').doc('activity_watch');
 
@@ -36,6 +38,16 @@ test.afterAll(reset);
 
 test.describe('as a superadmin', () => {
   test.use(roleState('superadmin'));
+
+  // the site picks below save the superadmin's last site; it goes back after
+  const superadmin = () => getAdminDb().collection('users').doc(TEST_USERS.superadmin.uid);
+  let savedSite: string | undefined;
+  test.beforeAll(async () => {
+    savedSite = (await superadmin().get()).get('lastSiteId');
+  });
+  test.afterAll(async () => {
+    await superadmin().set({ lastSiteId: savedSite ?? FieldValue.delete() }, { merge: true });
+  });
 
   test('the card sits under platform, after built-in and before custom rules', async ({ page }) => {
     await openAlerts(page);
@@ -106,6 +118,22 @@ test.describe('as a superadmin', () => {
     await expect.poll(async () => (await STATE().get()).get('emailRecipients')).toEqual([FIRST]);
     expect((await STATE().get()).get('scannedThrough')).toBe(12345);
     await STATE().set({ scannedThrough: FieldValue.delete() }, { merge: true });
+  });
+
+  // the custom rules load for each site picked, the first one included; the card above
+  // them must stay put while they do, or what is being typed into it is gone
+  test('an address being typed survives a change of site', async ({ page }) => {
+    await openAlerts(page);
+    const input = page.getByPlaceholder('add an email address');
+    await input.fill(FIRST);
+
+    // two picks, so at least one is a change whichever site the page opened on
+    await pickSite(page, 'Site B (Unassigned)');
+    await pickSite(page, 'Site C (Owned)');
+
+    await expect(input).toHaveValue(FIRST);
+    await page.getByRole('button', { name: 'add', exact: true }).click();
+    await expect.poll(async () => (await STATE().get()).get('emailRecipients')).toEqual([FIRST]);
   });
 });
 
