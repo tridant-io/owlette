@@ -671,12 +671,12 @@ export function TalonCard({
                 <Button
                   type="button"
                   size="sm"
-                  variant="outline"
+                  variant="outline-destructive"
                   data-testid="talon-delete"
                   onClick={() => setConfirmDeleteOpen(true)}
                   disabled={busyAction !== null}
                   aria-label={`delete ${talon.name}`}
-                  className="h-8 w-8 cursor-pointer border-border p-0 text-danger hover:bg-danger-surface hover:text-danger"
+                  className="h-8 w-8 border-border p-0"
                 >
                   {busyAction === 'delete' ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />

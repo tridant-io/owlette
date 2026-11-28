@@ -146,8 +146,9 @@ export function ApiKeysManager({ compact = false }: Props) {
               {revealedKey}
             </code>
             <CopyButton
+              variant="outline-accent"
               value={revealedKey}
-              className="h-9 border-border text-accent-cyan hover:bg-muted"
+              className="h-9 border-border"
             />
           </div>
         </Card>

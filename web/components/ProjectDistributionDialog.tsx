@@ -1029,7 +1029,7 @@ export default function ProjectDistributionDialog({
                     variant="outline"
                     size="sm"
                     onClick={selectOnlyOnlineMachines}
-                    className="border-border bg-background/50 text-foreground hover:bg-muted cursor-pointer text-xs"
+                    className="border-border bg-background/50 text-foreground text-xs"
                   >
                     online only ({onlineMachines.length})
                   </Button>
@@ -1038,7 +1038,7 @@ export default function ProjectDistributionDialog({
                     variant="outline"
                     size="sm"
                     onClick={toggleAllMachines}
-                    className="border-border bg-background/50 text-foreground hover:bg-muted cursor-pointer text-xs"
+                    className="border-border bg-background/50 text-foreground text-xs"
                   >
                     {allMachinesSelected ? 'deselect all' : 'select all'}
                   </Button>

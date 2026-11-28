@@ -304,6 +304,7 @@ quiet and precise. the fill is flat at rest and wakes up with a directional swee
 - **Outline:** input-navy fill with a hairline-blue border. never revert it to the old `--input` border, which is invisible on a card.
 - **Secondary / Ghost:** control-navy fill, or no fill. ghost picks up only the sweep tint, except as a toggle that is on (`aria-pressed`), which takes the accent fill.
 - **Destructive:** alarm coral at 60% with white text. `ghost-destructive` is a red glyph with no fill, for icon-only deletes.
+- **Tinted:** `outline-destructive`, `outline-accent`, `outline-warm`, `outline-warning`, `ghost-accent` and `ghost-warning` keep a red, cyan, warm or warning label on the sweep, at its hover step where the colour has one. a call site sets only its resting fill and border, never a `hover:bg-*`; a source guard (`web/__tests__/styles/no-button-hover-overrides.test.ts`) holds that.
 - **Link:** opts out of the sweep and uses the highlighter link below.
 - **Icon-only:** always `IconButton` (`web/components/ui/icon-button.tsx`). its `label` is required and becomes both the accessible name and the tooltip, and it defaults to `type="button"` so it never submits a form by accident.
 

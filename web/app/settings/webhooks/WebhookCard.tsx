@@ -304,10 +304,10 @@ export function WebhookCard({
               label="delete webhook"
               type="button"
               size="sm"
-              variant="outline"
+              variant="outline-destructive"
               onClick={handleDelete}
               disabled={busyAction !== null}
-              className="h-8 w-8 p-0 border-border text-danger hover:bg-danger-surface hover:text-danger cursor-pointer"
+              className="h-8 w-8 p-0 border-border"
             >
               {busyAction === 'delete' ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />

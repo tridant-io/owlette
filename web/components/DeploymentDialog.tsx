@@ -517,7 +517,7 @@ export default function DeploymentDialog({
                 type="button"
                 variant="outline"
                 onClick={handleNewTemplate}
-                className="border-border bg-background text-foreground hover:bg-muted hover:text-foreground cursor-pointer shrink-0"
+                className="border-border bg-background text-foreground shrink-0"
               >
                 <Plus className="h-4 w-4" />
               </IconButton>
@@ -529,14 +529,14 @@ export default function DeploymentDialog({
                     label="rename template"
                     aria-pressed={editingName}
                     type="button"
-                    variant="outline"
+                    variant={editingName ? 'outline-accent' : 'outline'}
                     onClick={() => {
                       if (!editingName && !deploymentName) {
                         setDeploymentName(getSelectedLabel());
                       }
                       setEditingName(!editingName);
                     }}
-                    className={`border-border bg-background cursor-pointer shrink-0 ${editingName ? 'text-accent-cyan hover:bg-accent-cyan/20 hover:text-accent-cyan' : 'text-foreground hover:bg-muted hover:text-foreground'}`}
+                    className={editingName ? 'border-border bg-background shrink-0' : 'border-border bg-background text-foreground shrink-0'}
                   >
                     <Pencil className="h-4 w-4" />
                   </IconButton>
@@ -546,7 +546,7 @@ export default function DeploymentDialog({
                     type="button"
                     variant="outline"
                     onClick={handleSaveTemplate}
-                    className="border-border bg-background text-foreground hover:bg-muted hover:text-foreground cursor-pointer shrink-0"
+                    className="border-border bg-background text-foreground shrink-0"
                   >
                     <Save className="h-4 w-4" />
                   </IconButton>
@@ -555,9 +555,9 @@ export default function DeploymentDialog({
                     <IconButton
                       label="delete template"
                       type="button"
-                      variant="outline"
+                      variant="outline-destructive"
                       onClick={handleDeleteTemplate}
-                      className="border-border bg-background text-destructive hover:text-destructive cursor-pointer shrink-0"
+                      className="border-border bg-background shrink-0"
                     >
                       <Trash2 className="h-4 w-4" />
                     </IconButton>
@@ -766,7 +766,7 @@ export default function DeploymentDialog({
                   variant="outline"
                   size="sm"
                   onClick={selectOnlyOnlineMachines}
-                  className="border-border bg-background/50 text-foreground hover:bg-muted hover:text-foreground cursor-pointer text-xs"
+                  className="border-border bg-background/50 text-foreground text-xs"
                 >
                   online only ({onlineMachines.length})
                 </Button>
@@ -775,7 +775,7 @@ export default function DeploymentDialog({
                   variant="outline"
                   size="sm"
                   onClick={toggleAllMachines}
-                  className="border-border bg-background/50 text-foreground hover:bg-muted hover:text-foreground cursor-pointer text-xs"
+                  className="border-border bg-background/50 text-foreground text-xs"
                 >
                   {allMachinesSelected ? 'deselect all' : 'select all'}
                 </Button>

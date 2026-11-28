@@ -1050,10 +1050,8 @@ export function DisplayLayoutPanel({
         aria-label={badge ? `${label}, ${badge} display change${badge === '1' ? '' : 's'} from stored layout` : label}
         style={isActive ? { boxShadow: `inset 0 0 0 1px ${ringColor}` } : undefined}
         className={cn(
-          'relative bg-card border border-border text-muted-foreground hover:text-foreground h-8 px-3 text-xs transition-colors',
-          isActive
-            ? 'border-transparent text-foreground hover:bg-card'
-            : 'hover:bg-card',
+          'relative bg-card border border-border text-muted-foreground h-8 px-3 text-xs transition-colors',
+          isActive && 'border-transparent text-foreground',
         )}
       >
         <span>{label}</span>
@@ -1388,7 +1386,7 @@ export function DisplayLayoutPanel({
               size="sm"
               onClick={handleAckKeep}
               disabled={ackInFlight}
-              className="h-7 bg-warning-solid text-warning-solid-foreground dark:hover:bg-warning"
+              className="h-7 bg-warning-solid text-warning-solid-foreground"
             >
               {ackInFlight ? (
                 <Loader2 className="h-3 w-3 animate-spin" />
@@ -1423,12 +1421,12 @@ export function DisplayLayoutPanel({
               </span>
             </div>
             <Button
-              variant="outline"
+              variant="outline-destructive"
               size="sm"
               onClick={handleResetBreaker}
               disabled={actions.applying}
               data-testid="display-auto-restore-reset-button"
-              className="h-7 px-2 text-xs shrink-0 bg-transparent border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
+              className="h-7 px-2 text-xs shrink-0 bg-transparent border-destructive/40"
             >
               reset
             </Button>
@@ -1470,10 +1468,10 @@ export function DisplayLayoutPanel({
                   {testApplyResult}
                 </span>
                 <Button
-                  variant="ghost"
+                  variant="ghost-warning"
                   size="sm"
                   onClick={() => setTestApply(null)}
-                  className="h-7 w-7 p-0 shrink-0 text-warning hover:bg-warning-surface hover:text-warning"
+                  className="h-7 w-7 p-0 shrink-0"
                   aria-label="dismiss"
                 >
                   <X className="h-3 w-3" />

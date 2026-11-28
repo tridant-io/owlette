@@ -158,7 +158,7 @@ export function VersionHistory({
             variant="ghost"
             size="sm"
             onClick={onNewVersion}
-            className="h-7 px-2 text-xs border border-border text-muted-foreground hover:text-foreground hover:bg-muted/50 cursor-pointer"
+            className="h-7 px-2 text-xs border border-border text-muted-foreground"
           >
             <Plus className="h-3 w-3 mr-1" />
             new version

@@ -148,7 +148,7 @@ export default function SchedulePresetsPage() {
                     label={`edit ${preset.name}`}
                     variant="ghost"
                     onClick={() => handleEdit(preset)}
-                    className="h-8 w-8 text-muted-foreground hover:text-foreground hover:bg-accent cursor-pointer"
+                    className="h-8 w-8 text-muted-foreground"
                   >
                     <Pencil className="h-3.5 w-3.5" />
                   </IconButton>

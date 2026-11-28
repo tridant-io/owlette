@@ -361,7 +361,7 @@ export function FolderDropzone({
               size="sm"
               onClick={handleFsaPick}
               disabled={disabled || enumerating}
-              className="border-border bg-background/50 text-foreground transition-colors cursor-pointer hover:bg-accent-cyan/10 hover:border-accent-cyan/40"
+              className="border-border bg-background/50 text-foreground"
             >
               {enumerating ? (
                 <>
@@ -381,7 +381,7 @@ export function FolderDropzone({
               size="sm"
               onClick={handleFsaFilesPick}
               disabled={disabled || enumerating}
-              className="border-border bg-background/50 text-foreground transition-colors cursor-pointer hover:bg-accent-cyan/10 hover:border-accent-cyan/40"
+              className="border-border bg-background/50 text-foreground"
             >
               <Files className="h-3.5 w-3.5 mr-1" />
               browse files

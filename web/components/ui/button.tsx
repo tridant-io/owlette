@@ -16,9 +16,12 @@ const buttonVariants = cva(
       // 0%-wide scrim, while .hl-link's `color: transparent` still applied.
       // Result: link buttons painted no text at all until hovered.
       variant: {
-        // No `hover:bg-*` here: the .btn-sweep scrim (globals.css) is the hover
+        // No `hover:bg-*` on a call site (a source guard holds that), and none
+        // here but row's: the .btn-sweep scrim (globals.css) is the hover
         // feedback, and a hover:bg would cross-fade the base colour underneath
-        // it and muddy the sweep. Text/border hover stays ordinary utilities.
+        // it and muddy the sweep. A call site sets only its resting fill and
+        // border. A tinted label is a variant, since outline's dark:hover:text
+        // beats a call site's hover:text.
         default: "btn-sweep bg-primary text-primary-foreground",
         destructive:
           "btn-sweep bg-destructive text-danger-solid-foreground focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40 dark:bg-destructive/60",
@@ -28,6 +31,17 @@ const buttonVariants = cva(
         // (L≈0.35) plus a full-strength --input fill is what makes it a button.
         outline:
           "btn-sweep border bg-background shadow-xs hover:text-secondary-foreground dark:bg-input dark:hover:text-secondary-foreground",
+        // outline with a tinted label, which keeps its tint on the sweep. the red,
+        // cyan and warm take their hover step, brighter by night (cyan and warm
+        // also deeper by day), so the label reads on the sweep in both themes.
+        // warning has no step and needs none: it holds 4.57:1 on the sweep by day
+        "outline-destructive":
+          "btn-sweep border bg-background shadow-xs dark:bg-input text-destructive hover:text-danger-bright focus-visible:text-danger-bright",
+        "outline-accent":
+          "btn-sweep border bg-background shadow-xs dark:bg-input text-accent-cyan hover:text-accent-cyan-hover focus-visible:text-accent-cyan-hover",
+        "outline-warm":
+          "btn-sweep border bg-background shadow-xs dark:bg-input text-accent-warm hover:text-accent-warm-hover focus-visible:text-accent-warm-hover",
+        "outline-warning": "btn-sweep border bg-background shadow-xs dark:bg-input text-warning",
         secondary: "btn-sweep bg-secondary text-secondary-foreground",
         // pressed is a toggle that is on (`aria-pressed`): filled, so a second
         // click reads as turning it off.
@@ -35,6 +49,9 @@ const buttonVariants = cva(
         // a quiet destructive action, for icon-only controls: red glyph, no fill.
         // swept, it takes danger-bright, which clears aa on the sweep in dark.
         "ghost-destructive": "btn-sweep text-destructive hover:text-danger-bright focus-visible:text-danger-bright",
+        // the same, a tinted glyph or label with no fill, in the accent and for a warning
+        "ghost-accent": "btn-sweep text-accent-cyan hover:text-accent-cyan-hover focus-visible:text-accent-cyan-hover",
+        "ghost-warning": "btn-sweep text-warning",
         // an icon action on a dense list row: a muted glyph that takes the accent
         // on hover. unlike ghost it keeps a hover:bg-muted under the sweep, the
         // look these row buttons had before they had a variant.

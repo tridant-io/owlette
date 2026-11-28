@@ -1,7 +1,8 @@
 import { test, expect, type Locator } from '@playwright/test';
+import type { DocumentData } from 'firebase-admin/firestore';
 import { getAdminDb } from '../../helpers/emulator';
 import { roleState } from '../../helpers/roles';
-import { seedLogEvents } from '../../helpers/coverageSeed';
+import { seedInstallerLatest, seedLogEvents } from '../../helpers/coverageSeed';
 import { seedMachine } from '../../helpers/seed';
 import { attachPicture } from '../../helpers/picture';
 import { expectSweepAtRest, expectSweepSize, sweepState, sweptContrast } from '../../helpers/sweep';
@@ -107,6 +108,66 @@ test.describe('admin side menu hover', () => {
 
       await active.hover();
       expect((await sweepState(active)).image, 'the open page carries no sweep').toBe('none');
+    });
+  }
+});
+
+// a tinted button is a button.tsx variant, not a call site's hover:bg and hover:text:
+// it sweeps over its resting fill and keeps its tint, at its hover step, on the sweep.
+// outline's dark:hover:text once turned every tinted outline label white by night
+test.describe('tinted buttons keep their tint on the sweep', () => {
+  test.use(roleState('admin'));
+
+  const SITE_ID = 'site-A';
+  const MACHINE_ID = 'e2e-tinted-buttons';
+  // above seedMachine's agent_version 2.9.0, so the update button shows
+  const LATEST = '9.9.9';
+  const latestRef = () => getAdminDb().collection('installer_metadata').doc('latest');
+  let saved: DocumentData | undefined;
+
+  test.beforeAll(async () => {
+    saved = (await latestRef().get()).data();
+    await seedLogEvents(SITE_ID);
+    await seedMachine(SITE_ID, MACHINE_ID, { monitorCount: 0 });
+    await seedInstallerLatest(undefined, undefined, LATEST);
+  });
+  // a semver latest would put the update button on every later spec's pages
+  test.afterAll(async () => {
+    const db = getAdminDb();
+    await db.collection('installer_metadata').doc('data').collection('versions').doc(LATEST).delete();
+    await (saved ? latestRef().set(saved) : latestRef().delete());
+    await db.collection('sites').doc(SITE_ID).collection('machines').doc(MACHINE_ID).delete();
+  });
+
+  /** hovers a tinted button beside a neutral one: same sweep, no flat fill, a different label */
+  async function expectKeepsTint(tinted: Locator, neutral: Locator, what: string) {
+    const rest = await expectSweepAtRest(tinted, what);
+    await tinted.hover();
+    await expectSweepSize(tinted, '100% 100%', `${what} should sweep in`);
+    expect((await sweepState(tinted)).color, `${what}: no flat fill under the sweep`).toBe(rest.color);
+    await expect.poll(() => sweptContrast(tinted), { message: `${what} reads at aa on the sweep` }).toBeGreaterThanOrEqual(4.5);
+    const ink = await tinted.evaluate((el) => getComputedStyle(el).color);
+    await neutral.hover();
+    await expectSweepSize(neutral, '100% 100%', `the neutral button beside ${what} should sweep in`);
+    expect(ink, `${what} keeps its tint, not the neutral hover label`).not.toBe(await neutral.evaluate((el) => getComputedStyle(el).color));
+  }
+
+  for (const scheme of ['dark', 'light'] as const) {
+    test(`the logs page's clear button stays red on the sweep, ${scheme}`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.goto('/logs');
+      const clear = page.getByTestId('logs-clear');
+      await expect(clear).toBeEnabled();
+      await expectKeepsTint(clear, page.getByRole('button', { name: /show filters/i }), 'clear logs');
+    });
+
+    test(`the update button stays warm on the sweep, ${scheme}`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.goto('/deployments');
+      const update = page.getByRole('button', { name: /^update owlette/ });
+      await expect(update).toBeVisible();
+      // the page header's, and the empty list's when there are no deployments
+      await expectKeepsTint(update, page.getByRole('button', { name: /^new deployment$/i }).first(), 'update owlette');
     });
   }
 });

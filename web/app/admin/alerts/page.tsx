@@ -385,7 +385,7 @@ export default function AlertsPage() {
               size="icon"
               onClick={dismissDisplayAlertsBanner}
               aria-label="dismiss display alerts banner"
-              className="h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground hover:bg-accent-cyan/10 cursor-pointer"
+              className="h-7 w-7 shrink-0 text-muted-foreground"
             >
               <X className="h-4 w-4" />
             </Button>
@@ -412,7 +412,7 @@ export default function AlertsPage() {
               <UpgradeGate flag="control" siteId={selectedSiteId} feature="alert rules" variant="inline">
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="outline" className="hover:bg-accent! hover:text-foreground! cursor-pointer" disabled={saving}>
+                    <Button variant="outline" disabled={saving}>
                       <Zap className="h-4 w-4 mr-2" />
                       presets
                     </Button>
@@ -471,7 +471,7 @@ export default function AlertsPage() {
               <div className="flex flex-wrap justify-center gap-3">
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="outline" className="hover:bg-accent! hover:text-foreground! cursor-pointer">
+                    <Button variant="outline">
                       <Zap className="h-4 w-4 mr-2" />
                       add from presets
                     </Button>
@@ -542,7 +542,7 @@ export default function AlertsPage() {
                   variant="ghost"
                   onClick={() => openEditDialog(rule)}
                   disabled={saving}
-                  className="h-8 w-8 text-muted-foreground hover:text-foreground hover:bg-accent cursor-pointer"
+                  className="h-8 w-8 text-muted-foreground"
                 >
                   <Pencil className="h-3.5 w-3.5" />
                 </IconButton>

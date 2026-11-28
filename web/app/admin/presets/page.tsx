@@ -119,11 +119,7 @@ export default function SystemPresetsPage() {
               size="sm"
               onClick={() => setSelectedCategory('All')}
               aria-pressed={selectedCategory === 'All'}
-              className={
-                selectedCategory === 'All'
-                  ? 'cursor-pointer'
-                  : 'border-border bg-card text-foreground hover:bg-accent! hover:text-foreground! cursor-pointer'
-              }
+              className={selectedCategory === 'All' ? undefined : 'border-border bg-card text-foreground'}
             >
               all ({presets.length})
             </Button>
@@ -136,11 +132,7 @@ export default function SystemPresetsPage() {
                   size="sm"
                   onClick={() => setSelectedCategory(category)}
                   aria-pressed={selectedCategory === category}
-                  className={
-                    selectedCategory === category
-                      ? 'cursor-pointer'
-                      : 'border-border bg-card text-foreground hover:bg-accent! hover:text-foreground! cursor-pointer'
-                  }
+                  className={selectedCategory === category ? undefined : 'border-border bg-card text-foreground'}
                 >
                   {category} ({count})
                 </Button>
@@ -240,7 +232,7 @@ export default function SystemPresetsPage() {
                               size="icon"
                               onClick={() => handleEdit(preset)}
                               aria-label={`edit ${preset.name}`}
-                              className="h-8 w-8 text-muted-foreground hover:text-foreground hover:bg-accent cursor-pointer"
+                              className="h-8 w-8 text-muted-foreground"
                             >
                               <Pencil className="h-3.5 w-3.5" />
                             </Button>
@@ -314,7 +306,7 @@ export default function SystemPresetsPage() {
                       size="icon"
                       onClick={() => handleEdit(preset)}
                       aria-label={`edit ${preset.name}`}
-                      className="h-8 w-8 text-muted-foreground hover:text-foreground hover:bg-accent cursor-pointer"
+                      className="h-8 w-8 text-muted-foreground"
                     >
                       <Pencil className="h-3.5 w-3.5" />
                     </Button>

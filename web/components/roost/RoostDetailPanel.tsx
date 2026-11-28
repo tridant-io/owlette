@@ -229,7 +229,7 @@ export function RoostDetailPanel({
                 size="sm"
                 onClick={onResync}
                 disabled={!canResync}
-                className="h-7 px-2 text-xs border border-border text-muted-foreground hover:text-foreground hover:bg-muted/50 cursor-pointer disabled:cursor-not-allowed"
+                className="h-7 px-2 text-xs border border-border text-muted-foreground disabled:cursor-not-allowed"
               >
                 <RefreshCw className="h-3 w-3 mr-1" />
                 re-sync targets
