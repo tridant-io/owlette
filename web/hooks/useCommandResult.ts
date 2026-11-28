@@ -98,17 +98,3 @@ export function useCommandOutcome(
     ? state.outcome
     : null;
 }
-
-/**
- * The command's `result` string once the agent marks it completed, or null while
- * it is still pending or when it failed. A completed command that recorded no
- * result reads as 'no result' — a completed command is never null.
- */
-export function useCommandResult(
-  siteId: string,
-  machineId: string,
-  commandId: string | null,
-): string | null {
-  const outcome = useCommandOutcome(siteId, machineId, commandId);
-  return outcome?.status === 'completed' ? outcome.result : null;
-}
