@@ -13,7 +13,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ### changed
 
-- the admin panel's site pickers have a **site** label beside them, and moving a machine to another site offers the header switcher's site filter.
+- the admin panel's site pickers have a **site** label beside them, the activity page's filters a **user** and a **site** label, and moving a machine to another site offers the header switcher's site filter.
 
 ### fixed
 

@@ -2,7 +2,7 @@
 
 import { useId } from 'react';
 import { SitePicker } from '@/components/SitePicker';
-import { Label } from '@/components/ui/label';
+import { ToolbarLabel } from '@/components/admin/ToolbarLabel';
 
 /**
  * an admin page's site field, for its header's toolbar: the site picker with a
@@ -22,10 +22,9 @@ export function AdminSitePicker({
   const labelId = `${id}-label`;
   return (
     <div className="flex flex-1 items-center gap-2 sm:flex-none">
-      {/* the users page's toolbar label: muted, and a click on it works the control */}
-      <Label id={labelId} htmlFor={id} className="shrink-0 cursor-pointer text-sm text-muted-foreground">
+      <ToolbarLabel id={labelId} htmlFor={id}>
         site
-      </Label>
+      </ToolbarLabel>
       {/* w-0 below sm: flex-1 sizes it, so a long site name can't widen the box and push
           the toolbar's next button onto a row of its own */}
       <SitePicker
