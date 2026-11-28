@@ -72,11 +72,12 @@ test.describe('as a superadmin', () => {
     await input.fill(SECOND.toUpperCase());
     await input.press('Enter');
     await expect(page.getByRole('button', { name: `remove ${SECOND}` })).toBeVisible();
+    // the card shows an address before its save lands, and a reload before then cancels it
+    await expect.poll(async () => (await STATE().get()).get('emailRecipients')).toEqual([FIRST, SECOND]);
 
     await page.reload();
     await expect(page.getByRole('button', { name: `remove ${FIRST}` })).toBeVisible();
     await expect(page.getByRole('button', { name: `remove ${SECOND}` })).toBeVisible();
-    expect((await STATE().get()).get('emailRecipients')).toEqual([FIRST, SECOND]);
 
     await page.getByRole('button', { name: `remove ${FIRST}` }).click();
     await expect(page.getByRole('button', { name: `remove ${FIRST}` })).toHaveCount(0);
