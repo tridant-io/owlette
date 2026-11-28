@@ -18,7 +18,7 @@
  */
 
 import crypto from 'crypto';
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '../../helpers/test';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { authHeaders, mintApiKey, revokeApiKey, type MintedApiKey } from '../../helpers/apiKey';
 import { clearSiteLogs, dedicatedUser, seedDedicatedUser, seedLogEvents } from '../../helpers/coverageSeed';

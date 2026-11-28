@@ -7,7 +7,7 @@
  * phone for 30s on tap. The page sets `tocDepth: 2`: it lists the releases.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 
 test.use({ storageState: { cookies: [], origins: [] } });
 

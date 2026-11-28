@@ -7,7 +7,7 @@
  * modal: Escape closes it and leaves the dialog open.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { TEST_SITES } from '../../helpers/seed';
 import { openScreenshotDialog, removeScreenshotMachine, seedScreenshotMachine } from '../../helpers/screenshotDialog';

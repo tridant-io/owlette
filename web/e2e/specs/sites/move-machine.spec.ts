@@ -24,7 +24,7 @@
  */
 
 import crypto from 'crypto';
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '../../helpers/test';
 import { Timestamp } from 'firebase-admin/firestore';
 import { MOVE_BUSY, MOVE_EXISTS, MOVE_TOO_OLD, SITE_DELETE_MOVING } from '@/lib/machineMove';
 import { SITE_MOVE_MIN_AGENT_VERSION } from '@/lib/versionUtils';

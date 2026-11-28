@@ -4,7 +4,7 @@
  * and sign-up forms reveal their fields in a box that clips, flush with the fields' sides.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { clippedFocusRings } from '../../helpers/focusRing';
 import { roleState } from '../../helpers/roles';
 

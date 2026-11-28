@@ -11,7 +11,7 @@
  * before 2fa setup — it is unit-tested (VerifyEmailBanner.test.tsx).
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { AUTH_EMULATOR_URL, EMULATOR_PROJECT_ID, getAdminDb } from '../../helpers/emulator';
 
 // Fresh context — no storageState, so the browser starts unauthenticated.
