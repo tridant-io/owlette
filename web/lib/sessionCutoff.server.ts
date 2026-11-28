@@ -1,11 +1,13 @@
 /**
- * Two cutoffs end a login session minted before them:
+ * Three things end a login session before its expiry:
  * - `users/{uid}.sessionsValidAfter` (epoch ms), set by a factor change (`applyMfaFactorChange`);
- * - Firebase Auth's `tokensValidAfterTime` for the uid, which a password reset or change moves.
- * An account with neither keeps every session it has.
+ * - Firebase Auth's `tokensValidAfterTime` for the uid, which a password reset or change moves;
+ * - signing out, which keeps the session's id in `users/{uid}.endedSessions` (`endSession`).
+ * The first two end every session minted before them, signing out only that one. An account
+ * with none of these keeps every session it has.
  */
 
-import { getAdminAuth } from '@/lib/firebase-admin';
+import { getAdminAuth, getAdminDb } from '@/lib/firebase-admin';
 
 /** how long a login session lasts. every caller mints this, so a cookie from before `issuedAt` is dated by its expiry */
 export const SESSION_LIFETIME_DAYS = 7;
@@ -16,18 +18,60 @@ const REVOCATION_CACHE_MS = 60_000;
 
 const revocations = new Map<string, { at: number; revokedAt: Promise<number | null> }>();
 
+/** What ends a session early: the account's two fields and its Firebase revocation. */
+export interface SessionCutoffs {
+  sessionsValidAfter?: unknown;
+  endedSessions?: unknown;
+  tokensRevokedAt?: number | null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isSignedOut(sessionId: string | undefined, endedSessions: unknown): boolean {
+  return typeof sessionId === 'string' && isRecord(endedSessions) && Object.hasOwn(endedSessions, sessionId);
+}
+
 export function sessionIssuedAt(session: { issuedAt?: number; expiresAt?: number }): number {
   if (typeof session.issuedAt === 'number') return session.issuedAt;
   return typeof session.expiresAt === 'number' ? session.expiresAt - SESSION_LIFETIME_MS : 0;
 }
 
-/** Was this session minted before any of the cutoffs? A missing cutoff cuts nothing. */
+/** Was this session signed out, or minted before a cutoff? A missing cutoff cuts nothing. */
 export function sessionRevoked(
-  session: { issuedAt?: number; expiresAt?: number },
-  ...cutoffs: unknown[]
+  session: { issuedAt?: number; expiresAt?: number; sessionId?: string },
+  cutoffs: SessionCutoffs,
 ): boolean {
   const issuedAt = sessionIssuedAt(session);
-  return cutoffs.some((cutoff) => typeof cutoff === 'number' && issuedAt < cutoff);
+  return (
+    isSignedOut(session.sessionId, cutoffs.endedSessions) ||
+    [cutoffs.sessionsValidAfter, cutoffs.tokensRevokedAt].some(
+      (cutoff) => typeof cutoff === 'number' && issuedAt < cutoff,
+    )
+  );
+}
+
+/**
+ * Signs one session out on the server, so every copy of its cookie is refused, until `keepUntil`
+ * (its expiry), when they would all have lapsed anyway; lapsed ids are dropped as it writes. An
+ * account with no user document yet keeps nothing, since a write here would create the document.
+ */
+export async function endSession(uid: string, sessionId: string, keepUntil: number): Promise<void> {
+  const db = getAdminDb();
+  const ref = db.collection('users').doc(uid);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) return;
+    const ended = snap.data()?.endedSessions;
+    // a copy of the cookie signing out again must not shorten how long the id is kept
+    if (isSignedOut(sessionId, ended)) return;
+    const now = Date.now();
+    const live = isRecord(ended)
+      ? Object.fromEntries(Object.entries(ended).filter(([, until]) => typeof until === 'number' && until > now))
+      : {};
+    tx.update(ref, { endedSessions: { ...live, [sessionId]: keepUntil } });
+  });
 }
 
 async function lookUpRevocation(uid: string, previous?: Promise<number | null>): Promise<number | null> {

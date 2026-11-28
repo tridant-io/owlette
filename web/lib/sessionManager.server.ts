@@ -30,7 +30,13 @@ import {
   DEVICE_TRUST_COOKIE,
   findValidTrustedDevice,
 } from '@/lib/deviceTrust.server';
-import { SESSION_LIFETIME_DAYS, sessionRevoked, tokensRevokedAt } from '@/lib/sessionCutoff.server';
+import {
+  endSession,
+  SESSION_LIFETIME_DAYS,
+  type SessionCutoffs,
+  sessionRevoked,
+  tokensRevokedAt,
+} from '@/lib/sessionCutoff.server';
 
 /**
  * How a session's MFA requirement came to be satisfied. Deliberately a *how*
@@ -48,6 +54,12 @@ export interface SessionData {
    * dated by their expiry.
    */
   issuedAt?: number;
+  /**
+   * Names the sign-in. Every re-mint of the same session keeps it, so signing out ends the copies
+   * of the cookie taken before (lib/sessionCutoff.server.ts). Absent on older cookies until their
+   * next re-mint.
+   */
+  sessionId?: string;
   /**
    * Cached from `users/{uid}.mfaEnrolled` so the proxy needn't read Firestore
    * per request. Optional: older sessions lack it (upgraded by
@@ -138,8 +150,7 @@ async function resolveMfaStateForUser(userId: string): Promise<{
   mfaRequired: boolean;
   mfaVerified: boolean;
   requiresMfaSetup: boolean;
-  sessionsValidAfter?: unknown;
-}> {
+} & Omit<SessionCutoffs, 'tokensRevokedAt'>> {
   // Doc-not-exists stays fail-soft on purpose: first-login users can hit this
   // before /api/users/bootstrap runs, and with no doc they cannot have MFA.
   const db = getAdminDb();
@@ -156,17 +167,26 @@ async function resolveMfaStateForUser(userId: string): Promise<{
   // ANDing `!enrolled` is a safety belt: a hand-edited doc must never divert an
   // enrolled user into mandatory setup (setup outranks challenge in the proxy).
   const requiresMfaSetup = data?.requiresMfaSetup === true && !enrolled;
-  const sessionsValidAfter = data?.sessionsValidAfter;
+  const cutoffs = { sessionsValidAfter: data?.sessionsValidAfter, endedSessions: data?.endedSessions };
   if (enrolled) {
-    return { mfaRequired: true, mfaVerified: false, requiresMfaSetup, sessionsValidAfter };
+    return { mfaRequired: true, mfaVerified: false, requiresMfaSetup, ...cutoffs };
   }
-  return { mfaRequired: false, mfaVerified: true, requiresMfaSetup, sessionsValidAfter };
+  return { mfaRequired: false, mfaVerified: true, requiresMfaSetup, ...cutoffs };
 }
 
-/** The account's cutoff and its Firebase token revocation (lib/sessionCutoff.server.ts). */
-interface SessionCutoffs {
-  sessionsValidAfter?: unknown;
-  tokensRevokedAt?: number | null;
+/** The prior session is this uid's, unexpired, and neither signed out nor cut off. */
+function isLiveSessionOf(
+  prev: { userId?: string; issuedAt?: number; expiresAt?: number; sessionId?: string },
+  userId: string,
+  now: number,
+  cutoffs: SessionCutoffs
+): boolean {
+  return (
+    prev.userId === userId &&
+    typeof prev.expiresAt === 'number' &&
+    prev.expiresAt > now &&
+    !sessionRevoked(prev, cutoffs)
+  );
 }
 
 /**
@@ -176,8 +196,8 @@ interface SessionCutoffs {
  *
  * Demands mfaRequired && mfaVerified because only a real challenge produces
  * that pair; post-disable and no-MFA sessions must not skip a newly-required
- * challenge. A session from before the account's cutoff carries nothing over.
- * Shared by `createSession` (gates the device-trust I/O) and
+ * challenge. A session signed out or from before the account's cutoff carries
+ * nothing over. Shared by `createSession` (gates the device-trust I/O) and
  * `resolveMfaOnSessionCreate` so the two can't drift.
  */
 function canPreserveVerifiedMfa(
@@ -185,6 +205,7 @@ function canPreserveVerifiedMfa(
     userId?: string;
     issuedAt?: number;
     expiresAt?: number;
+    sessionId?: string;
     mfaRequired?: boolean;
     mfaVerified?: boolean;
   },
@@ -193,12 +214,9 @@ function canPreserveVerifiedMfa(
   cutoffs: SessionCutoffs
 ): boolean {
   return (
-    prev.userId === userId &&
-    typeof prev.expiresAt === 'number' &&
-    prev.expiresAt > now &&
+    isLiveSessionOf(prev, userId, now, cutoffs) &&
     prev.mfaRequired === true &&
-    prev.mfaVerified === true &&
-    !sessionRevoked(prev, cutoffs.sessionsValidAfter, cutoffs.tokensRevokedAt)
+    prev.mfaVerified === true
   );
 }
 
@@ -233,6 +251,7 @@ export function resolveMfaOnSessionCreate(input: {
     userId?: string;
     issuedAt?: number;
     expiresAt?: number;
+    sessionId?: string;
     mfaRequired?: boolean;
     mfaVerified?: boolean;
     mfaCompletedAt?: number;
@@ -343,6 +362,7 @@ export async function createSession(
     userId: session.userId,
     issuedAt: session.issuedAt,
     expiresAt: session.expiresAt,
+    sessionId: session.sessionId,
     mfaRequired: session.mfaRequired,
     mfaVerified: session.mfaVerified,
     mfaCompletedAt: session.mfaCompletedAt,
@@ -402,6 +422,12 @@ export async function createSession(
   });
 
   session.userId = userId;
+  // the every-load re-mint of a live sign-in keeps its id, so signing out ends the copies of
+  // the cookie taken before this one too
+  session.sessionId =
+    typeof prev.sessionId === 'string' && isLiveSessionOf(prev, userId, now, resolved)
+      ? prev.sessionId
+      : crypto.randomUUID();
   session.issuedAt = now;
   session.expiresAt = expiresAt;
   session.mfaRequired = mfa.mfaRequired;
@@ -577,12 +603,22 @@ export async function evaluateSessionMfa(
   return { outcome: 'pass', userId: session.userId, requiresSetup };
 }
 
-/** Destroy the session (sign out). */
+/**
+ * Sign out: end the session on the server, so a copy of the cookie is refused too, then clear
+ * this browser's. A dead cookie, or one minted before session ids, has nothing to end. The
+ * cookie is cleared even when ending it fails, and the failure still reaches the caller.
+ */
 export async function destroySession(): Promise<void> {
   const session = await getSession();
-  const userId = session.userId;
+  const { userId, sessionId, expiresAt } = session;
 
-  session.destroy();
+  try {
+    if (userId && sessionId && typeof expiresAt === 'number' && expiresAt > Date.now()) {
+      await endSession(userId, sessionId, expiresAt);
+    }
+  } finally {
+    session.destroy();
+  }
 
   if (userId) {
     console.log('[Session] Destroyed for user:', userId);
