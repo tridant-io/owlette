@@ -156,7 +156,7 @@ the server call is `PATCH /api/sites/{siteId}/members/{uid}` with `{ "role": "ad
 
 the server enforces:
 
-- the **owner's** role, swoop mode and access cannot change (`409 cannot_change_owner_role`). ownership moves only by transfer, so a site is never left without one
+- the **owner's** role, swoop mode and access cannot change (`409 cannot_change_owner_role`). ownership moves only by [transfer](#transferring-ownership), so a site is never left without one
 - only `admin` and `member` can be assigned
 - you cannot change your **own** row (`403 cannot_modify_own_membership`)
 - the person must already be on the site (`404`)
@@ -169,4 +169,14 @@ to narrow someone's access to some of this site's machines, set their [machine s
 
 ## transferring ownership
 
-`POST /api/sites/{siteId}/transfer-ownership` hands the site to another account in one step, or [`owlette site transfer-ownership`](/docs/cli/reference/site#transfer-ownership) from a terminal. only the current owner can do it, or one of owlette's superadmins who is a member of the site. the new owner does not have to be on the site already, and gets the whole site whatever their access was; the outgoing owner stays on as an admin, and can then be removed like anyone else. there is no dashboard control for it.
+the owner hands the site to someone already on it:
+
+1. open the row menu of the person who should own it.
+2. select `transfer ownership...`.
+3. read the dialog, then click **transfer ownership**.
+
+the dialog names the new owner and says what you become: you stay on as an admin, and can't take ownership back yourself. the new owner gets the whole site and swoop control, whatever their [access](#machine-scope) and [swoop mode](#swoop-mode) were, and deleting the site and transferring it again become theirs. the list then shows them as `owner` and you as `admin`, and you can be removed like anyone else. a billed site's billing follows the transfer: it stops at the end of its period, and the new owner [upgrades](/docs/plans#upgrading-a-site) it again.
+
+`transfer ownership...` is on every row but the owner's, for the owner and for one of owlette's superadmins who is a member of the site, whose own row does not offer it either; that dialog names the owner who stays on as an admin. a site admin does not get it: the server refuses them (`403 not_owner`). a refused transfer keeps the dialog open and says why, for example **the new owner already has a site on owlette free** when [plans](/docs/plans) apply and this site is on owlette free.
+
+the API equivalent is `POST /api/sites/{siteId}/transfer-ownership` with `{ "successorUid": "<uid>" }`, and [`owlette site transfer-ownership`](/docs/cli/reference/site#transfer-ownership) does it from a terminal. both can hand the site to an account that is not on it yet, which the same step adds; the dashboard offers only the people in the list.

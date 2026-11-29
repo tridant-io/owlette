@@ -6,8 +6,9 @@
  * their site role, effective swoop and machine scope, the row menus (change
  * access on rows other than your own and the owner's, remove on every row but
  * the owner's), removal with talon successors from the site's own owners and
- * admins, the owner refusal matched by its code, and the add and change access
- * dialogs mounted only while open, with the site's machines.
+ * admins, the owner refusal matched by its code, the add and change access
+ * dialogs mounted only while open, with the site's machines, and the owner's
+ * transfer of the site to another member.
  */
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -32,8 +33,10 @@ jest.mock('@/lib/toast', () => ({
   toast: { success: jest.fn(), error: jest.fn(), info: jest.fn(), warning: jest.fn() },
 }));
 
+// whether the signed-in person passes isSiteOwner: the owner, or a superadmin
+let mockOwnsSite = false;
 jest.mock('@/contexts/AuthContext', () => ({
-  useAuth: () => ({ user: { uid: 'me' } }),
+  useAuth: () => ({ user: { uid: 'me' }, isSiteOwner: () => mockOwnsSite }),
 }));
 
 jest.mock('@/hooks/useSiteMembers', () => ({
@@ -130,6 +133,7 @@ function removed(overrides: Partial<RemoveSiteMemberResult> = {}): RemoveSiteMem
 beforeEach(() => {
   mockAddDialog = undefined;
   mockAccessDialog = undefined;
+  mockOwnsSite = false;
   hook = {
     members: MEMBERS,
     loading: false,
@@ -138,6 +142,9 @@ beforeEach(() => {
     addMember: jest.fn(),
     updateMember: jest.fn(),
     removeMember: jest.fn(() => Promise.resolve(removed())),
+    transferOwnership: jest.fn((uid: string) =>
+      Promise.resolve({ siteId: 'elm-gate', previousOwnerUid: 'me', newOwnerUid: uid }),
+    ),
   };
   jest.mocked(useSiteMembers).mockImplementation(() => hook);
   fetchSiteAuthored.mockResolvedValue({ count: 0, talons: [] });
@@ -628,5 +635,103 @@ describe('removing a member', () => {
 
     expect(hook.removeMember).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog', { name: 'remove member' })).toBeNull();
+  });
+});
+
+describe('transferring ownership', () => {
+  // the signed-in person owns the site
+  const ME_OWNER = member('me', { email: 'me@example.com', role: 'owner' });
+
+  function asOwner() {
+    mockOwnsSite = true;
+    hook.members = [ME_OWNER, ADA, KIM, MAX];
+  }
+
+  async function startTransferring(user: User, name: string) {
+    await openMenu(user, name);
+    await user.click(screen.getByRole('menuitem', { name: 'transfer ownership...' }));
+    return screen.getByRole('dialog', { name: 'transfer ownership' });
+  }
+
+  it.each<[string, string]>([
+    ['an admin', 'ada@example.com'],
+    ['a member limited to some machines', 'kim@example.com'],
+    ['a member with no email, by name', 'max reyes'],
+  ])('is offered to the owner on %s', async (_, name) => {
+    asOwner();
+    const user = renderSection();
+
+    expect(await openMenu(user, name)).toEqual(['change access...', 'transfer ownership...', 'remove...']);
+  });
+
+  it("leaves the owner's own row a dash", () => {
+    asOwner();
+    renderSection();
+
+    expect(cellOf('me@example.com', 'actions')).toHaveTextContent(/^—$/);
+  });
+
+  it('is not offered to a site admin, who the route refuses', async () => {
+    const user = renderSection();
+
+    expect(await openMenu(user, 'ada@example.com')).toEqual(['change access...', 'remove...']);
+  });
+
+  it('confirms who becomes the owner and that you stay an admin, then transfers and toasts', async () => {
+    asOwner();
+    const user = renderSection();
+
+    const dialog = await startTransferring(user, 'kim@example.com');
+    expect(dialog).toHaveAccessibleDescription('make kim@example.com the owner of this site?');
+    expect(dialog).toHaveTextContent('they get the whole site and swoop control, whatever their access was');
+    expect(dialog).toHaveTextContent("you stay on as an admin, and can't take ownership back yourself.");
+
+    await user.click(within(dialog).getByRole('button', { name: 'transfer ownership' }));
+
+    expect(hook.transferOwnership).toHaveBeenCalledWith('u-kim');
+    expect(toast.success).toHaveBeenCalledWith('ownership transferred', {
+      description: 'kim@example.com now owns this site.',
+    });
+    expect(screen.queryByRole('dialog', { name: 'transfer ownership' })).toBeNull();
+  });
+
+  it('names the owner who stays on when a superadmin on the site transfers it, and never offers their own row', async () => {
+    // a superadmin's isSiteOwner is true on every site; on this one they hold an admin row
+    mockOwnsSite = true;
+    const user = renderSection();
+
+    expect(await openMenu(user, 'me@example.com')).toEqual(['remove...']);
+    await user.keyboard('{Escape}');
+
+    const dialog = await startTransferring(user, 'ada@example.com');
+    expect(dialog).toHaveTextContent('olive@example.com stays on as an admin.');
+  });
+
+  it("toasts a refusal's detail and stays open to pick someone else", async () => {
+    asOwner();
+    const detail =
+      'the new owner already has a site on owlette free. they need to upgrade it, or delete it, before taking this one.';
+    hook.transferOwnership = jest.fn(() => Promise.reject(new SiteMemberApiError(402, detail, 'plan_required')));
+    const user = renderSection();
+
+    const dialog = await startTransferring(user, 'ada@example.com');
+    await user.click(within(dialog).getByRole('button', { name: 'transfer ownership' }));
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith('could not transfer ownership', { description: detail }),
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(within(dialog).getByRole('button', { name: 'transfer ownership' })).toBeEnabled();
+  });
+
+  it('cancel transfers nothing', async () => {
+    asOwner();
+    const user = renderSection();
+
+    const dialog = await startTransferring(user, 'ada@example.com');
+    await user.click(within(dialog).getByRole('button', { name: 'cancel' }));
+
+    expect(hook.transferOwnership).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog', { name: 'transfer ownership' })).toBeNull();
   });
 });

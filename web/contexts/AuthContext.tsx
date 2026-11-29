@@ -172,15 +172,6 @@ const destroySessionCookie = async (): Promise<boolean> => {
   }
 };
 
-async function readApiError(response: Response, fallback: string): Promise<string> {
-  try {
-    const body = await response.json();
-    return body.detail ?? body.title ?? `${fallback} (${response.status})`;
-  } catch {
-    return `${fallback} (${response.status})`;
-  }
-}
-
 const bootstrapUserDocument = async (
   user: User,
   displayName: string,
@@ -1298,9 +1289,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         headers: { 'idempotency-key': `account-delete-${userId}` },
       });
       if (!response.ok) {
-        const message = await readApiError(response, 'Failed to delete account data');
-        // a 409 is a refusal the server words for the person: it says why and names the site
-        throw Object.assign(new Error(message), { refused: response.status === 409 });
+        const body = ((await response.json().catch(() => null)) ?? {}) as {
+          detail?: string;
+          title?: string;
+          ownedSharedSites?: unknown;
+        };
+        const message = body.detail ?? body.title ?? `Failed to delete account data (${response.status})`;
+        // a 409 is a refusal the server words for the person: it says why and names the site.
+        // a needs_successor one also carries the sites' ids, so the dialog can link to their members
+        const ownedSharedSites = Array.isArray(body.ownedSharedSites)
+          ? body.ownedSharedSites.filter((siteId): siteId is string => typeof siteId === 'string')
+          : [];
+        throw Object.assign(new Error(message), { refused: response.status === 409, ownedSharedSites });
       }
 
       // No client-side auth.deleteUser(): deleteOwnAccount.server.ts already

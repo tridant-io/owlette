@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
+import Link from 'next/link';
 import { useAuth } from '@/contexts/AuthContext';
 import { UserAvatar } from '@/components/UserAvatar';
 import { cropAndResizeSquare } from '@/lib/imageUtils';
@@ -21,6 +22,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { IconButton } from '@/components/ui/icon-button';
 import { FormError } from '@/components/ui/form-error';
 import { useFieldError } from '@/hooks/useFieldError';
+import { useSites } from '@/hooks/useFirestore';
+import { ACCOUNT_DELETE_SHARED_HOW } from '@/lib/accountDeletion';
+import { siteSettingsPath } from '@/lib/siteSettingsPath';
 import { HootIcon } from '@/components/icons/HootIcon';
 import { ApiKeysManager } from '@/components/ApiKeysManager';
 import { useScrollFade } from '@/hooks/useScrollFade';
@@ -101,6 +105,16 @@ export function AccountSettingsDialog({ open, onOpenChange, initialSection }: Ac
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deletePassword, setDeletePassword] = useState('');
   const [deleting, setDeleting] = useState(false);
+  // the sites a needs_successor refusal named, linked to their members until the confirm closes
+  const [sharedSiteIds, setSharedSiteIds] = useState<string[] | undefined>(undefined);
+  // their names, read only once a refusal has named them
+  const { sites: sharedSites } = useSites(sharedSiteIds ? user?.uid : undefined, sharedSiteIds, false);
+
+  const closeDeleteConfirm = () => {
+    setShowDeleteConfirm(false);
+    setDeletePassword('');
+    setSharedSiteIds(undefined);
+  };
 
   const fetchLlmModels = async (provider: string) => {
     setLlmModelsLoading(true);
@@ -170,8 +184,7 @@ export function AccountSettingsDialog({ open, onOpenChange, initialSection }: Ac
       setConfirmPassword('');
       clearPassword();
       setShowPasswordSection(false);
-      setShowDeleteConfirm(false);
-      setDeletePassword('');
+      closeDeleteConfirm();
       setLlmApiKey('');
       setShowLlmKey(false);
       setActiveSection('profile');
@@ -341,11 +354,15 @@ export function AccountSettingsDialog({ open, onOpenChange, initialSection }: Ac
   const handleDeleteAccount = async () => {
     if (!deletePassword) return;
     setDeleting(true);
+    setSharedSiteIds(undefined);
     try {
       await deleteAccount(deletePassword);
       setShowDeleteConfirm(false);
       onOpenChange(false);
-    } catch {
+    } catch (error: unknown) {
+      // AuthContext has toasted why; a needs_successor refusal also names the sites to hand on
+      const siteIds = (error as { ownedSharedSites?: string[] } | null)?.ownedSharedSites;
+      if (siteIds?.length) setSharedSiteIds(siteIds);
       setDeleting(false);
     }
   };
@@ -1147,7 +1164,7 @@ export function AccountSettingsDialog({ open, onOpenChange, initialSection }: Ac
         </div>
 
         {/* Delete Confirmation Dialog */}
-        <Dialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
+        <Dialog open={showDeleteConfirm} onOpenChange={(next) => (next ? setShowDeleteConfirm(true) : closeDeleteConfirm())}>
           <DialogContent className="border-border text-foreground">
             <DialogHeader>
               <DialogTitle className="text-danger flex items-center gap-2">
@@ -1183,14 +1200,33 @@ export function AccountSettingsDialog({ open, onOpenChange, initialSection }: Ac
                   autoFocus
                 />
               </div>
+              {/* the toast says why, and goes; this says where to transfer, and stays */}
+              {sharedSiteIds && (
+                <div className="space-y-2 rounded-md border border-border bg-card p-4">
+                  <p className="text-sm text-foreground">{ACCOUNT_DELETE_SHARED_HOW(sharedSiteIds.length)}</p>
+                  <ul className="space-y-1 text-sm">
+                    {sharedSiteIds.map((siteId) => (
+                      <li key={siteId} className="wrap-anywhere">
+                        <Link
+                          href={siteSettingsPath(siteId, 'members')}
+                          onClick={() => {
+                            closeDeleteConfirm();
+                            onOpenChange(false);
+                          }}
+                          className="hl-link text-accent-cyan"
+                        >
+                          {`members of ${sharedSites.find((site) => site.id === siteId)?.name ?? siteId}`}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
             <DialogFooter>
               <Button
                 variant="ghost"
-                onClick={() => {
-                  setShowDeleteConfirm(false);
-                  setDeletePassword('');
-                }}
+                onClick={closeDeleteConfirm}
                 className="bg-secondary border border-border cursor-pointer"
                 disabled={deleting}
               >
