@@ -277,6 +277,8 @@ test.describe('a tridant link that comes back to the billing section', () => {
     await expect(page).toHaveURL(cleanUrl);
     await expect(linkResult(page)).toBeVisible();
 
+    // shot once the plan has loaded under the notice
+    await expect(page.getByRole('region', { name: 'billing' }).getByRole('button', { name: 'upgrade' })).toBeVisible();
     for (const width of [1280, 375]) {
       await page.setViewportSize({ width, height: 812 });
       for (const colorScheme of ['light', 'dark'] as const) {
