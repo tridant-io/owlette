@@ -134,5 +134,5 @@ export const POST = withRateLimit(
       return apiError(error, 'agent/screenshot');
     }
   },
-  { strategy: 'api', identifier: 'ip' }
+  { strategy: 'agent', identifier: 'machine' }
 );
