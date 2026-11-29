@@ -22,7 +22,14 @@ import { MAX_MACHINE_SCOPE } from '@/lib/machineAccess';
 import type { TalonDoc } from '@/lib/talons/types';
 import { dedicatedUser, seedDedicatedUser } from '../../helpers/coverageSeed';
 import { getAdminAuth, getAdminDb } from '../../helpers/emulator';
-import { grantMembership, seedMachine, seedSite, setSiteSwoop, type TestUser } from '../../helpers/seed';
+import {
+  grantMembership,
+  heartbeatOnlineMachines,
+  seedMachine,
+  seedSite,
+  setSiteSwoop,
+  type TestUser,
+} from '../../helpers/seed';
 
 test.use({ storageState: { cookies: [], origins: [] } });
 test.describe.configure({ mode: 'serial' });
@@ -43,6 +50,8 @@ let siteAdmin: TestUser;
 let target: TestUser;
 let newbie: TestUser;
 let restoreSwoop: () => Promise<void>;
+
+test.beforeEach(() => heartbeatOnlineMachines(SITE));
 
 test.beforeAll(async () => {
   // `sites: []`: dedicatedUser puts every user on site-A

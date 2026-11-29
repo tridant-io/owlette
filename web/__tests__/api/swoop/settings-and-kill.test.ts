@@ -105,6 +105,7 @@ jest.mock('@/lib/tridantEntitlements.server', () => ({
 import { GET, PATCH } from '@/app/api/sites/[siteId]/swoop-settings/route';
 import { POST as KILL } from '@/app/api/sites/[siteId]/machines/[machineId]/swoop/kill/route';
 import { POST as START_SESSION } from '@/app/api/sites/[siteId]/machines/[machineId]/swoop/sessions/route';
+import logger from '@/lib/logger';
 
 const SITE = 'site-a';
 const MACHINE = 'machine-1';
@@ -114,6 +115,10 @@ const MEMBER = 'user-member';
 const SID = 'sid0000000000000000000000000001';
 const OTHER_SID = 'sid0000000000000000000000000002';
 const FP = 'sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99';
+const DAY_SEC = 24 * 60 * 60;
+
+/** a machine doc as a running agent keeps it: the flag, and a heartbeat in seconds */
+const live = () => ({ online: true, lastHeartbeat: Math.floor(Date.now() / 1000) });
 
 /** Documents the routes read, keyed by their full Firestore path. */
 const staged = new Map<string, Record<string, unknown> | null>();
@@ -188,14 +193,14 @@ beforeEach(() => {
 
   staged.clear();
   staged.set(`sites/${SITE}/settings/swoop`, { enabled: false });
-  staged.set(`sites/${SITE}/machines/${MACHINE}`, { online: true });
+  staged.set(`sites/${SITE}/machines/${MACHINE}`, live());
   staged.set(`sites/${SITE}/machines/${OFFLINE_MACHINE}`, { online: false });
   mocks.get.mockImplementation((path: string) =>
     Promise.resolve(docSnapshot(path.split('/').pop() ?? '', staged.get(path) ?? null)),
   );
   // The machines query answers with the online machine only — the filter the
   // action asks for is asserted separately.
-  mocks.collectionGet.mockResolvedValue(querySnapshot([{ id: MACHINE, data: { online: true } }]));
+  mocks.collectionGet.mockResolvedValue(querySnapshot([{ id: MACHINE, data: live() }]));
 
   seedSiteOwner(SITE);
   seedMember(SITE, ADMIN, 'admin');
@@ -325,8 +330,8 @@ describe('PATCH swoop-settings', () => {
   it('a machine that went offline between the query and the write is skipped, not fatal', async () => {
     mocks.collectionGet.mockResolvedValue(
       querySnapshot([
-        { id: MACHINE, data: { online: true } },
-        { id: OFFLINE_MACHINE, data: { online: true } },
+        { id: MACHINE, data: live() },
+        { id: OFFLINE_MACHINE, data: live() },
       ]),
     );
 
@@ -339,6 +344,36 @@ describe('PATCH swoop-settings', () => {
     expect(status).toBe(200);
     expect((body.data as { refreshed: number }).refreshed).toBe(1);
     expect(commandWrites().map((c) => c.machineId)).toEqual([MACHINE]);
+  });
+
+  // the flag query can't read a heartbeat's age, so the dashboard's reading
+  // (lib/machineOnline.ts) runs on what it returns, before any refresh is tried
+  it('sends no swoop_refresh to a machine whose agent died with its flag stuck online, nor an asleep one', async () => {
+    const stuck = { online: true, lastHeartbeat: Math.floor(Date.now() / 1000) - 18 * DAY_SEC };
+    const asleep = { ...live(), asleep: true };
+    staged.set(`sites/${SITE}/machines/machine-stuck`, stuck);
+    staged.set(`sites/${SITE}/machines/machine-asleep`, asleep);
+    const warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    mocks.collectionGet.mockResolvedValue(
+      querySnapshot([
+        { id: MACHINE, data: live() },
+        { id: 'machine-stuck', data: stuck },
+        { id: 'machine-asleep', data: asleep },
+      ]),
+    );
+
+    const res = await PATCH(
+      createMockRequest(settingsUrl(), { method: 'PATCH', body: { enabled: true } }),
+      siteContext(),
+    );
+    const { status, body } = await parseResponse(res);
+
+    expect(status).toBe(200);
+    expect((body.data as { refreshed: number }).refreshed).toBe(1);
+    expect(commandWrites().map((c) => c.machineId)).toEqual([MACHINE]);
+    // nothing was attempted and refused, so nothing reads as a failed delivery
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it('does not re-notify when enablement did not change', async () => {
@@ -723,7 +758,7 @@ describe('swoop kill and settings — a machine scope', () => {
       .map(([, entry]) => entry.denyReason);
 
   // the other machine is on the site, so only the scope can refuse it
-  beforeEach(() => staged.set(`sites/${SITE}/machines/${OTHER_MACHINE}`, { online: true }));
+  beforeEach(() => staged.set(`sites/${SITE}/machines/${OTHER_MACHINE}`, live()));
 
   describe.each([
     ['a scoped admin', ADMIN, 'admin', {}],

@@ -51,6 +51,17 @@ export function machineStatus(
   };
 }
 
+/**
+ * the ids of a site's machines that read online as the dashboard reads them. the
+ * query narrows to the flag; the heartbeat's age, which a query can't express,
+ * drops a flag stuck true over a dead agent, and `asleep` drops a sleeping one.
+ */
+export async function onlineMachineIds(db: FirebaseFirestore.Firestore, siteId: string): Promise<string[]> {
+  const flagged = await db.collection('sites').doc(siteId).collection('machines').where('online', '==', true).get();
+  const nowSec = Math.floor(Date.now() / 1000);
+  return flagged.docs.filter((d) => machineOnlineState(d.data(), nowSec) === 'online').map((d) => d.id);
+}
+
 function heartbeatToIso(v: unknown): string | null {
   if (v === null || v === undefined) return null;
   if (v instanceof Timestamp) return v.toDate().toISOString();

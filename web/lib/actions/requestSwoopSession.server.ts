@@ -22,6 +22,7 @@
 import { getAdminDb } from '@/lib/firebase-admin';
 import { stampCommand } from '@/lib/commandLifecycle';
 import { emitMutation } from '@/lib/auditLogClient';
+import { machineOnlineState } from '@/lib/machineOnline';
 import type { Actor } from '@/lib/capabilities';
 import { FieldValue } from 'firebase-admin/firestore';
 
@@ -81,7 +82,7 @@ export interface RequestSwoopSessionResult {
 export interface RequestSwoopSessionOptions {
   /** Injected Firestore for tests; production omits it. */
   db?: ReturnType<typeof getAdminDb>;
-  /** Override the wall-clock `now` — unit tests use this for deterministic command ids. */
+  /** Override the wall-clock `now`, which mints the command id and ages the heartbeat for the online check. */
   now?: () => number;
 }
 
@@ -165,10 +166,11 @@ export async function requestSwoopSession(
     );
   }
   const machineData = machineSnap.data() ?? {};
-  // a kill is queued even for an offline machine: when it comes back it may
-  // still be running a streamer from before it dropped, and the polled command
-  // is the last-resort path that stops it (plan.md D11).
-  if (machineData.online === false && cmdType !== 'swoop_kill') {
+  // offline as the dashboard reads it, asleep included. a kill is queued even
+  // for an offline machine: when it comes back it may still be running a
+  // streamer from before it dropped, and the polled command is the last-resort
+  // path that stops it (plan.md D11).
+  if (machineOnlineState(machineData, Math.floor(now / 1000)) !== 'online' && cmdType !== 'swoop_kill') {
     throw new RequestSwoopSessionError(
       409,
       'machine_offline',

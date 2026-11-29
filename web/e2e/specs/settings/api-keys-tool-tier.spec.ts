@@ -11,7 +11,7 @@ import { test, expect, type Locator, type Page } from '../../helpers/test';
 import { authenticator } from 'otplib';
 import { getAdminDb } from '../../helpers/emulator';
 import { dedicatedUser, seedDedicatedUser } from '../../helpers/coverageSeed';
-import { grantMembership, seedMachine, seedSite, type TestUser } from '../../helpers/seed';
+import { grantMembership, heartbeatOnlineMachines, seedMachine, seedSite, type TestUser } from '../../helpers/seed';
 
 authenticator.options = { step: 30, window: 1 };
 
@@ -96,6 +96,8 @@ async function createKey(page: Page, name: string, tierLabel?: string): Promise<
   await dialog.getByRole('button', { name: /^create key$/i }).click();
   return (await response).status();
 }
+
+test.beforeEach(() => heartbeatOnlineMachines(SITE_ID));
 
 test.beforeAll(async () => {
   Object.assign(creator, await seedTotpUser('tool-tier-creator'));
