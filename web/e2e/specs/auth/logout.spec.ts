@@ -60,3 +60,21 @@ test('clicking sign out exits the authenticated surface and ends the session', a
     await elsewhere.close();
   }
 });
+
+test('a sign-out the server could not record says so, and still signs this browser out', async ({ page }) => {
+  const user = await seedDedicatedUser(dedicatedUser('member', `logout-unrecorded-${Date.now()}`));
+  await signIn(page, user);
+  // the route answers 500 when it cannot record the sign-out, and clears the cookie all the same
+  await page.route('**/api/auth/session', async (route) => {
+    if (route.request().method() !== 'DELETE') return route.continue();
+    await page.context().clearCookies({ name: '__session' });
+    await route.fulfill({ status: 500, json: { error: 'internal error' } });
+  });
+
+  await page.getByTestId('user-menu-trigger').click();
+  await page.getByRole('menuitem', { name: /sign out/i }).click();
+
+  await expect(page.getByText('sign-out not confirmed')).toBeVisible();
+  await expect(page.getByText('Signed Out', { exact: true })).toHaveCount(0);
+  await expect(page).toHaveURL(signedOutUrlPattern, { timeout: 10_000 });
+});
