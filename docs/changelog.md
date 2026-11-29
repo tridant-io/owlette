@@ -22,6 +22,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 - deleting your account no longer unpairs the machines you paired on sites you don't own. [more](https://owlette.app/docs/dashboard/account-settings#danger-zone)
 - admin → alerts no longer goes blank while a site's rules load, which also lost an address being typed into activity emails.
 - **add machine** says a silent-install code pairs one machine: generate one per machine. [more](https://owlette.app/docs/agent/installation#method-2-silent-install-with-add)
+- pairing many machines from one network no longer stops on a rate limit partway through. [more](https://owlette.app/docs/api/rate-limits)
 
 ## [4.2.8] - 2026-11-28
 
