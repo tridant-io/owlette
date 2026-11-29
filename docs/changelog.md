@@ -15,6 +15,8 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 - the **Low Disk** alert preset fires on a nearly full disk, not an empty one; edit older ones to `>` 90. [more](https://owlette.app/docs/dashboard/admin/email-alerts#threshold-alert-rules)
 - a desktop app switch, such as **start on login**, sits right beside its label, not across the window.
+- the desktop app's dialogs, such as **settings**, open without a focus ring on their first control.
+- the desktop app's restart countdown spaces its clock evenly between the message, its status and the pause switch.
 - a display layout's **test** result reads in lowercase, as the rest of the dashboard does.
 - a display layout's **test** shows why it failed, and stops spinning after 45 seconds when the machine never answers.
 - **admin** → **hoot** says a machine "may act on others" only while its switch is on.

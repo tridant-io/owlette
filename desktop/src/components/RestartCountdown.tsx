@@ -12,6 +12,7 @@ import {
 import { InlineNotice } from '@/components/ui/inline-notice'
 import { Switch } from '@/components/ui/switch'
 import { runAgent } from '@/lib/agentCli'
+import { focusDialogItself } from '@/lib/dialogFocus'
 import {
   formatRemaining,
   hasExpired,
@@ -102,26 +103,32 @@ export function RestartCountdown({ open, onClose }: RestartCountdownProps) {
   return (
     <Dialog open={open}>
       <DialogContent
-        className="sm:max-w-sm"
+        className="outline-none sm:max-w-sm"
         showCloseButton={false}
+        // focus starts on the dialog, never on restart now, where an enter would
+        // reboot the machine; tab starts at the pause switch
+        onOpenAutoFocus={focusDialogItself}
         onEscapeKeyDown={(event) => event.preventDefault()}
         onInteractOutside={(event) => event.preventDefault()}
         data-testid="restart-countdown"
       >
+        {/* the description, clock and status trim their boxes to cap height and
+            baseline, so the dialog's one gap is the space between them, as it is
+            above the pause row's border; their leading made it look uneven */}
         <DialogHeader>
           <DialogTitle>a process keeps failing</DialogTitle>
-          <DialogDescription>
+          <DialogDescription className="[text-box:trim-end_cap_alphabetic]">
             owlette could not keep it running. restarting this machine usually recovers it.
           </DialogDescription>
         </DialogHeader>
 
         <p
-          className="text-center font-mono text-4xl font-semibold tabular-nums"
+          className="text-center font-mono text-4xl font-semibold tabular-nums [text-box:trim-both_cap_alphabetic]"
           data-testid="restart-remaining"
         >
           {formatRemaining(state.remaining)}
         </p>
-        <p className="text-center text-sm text-muted-foreground">
+        <p className="text-center text-sm text-muted-foreground [text-box:trim-both_cap_alphabetic]">
           {state.paused ? 'countdown paused' : 'restarting automatically'}
         </p>
 
