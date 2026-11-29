@@ -10,8 +10,11 @@ import { scrubSecrets } from '@/lib/logSanitize';
 
 const REDACTED = '[redacted]';
 
-// header and field names whose value is a credential whatever it looks like
-const CREDENTIAL_KEY = /^(?:(?:proxy-)?authorization|(?:set-)?cookie)$|token|secret|password|api[_-]?key/i;
+// header and field names whose value is a credential whatever it looks like.
+// `x-owlette-edge` carries EDGE_SHARED_SECRET; the cron, internal and cortex
+// headers match `secret`.
+const CREDENTIAL_KEY =
+  /^(?:(?:proxy-)?authorization|(?:set-)?cookie|x-owlette-edge)$|token|secret|password|api[_-]?key/i;
 
 type QueryString = NonNullable<RequestEventData['query_string']>;
 type Contexts = NonNullable<ErrorEvent['contexts']>;
