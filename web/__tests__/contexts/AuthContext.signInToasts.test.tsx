@@ -14,6 +14,7 @@ jest.mock('@/lib/firebase', () => ({ auth: {}, db: {}, storage: null }));
 const signInWithEmailAndPassword = jest.fn();
 const createUserWithEmailAndPassword = jest.fn();
 const signInWithPopup = jest.fn();
+const deleteUser = jest.fn();
 
 jest.mock('firebase/auth', () => ({
   onAuthStateChanged: jest.fn(() => () => {}),
@@ -27,6 +28,7 @@ jest.mock('firebase/auth', () => ({
   updateProfile: jest.fn(),
   updatePassword: jest.fn(),
   reauthenticateWithCredential: jest.fn(),
+  deleteUser: (...args: unknown[]) => deleteUser(...args),
 }));
 
 jest.mock('firebase/firestore', () => ({
@@ -57,6 +59,7 @@ jest.mock('@/lib/toast', () => ({
 }));
 
 import { toast } from '@/lib/toast';
+import { sanitizeError } from '@/lib/errorHandler';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 
 let auth: ReturnType<typeof useAuth>;
@@ -132,4 +135,31 @@ it('a sign-up leaves its success to the page, which signs the user straight in',
   });
 
   expect(toast.success).not.toHaveBeenCalled();
+});
+
+// the browser makes the firebase account before bootstrap checks turnstile, and the
+// listener's retry carries no token, so a refused sign-up that kept its account could
+// neither register again nor get in.
+it('a sign-up whose bot check is refused deletes the new account and throws the refusal', async () => {
+  const user = { uid: 'dylan', email: 'dylan@example.com', getIdToken: async () => 't' };
+  createUserWithEmailAndPassword.mockResolvedValue({ user });
+  deleteUser.mockResolvedValue(undefined);
+  global.fetch = jest.fn(async () => ({
+    ok: false,
+    status: 403,
+    text: async () => '{"title":"forbidden","detail":"challenge verification failed"}',
+  })) as unknown as typeof fetch;
+  mount();
+
+  let refusal: unknown;
+  await act(async () => {
+    refusal = await auth.signUp('dylan@example.com', 'a-long-password').then(
+      () => 'resolved',
+      (error: unknown) => error,
+    );
+  });
+
+  expect(deleteUser).toHaveBeenCalledWith(user);
+  expect(sanitizeError(refusal)).toBe('verification failed. please complete the verification challenge and try again');
+  expect(toast.error).not.toHaveBeenCalled();
 });

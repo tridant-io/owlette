@@ -9,10 +9,12 @@
  * the code still lands in the auth emulator), and /verify-email consumes it.
  * The banner itself sits in the app header, which a new account cannot reach
  * before 2fa setup — it is unit-tested (VerifyEmailBanner.test.tsx).
+ *
+ * And a sign-up the bot check refuses at bootstrap leaves no account behind.
  */
 
-import { test, expect } from '@playwright/test';
-import { AUTH_EMULATOR_URL, EMULATOR_PROJECT_ID, getAdminDb } from '../../helpers/emulator';
+import { test, expect, type Page } from '@playwright/test';
+import { AUTH_EMULATOR_URL, EMULATOR_PROJECT_ID, getAdminAuth, getAdminDb } from '../../helpers/emulator';
 
 // Fresh context — no storageState, so the browser starts unauthenticated.
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -31,13 +33,7 @@ async function verifyEmailOobCode(email: string): Promise<string | null> {
   return match?.oobCode ?? null;
 }
 
-test('new signup writes role: member, redirects to /setup-2fa, and can verify its email', async ({ page }) => {
-  // Unique per run so re-runs cannot collide with seeded users, even though
-  // global-setup resets the emulator.
-  const stamp = Date.now();
-  const email = `new-signup-${stamp}@e2e.test`;
-  const password = 'e2e-new-signup-password';
-
+async function fillRegisterForm(page: Page, email: string, password: string): Promise<void> {
   await page.goto('/register');
 
   // Email FIRST: the form is progressive — name and password only mount once
@@ -54,6 +50,16 @@ test('new signup writes role: member, redirects to /setup-2fa, and can verify it
   if (await termsCheckbox.isVisible().catch(() => false)) {
     await termsCheckbox.check();
   }
+}
+
+test('new signup writes role: member, redirects to /setup-2fa, and can verify its email', async ({ page }) => {
+  // Unique per run so re-runs cannot collide with seeded users, even though
+  // global-setup resets the emulator.
+  const stamp = Date.now();
+  const email = `new-signup-${stamp}@e2e.test`;
+  const password = 'e2e-new-signup-password';
+
+  await fillRegisterForm(page, email, password);
 
   await page.getByRole('button', { name: /create account|sign up|register/i }).first().click();
 
@@ -91,4 +97,43 @@ test('new signup writes role: member, redirects to /setup-2fa, and can verify it
   await page.goto(`/verify-email?oobCode=${encodeURIComponent(oobCode)}`);
   await expect(page.getByRole('heading', { name: 'email verified' })).toBeVisible();
   expect((await authAdmin.getUserByEmail(email)).emailVerified).toBe(true);
+});
+
+// the browser creates the firebase account before bootstrap checks turnstile. a
+// refusal there used to leave an account with no user doc: the page moved on to
+// /setup-2fa, and the address could neither register again nor get in.
+test('a refused bot check creates no account, says so, and the address can register again', async ({ page }) => {
+  const email = `refused-signup-${Date.now()}@e2e.test`;
+  const password = 'e2e-refused-signup-password';
+
+  // what a failed or blocked widget sends: bootstrap with no Turnstile token
+  await page.route('**/api/users/bootstrap', async (route) => {
+    const body = route.request().postDataJSON() ?? {};
+    delete body['cf-turnstile-response'];
+    await route.continue({ postData: JSON.stringify(body) });
+  });
+
+  await fillRegisterForm(page, email, password);
+  const submit = page.getByRole('button', { name: /create account/i });
+  await submit.click();
+
+  await expect(
+    page.getByText('verification failed. please complete the verification challenge and try again', { exact: true }),
+  ).toBeVisible({ timeout: 20_000 });
+  await expect(page).toHaveURL(/\/register$/);
+  // the deletion signs the browser out on purpose; it must not read as a lost session
+  await expect(page.getByText(/session expired/i)).toHaveCount(0);
+
+  await expect
+    .poll(() => getAdminAuth().getUserByEmail(email).then(() => 'exists', (err: { code?: string }) => err.code))
+    .toBe('auth/user-not-found');
+  const docs = await getAdminDb().collection('users').where('email', '==', email).get();
+  expect(docs.size).toBe(0);
+
+  // the same address goes through once the check passes
+  await page.unroute('**/api/users/bootstrap');
+  await expect(submit).toBeEnabled({ timeout: 20_000 });
+  await submit.click();
+  await expect(page).toHaveURL(/\/setup-2fa|\/login\?redirect=%2Fsetup-2fa/, { timeout: 20_000 });
+  expect((await getAdminAuth().getUserByEmail(email)).email).toBe(email);
 });

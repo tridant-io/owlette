@@ -14,10 +14,11 @@ import {
   updatePassword as firebaseUpdatePassword,
   reauthenticateWithCredential,
   EmailAuthProvider,
+  deleteUser,
 } from 'firebase/auth';
 import { doc, setDoc, onSnapshot } from 'firebase/firestore';
 import { auth, db, storage } from '@/lib/firebase';
-import { handleError, logError } from '@/lib/errorHandler';
+import { handleError, logError, SIGNUP_CHALLENGE_FAILED } from '@/lib/errorHandler';
 import { inAppDiagnostics, isPopupUnavailableError } from '@/lib/inAppBrowser';
 import { getBrowserTimezone } from '@/lib/timeUtils';
 import { parseAlertDelivery, type AlertDelivery } from '@/lib/alerts/delivery';
@@ -168,7 +169,8 @@ const bootstrapUserDocument = async (
   displayName: string,
   /**
    * Turnstile token from the register form. Omitted on the auth-state listener
-   * path (Google / recovery) — the server skips the challenge there.
+   * path, where the server skips the challenge only for a Google-only account:
+   * a password account's retry is refused.
    */
   turnstileToken?: string
 ): Promise<{ alreadyExists: boolean }> => {
@@ -188,7 +190,9 @@ const bootstrapUserDocument = async (
   });
 
   if (!response.ok) {
-    throw new Error(await response.text());
+    const error = new Error(await response.text());
+    // bootstrap's one 403 is its bot check refusing; the code gives it its own copy
+    throw response.status === 403 ? Object.assign(error, { code: SIGNUP_CHALLENGE_FAILED }) : error;
   }
 
   return response.json() as Promise<{ alreadyExists: boolean }>;
@@ -897,10 +901,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           );
         }
       } catch (bootstrapError: unknown) {
-        const err = bootstrapError as { message?: string } | null;
-        console.error('failed to bootstrap user document:', bootstrapError);
-        console.error('Error message:', err?.message);
-        // Don't throw: the onAuthStateChanged listener retries the bootstrap.
+        // no account without its user doc: the listener's retry carries no turnstile
+        // token, so bootstrap refuses it too and the address could neither register
+        // again nor sign in. seconds old, so the delete needs no re-auth.
+        intentionalSignOutRef.current = true;
+        try {
+          await deleteUser(userCredential.user);
+        } catch (deleteError: unknown) {
+          // the account survived, so a later sign-out is not this one
+          intentionalSignOutRef.current = false;
+          logError(deleteError, 'signup-orphan-cleanup');
+        }
+        throw bootstrapError;
       } finally {
         signUpBootstrapRef.current = null;
       }

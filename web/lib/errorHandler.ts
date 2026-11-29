@@ -1,6 +1,9 @@
 /** User-facing error strings that don't leak internal implementation detail. */
 import * as Sentry from '@sentry/nextjs';
 
+/** code on the error signUp throws when bootstrap's bot check refused; signUp has deleted the new account. */
+export const SIGNUP_CHALLENGE_FAILED = 'signup/challenge-failed';
+
 interface FirebaseError {
   code?: string;
   message?: string;
@@ -31,6 +34,8 @@ const FIREBASE_ERROR_MESSAGES: Record<string, string> = {
   'auth/popup-blocked': 'this browser blocked the sign-in window. open owlette.app in your browser, or sign in with your email',
   'auth/operation-not-supported-in-this-environment': 'Google sign-in is not available in this browser. open owlette.app in your browser, or sign in with your email',
   'auth/web-storage-unsupported': 'this browser is blocking the storage sign-in needs. try another browser, or sign in with your email',
+
+  [SIGNUP_CHALLENGE_FAILED]: 'verification failed. please complete the verification challenge and try again',
 
   'permission-denied': 'you do not have permission to perform this action',
   'not-found': 'the requested item could not be found',
