@@ -101,9 +101,10 @@ function AccessCell({ machineIds, machines }: { machineIds: string[] | null; mac
 /**
  * a site's members: who can reach it, their site role, their swoop mode and their
  * machine scope, and the owner's hand-over to one of them. every role word goes
- * through `displayRole`, so `superadmin` never reaches the screen.
+ * through `displayRole`, so `superadmin` never reaches the screen. `billed` says
+ * whether the site's billing runs, which a transfer stops at the period end.
  */
-export function SiteMembersSection({ siteId }: { siteId: string }) {
+export function SiteMembersSection({ siteId, billed }: { siteId: string; billed: boolean }) {
   const { user, isSiteOwner } = useAuth();
   // a superadmin without a member row reads the members and changes none (adr 0021)
   const memberLocked = useMemberLock(siteId);
@@ -407,6 +408,7 @@ export function SiteMembersSection({ siteId }: { siteId: string }) {
         <TransferOwnershipDialog
           member={transferTarget}
           outgoingOwner={outgoingOwner}
+          billed={billed}
           transferOwnership={transferOwnership}
           onOpenChange={(open) => {
             if (!open) setTransferTarget(null);

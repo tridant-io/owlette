@@ -96,7 +96,9 @@ jest.mock('@/components/admin/sites/SiteGeneralSection', () => ({
   },
 }));
 jest.mock('@/components/admin/sites/SiteMembersSection', () => ({
-  SiteMembersSection: ({ siteId }: { siteId: string }) => <div data-testid="members-section" data-site={siteId} />,
+  SiteMembersSection: ({ siteId, billed }: { siteId: string; billed: boolean }) => (
+    <div data-testid="members-section" data-site={siteId} data-billed={String(billed)} />
+  ),
 }));
 interface MachinesProps {
   siteId: string;
@@ -443,6 +445,17 @@ describe('sections', () => {
         mockSitePlan = { ...billed(null), plan: { ...billed(null).plan, isOwner: false } };
         renderSettings('site-b', 'billing');
         expect(sectionNames()).not.toContain('billing');
+      });
+
+      // its transfer confirm says the billing stops at the end of the period
+      it.each([
+        ['billed', billed(null), 'true'],
+        ['not billed', { plan: { isOwner: true, billing: null }, loading: false }, 'false'],
+      ])("tells the owner's members section whether the site is %s", (_, sitePlan, shown) => {
+        mockSitePlan = sitePlan;
+        renderSettings('site-c', 'members');
+
+        expect(screen.getByTestId('members-section')).toHaveAttribute('data-billed', shown);
       });
     });
   });

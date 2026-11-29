@@ -9,11 +9,15 @@
  *
  * the delete is live, so the site and both people are the spec's own. the control,
  * its confirm step and the refusal are shot at desktop and phone width, light and dark.
+ *
+ * a billed site's confirm says its billing stops at the end of the period (adr 0018);
+ * that site is billed through the plans seam and nothing is transferred.
  */
 
 import { test, expect, type Locator, type Page } from '../../helpers/test';
 import { getAdminAuth, getAdminDb } from '../../helpers/emulator';
 import { dedicatedUser, seedDedicatedUser } from '../../helpers/coverageSeed';
+import { CORE, clearPlanState, orgFor, siteEntitlements } from '../../helpers/plans';
 import { seedSite, type TestUser } from '../../helpers/seed';
 import { ACCOUNT_DELETE_SHARED } from '@/lib/accountDeletion';
 
@@ -22,6 +26,7 @@ test.use({ storageState: { cookies: [], origins: [] } });
 const RUN = Date.now().toString();
 const SITE_ID = `e2e-transfer-${RUN}`;
 const SITE_NAME = 'e2e transfer venue';
+const BILLING_LINE = 'its billing stops at the end of the period, and the new owner chooses its plan again.';
 
 async function signIn(page: Page, user: TestUser) {
   await page.goto('/login');
@@ -122,6 +127,8 @@ test('an owner hands their site to its admin, and can then delete their account'
     await page.setViewportSize({ width: 1280, height: 720 });
     await expect(confirm).toContainText(heir.email);
     await expect(confirm).toContainText('you stay on as an admin');
+    // nobody pays for this site
+    await expect(confirm).not.toContainText(BILLING_LINE);
     await confirm.getByRole('button', { name: 'transfer ownership', exact: true }).click();
 
     await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'ownership transferred' })).toBeVisible();
@@ -141,6 +148,60 @@ test('an owner hands their site to its admin, and can then delete their account'
   } finally {
     await Promise.allSettled([
       db.recursiveDelete(db.collection('sites').doc(SITE_ID)),
+      db.recursiveDelete(db.collection('users').doc(owner.uid)),
+      db.recursiveDelete(db.collection('users').doc(heir.uid)),
+      getAdminAuth().deleteUser(owner.uid),
+      getAdminAuth().deleteUser(heir.uid),
+    ]);
+  }
+});
+
+test("a billed site's transfer confirm says its billing stops at the end of the period", async ({ page }) => {
+  const db = getAdminDb();
+  const site = `e2e-transfer-billed-${RUN}`;
+  const owner = dedicatedUser('member', `xfer-billed-${RUN}`);
+  owner.sites = [site];
+  owner.siteRoles = { [site]: 'owner' };
+  const heir = dedicatedUser('member', `xfer-billed-heir-${RUN}`);
+  heir.sites = [site];
+  heir.siteRoles = { [site]: 'admin' };
+  await seedSite({ id: site, name: 'e2e billed venue', owner: owner.uid });
+  await seedDedicatedUser(owner);
+  await seedDedicatedUser(heir);
+  // core, billed to the owner's organization for this month, as the billing fake leaves a bought site
+  const now = new Date();
+  await siteEntitlements(site).set({
+    ...CORE,
+    orgId: orgFor(owner.uid),
+    billing: {
+      periodStart: Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1),
+      periodEnd: Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1),
+      endsAt: null,
+      cancelAtPeriodEnd: false,
+      productId: 'prd_owlette_core',
+      founders: false,
+    },
+  });
+  await db.doc(`sites/${site}`).update({ billing: { tier: 'core', founders: false, payerUid: owner.uid } });
+
+  try {
+    await signIn(page, owner);
+    await page.goto(`/admin/sites/${site}?section=members`);
+    const confirm = page.getByRole('dialog', { name: 'transfer ownership', exact: true });
+    await shoot(page, 'transfer-confirm-billed', async () => {
+      if (await confirm.isVisible()) return;
+      await page.getByRole('button', { name: `options for ${heir.email}`, exact: true }).click();
+      await page.getByRole('menuitem', { name: 'transfer ownership...', exact: true }).click();
+      await expect(confirm).toContainText(BILLING_LINE);
+    });
+
+    await confirm.getByRole('button', { name: 'cancel', exact: true }).click();
+    await expect(confirm).toBeHidden();
+    expect((await db.doc(`sites/${site}`).get()).data()?.owner).toBe(owner.uid);
+  } finally {
+    await Promise.allSettled([
+      clearPlanState([owner.uid, heir.uid], [site]),
+      db.recursiveDelete(db.collection('sites').doc(site)),
       db.recursiveDelete(db.collection('users').doc(owner.uid)),
       db.recursiveDelete(db.collection('users').doc(heir.uid)),
       getAdminAuth().deleteUser(owner.uid),

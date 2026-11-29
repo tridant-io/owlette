@@ -164,11 +164,11 @@ function watching(membersMayWatch: boolean) {
   });
 }
 
-function renderSection() {
+function renderSection(billed = false) {
   const user = userEvent.setup();
   render(
     <TooltipProvider>
-      <SiteMembersSection siteId="elm-gate" />
+      <SiteMembersSection siteId="elm-gate" billed={billed} />
     </TooltipProvider>,
   );
   return user;
@@ -333,7 +333,7 @@ describe('the access column', () => {
   it("lists a scoped row's machines by name in a tooltip, and an id the site no longer has as the id", async () => {
     render(
       <TooltipProvider delayDuration={0}>
-        <SiteMembersSection siteId="elm-gate" />
+        <SiteMembersSection siteId="elm-gate" billed={false} />
       </TooltipProvider>,
     );
 
@@ -352,7 +352,7 @@ describe('the access column', () => {
     });
     render(
       <TooltipProvider delayDuration={0}>
-        <SiteMembersSection siteId="elm-gate" />
+        <SiteMembersSection siteId="elm-gate" billed={false} />
       </TooltipProvider>,
     );
 
@@ -365,7 +365,7 @@ describe('the access column', () => {
     jest.mocked(useSiteMachines).mockReturnValue({ machines: null, error: null, refresh: jest.fn() });
     render(
       <TooltipProvider delayDuration={0}>
-        <SiteMembersSection siteId="elm-gate" />
+        <SiteMembersSection siteId="elm-gate" billed={false} />
       </TooltipProvider>,
     );
 
@@ -412,7 +412,7 @@ describe('row menus', () => {
   it('labels its options member options', async () => {
     render(
       <TooltipProvider delayDuration={0}>
-        <SiteMembersSection siteId="elm-gate" />
+        <SiteMembersSection siteId="elm-gate" billed={false} />
       </TooltipProvider>,
     );
 
@@ -693,6 +693,14 @@ describe('transferring ownership', () => {
       description: 'kim@example.com now owns this site.',
     });
     expect(screen.queryByRole('dialog', { name: 'transfer ownership' })).toBeNull();
+  });
+
+  it("hands the dialog whether the site is billed, which says its billing stops", async () => {
+    asOwner();
+    const user = renderSection(true);
+
+    const dialog = await startTransferring(user, 'ada@example.com');
+    expect(dialog).toHaveTextContent('its billing stops at the end of the period');
   });
 
   it('names the owner who stays on when a superadmin on the site transfers it, and never offers their own row', async () => {

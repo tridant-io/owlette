@@ -19,15 +19,18 @@ import { toast } from '@/lib/toast';
  * hands the site to `member`, as `POST /api/sites/{siteId}/transfer-ownership` does:
  * their row becomes the owner's, with the whole site and no swoop mode, and the
  * outgoing owner stays on as an admin. `outgoingOwner` names them, or is null when that is you.
+ * a billed site's billing stops at the end of its period, and the new owner upgrades again (adr 0018).
  */
 export function TransferOwnershipDialog({
   member,
   outgoingOwner,
+  billed,
   transferOwnership,
   onOpenChange,
 }: {
   member: SiteMember;
   outgoingOwner: string | null;
+  billed: boolean;
   transferOwnership: UseSiteMembersResult['transferOwnership'];
   onOpenChange: (open: boolean) => void;
 }) {
@@ -73,6 +76,11 @@ export function TransferOwnershipDialog({
           they get the whole site and swoop control, whatever their access was, and deleting the site or transferring
           it again becomes theirs to do.
         </p>
+        {billed && (
+          <p className="text-sm text-muted-foreground">
+            its billing stops at the end of the period, and the new owner chooses its plan again.
+          </p>
+        )}
         <div className="flex items-start gap-2 rounded-lg border border-warning-border bg-warning-surface p-3">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
           <p className="text-sm text-foreground wrap-anywhere">
