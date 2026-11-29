@@ -1295,7 +1295,7 @@ export default function DashboardPage() {
                       onClick={() => { setAddMachineTab('generate'); setAddMachineOpen(true); }}
                       className="hl-link hl-link-muted text-xs text-muted-foreground cursor-pointer"
                     >
-                      deploying many machines at once? generate a silent-install code
+                      adding a machine unattended? generate a silent-install code for it
                     </button>
                   </div>
                 )}

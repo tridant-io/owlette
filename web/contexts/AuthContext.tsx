@@ -140,7 +140,8 @@ const createSessionCookie = async (userId: string, idToken: string): Promise<voi
   }
 };
 
-const destroySessionCookie = async (): Promise<void> => {
+/** False when the server did not confirm it ended the session; the browser's cookie is gone either way. */
+const destroySessionCookie = async (): Promise<boolean> => {
   try {
     const response = await fetch('/api/auth/session', {
       method: 'DELETE',
@@ -149,8 +150,10 @@ const destroySessionCookie = async (): Promise<void> => {
     if (!response.ok) {
       console.error('[Session] Failed to destroy session:', await response.text());
     }
+    return response.ok;
   } catch (error) {
     console.error('[Session] Failed to destroy session:', error);
+    return false;
   }
 };
 
@@ -962,11 +965,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       intentionalSignOutRef.current = true;
       // the session before the user: once the user clears, pages send them to
       // /login, and a cookie still valid then bounces them straight back.
-      await destroySessionCookie();
+      const confirmed = await destroySessionCookie();
       await firebaseSignOut(auth);
-      toast.success('Signed Out', {
-        description: 'You have been signed out successfully.',
-      });
+      if (confirmed) {
+        toast.success('Signed Out', {
+          description: 'You have been signed out successfully.',
+        });
+      } else {
+        // this browser is out either way, but a copy of its cookie keeps working until the
+        // server records the sign-out
+        toast.error('sign-out not confirmed', {
+          description:
+            "the server didn't confirm it, so the session may still be open. sign in and sign out again to end it.",
+        });
+      }
     } catch (error: unknown) {
       // Leave the flag armed only for a sign-out that actually happened.
       intentionalSignOutRef.current = false;

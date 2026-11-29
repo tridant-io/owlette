@@ -372,7 +372,10 @@ export default function UninstallDialog({
 
                             return (
                               // single choice, but a second press clears it, so a
-                              // toggle button rather than a radio
+                              // toggle button rather than a radio. a row sweeps on hover
+                              // and keyboard focus like a menu row; the picked one keeps
+                              // its cyan tint unswept, as the screenshot history's shown
+                              // capture does
                               <button
                                 key={softwareKey}
                                 type="button"
@@ -381,7 +384,7 @@ export default function UninstallDialog({
                                 className={`block w-full text-left p-3 cursor-pointer transition-colors overflow-hidden relative ${
                                   isSelected
                                     ? 'bg-primary/10 border-l-4 border-l-primary'
-                                    : 'hover:bg-accent border-l-4 border-l-transparent'
+                                    : 'btn-sweep group border-l-4 border-l-transparent'
                                 }`}
                               >
                                 <span className="flex items-center gap-3">
@@ -390,8 +393,16 @@ export default function UninstallDialog({
                                     <span className={`block text-sm font-medium truncate ${isSelected ? 'text-primary' : ''}`} title={software.name}>
                                       {software.name}
                                     </span>
+                                    {/* muted misses aa on the sweep in dark, so a swept row's
+                                        publisher takes the stronger tone, as the page menu's
+                                        descriptions do */}
                                     {software.publisher && (
-                                      <span className="block text-xs text-muted-foreground truncate" title={software.publisher}>{software.publisher}</span>
+                                      <span
+                                        className="block text-xs text-muted-foreground truncate group-hover:text-accent-foreground/80 group-focus-visible:text-accent-foreground/80"
+                                        title={software.publisher}
+                                      >
+                                        {software.publisher}
+                                      </span>
                                     )}
                                   </span>
                                   {isSelected && <X className="h-4 w-4 shrink-0 ml-2 text-primary" aria-hidden="true" />}

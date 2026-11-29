@@ -2,7 +2,7 @@
 
 import { NextRequest } from 'next/server';
 import type { Ratelimit } from '@upstash/ratelimit';
-import { getClientIp, checkRateLimit, getRateLimitHeaders } from '@/lib/rateLimit';
+import { getClientIp, checkRateLimit, getRateLimitHeaders, peekRateLimit } from '@/lib/rateLimit';
 
 describe('getClientIp', () => {
   it('prefers CF-Connecting-IP (Cloudflare-set, unspoofable) over X-Forwarded-For', () => {
@@ -196,6 +196,47 @@ describe('checkRateLimit', () => {
       limit: jest.fn().mockRejectedValue(new Error('Redis connection failed')),
     };
     const result = await checkRateLimit(mockLimiter as unknown as Ratelimit, 'redis-error-fallback');
+    expect(result.success).toBe(true);
+  });
+});
+
+describe('peekRateLimit', () => {
+  it('spends nothing in memory, and refuses once checkRateLimit has spent the budget', async () => {
+    const id = 'peek-in-memory';
+    for (let i = 0; i < 20; i++) expect((await peekRateLimit(null, id)).success).toBe(true);
+    for (let i = 0; i < 15; i++) await checkRateLimit(null, id);
+
+    const denied = await peekRateLimit(null, id);
+    expect(denied.success).toBe(false);
+    expect(denied.remaining).toBe(0);
+    expect(denied.retryAfter).toBeGreaterThan(0);
+  });
+
+  it('reads the Redis budget without spending it', async () => {
+    const mockLimiter = {
+      limit: jest.fn(),
+      getRemaining: jest.fn().mockResolvedValue({ remaining: 3, reset: Date.now() + 60000, limit: 10 }),
+    };
+    const result = await peekRateLimit(mockLimiter as unknown as Ratelimit, 'peek-redis');
+    expect(result.success).toBe(true);
+    expect(mockLimiter.limit).not.toHaveBeenCalled();
+  });
+
+  it('refuses with retryAfter when the Redis budget is spent', async () => {
+    const mockLimiter = {
+      getRemaining: jest.fn().mockResolvedValue({ remaining: 0, reset: Date.now() + 30000, limit: 10 }),
+    };
+    const result = await peekRateLimit(mockLimiter as unknown as Ratelimit, 'peek-redis-spent');
+    expect(result.success).toBe(false);
+    expect(result.limit).toBe(10);
+    expect(result.retryAfter).toBeGreaterThan(0);
+  });
+
+  it('falls back to in-memory when Redis .getRemaining() throws', async () => {
+    const mockLimiter = {
+      getRemaining: jest.fn().mockRejectedValue(new Error('Redis connection failed')),
+    };
+    const result = await peekRateLimit(mockLimiter as unknown as Ratelimit, 'peek-redis-error');
     expect(result.success).toBe(true);
   });
 });

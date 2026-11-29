@@ -4,11 +4,15 @@ Pytest Configuration and Shared Fixtures
 This file contains shared fixtures and configuration for all tests.
 """
 
+import ipaddress
 import os
 import pytest
 import shutil
+import socket
 import sys
 import tempfile
+import threading
+import traceback
 from pathlib import Path
 from unittest.mock import Mock, MagicMock
 
@@ -29,8 +33,90 @@ if not os.environ.get('OWLETTE_DATA_ROOT'):
     os.environ['OWLETTE_DATA_ROOT'] = _OWNED_DATA_ROOT
 
 
+# No test reaches the network: run on b4a, the suite posted swoop host events to
+# https://owlette.app (2026-11-28). A name lookup or a connect for anything but
+# this machine is refused with an OSError, so the code under test sees an
+# offline network, and recorded, so the test fails at teardown with the
+# caller's stack even when the code swallowed the error. A background thread's
+# attempt lands on whichever test is running then; its thread and stack name
+# the real caller. Child processes are outside this guard.
+_OWN_CODE = tuple(os.path.normcase(str(Path(__file__).resolve().parent.parent / part)) + os.sep
+                  for part in ('src', 'tests'))
+_network_attempts = []  # (nodeid or None, address, thread name, stack)
+_current_test = None
+
+
+class NetworkBlockedError(OSError):
+    """A test tried to reach a host that is not this machine."""
+
+
+def _is_local_host(host):
+    if isinstance(host, bytes):
+        host = host.decode('ascii', 'replace')
+    if host is None or host == 'localhost':
+        return True
+    try:
+        ip = ipaddress.ip_address(str(host).split('%')[0])
+    except ValueError:
+        return False  # a name other than localhost is looked up off this machine
+    return ip.is_loopback or ip.is_unspecified
+
+
+def _record_attempt(address):
+    frames = traceback.extract_stack()[:-2]
+    own = [f for f in frames if os.path.normcase(f.filename).startswith(_OWN_CODE)]
+    stack = ''.join(traceback.format_list(own or frames))
+    _network_attempts.append((_current_test, address, threading.current_thread().name, stack))
+
+
+def _guard_connect(real_connect):
+    def connect(sock, address):
+        if (sock.family in (socket.AF_INET, socket.AF_INET6)
+                and not _is_local_host(address[0])):
+            _record_attempt(address)
+            raise NetworkBlockedError(f'tests may not reach the network: {address!r}')
+        return real_connect(sock, address)
+    return connect
+
+
+def _guard_getaddrinfo(real_getaddrinfo):
+    def getaddrinfo(host, port, *args, **kwargs):
+        if not _is_local_host(host):
+            _record_attempt((host, port))
+            raise socket.gaierror(socket.EAI_NONAME, f'tests may not reach the network: {host!r}')
+        return real_getaddrinfo(host, port, *args, **kwargs)
+    return getaddrinfo
+
+
+socket.socket.connect = _guard_connect(socket.socket.connect)
+socket.socket.connect_ex = _guard_connect(socket.socket.connect_ex)
+socket.getaddrinfo = _guard_getaddrinfo(socket.getaddrinfo)
+
+
+def _describe_attempts(attempts):
+    return '\n'.join(f'{address!r} on thread {thread}, from\n{stack}'
+                     for _, address, thread, stack in attempts)
+
+
+@pytest.fixture(autouse=True)
+def _no_network(request):
+    """Fail the test during which a host other than this machine was asked for."""
+    global _current_test
+    _current_test = request.node.nodeid
+    start = len(_network_attempts)
+    yield
+    _current_test = None
+    attempts = _network_attempts[start:]
+    if attempts:
+        pytest.fail('tried to reach the network:\n' + _describe_attempts(attempts), pytrace=False)
+
+
 def pytest_sessionfinish(session, exitstatus):
-    """Remove the sandboxed data root, if this run is the one that made it."""
+    """Fail on an attempt no test owned; remove the sandboxed data root, if this run made it."""
+    unowned = [attempt for attempt in _network_attempts if attempt[0] is None]
+    if unowned:
+        sys.stderr.write('\nthe network was asked for outside any test:\n' + _describe_attempts(unowned))
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
     if _OWNED_DATA_ROOT:
         shutil.rmtree(_OWNED_DATA_ROOT, ignore_errors=True)
 
