@@ -43,6 +43,14 @@ describe('RestartCountdown', () => {
     expect(clock()).toBe('1:00')
   })
 
+  it('puts the pause switch first, right before its label', () => {
+    render(<RestartCountdown open onClose={vi.fn()} />)
+
+    const toggle = screen.getByRole('switch', { name: 'pause the countdown' })
+    expect(toggle.parentElement?.firstElementChild).toBe(toggle)
+    expect(toggle.nextElementSibling?.contains(screen.getByText('pause the countdown'))).toBe(true)
+  })
+
   it('holds the clock while paused and resumes it afterwards', () => {
     render(<RestartCountdown open onClose={vi.fn()} />)
 
