@@ -17,7 +17,7 @@
  * created here, are released in afterAll.
  */
 
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '../../helpers/test';
 import { getAdminDb } from '../../helpers/emulator';
 import { assertNoHorizontalOverflow, expectFullyWithinViewport } from '../../helpers/mobile';
 import { roleState } from '../../helpers/roles';

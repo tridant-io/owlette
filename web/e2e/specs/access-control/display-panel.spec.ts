@@ -11,7 +11,7 @@
  * in the component yet; add assertions here when they ship.
  */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '../../helpers/test';
 import { FieldValue } from 'firebase-admin/firestore';
 import { getAdminDb } from '../../helpers/emulator';
 import { roleState } from '../../helpers/roles';

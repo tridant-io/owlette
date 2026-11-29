@@ -14,7 +14,7 @@
  * back off and releases the site.
  */
 
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '../../helpers/test';
 import type { MemberCandidate } from '@/lib/memberCandidates';
 import { authHeaders, mintApiKey, revokeApiKey } from '../../helpers/apiKey';
 import { getAdminAuth, getAdminDb } from '../../helpers/emulator';

@@ -8,7 +8,7 @@
  * selector finds a real button when the gate passes.
  */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { seedLogEvents } from '../../helpers/coverageSeed';
 

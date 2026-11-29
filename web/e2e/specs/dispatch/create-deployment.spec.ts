@@ -9,7 +9,7 @@
  * Admin role — deployment creation is a site-admin action.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { getAdminDb } from '../../helpers/emulator';
 import { seedMachine } from '../../helpers/seed';

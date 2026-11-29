@@ -5,7 +5,7 @@
  * target and leaves it as it was: following a link is not a change of preference.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { getAdminDb } from '../../helpers/emulator';
 import { roleState } from '../../helpers/roles';
 import { TEST_USERS } from '../../helpers/seed';

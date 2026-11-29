@@ -10,7 +10,7 @@
  * collection empty as the desktop specs do.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { getAdminDb } from '../../helpers/emulator';
 import { assertNoHorizontalOverflow } from '../../helpers/mobile';
 import { roleState } from '../../helpers/roles';
