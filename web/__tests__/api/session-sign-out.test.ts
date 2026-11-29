@@ -13,6 +13,8 @@ const UID = 'u-sign-out';
 const users = new Map<string, Record<string, unknown>>();
 /** the cookie jar of the browser acting now */
 let jar: Map<string, string>;
+/** set to make every Firestore transaction fail */
+let transactionError: Error | null = null;
 
 jest.mock('next/headers', () => ({
   cookies: async () => ({
@@ -50,14 +52,16 @@ jest.mock('@/lib/firebase-admin', () => {
     }),
     getAdminDb: () => ({
       collection: () => ({ doc: (id: string) => ref(id) }),
-      runTransaction: async <T>(cb: (tx: unknown) => Promise<T>): Promise<T> =>
-        cb({
+      runTransaction: async <T>(cb: (tx: unknown) => Promise<T>): Promise<T> => {
+        if (transactionError) throw transactionError;
+        return cb({
           get: async (r: { id: string }) => snap(r.id),
           update: (r: { id: string }, payload: Record<string, unknown>) => {
             if (!users.has(r.id)) throw new Error('NOT_FOUND');
             users.set(r.id, { ...users.get(r.id), ...payload });
           },
-        }),
+        });
+      },
     }),
   };
 });
@@ -112,6 +116,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  transactionError = null;
   jest.restoreAllMocks();
 });
 
@@ -180,6 +185,17 @@ describe('signing out', () => {
     const ended = users.get(UID)?.endedSessions as Record<string, number>;
     expect(Object.keys(ended)).toHaveLength(1);
     expect(ended.lapsed).toBeUndefined();
+  });
+
+  it('still clears the browser when the server cannot record the sign-out, and says it failed', async () => {
+    const laptop: Browser = new Map();
+    await signIn(laptop);
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    transactionError = new Error('firestore unavailable');
+
+    jar = laptop;
+    expect((await DELETE()).status).toBe(500);
+    expect(laptop.has('__session')).toBe(false);
   });
 
   it('writes nothing for an account that has no user document yet', async () => {
