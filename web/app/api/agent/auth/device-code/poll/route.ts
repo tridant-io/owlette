@@ -210,8 +210,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           data.wrapVersion === DEVICE_CODE_WRAP_VERSION &&
           typeof data.encryptedCredentials === 'string' &&
           data.encryptedCredentials.length > 0;
-        const isLegacyPlaintext =
-          Boolean(data.accessToken && data.refreshToken && data.preauthorized === true);
 
         // Phrase polling is only valid for pre-authorised docs: an interactive (v1)
         // doc requires the matching deviceCode, or the phrase alone could fetch the
@@ -223,14 +221,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
             status: 403,
           } as const;
         }
-        // Same for legacy docs: phrase redemption only for the deferred-mint path
-        // or deploy-window plaintext docs.
-        if (
-          lookupMode === 'pairPhrase' &&
-          !isV1 &&
-          data.deferTokenMint !== true &&
-          !isLegacyPlaintext
-        ) {
+        // a phrase redeems only the deferred-mint path
+        if (lookupMode === 'pairPhrase' && !isV1 && data.deferTokenMint !== true) {
           return {
             error:
               'this pairing phrase requires the matching device code (interactive pairing only)',
@@ -294,20 +286,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
             },
             status: 200,
             paired: { siteId, machineId, existed },
-          } as const;
-        }
-
-        if (data.accessToken && data.refreshToken) {
-          // deploy-window compat - remove next release
-          transaction.delete(docRef);
-          return {
-            body: {
-              accessToken: data.accessToken,
-              refreshToken: data.refreshToken,
-              expiresIn: 3600,
-              siteId: data.siteId,
-            },
-            status: 200,
           } as const;
         }
       }

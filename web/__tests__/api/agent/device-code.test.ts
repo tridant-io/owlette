@@ -434,9 +434,13 @@ describe('POST /api/agent/auth/device-code/poll', () => {
     expect(body.status).toBe('pending');
   });
 
-  it('returns 200 with plaintext tokens when polling a pre-authorised doc by phrase', async () => {
+  // every handover makes the machine doc; a code holding tokens in the clear has none
+  it.each([
+    ['by phrase', { pairPhrase: 'test-pair-phrase' }, 403],
+    ['by device code', { deviceCode: 'opaque-device-code' }, 400],
+  ])('hands out no tokens a code holds in the clear, polled %s', async (_how, payload, expected) => {
     mockDocGet.mockResolvedValue({ exists: true });
-    const futureTime = Date.now() + 600_000;
+    mockWhereGet.mockResolvedValue({ empty: false, docs: [{ ref: mockDocRef }] });
     mockTransactionGet.mockResolvedValue({
       exists: true,
       data: () => ({
@@ -445,21 +449,17 @@ describe('POST /api/agent/auth/device-code/poll', () => {
         accessToken: 'mock-access-token',
         refreshToken: 'mock-refresh-token',
         siteId: 'site-1',
-        expiresAt: { toMillis: () => futureTime },
+        expiresAt: { toMillis: () => Date.now() + 600_000 },
       }),
     });
 
-    const req = makeRequest('/api/agent/auth/device-code/poll', {
-      pairPhrase: 'test-pair-phrase',
-    });
-    const { status, body } = await parseResponse(await pollPOST(req));
+    const { status, body } = await parseResponse(
+      await pollPOST(makeRequest('/api/agent/auth/device-code/poll', payload)),
+    );
 
-    expect(status).toBe(200);
-    expect(body.accessToken).toBe('mock-access-token');
-    expect(body.refreshToken).toBe('mock-refresh-token');
-    expect(body.expiresIn).toBe(3600);
-    expect(body.siteId).toBe('site-1');
-    expect(mockTransactionDelete).toHaveBeenCalled();
+    expect(status).toBe(expected);
+    expect(body.accessToken).toBeUndefined();
+    expect(mockTransactionDelete).not.toHaveBeenCalled();
   });
 
   it('mints deferred pre-authorized tokens with the supplied machineId and consumes the doc', async () => {
