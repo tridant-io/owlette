@@ -126,6 +126,24 @@ test('renaming one of the duplicates to a unique name clears the collision', asy
   expect(configProcessNames(processes)).toEqual(['untitled process 1', UNTITLED, TOUCH_NAME]);
 });
 
+// the server takes a name of at most 200 characters, so the copy's suffix must fit inside it
+test('duplicating a process with a 200-character name saves a copy cut to fit', async ({ page }) => {
+  const longName = 'n'.repeat(200);
+  await seedMachineWithProcesses(SITE_ID, MACHINE_ID, [
+    { id: TOUCH_ID, name: longName, exe_path: 'C:\\seed\\touch.exe' },
+  ]);
+  await page.goto('/dashboard');
+  const card = machineCard(page, MACHINE_ID);
+  await expect(card).toBeVisible();
+
+  await card.getByRole('button', { name: `duplicate ${longName}` }).click();
+  const copyName = `${'n'.repeat(193)} (copy)`;
+  await expect(toasts(page).filter({ hasText: copyName })).toBeVisible();
+
+  const processes = await readConfigProcesses(SITE_ID, MACHINE_ID);
+  expect(configProcessNames(processes)).toEqual([longName, copyName]);
+});
+
 test('creating a process with a name already in use is rejected and surfaced in the UI', async ({
   page,
 }) => {

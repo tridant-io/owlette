@@ -8,6 +8,7 @@
 
 import {
   isMachineDocumentId,
+  MACHINE_ID_RE,
   MAX_MACHINE_SCOPE,
   narrowsMachineScope,
   normalizeMachineIdsInput,
@@ -121,6 +122,13 @@ describe('normalizeMachineIdsInput', () => {
     });
   });
 
+  it('accepts a hostname of unicode letters', () => {
+    expect(normalizeMachineIdsInput(['Müller-PC', '展示-01'], { allowNull: false })).toEqual({
+      ok: true,
+      value: ['Müller-PC', '展示-01'],
+    });
+  });
+
   it('accepts ids that only start or end with underscores', () => {
     expect(normalizeMachineIdsInput(['__a', 'b__', '___'], { allowNull: false })).toEqual({
       ok: true,
@@ -138,6 +146,42 @@ describe('normalizeMachineIdsInput', () => {
       error: COUNT_ERROR,
     });
     expect(normalizeMachineIdsInput(null, { allowNull: true })).toEqual({ ok: true, value: null });
+  });
+});
+
+// a machine id starts as the hostname, and windows takes most unicode letters in one
+describe('MACHINE_ID_RE', () => {
+  it.each([
+    'DESKTOP-63A1AFH',
+    'Mac.localdomain',
+    'Müller-PC',
+    '展示-01',
+    // devanagari and thai spell vowels with combining marks
+    'कंप्यूटर-1',
+    'เครื่อง-1',
+    '__a',
+    'm'.repeat(128),
+    '展'.repeat(128),
+  ])('takes %p', (id) => {
+    expect(MACHINE_ID_RE.test(id)).toBe(true);
+  });
+
+  it.each([
+    '',
+    '.',
+    '..',
+    '__x__',
+    'kiosk:1',
+    'a,b',
+    'a b',
+    'a\tb',
+    'a/b',
+    'a\u0001b',
+    'a‍b',
+    'kiosk-01\nignore',
+    'm'.repeat(129),
+  ])('refuses %j', (id) => {
+    expect(MACHINE_ID_RE.test(id)).toBe(false);
   });
 });
 

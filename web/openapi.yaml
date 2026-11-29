@@ -8374,9 +8374,10 @@ paths:
                 mode: { type: string, enum: [off, always, scheduled] }
                 schedules:
                   type: array
-                  description: Required (non-empty) when `mode` is `scheduled`.
+                  maxItems: 10
+                  description: Required (non-empty) when `mode` is `scheduled`. A schedule past its caps is 400 `invalid_field`, except one equal to the schedule already stored.
                   items: { $ref: '#/components/schemas/ProcessScheduleBlock' }
-                schedulePresetId: { type: string, nullable: true }
+                schedulePresetId: { type: string, nullable: true, maxLength: 128 }
       responses:
         '200':
           description: Process launch mode updated.
@@ -10152,6 +10153,8 @@ paths:
       description: |
         Create a new process configuration. `processId` is server-generated.
         Duplicate `name` per machine is rejected with 409 `duplicate_process_name`.
+        A machine holds at most 50 processes; a create past that is 409
+        `too_many_processes`.
         Requires `machine=<machineId>:write` and `Idempotency-Key`.
       security:
         - apiKey: []
@@ -10179,9 +10182,10 @@ paths:
                 launch_mode:
                   type: string
                   enum: [off, always, scheduled]
-                schedulePresetId: { type: string, nullable: true }
+                schedulePresetId: { type: string, nullable: true, maxLength: 128 }
                 schedules:
                   type: array
+                  maxItems: 10
                   items: { $ref: '#/components/schemas/ProcessScheduleBlock' }
       responses:
         '201':
@@ -10245,8 +10249,9 @@ paths:
       description: |
         Update one or more process fields. `processId` and `id` cannot be
         mutated. Duplicate-name attempts return 409. A text field over its
-        `maxLength` returns 400 `invalid_field`, except a value equal to the one
-        already stored, which the agent may have written longer. Requires
+        `maxLength`, or a schedule past its caps, returns 400 `invalid_field`,
+        except a value equal to the one already stored, which the agent may have
+        written longer. Requires
         `machine=<machineId>:write`.
       security:
         - apiKey: []
@@ -10275,10 +10280,11 @@ paths:
                 launch_mode:
                   type: string
                   enum: [off, always, scheduled]
-                schedulePresetId: { type: string, nullable: true }
+                schedulePresetId: { type: string, nullable: true, maxLength: 128 }
                 schedules:
                   type: array
                   nullable: true
+                  maxItems: 10
                   items: { $ref: '#/components/schemas/ProcessScheduleBlock' }
                 schedule:
                   type: object
@@ -10552,7 +10558,8 @@ paths:
                   enum: [off, always, scheduled]
                 blocks:
                   type: array
-                  description: required when mode=scheduled
+                  maxItems: 10
+                  description: required when mode=scheduled. Blocks past their caps are 400 `invalid_field`, except blocks equal to the schedule already stored.
                   items: { $ref: '#/components/schemas/ProcessScheduleBlock' }
       responses:
         '200':
@@ -11975,7 +11982,9 @@ components:
         An id that cannot be a document id (a slash, `.` or `..`, the reserved
         `__name__` form, over 1,500 bytes) answers 400 with `errors.machineId`.
         The command status, process read, screenshot and issue-log routes also
-        need 1-128 letters, digits, underscores, hyphens or dots.
+        need the API's machine id rule, which pairing holds an id to as well:
+        1-128 Unicode letters, marks and digits, plus `_`, `.` and `-`; not `.`
+        or `..`, nor the `__name__` form.
 
     VersionRefPath:
       name: versionRef
@@ -12327,20 +12336,22 @@ components:
             - type: number
 
     ProcessScheduleBlock:
-      description: One scheduled on/off block for a process — which days and time ranges it should be running.
+      description: One scheduled on/off block for a process — which days and time ranges it should be running. A schedule holds at most 10 blocks.
       type: object
       required: [days, ranges]
       properties:
         name:
           type: string
+          maxLength: 64
         colorIndex:
           type: number
         days:
           type: array
-          items: { type: string, example: "mon", description: "`mon` … `sun`. A full or capitalised English day name is stored as its three-letter name; anything else is refused." }
+          items: { type: string, example: "mon", description: "`mon` … `sun`. A full or capitalised English day name is stored as its three-letter name, and a day named twice is stored once; anything else is refused." }
         ranges:
           type: array
           minItems: 1
+          maxItems: 10
           items:
             type: object
             required: [start, stop]
@@ -12366,25 +12377,28 @@ components:
       type: object
       required: [days, ranges]
       properties:
-        name: { type: string }
+        name: { type: string, maxLength: 64 }
         colorIndex: { type: number }
         days:
           type: array
+          maxItems: 7
           items:
             type: string
             enum: [mon, tue, wed, thu, fri, sat, sun]
         ranges:
           type: array
+          maxItems: 10
           items: { $ref: '#/components/schemas/ScheduleTimeRange' }
 
     SchedulePresetInput:
       type: object
       required: [name]
       properties:
-        name: { type: string }
-        description: { type: string }
+        name: { type: string, maxLength: 80 }
+        description: { type: string, maxLength: 500 }
         blocks:
           type: array
+          maxItems: 10
           items: { $ref: '#/components/schemas/ScheduleBlock' }
           default: []
         isBuiltIn:
@@ -12398,10 +12412,11 @@ components:
       type: object
       minProperties: 1
       properties:
-        name: { type: string }
-        description: { type: string }
+        name: { type: string, maxLength: 80 }
+        description: { type: string, maxLength: 500 }
         blocks:
           type: array
+          maxItems: 10
           items: { $ref: '#/components/schemas/ScheduleBlock' }
         isBuiltIn: { type: boolean }
         order: { type: number }

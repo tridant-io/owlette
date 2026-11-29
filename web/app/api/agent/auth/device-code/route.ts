@@ -7,7 +7,7 @@ import { apiError } from '@/lib/apiErrorResponse';
 import { publicOrigin } from '@/lib/publicOrigin.server';
 import { DEVICE_CODE_WRAP_VERSION } from '@/lib/deviceCodeCrypto';
 import { getSessionFromRequest } from '@/lib/sessionManager.server';
-import { sanitizeMachineId } from '@/lib/pairingPlan.server';
+import { MACHINE_ID_REFUSAL, sanitizeMachineId } from '@/lib/pairingPlan.server';
 import logger from '@/lib/logger';
 
 /**
@@ -17,7 +17,7 @@ import logger from '@/lib/logger';
  * Body: `{ machineId?, version?, wantsHoot? }` (all optional for pre-authorized codes).
  * `wantsHoot: true` (interactive flow only) asks the admin at /add to let this
  * machine act for hoot mcp; absent means false, as an older agent sends.
- * `machineId` is stored trimmed; one that cannot be a machine doc id is 400.
+ * `machineId` is stored trimmed; one outside the machine id rule is 400.
  * Returns `pairPhrase` (3 words), `deviceCode` (opaque, 64 bytes base64url),
  * `verificationUri`, `pairingUrl` (phrase pre-filled), `expiresIn` (600s) and
  * `interval` (min poll seconds).
@@ -29,7 +29,7 @@ export const POST = withRateLimit(async (request: NextRequest) => {
 
     const machine = sanitizeMachineId(body.machineId);
     if (!machine.ok) {
-      return NextResponse.json({ error: 'Invalid machineId' }, { status: 400 });
+      return NextResponse.json({ error: MACHINE_ID_REFUSAL }, { status: 400 });
     }
     const { machineId } = machine;
 

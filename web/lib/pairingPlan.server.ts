@@ -15,6 +15,7 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { pruneMachineFromFleet } from '@/lib/fleet/cleanup.server';
 import { FLEET_SETTINGS_DOC, parseFleetSettings } from '@/lib/fleet/policy.server';
 import logger from '@/lib/logger';
+import { MACHINE_ID_RE, MACHINE_ID_RULE } from '@/lib/machineAccess';
 import { pruneMachineFromMembers } from '@/lib/membership.server';
 import { machineSlotAvailable } from '@/lib/plan.server';
 import { MACHINE_LIMIT_ERROR } from '@/lib/planResponse';
@@ -28,7 +29,13 @@ export async function machineLimitRefusal(
   return (await machineSlotAvailable(siteId, machineId, siteData)) ? null : MACHINE_LIMIT_ERROR;
 }
 
-/** a machine id as the agent sends it, trimmed; null when absent, not ok when unusable as a doc id. */
+/** what the installer and the agent's poll show for an id pairing refuses. */
+export const MACHINE_ID_REFUSAL = `this machine's id can't pair: it ${MACHINE_ID_RULE}`;
+
+/**
+ * a machine id as the agent sends it, trimmed; null when absent, not ok when the
+ * machine routes would refuse it, so no machine pairs under an id it can't use.
+ */
 export function sanitizeMachineId(value: unknown): { ok: true; machineId: string | null } | { ok: false } {
   if (value === undefined || value === null) {
     return { ok: true, machineId: null };
@@ -39,16 +46,7 @@ export function sanitizeMachineId(value: unknown): { ok: true; machineId: string
   }
 
   const machineId = value.trim();
-  if (
-    machineId.length < 1 ||
-    machineId.length > 128 ||
-    machineId.includes('/') ||
-    /[\x00-\x1F]/.test(machineId)
-  ) {
-    return { ok: false };
-  }
-
-  return { ok: true, machineId };
+  return MACHINE_ID_RE.test(machineId) ? { ok: true, machineId } : { ok: false };
 }
 
 /**
