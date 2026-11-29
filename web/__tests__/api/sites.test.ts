@@ -211,8 +211,32 @@ function makeCollectionRef(parts: string[]): unknown {
   return ref;
 }
 
+/** every document of a collection-group read, filtered as `where(field, '==', value)` asks */
+function makeCollectionGroupRef(name: string, wheres: WhereClause[] = []): unknown {
+  return {
+    where: (field: string, op: string, value: unknown) =>
+      makeCollectionGroupRef(name, [...wheres, { field, op, value }]),
+    get: async () => {
+      const docs = Object.entries(docStore)
+        .map(([path, entry]) => ({ parts: path.split('/'), data: entry.data }))
+        .filter(({ parts, data }) => data !== null && parts.length % 2 === 0 && parts[parts.length - 2] === name)
+        .filter(({ data }) => wheres.every((w) => w.op === '==' && data![w.field] === w.value));
+      return {
+        docs: docs.map(({ parts, data }) => ({
+          id: parts[parts.length - 1],
+          data: () => data,
+          ref: { parent: { parent: { id: parts[parts.length - 3] } } },
+        })),
+      };
+    },
+  };
+}
+
+const mockCollectionGroup = jest.fn((name: string) => makeCollectionGroupRef(name));
+
 jest.mock('@/lib/firebase-admin', () => ({
   getAdminDb: () => ({
+    collectionGroup: (name: string) => mockCollectionGroup(name),
     // Batched read used by lib/sitePolicy.server.ts. Real getAll preserves
     // argument order and yields a non-existent snapshot for a missing doc,
     // so delegating to each ref's own get() matches its observable shape.
@@ -385,6 +409,13 @@ function authedKey(
   });
 }
 
+/** a member row and nothing else: no `users/{uid}.sites[]` entry */
+function seedMemberRow(siteId: string, uid: string, data: Record<string, unknown> = {}): void {
+  docStore[`sites/${siteId}/members/${uid}`] = {
+    data: { uid, role: 'member', status: 'active', addedAt: new Date(0), addedBy: 'system:test', ...data },
+  };
+}
+
 function siteScope(id: string, permission: string): Scope {
   return { resource: 'site', id, permissions: [permission] };
 }
@@ -408,6 +439,50 @@ describe('GET /api/sites', () => {
 
     expect(res.status).toBe(200);
     expect(body.sites.map((s: { id: string }) => s.id)).toEqual(['site-a', 'site-b']);
+  });
+
+  // member rows are the access model (lib/sitePolicy.server.ts); `users/{uid}.sites[]` is legacy
+  it('lists a site the caller reaches only through a member row', async () => {
+    authedSession('mia', 'member');
+    seedSite('site-a', { name: 'Alpha', owner: 'other' });
+    seedSite('site-b', { name: 'Beta', owner: 'other' });
+    seedMemberRow('site-b', 'mia');
+
+    const res = await sitesGET(createMockRequest('http://localhost/api/sites'));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.sites.map((s: { id: string }) => s.id)).toEqual(['site-b']);
+  });
+
+  it('lists no site whose member row is gone or grants nothing', async () => {
+    authedSession('mia', 'member');
+    for (const id of ['site-a', 'site-b', 'site-c', 'site-d']) seedSite(id, { owner: 'other' });
+    seedMemberRow('site-a', 'mia');
+    seedMemberRow('site-b', 'mia');
+    docStore['sites/site-b/members/mia'] = { data: null };
+    // an invitation grants nothing until it is accepted, nor does a role no gate knows
+    seedMemberRow('site-c', 'mia', { status: 'invited' });
+    seedMemberRow('site-d', 'mia', { role: 'viewer' });
+
+    const res = await sitesGET(createMockRequest('http://localhost/api/sites'));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.sites.map((s: { id: string }) => s.id)).toEqual(['site-a']);
+  });
+
+  it('lists every site for a superadmin, reading no member rows', async () => {
+    authedSession('root', 'superadmin');
+    seedSite('site-a', { name: 'Alpha', owner: 'other' });
+    seedSite('site-b', { name: 'Beta', owner: 'other' });
+
+    const res = await sitesGET(createMockRequest('http://localhost/api/sites'));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.sites.map((s: { id: string }) => s.id)).toEqual(['site-a', 'site-b']);
+    expect(mockCollectionGroup).not.toHaveBeenCalled();
   });
 
   it('limits scoped API keys to explicit site scopes', async () => {

@@ -4885,8 +4885,10 @@ paths:
       summary: list sites accessible to the caller
       description: |
         Lists sites visible to the caller, sorted by name. Session and
-        Firebase ID-token callers see the sites they own or are assigned
-        to (a superadmin sees every site). An API key sees its owner's
+        Firebase ID-token callers see every site they are a member of (an
+        active member row on the site), and any site their legacy assignment
+        list or a site's `owner` field still names; a superadmin sees every
+        site. An API key sees its owner's
         sites narrowed to the ids in its `site` scopes; a key with only
         roost/machine/chat/user/installer scopes gets an empty list.
         Unscoped legacy keys are refused (401) unless explicitly

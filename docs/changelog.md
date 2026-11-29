@@ -11,6 +11,10 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+### changed
+
+- **admin panel → sites** and `GET /api/sites` list every site you are a member of, with its machines.
+
 ### fixed
 
 - the **Low Disk** alert preset fires on a nearly full disk, not an empty one; edit older ones to `>` 90. [more](https://owlette.app/docs/dashboard/admin/email-alerts#threshold-alert-rules)

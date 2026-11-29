@@ -39,6 +39,7 @@ import {
 } from '@/lib/apiAuth.server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { MAX_MACHINE_SCOPE, scopeCovers } from '@/lib/machineAccess';
+import { listUserSiteIds } from '@/lib/membership.server';
 import { MACHINE_STATUS_FIELDS, machineStatus, type MachineStatus } from '@/lib/machineStatus.server';
 import { withIdempotency } from '@/lib/idempotency';
 import { withRateLimit } from '@/lib/withRateLimit';
@@ -113,10 +114,14 @@ export async function GET(request: NextRequest) {
     if (isSuperadmin) {
       candidates = 'all';
     } else {
-      // plus sites owned directly
-      const ownedSnap = await db.collection('sites').where('owner', '==', auth.userId).get();
+      // the sites the caller's member rows grant, read as access reads them, plus
+      // the legacy `sites[]` (the dashboard's site list unions it too) and owner field
+      const [memberSiteIds, ownedSnap] = await Promise.all([
+        listUserSiteIds(auth.userId),
+        db.collection('sites').where('owner', '==', auth.userId).get(),
+      ]);
       const ownedIds = ownedSnap.docs.map((d) => d.id);
-      candidates = new Set([...assignedSites, ...ownedIds]);
+      candidates = new Set([...memberSiteIds, ...assignedSites, ...ownedIds]);
     }
 
     // Intersect with the API-key scope when it names specific site ids.
