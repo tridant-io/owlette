@@ -28,7 +28,7 @@ import { test, expect, type Page } from '../../helpers/test';
 import { Timestamp } from 'firebase-admin/firestore';
 import { MOVE_BUSY, MOVE_EXISTS, MOVE_TOO_OLD, SITE_DELETE_MOVING } from '@/lib/machineMove';
 import { SITE_MOVE_MIN_AGENT_VERSION } from '@/lib/versionUtils';
-import { agentIdToken } from '../../helpers/agentToken';
+import { agentHeartbeat, agentIdToken } from '../../helpers/agentToken';
 import { getAdminDb } from '../../helpers/emulator';
 import { assertNoHorizontalOverflow, expectFullyWithinViewport } from '../../helpers/mobile';
 import { roleState } from '../../helpers/roles';
@@ -352,14 +352,13 @@ test('the agent confirms from the target: the source copy is gone and the target
   request,
 }) => {
   const db = getAdminDb();
-  // the state after the credential fetch: the move switching, the agent already heartbeating on the target
+  // the state after the credential fetch: the move switching, and no doc on the target yet
   await seedMachine(SOURCE.id, CONFIRM, { siteMove: true, monitorCount: 0 });
   await db.doc(`config/${SOURCE.id}/machines/${CONFIRM}`).set({ processes: [] });
   await db
     .doc(pendingPath(SOURCE.id, CONFIRM))
     .set({ cmd_e2e_site_move: { type: 'site_move', moveId: `${SOURCE.id}:${CONFIRM}`, status: 'pending' } });
   await seedMove(CONFIRM, TARGET.id, 'switching', superadmin.uid);
-  await seedMachine(TARGET.id, CONFIRM, { siteMove: true, monitorCount: 0 });
   const tokenDoc = (siteId: string) => ({
     siteId,
     machineId: CONFIRM,
@@ -384,6 +383,10 @@ test('the agent confirms from the target: the source copy is gone and the target
       data: { machineId: CONFIRM, moveId: `${SOURCE.id}:${CONFIRM}` },
     });
 
+  // the agent holds the target's credentials, but its heartbeat there makes no doc
+  expect(await agentHeartbeat(TARGET.id, CONFIRM)).toBe(403);
+  expect(await readDoc(machinePath(TARGET.id, CONFIRM))).toBeNull();
+
   // the source's token still verifies, but only the target may confirm the arrival
   const fromSource = await confirm(await agentIdToken(SOURCE.id, CONFIRM));
   expect(fromSource.status()).toBe(403);
@@ -406,7 +409,9 @@ test('the agent confirms from the target: the source copy is gone and the target
   expect(await readDoc(`agent_refresh_tokens/${SOURCE_TOKEN}`)).toBeNull();
   expect(await readDoc(movePath(CONFIRM))).toBeNull();
   expect(await readDoc(`agent_refresh_tokens/${TARGET_TOKEN}`)).not.toBeNull();
+  // the confirm made the target's doc, and the agent's heartbeat now lands on it
   expect((await readDoc(machinePath(TARGET.id, CONFIRM)))?.pairedAt).toBeTruthy();
+  expect(await agentHeartbeat(TARGET.id, CONFIRM)).toBe(200);
 
   // a second confirm finds no move, which the agent reads as done
   const again = await confirm(await agentIdToken(TARGET.id, CONFIRM));

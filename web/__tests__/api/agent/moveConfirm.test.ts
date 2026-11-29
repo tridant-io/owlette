@@ -2,7 +2,8 @@
 
 /**
  * POST /api/agent/auth/move/confirm: the agent, holding its new site's ID token,
- * says it arrived. only then is the source cleaned, the way remove machine
+ * says it arrived. the target's machine doc is made first, since an agent never
+ * creates its own, and only then is the source cleaned, the way remove machine
  * cleans it, so #326 removal detection never sees its old doc vanish early.
  * a missing move is the agent's "already done".
  */
@@ -14,7 +15,8 @@ jest.mock('@/lib/agentAuth.server', () => ({
   agentClaims: (...a: unknown[]) => mockAgentClaims(...a),
 }));
 
-const mockDb = { __db: true };
+const mockTx = { __tx: true };
+const mockDb = { __db: true, runTransaction: (fn: (tx: unknown) => unknown) => fn(mockTx) };
 jest.mock('@/lib/firebase-admin', () => ({
   getAdminDb: () => mockDb,
 }));
@@ -42,8 +44,10 @@ jest.mock('@/lib/screenshotStorage.server', () => ({
   deleteScreenshotsBestEffort: (...a: unknown[]) => mockRemoveMachineScreenshots(...a),
 }));
 
+const mockStampPairing = jest.fn(async (..._a: unknown[]) => false);
 const mockRecordPairing = jest.fn(async (..._a: unknown[]) => undefined);
 jest.mock('@/lib/pairingPlan.server', () => ({
+  stampPairing: (...a: unknown[]) => mockStampPairing(...a),
   recordPairing: (...a: unknown[]) => mockRecordPairing(...a),
 }));
 
@@ -93,6 +97,7 @@ beforeEach(() => {
 });
 
 function expectNothingChanged() {
+  expect(mockStampPairing).not.toHaveBeenCalled();
   expect(mockRemoveMachineData).not.toHaveBeenCalled();
   expect(mockRecordPairing).not.toHaveBeenCalled();
   expect(mockEmitMutation).not.toHaveBeenCalled();
@@ -178,7 +183,7 @@ describe('POST /api/agent/auth/move/confirm — refusals', () => {
 });
 
 describe('POST /api/agent/auth/move/confirm — success', () => {
-  it('cleans the source as remove does, records the pairing on the target, and audits both sites and the platform', async () => {
+  it('makes the target doc, cleans the source as remove does, records the pairing, and audits both sites and the platform', async () => {
     const res = await confirm();
 
     expect(res.status).toBe(200);
@@ -204,7 +209,8 @@ describe('POST /api/agent/auth/move/confirm — success', () => {
         machineScopes: { 'site-src': null },
       },
     });
-    expect(mockRecordPairing).toHaveBeenCalledWith('site-dst', 'TEC-A4D');
+    expect(mockStampPairing).toHaveBeenCalledWith(mockTx, 'site-dst', 'TEC-A4D');
+    expect(mockRecordPairing).toHaveBeenCalledWith('site-dst', 'TEC-A4D', false);
 
     const attributes = {
       endpoint: 'agent/auth/move/confirm',
@@ -241,8 +247,12 @@ describe('POST /api/agent/auth/move/confirm — success', () => {
 
   // the screenshots stay with the source site, and their delete has no bound,
   // so it is the last step: nothing the move needs waits on it
-  it('cleans the source, records the target, audits, and only then deletes the source screenshots', async () => {
+  it('makes the target doc, cleans the source, records the target, audits, and only then deletes the source screenshots', async () => {
     const order: string[] = [];
+    mockStampPairing.mockImplementationOnce(async () => {
+      order.push('target-doc-made');
+      return false;
+    });
     mockRemoveMachineData.mockImplementationOnce(async () => {
       order.push('source-cleaned');
       return {};
@@ -259,7 +269,15 @@ describe('POST /api/agent/auth/move/confirm — success', () => {
 
     await confirm();
 
-    expect(order).toEqual(['source-cleaned', 'pairing-recorded', 'audited', 'audited', 'audited', 'screenshots-deleted']);
+    expect(order).toEqual([
+      'target-doc-made',
+      'source-cleaned',
+      'pairing-recorded',
+      'audited',
+      'audited',
+      'audited',
+      'screenshots-deleted',
+    ]);
     expect(mockRemoveMachineScreenshots).toHaveBeenCalledWith('site-src', 'TEC-A4D', 'moveConfirm', expect.anything());
   });
 
@@ -280,6 +298,18 @@ describe('POST /api/agent/auth/move/confirm — success', () => {
         actor: { type: 'user', userId: 'admin-uid', role: 'member', siteRoles: {}, swoopModes: {}, machineScopes: {} },
       }),
     );
+  });
+
+  it('500s and leaves the source and the move when the target doc cannot be made, so the agent confirms again', async () => {
+    mockStampPairing.mockRejectedValueOnce(new Error('contention'));
+
+    const res = await confirm();
+
+    expect(res.status).toBe(500);
+    expect(mockRemoveMachineData).not.toHaveBeenCalled();
+    expect(mockRecordPairing).not.toHaveBeenCalled();
+    expect(mockEmitMutation).not.toHaveBeenCalled();
+    expect(mockRemoveMachineScreenshots).not.toHaveBeenCalled();
   });
 
   it('500s without recording the target or auditing when the source cleanup fails, so the agent retries', async () => {

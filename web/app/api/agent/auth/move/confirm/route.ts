@@ -9,8 +9,8 @@
  * `machine_id` must be `machineId`, and the move must be that machine's, with
  * the token's `site_id` as its target and its status `switching`.
  *
- * 200 `{ moveId, sourceSiteId, targetSiteId, machineId }`: the source is
- * clean, the pairing is recorded on the target, the move is gone.
+ * 200 `{ moveId, sourceSiteId, targetSiteId, machineId }`: the target has the
+ * machine's doc, the source is clean, the move is gone.
  * 404 `move_not_found`: the agent reads it as done. a lost 200, a cancel,
  * removing the machine from the source and deleting either site all end here.
  * 400 bad body, 401 not an agent ID token, 403 `machine_mismatch` or
@@ -32,7 +32,7 @@ import { emitMutation } from '@/lib/auditLogClient';
 import { siteStanding, type UserActor } from '@/lib/capabilities';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { readMoveById } from '@/lib/machineMoves.server';
-import { recordPairing } from '@/lib/pairingPlan.server';
+import { recordPairing, stampPairing } from '@/lib/pairingPlan.server';
 import { resolveSiteAccess, standingOf } from '@/lib/sitePolicy.server';
 import { withRateLimit } from '@/lib/withRateLimit';
 
@@ -92,8 +92,14 @@ export const POST = withRateLimit(
         ...siteStanding([[move.sourceSiteId, standingOf(facts)]]),
       };
 
+      // the target's doc before the source is cleaned: the agent updates its doc
+      // but never creates it, and a failure leaves the move switching for the
+      // agent's next confirm.
+      const existed = await db.runTransaction((transaction) =>
+        stampPairing(transaction, move.targetSiteId, machineId),
+      );
       await removeMachineData({ siteId: move.sourceSiteId, machineId, actor, db });
-      await recordPairing(move.targetSiteId, machineId);
+      await recordPairing(move.targetSiteId, machineId, existed);
 
       const attributes = {
         endpoint: ENDPOINT,

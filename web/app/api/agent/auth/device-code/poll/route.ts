@@ -22,6 +22,7 @@ import {
   machineOnSite,
   recordPairing,
   sanitizeMachineId,
+  stampPairing,
 } from '@/lib/pairingPlan.server';
 
 const MINT_CLAIM_LEASE_MS = 60_000;
@@ -277,6 +278,12 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         }
 
         if (isV1) {
+          const siteId = data.siteId as string;
+          const machineId = data.machineId as string;
+          // the machine doc comes with the credentials, at handover rather than at
+          // authorize: an authorize after the installer stopped polling must not
+          // leave a doc that holds a plan slot.
+          const existed = await stampPairing(transaction, siteId, machineId);
           // Single-use: delete the doc atomically with the read.
           transaction.delete(docRef);
           return {
@@ -286,7 +293,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
               phrase: docRef.id,
             },
             status: 200,
-            paired: { siteId: data.siteId as string, machineId: data.machineId as string },
+            paired: { siteId, machineId, existed },
           } as const;
         }
 
@@ -331,23 +338,25 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       const { refreshToken, refreshTokenHash } = newRefreshToken();
       const refreshTokenRef = adminDb.collection('agent_refresh_tokens').doc(refreshTokenHash);
 
-      const done = await adminDb.runTransaction(async (transaction) => {
+      // null when the claim is gone, else whether the machine doc was there
+      const existed = await adminDb.runTransaction(async (transaction): Promise<boolean | null> => {
         const doc = await transaction.get(docRef);
         if (!doc.exists) {
-          return false;
+          return null;
         }
 
         const data = doc.data()!;
         const expiresAt = data.expiresAt?.toMillis?.() || data.expiresAt?.getTime?.() || 0;
         if (Date.now() > expiresAt) {
           transaction.delete(docRef);
-          return false;
+          return null;
         }
 
         if (data.mintMachineId !== claimedMachineId || !(data.mintClaimExpiresAt > Date.now())) {
-          return false;
+          return null;
         }
 
+        const machineExisted = await stampPairing(transaction, result.siteId, claimedMachineId);
         transaction.delete(docRef);
         transaction.set(refreshTokenRef, {
           siteId: result.siteId,
@@ -358,10 +367,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           lastUsed: FieldValue.serverTimestamp(),
           agentUid,
         });
-        return true;
+        return machineExisted;
       });
 
-      if (!done) {
+      if (existed === null) {
         return NextResponse.json({ error: 'Invalid pairing phrase' }, { status: 404 });
       }
 
@@ -382,7 +391,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         },
       });
 
-      await recordPairing(result.siteId, claimedMachineId);
+      await recordPairing(result.siteId, claimedMachineId, existed);
 
       return applyRateLimitCounters(
         NextResponse.json(
@@ -405,10 +414,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       );
     }
 
-    // stamped at handover, not at authorize: an authorize after the installer
-    // stopped polling must not leave a machine doc that holds a plan slot.
     if (result.paired) {
-      await recordPairing(result.paired.siteId, result.paired.machineId);
+      await recordPairing(result.paired.siteId, result.paired.machineId, result.paired.existed);
     }
 
     return applyRateLimitCounters(NextResponse.json(result.body, { status: result.status }), rateResult);

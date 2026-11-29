@@ -507,8 +507,8 @@ describe('POST /api/agent/auth/device-code/poll', () => {
     expect(body.accessToken).toBe('mock-id-token');
     expect(body.refreshToken).toBeDefined();
     expect(body.siteId).toBe('site-1');
-    // claim, finalize, then the pairedAt stamp
-    expect(mockRunTransaction).toHaveBeenCalledTimes(3);
+    // the claim, then the finalize, which makes the machine doc with the credentials
+    expect(mockRunTransaction).toHaveBeenCalledTimes(2);
     expect(pairedAtWrite('site-1', host)?.slice(1)).toEqual([
       { pairedAt: 'SERVER_TIMESTAMP' },
       { merge: true },
@@ -710,12 +710,44 @@ describe('POST /api/agent/auth/device-code/poll', () => {
     expect(body.encryptedCredentials).toBe('ENC');
     expect(body.phrase).toBe('test-pair-phrase');
     expect(mockTransactionDelete).toHaveBeenCalled();
-    // the handover is when the machine is paired, so it records the pairing here
+    // the handover is when the machine is paired: the transaction that hands the
+    // credentials over makes the machine doc
+    expect(mockRunTransaction).toHaveBeenCalledTimes(1);
     expect(pairedAtWrite('site-1', 'test-machine')?.slice(1)).toEqual([
       { pairedAt: 'SERVER_TIMESTAMP' },
       { merge: true },
     ]);
     expect(mockPrune).toHaveBeenCalledWith({ siteId: 'site-1', machineId: 'test-machine' });
+  });
+
+  it('answers 500 and keeps the code when the machine doc cannot be made, so the credentials wait for the next poll', async () => {
+    mockWhereGet.mockResolvedValue({ empty: false, docs: [{ ref: mockDocRef }] });
+    mockTransactionGet.mockResolvedValue({
+      exists: true,
+      data: () => ({
+        status: 'authorized',
+        wrapVersion: 'v1',
+        encryptedCredentials: 'ENC',
+        siteId: 'site-1',
+        machineId: 'test-machine',
+        expiresAt: { toMillis: () => Date.now() + 600_000 },
+      }),
+    });
+    mockRunTransaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
+      fn({
+        ...mockTransaction,
+        get: (ref: { collectionPath: string; id: string }) =>
+          ref.collectionPath === 'device_codes' ? mockTransactionGet(ref) : Promise.reject(new Error('contention')),
+      }),
+    );
+
+    const req = makeRequest('/api/agent/auth/device-code/poll', { deviceCode: 'opaque-device-code' });
+    const { status, body } = await parseResponse(await pollPOST(req));
+
+    expect(status).toBe(500);
+    expect(body.encryptedCredentials).toBeUndefined();
+    expect(mockTransactionDelete).not.toHaveBeenCalled();
+    expect(mockPrune).not.toHaveBeenCalled();
   });
 
   it('keeps the first pairedAt and the grants when a machine re-pairs', async () => {
@@ -893,6 +925,30 @@ describe('POST /api/agent/auth/device-code/poll', () => {
       expect(mockCreateUser).toHaveBeenCalledTimes(1);
       expect(status).toBe(200);
       expect(body.accessToken).toBe('mock-id-token');
+    });
+
+    it('answers 500 and keeps the phrase when the machine doc cannot be made with the credentials', async () => {
+      const req = deferredPhrase('NEW-PC');
+      // the claim reads as usual; the finalize cannot read the machine doc
+      mockRunTransaction
+        .mockImplementationOnce(async (fn: (tx: unknown) => unknown) => fn(mockTransaction))
+        .mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
+          fn({
+            ...mockTransaction,
+            get: (ref: { collectionPath: string; id: string }) =>
+              ref.collectionPath === 'device_codes' ? mockTransactionGet(ref) : Promise.reject(new Error('contention')),
+          }),
+        );
+
+      const { status, body } = await parseResponse(await pollPOST(req));
+
+      expect(status).toBe(500);
+      expect(body.accessToken).toBeUndefined();
+      expect(mockTransactionDelete).not.toHaveBeenCalled();
+      expect(
+        mockTransactionSet.mock.calls.find(([ref]) => ref.collectionPath === 'agent_refresh_tokens'),
+      ).toBeUndefined();
+      expect(mockEmitMutation).not.toHaveBeenCalled();
     });
 
     it('fails the pairing, minting nothing, when the auth user cannot be created', async () => {

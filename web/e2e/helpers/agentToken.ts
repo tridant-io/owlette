@@ -10,7 +10,10 @@
  * snake_case on purpose; `agentClaims` and firestore.rules read them verbatim.
  */
 
-import { AUTH_EMULATOR_URL, getAdminAuth } from './emulator';
+import { AUTH_EMULATOR_URL, EMULATOR_PROJECT_ID, FIRESTORE_EMULATOR_URL, getAdminAuth } from './emulator';
+
+/** the emulator's documents root, as a firestore rest resource name */
+export const EMULATOR_DOCUMENTS = `projects/${EMULATOR_PROJECT_ID}/databases/(default)/documents`;
 
 /** anything non-empty works against the Auth emulator */
 const EMULATOR_API_KEY = 'demo-api-key';
@@ -43,4 +46,25 @@ export async function agentIdToken(siteId: string, machineId: string): Promise<s
   const { idToken } = (await res.json()) as { idToken?: string };
   if (!idToken) throw new Error('Auth emulator returned no idToken for the agent account');
   return idToken;
+}
+
+/**
+ * the agent's metrics write to its machine doc as its rest client sends it
+ * (`update_document`): a PATCH with an update mask, which upserts, to the
+ * Firestore emulator, which runs firestore.rules. resolves the status.
+ */
+export async function agentHeartbeat(siteId: string, machineId: string): Promise<number> {
+  const params = new URLSearchParams([
+    ['updateMask.fieldPaths', 'online'],
+    ['updateMask.fieldPaths', 'machineId'],
+  ]);
+  const res = await fetch(
+    `${FIRESTORE_EMULATOR_URL}/v1/${EMULATOR_DOCUMENTS}/sites/${siteId}/machines/${machineId}?${params}`,
+    {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${await agentIdToken(siteId, machineId)}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields: { online: { booleanValue: true }, machineId: { stringValue: machineId } } }),
+    },
+  );
+  return res.status;
 }
