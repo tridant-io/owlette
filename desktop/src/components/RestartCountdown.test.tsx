@@ -78,6 +78,17 @@ describe('RestartCountdown', () => {
     }
   })
 
+  it('gives those four one 20px gap, leaving the buttons row where it was', () => {
+    render(<RestartCountdown open onClose={vi.fn()} />)
+
+    const column = screen.getByTestId('restart-remaining').parentElement!
+    expect(column.className).toMatch(/(^|\s)gap-5(\s|$)/)
+    expect(column.contains(screen.getByText(/owlette could not keep it running/))).toBe(true)
+    expect(column.contains(screen.getByText('restarting automatically'))).toBe(true)
+    expect(column.contains(screen.getByRole('switch', { name: 'pause the countdown' }))).toBe(true)
+    expect(column.contains(screen.getByRole('button', { name: 'restart now' }))).toBe(false)
+  })
+
   it('holds the clock while paused and resumes it afterwards', () => {
     render(<RestartCountdown open onClose={vi.fn()} />)
 

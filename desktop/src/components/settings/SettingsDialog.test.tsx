@@ -78,6 +78,16 @@ describe('SettingsDialog', () => {
     expect(navItem('hoot mcp')?.className).toMatch(/\bbtn-sweep\b/)
   })
 
+  it('never clips the edge of a nav row: its list scrolls only at phone width', async () => {
+    show()
+    await screen.findByRole('button', { name: 'hoot mcp' })
+
+    // a scroller cut general's old ring down to its bottom and top corners
+    const list = navItem('general')!.closest('ul')!
+    expect(list.className).not.toMatch(/(^|\s)overflow-/)
+    expect(list.className).toMatch(/(^|\s)max-sm:overflow-x-auto(\s|$)/)
+  })
+
   it('switches pages from the nav', async () => {
     show()
     await screen.findByRole('button', { name: 'hoot mcp' })
