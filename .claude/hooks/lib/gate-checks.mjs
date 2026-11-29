@@ -57,16 +57,34 @@ const moduleName = (path) => {
   return name === 'index' ? posix.basename(posix.dirname(path)) : name
 }
 
+// a package.json or lockfile without its own version, so a release bump reads as no dependency change
+const withoutVersion = (text) => {
+  const j = JSON.parse(text)
+  delete j.version
+  if (j.packages?.['']) delete j.packages[''].version
+  return JSON.stringify(j)
+}
+
 /**
  * The tree's facts the plan needs, read lazily through `git`, a function that
- * runs git in the repo and returns stdout ('' when nothing matched).
+ * runs git in the repo and returns stdout ('' when nothing matched). `base` is
+ * the commit the change is measured from.
  */
-export function treeFacts(git, tree) {
+export function treeFacts(git, tree, base) {
   const memo = new Map()
   const once = (key, fn) => (memo.has(key) ? memo.get(key) : memo.set(key, fn()).get(key))
   const strip = (l) => l.slice(tree.length + 1)
   const ls = (dir) => git(['ls-tree', '-r', '--name-only', tree, '--', dir]).split('\n').filter(Boolean)
   return {
+    /** true when `path` differs from the base only in its own version field */
+    versionOnly: (path) => {
+      if (!base) return false
+      try {
+        return withoutVersion(git(['show', `${base}:${path}`])) === withoutVersion(git(['show', `${tree}:${path}`]))
+      } catch {
+        return false
+      }
+    },
     agentTests: () => once('agentTests', () => ls('agent/tests').filter(isAgentTest)),
     fsTests: () => once('fsTests', () => {
       const out = git(['grep', '-l', '-E', FS_READ, tree, '--', 'web'])
@@ -106,7 +124,9 @@ export function planChecks(files, kinds, facts) {
 
   if (web.some((f) => (CODE.test(f.path) && !TSC_SKIP.test(f.path)) || WEB_FULL.some((re) => re.test(f.path)))) plan.tsc = true
 
-  const webFull = web.find((f) => WEB_FULL.some((re) => re.test(f.path)))
+  // a release's version bump in package.json and the lockfile changes no dependency
+  const bumpOnly = (f) => f.status === 'M' && /^web\/package(?:-lock)?\.json$/.test(f.path) && facts.versionOnly(f.path)
+  const webFull = web.find((f) => WEB_FULL.some((re) => re.test(f.path)) && !bumpOnly(f))
   if (webFull || web.length > RELATED_CAP) {
     plan.jest = { full: true }
     plan.why.push(webFull ? `${webFull.path} changes how every test runs` : `${web.length} web files changed`)

@@ -8,8 +8,8 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { gitCalls, segments, words } from '../../.claude/hooks/lib/push-target.mjs';
-import { gateTargets, parseCommitArgs, parsePushArgs } from '../../.claude/hooks/lib/gate-scope.mjs';
-import { judge, parseSteps, planChecks, rangeRecord, recordPass, steps, subtractPassed } from '../../.claude/hooks/lib/gate-checks.mjs';
+import { gateTargets, gitRead, parseCommitArgs, parsePushArgs } from '../../.claude/hooks/lib/gate-scope.mjs';
+import { judge, parseSteps, planChecks, rangeRecord, recordPass, steps, subtractPassed, treeFacts } from '../../.claude/hooks/lib/gate-checks.mjs';
 import { runOnB4a } from '../../.claude/hooks/lib/gate-run.mjs';
 import { gate } from '../../.claude/hooks/lib/commit-gate.mjs';
 
@@ -157,13 +157,23 @@ test('a folder or refspec a shell variable names is refused, never guessed', () 
   put('web/lib/a.ts', 'export const a = 10\n');
   sh(dir, 'add', 'web/lib/a.ts');
   const refused = (command) => targetsOf(dir, command).refusals[0] ?? '';
-  assert.match(refused('W=../wt; git -C "$W" commit -m x'), /shell variable.*literally/);
+  assert.match(refused('git -C "$W" commit -m x'), /shell variable.*literally/);
   assert.match(refused('cd "$W" && git commit -m x'), /shell variable.*literally/);
   assert.match(refused('for w in a b; do git -C "../$w" push origin x:x; done'), /shell variable.*literally/);
   assert.match(refused('git push origin "$B"'), /names \$B through a shell variable/);
   assert.match(refused('git -C "$W" add -A && git commit -m x'), /git add -A.*own call/);
   // a message from a variable is fine: it does not change the tree
   assert.equal(targetsOf(dir, 'git commit -m "$MSG"').targets.length, 1);
+});
+
+test('a variable the call itself sets to a literal is read as that value', () => {
+  const { dir, put } = repo();
+  put('web/lib/a.ts', 'export const a = 14\n');
+  sh(dir, 'add', 'web/lib/a.ts');
+  const from = (command, shell) => paths(gateTargets({ command, cwd: RUN, shell, project: PROJECT }).targets[0]);
+  assert.deepEqual(from(`W="${dir}"; git -C "$W" commit -m x`), ['web/lib/a.ts']);
+  assert.deepEqual(from(`W="${dir}" && cd "\${W}" && git commit -m x`), ['web/lib/a.ts']);
+  assert.deepEqual(from(`$wt = '${dir}'; git -C $wt commit -m x`, 'powershell'), ['web/lib/a.ts']);
 });
 
 test('a comment hides nothing after it, even with an apostrophe in it', () => {
@@ -199,6 +209,31 @@ test('a branch made earlier in the call is the one its commit and push go under'
   assert.equal(pushed.targets[0].branch, 'feat/n');
 });
 
+test('a commit reads its paths from --pathspec-from-file', () => {
+  const { dir, put } = repo();
+  put('web/lib/a.ts', 'export const a = 13\n');
+  put('docs/x.md', 'z\n');
+  put('paths.txt', 'web/lib/a.ts\n');
+  assert.deepEqual(paths(targetsOf(dir, 'git commit -q --only --pathspec-from-file=paths.txt -F msg.txt').targets[0]), ['web/lib/a.ts']);
+  assert.match(targetsOf(dir, 'git commit --pathspec-from-file=later.txt -m x').refusals[0], /does not exist yet/);
+});
+
+test('a release\'s version bump is not a dependency change; a dependency change is', () => {
+  const { dir, put } = repo();
+  const pkg = (version, dep) => JSON.stringify({ name: 'web', version, dependencies: { a: dep } });
+  put('web/package.json', pkg('1.0.0', '1'));
+  sh(dir, 'add', '-A');
+  sh(dir, 'commit', '-q', '-m', 'pkg');
+  const plan = () => {
+    const [t] = targetsOf(dir, 'git commit -am x').targets;
+    return planChecks(t.files, t.kinds, treeFacts((a) => gitRead(dir, a), t.tree, t.base)).jest;
+  };
+  put('web/package.json', pkg('1.0.1', '1'));
+  assert.notDeepEqual(plan(), { full: true });
+  put('web/package.json', pkg('1.0.1', '2'));
+  assert.deepEqual(plan(), { full: true });
+});
+
 test('a commit in a folder that does not exist yet is refused', () => {
   const { dir } = repo();
   assert.match(targetsOf(dir, 'git worktree add ../new-wt && git -C ../new-wt commit -m x').refusals[0], /does not exist yet/);
@@ -209,6 +244,7 @@ test('a commit in a folder that does not exist yet is refused', () => {
 const facts = ({ fsTests = [], agentTests = [], mentions = {} } = {}) => ({
   fsTests: () => fsTests,
   agentTests: () => agentTests,
+  versionOnly: () => false,
   mentions: (needles) => new Map(needles.map((n) => [n, new Set(mentions[n] ?? [])])),
 });
 const M = (path, status = 'M') => ({ status, path });

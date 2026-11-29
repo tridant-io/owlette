@@ -14,7 +14,7 @@ const BRANCHES = ['dev', 'main']
 
 // what may stand before the command: a subshell or group, a loop or if body,
 // env / VAR=value, command / exec, sh -c " (or -lc), powershell's &
-const LEAD = `^\\s*[({&!]*\\s*(?:(?:do|then|else|if|while|until|time|command|exec|nohup)\\s+)*(?:env\\s+)?(?:\\w+=\\S*\\s+)*(?:(?:ba)?sh\\s+-\\w*c\\s+["']?)?`
+const LEAD = `^\\s*[({&!]*\\s*(?:(?:do|then|else|if|while|until|time|command|exec|nohup)\\s+)*(?:env\\s+)?(?:\\w+=(?:"[^"]*"|'[^']*'|\\S*)\\s+)*(?:(?:ba)?sh\\s+-\\w*c\\s+["']?)?`
 const PATH_ARG = `(?:"[^"]+"|'[^']+'|\\S+)`
 // git's global options sit between `git` and the subcommand: -C dir, -c k=v, --git-dir dir, --no-pager
 const OPTS = `(?:(?:-C|-c|--git-dir|--work-tree|--namespace)\\s+${PATH_ARG}\\s+|--[\\w-]+(?:=\\S+)?\\s+)*`
@@ -153,17 +153,35 @@ const CD = /^(?:cd|pushd|chdir|set-location|push-location|sl)$/i
 // git global options that take the next word as their value
 const GIT_VALUE_OPTS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--exec-path'])
 
+/** a segment that only sets shell variables (`W=/x`, powershell's `$w = 'x'`): [name, value] pairs, or null */
+function assignments(w, shell) {
+  if (shell === 'powershell') return w.length === 3 && /^\$\w+$/.test(w[0]) && w[1] === '=' ? [[w[0].slice(1).toLowerCase(), w[2]]] : null
+  return w.length && w.every((a) => /^\w+=/.test(a)) ? w.map((a) => [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)]) : null
+}
+
+/** $NAME and ${NAME} replaced by what the call itself set them to; anything else is left to expand */
+const substitute = (word, vars, shell) =>
+  word.replace(/\$\{(\w+)\}|\$(\w+)/g, (m, a, b) => vars.get(shell === 'powershell' ? (a ?? b).toLowerCase() : a ?? b) ?? m)
+
 /**
  * each segment with the folder it ran in: the cwd, moved by a cd/pushd (or
  * Set-Location) before it. the reported cwd can already be past an in-project
  * cd, so a cd target that does not exist from there leaves the folder alone.
- * A cd to a variable makes the folder unknown (null) until a literal absolute cd.
+ * A variable the call set to a literal earlier is read as that value; a cd to
+ * any other variable makes the folder unknown (null) until a literal absolute cd.
  */
 function walk(command, cwd, shell, exists) {
   let dir = cwd
   const out = []
+  const vars = new Map()
   for (const text of segments(command, shell)) {
-    const w = cmdWords(text, shell)
+    const all = words(text, shell)
+    const set = assignments(all, shell)
+    if (set) {
+      for (const [name, value] of set) vars.set(name, substitute(value, vars, shell))
+      continue
+    }
+    const w = leadless(all).map((a) => substitute(a, vars, shell))
     out.push({ text, words: w, dir })
     if (!CD.test(w[0] ?? '')) continue
     const target = w.slice(1).find((a) => !a.startsWith('-') && a !== '/d')

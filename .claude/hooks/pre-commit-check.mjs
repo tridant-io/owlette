@@ -18,8 +18,8 @@
  * a web push. lib/commit-gate.mjs has the flow.
  *
  * Once a call is known to commit or push, it does not pass unchecked: an error
- * in the gate itself, or a call it cannot predict (a folder named by a shell
- * variable, a `git mv` before the commit), blocks it and says why.
+ * in the gate itself, or a call it cannot predict (a folder named by a loop
+ * or other unset variable, a `git mv` before the commit), blocks it and says why.
  */
 
 import { dirname, join } from 'node:path'

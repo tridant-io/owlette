@@ -52,6 +52,7 @@ test('the commit gate sees every way a commit or push is written', () => {
     'bash -lc "git push origin dev"',
     'command git push origin dev',
     'git --git-dir .git commit -m x',
+    `GIT_SSH_COMMAND='ssh -i C:/k/id -o BatchMode=yes' git push origin dev`,
   ]) assert.ok(gated(c), c);
   for (const c of ['echo git commit', 'git log --grep commit']) assert.ok(!gated(c), c);
 });

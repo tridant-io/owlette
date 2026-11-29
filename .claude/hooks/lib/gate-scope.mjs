@@ -9,7 +9,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, unlinkSync } from 'node:fs'
+import { copyFileSync, existsSync, readFileSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { expands, gitCalls, repoSlug } from './push-target.mjs'
@@ -60,19 +60,21 @@ const COMMIT_VALUE = new Set(['-m', '-F', '-C', '-c', '-t', '--message', '--file
 const COMMIT_SHORT_VALUE = 'mFCct'
 
 export function parseCommitArgs(args) {
-  const o = { all: false, amend: false, include: false, dryRun: false, allowEmpty: false, unreplayable: null, paths: [] }
+  const o = { all: false, amend: false, include: false, dryRun: false, allowEmpty: false, unreplayable: null, paths: [], pathspecFile: null, nul: false }
   for (let i = 0; i < args.length; i++) {
     const a = args[i]
     if (a === '--') { o.paths.push(...args.slice(i + 1)); break }
     if (a.startsWith('--')) {
       const name = a.split('=')[0]
-      if (COMMIT_VALUE.has(name) && !a.includes('=')) i++
+      if (name === '--pathspec-from-file') o.pathspecFile = a.includes('=') ? a.slice(a.indexOf('=') + 1) : args[++i]
+      else if (COMMIT_VALUE.has(name) && !a.includes('=')) i++
       else if (name === '--all') o.all = true
       else if (name === '--amend') o.amend = true
       else if (name === '--include') o.include = true
       else if (name === '--dry-run') o.dryRun = true
       else if (name === '--allow-empty') o.allowEmpty = true
-      else if (name === '--interactive' || name === '--patch' || name === '--pathspec-from-file') o.unreplayable = name
+      else if (name === '--pathspec-file-nul') o.nul = true
+      else if (name === '--interactive' || name === '--patch') o.unreplayable = name
       continue
     }
     if (a.startsWith('-') && a.length > 1) {
@@ -112,7 +114,7 @@ export function parsePushArgs(args) {
   return o
 }
 
-/** the private branches that never go to b4a, whose runners other repos' jobs can read */
+/** branches whose work stays on this machine: release, local and private work is checked here, not on b4a */
 const PRIVATE_BRANCH = /^(?:release|local|private)\/|security/i
 
 /**
@@ -157,7 +159,8 @@ export function gateTargets({ command, cwd, shell = 'bash', project, exists = ex
       }
       const repo = repoOf(call.dir)
       if (!repo?.inProject) continue
-      const vars = (sub === 'push' ? parsePushArgs(call.args).refspecs : sub === 'commit' ? parseCommitArgs(call.args).paths : []).filter(expands)
+      const named = sub === 'push' ? parsePushArgs(call.args).refspecs : sub === 'commit' ? [...parseCommitArgs(call.args).paths, parseCommitArgs(call.args).pathspecFile ?? ''] : []
+      const vars = named.filter(expands)
       if (vars.length) { refusals.push(`${repo.top}: \`${shown}\` names ${vars.join(', ')} through a shell variable, which the gate cannot read. Write it literally.`); continue }
       if (sub === 'commit') {
         if (unknown) { refusals.push(refusal(repo, { shown: unknown }, 'commit')); continue }
@@ -246,6 +249,11 @@ function commitTarget(repo, call, tempFiles) {
   const o = parseCommitArgs(call.args)
   if (o.dryRun) return {}
   if (o.unreplayable) return { refusal: `${repo.top}: the gate cannot predict \`git commit ${o.unreplayable}\`. Stage what you want first, then commit without it.` }
+  if (o.pathspecFile) {
+    const file = resolve(call.dir, o.pathspecFile)
+    if (!existsSync(file)) return { refusal: `${repo.top}: \`--pathspec-from-file=${o.pathspecFile}\` does not exist yet, so the gate cannot read what the commit takes. Write the file in a call before the commit.` }
+    o.paths.push(...readFileSync(file, 'utf8').split(o.nul ? '\0' : /\r?\n/).filter(Boolean))
+  }
   const head = repo.head !== undefined ? repo.head : tryGit(repo.top, ['rev-parse', '--verify', '--quiet', 'HEAD'])
   const index = startIndex(repo, tempFiles)
   for (const p of repo.pending) {

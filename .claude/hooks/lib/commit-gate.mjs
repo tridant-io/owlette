@@ -35,7 +35,7 @@ export async function gate(data, { projectRoot, now = Date.now, b4a = runOnB4a, 
   for (const t of targets) {
     const label = `${t.top} (${t.branch ?? 'detached'}), ${t.kinds.join(' and ')} of ${filesLine(t.files)}`
     const git = (args) => gitRead(t.top, args)
-    const plan = planChecks(t.files, t.kinds, treeFacts(git, t.tree))
+    const plan = planChecks(t.files, t.kinds, treeFacts(git, t.tree, t.base))
     const passes = loadPasses(t.top)
     // a commit with nothing to check still passed, so a push of a range that holds it can add up the rest
     if (isEmpty(plan)) { if (t.kinds.includes('commit') && !passes[t.tree]) savePass(t.top, t.tree, recordPass(undefined, plan)); continue }
