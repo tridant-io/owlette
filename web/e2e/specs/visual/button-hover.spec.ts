@@ -171,3 +171,37 @@ test.describe('tinted buttons keep their tint on the sweep', () => {
     });
   }
 });
+
+// firefox and safari have no showDirectoryPicker, so the roost dropzone's browse
+// controls are labels there. they sweep as its chromium buttons do, with no flat
+// fill or cyan border under the sweep. chromium without the picker renders them
+test.describe('dropzone browse labels sweep as its buttons do', () => {
+  test.use(roleState('admin'));
+
+  test.beforeEach(({ page }) =>
+    page.addInitScript(() => {
+      delete (window as unknown as { showDirectoryPicker?: unknown }).showDirectoryPicker;
+    }),
+  );
+
+  for (const scheme of ['dark', 'light'] as const) {
+    test(`browse folder and browse files sweep with no fill or border of their own, ${scheme}`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.goto('/roosts');
+      await page.getByRole('button', { name: /^new roost$/i }).first().click();
+      const zone = page.getByRole('dialog', { name: /^new roost$/i }).getByRole('region', { name: 'folder drop zone' });
+
+      for (const name of ['browse folder', 'browse files']) {
+        const label = zone.locator('label', { hasText: name });
+        await page.mouse.move(0, 0);
+        const rest = await expectSweepAtRest(label, name);
+        const border = await label.evaluate((el) => getComputedStyle(el).borderColor);
+        await label.hover();
+        await expectSweepSize(label, '100% 100%', `${name} should sweep in`);
+        expect((await sweepState(label)).color, `${name}: no flat fill under the sweep`).toBe(rest.color);
+        expect(await label.evaluate((el) => getComputedStyle(el).borderColor), `${name}: no tinted border`).toBe(border);
+        await attachPicture(page, zone, `dropzone, ${name} hovered, ${scheme}`);
+      }
+    });
+  }
+});

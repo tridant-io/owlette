@@ -3,7 +3,8 @@
 /**
  * source guard: a button's hover comes from its variant in components/ui/button.tsx,
  * the .btn-sweep scrim plus the variant's text step, never from a per-instance
- * `hover:bg-*` on a call site. a flat fill under the sweep hides it, and call sites
+ * `hover:bg-*` on a call site: a Button's, or an element styled as one through
+ * buttonVariants or the sweep. a flat fill under the sweep hides it, and call sites
  * that each picked their own fill are how button styling diverged.
  *
  * reads each usage's className as typescript sees it: the string pieces of the
@@ -20,6 +21,7 @@ const roots = ['app', 'components'];
 
 // the button primitives, and the wrappers that hand their className to one
 const BUTTONS = new Set(['Button', 'IconButton', 'AdminButton', 'CompactButton', 'CopyButton']);
+const VARIANTS = 'buttonVariants';
 const HOVER_FILL = /(?:^|[\s:])hover:bg-/;
 
 function sources(dir: string): string[] {
@@ -49,12 +51,15 @@ function findings(text: string, file = 'probe.tsx'): string[] {
   };
   collect(sf);
 
-  // the class strings an expression can produce, following the names it uses
+  // the class strings an expression can produce, following the names it uses.
+  // buttonVariants reads as its own name and is not followed: its variants are
+  // where a button's hover is set, and naming it styles the element as a button
   const strings = (root: ts.Node, seen: Set<string>): string[] => {
     const out: string[] = [];
     const walk = (node: ts.Node) => {
       if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) out.push(node.text);
       else if (ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) out.push(node.text);
+      else if (ts.isIdentifier(node) && node.text === VARIANTS) out.push(VARIANTS);
       else if (ts.isIdentifier(node) && declared.has(node.text) && !seen.has(node.text)) {
         seen.add(node.text);
         for (const body of declared.get(node.text)!) out.push(...strings(body, seen));
@@ -70,10 +75,12 @@ function findings(text: string, file = 'probe.tsx'): string[] {
       (prop): prop is ts.JsxAttribute => ts.isJsxAttribute(prop) && prop.name.getText(sf) === 'className',
     )?.initializer;
 
+  const tokens = (initializer: ts.Node | undefined) =>
+    initializer ? strings(initializer, new Set()).flatMap((s) => s.split(/\s+/)) : [];
+
   const hits: string[] = [];
   const report = (element: ts.JsxOpeningLikeElement, tag: string, initializer: ts.Node | undefined) => {
-    if (!initializer) return;
-    const fill = strings(initializer, new Set()).flatMap((s) => s.split(/\s+/)).find((token) => HOVER_FILL.test(token));
+    const fill = tokens(initializer).find((token) => HOVER_FILL.test(token));
     if (!fill) return;
     const line = sf.getLineAndCharacterOfPosition(element.getStart(sf)).line + 1;
     hits.push(`${file}:${line} <${tag}> ${fill}`);
@@ -92,6 +99,9 @@ function findings(text: string, file = 'probe.tsx'): string[] {
             if (element) report(element, `${tag} asChild`, className(element));
           }
         }
+      } else if (tokens(className(node)).some((token) => token === VARIANTS || token === 'btn-sweep')) {
+        // a label, link or div styled as a button: by the variants, or with the sweep by hand
+        report(node, tag, className(node));
       }
     }
     ts.forEachChild(node, visit);
@@ -113,6 +123,10 @@ describe('no per-instance hover fill on a button', () => {
     one('const MAP = { a: "hover:bg-accent!" } as const; const C = () => <Button className={cn(MAP[v], className)} />;');
     one('const MAP = { a: { look: "hover:bg-accent!" } }; const C = () => { const { look } = MAP[v]; return <Button className={cn(look, className)} />; };');
     one('<Button asChild><a href="/x" className="hover:bg-muted">x</a></Button>');
+    one('<label className={cn(buttonVariants({ variant: "outline", size: "sm" }), "hover:bg-accent-cyan/10")}>x</label>');
+    one('const LOOK = buttonVariants({ variant: "outline" }); const C = () => <a href="/x" className={cn(LOOK, "hover:bg-muted")}>x</a>;');
+    one('<div role="button" className="btn-sweep px-3 hover:bg-muted" />');
+    none('const buttonVariants = cva("btn-sweep", { variants: { variant: { row: "hover:bg-muted" } } }); const C = () => <Comp className={cn(buttonVariants({ variant }))} />;');
     none('<Button className="text-muted-foreground hover:text-foreground">x</Button>');
     none('<div className="hover:bg-muted"><button className="hover:bg-accent" /></div>');
     none('<Button className={cn(/* hover:bg-muted */ "p-2")}>x</Button>');
