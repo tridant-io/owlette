@@ -616,6 +616,34 @@ describe('/api/sites/{siteId}', () => {
     expect(docStore['sites/site-a']?.data?.schedulesFollowSiteTime).toBeUndefined();
   });
 
+  it('refuses a timezone no clock knows on update and on create', async () => {
+    authedKey('admin-uid', 'superadmin', [siteScope('*', 'admin')]);
+    seedSite('site-a', { owner: 'admin-uid', timezone: 'UTC' });
+
+    const patch = await sitePATCH(
+      createMockRequest('http://localhost/api/sites/site-a', {
+        method: 'PATCH',
+        body: { timezone: 'Mars/Base' },
+      }),
+      { params: Promise.resolve({ siteId: 'site-a' }) },
+    );
+    const create = await sitesPOST(
+      createMockRequest('http://localhost/api/sites', {
+        method: 'POST',
+        body: { siteId: 'site-new', name: 'New Site', timezone: 'Mars/Base' },
+      }),
+    );
+
+    for (const res of [patch, create]) {
+      expect(res.status).toBe(400);
+      expect(res.headers.get('content-type')).toContain('application/problem+json');
+      const body = await res.json();
+      expect(body.errors?.['body.timezone']?.[0]).toMatch(/^timezone /);
+    }
+    expect(docStore['sites/site-a']?.data?.timezone).toBe('UTC');
+    expect(docStore['sites/site-new']).toBeUndefined();
+  });
+
   it('creates a site with the flag left unset when the request omits it', async () => {
     authedKey('admin-uid', 'superadmin', [siteScope('*', 'admin')]);
 

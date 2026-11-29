@@ -353,6 +353,9 @@ export const COMMON_TIMEZONES = [
   { value: 'Pacific/Auckland', label: 'Auckland (NZDT)' },
 ] as const;
 
+/** The API's refusal of a site timezone `isValidTimezone` rejects. */
+export const INVALID_TIMEZONE_REASON = 'timezone must be an IANA zone name, such as Europe/Berlin';
+
 /** True if `timezone` is a valid IANA zone id. */
 export function isValidTimezone(timezone: string): boolean {
   try {

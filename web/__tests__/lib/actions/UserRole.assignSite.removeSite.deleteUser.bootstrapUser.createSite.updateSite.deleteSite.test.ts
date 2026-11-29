@@ -787,7 +787,7 @@ describe('site CRUD actions', () => {
       siteId,
       name: '  Main Gallery  ',
       ownerUid: 'owner-1',
-      timezone: 'Not/AZone',
+      timezone: 'Asia/Tokyo',
       onPlan,
       db: db.asFirestore(),
       now: () => CREATE_NOW,
@@ -805,12 +805,12 @@ describe('site CRUD actions', () => {
       siteId: 'site-a',
       name: 'Main Gallery',
       owner: 'owner-1',
-      timezone: 'Not/AZone',
+      timezone: 'Asia/Tokyo',
     });
     expect(db.docs.get('sites/site-a')).toMatchObject({
       name: 'Main Gallery',
       owner: 'owner-1',
-      timezone: 'Not/AZone',
+      timezone: 'Asia/Tokyo',
     });
     // Regression: stamping `owner` alone left the site invisible to its creator,
     // because the client list resolves `users/{uid}.sites[]` and never queries
@@ -944,14 +944,14 @@ describe('site CRUD actions', () => {
     expect(db.docs.get('sites/site-a')).toBeUndefined();
   });
 
-  it('updateSite writes whitelisted fields and allows arbitrary timezone strings', async () => {
+  it('updateSite writes whitelisted fields', async () => {
     const db = new FakeDb();
     db.seed('sites/site-a', { name: 'old', timezone: 'UTC' });
 
     const result = await updateSite(ctx, {
       siteId: 'site-a',
       name: '  new name  ',
-      timezone: 'Not/AZone',
+      timezone: 'Europe/Berlin',
       timeFormat: '24h',
       // The echoed `updated` map is string-or-boolean now; assert the boolean
       // alongside the strings rather than in a separate shape.
@@ -963,17 +963,54 @@ describe('site CRUD actions', () => {
       kind: 'updated',
       updated: {
         name: 'new name',
-        timezone: 'Not/AZone',
+        timezone: 'Europe/Berlin',
         timeFormat: '24h',
         schedulesFollowSiteTime: true,
       },
     });
     expect(db.docs.get('sites/site-a')).toMatchObject({
       name: 'new name',
-      timezone: 'Not/AZone',
+      timezone: 'Europe/Berlin',
       timeFormat: '24h',
       schedulesFollowSiteTime: true,
     });
+  });
+
+  // agents and every clock on the dashboard read the site's timezone, and one no
+  // clock knows ran schedules on the wrong clock and broke the schedule editor.
+  it.each(['Not/AZone', 'Mars/Base', ' UTC'])('updateSite refuses the timezone %p and writes nothing', async (timezone) => {
+    const db = new FakeDb();
+    db.seed('sites/site-a', { name: 'old', timezone: 'UTC' });
+
+    const result = await updateSite(ctx, {
+      siteId: 'site-a',
+      name: 'new name',
+      timezone,
+      db: db.asFirestore(),
+    });
+
+    expect(result).toMatchObject({ kind: 'invalid_timezone' });
+    expect((result as { reason: string }).reason).toMatch(/^timezone /);
+    expect(db.docs.get('sites/site-a')).toMatchObject({ name: 'old', timezone: 'UTC' });
+    expect(mockEmitMutation).not.toHaveBeenCalled();
+  });
+
+  it('createSite refuses a timezone no clock knows, before creating anything', async () => {
+    const db = new FakeDb();
+    db.seed('users/owner-1', { sites: [] });
+
+    const result = await createSite(ctx, {
+      siteId: 'site-a',
+      name: 'Main Gallery',
+      ownerUid: 'owner-1',
+      timezone: 'Mars/Base',
+      db: db.asFirestore(),
+      now: () => CREATE_NOW,
+    });
+
+    expect(result).toMatchObject({ kind: 'invalid_timezone' });
+    expect(db.docs.get('sites/site-a')).toBeUndefined();
+    expect(mockSiteCreation).not.toHaveBeenCalled();
   });
 
   describe('updateSite registers a renamed site with tridant id', () => {

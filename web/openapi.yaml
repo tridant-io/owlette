@@ -5009,7 +5009,7 @@ paths:
                     letter. Reserved: admin, api, auth, config, dashboard, deployments,
                     login, logout, register, settings, setup, sites, users.
                 name: { type: string, maxLength: 200 }
-                timezone: { type: string, nullable: true, description: IANA tz name. Defaults to `UTC` when omitted or empty. }
+                timezone: { type: string, nullable: true, example: Europe/Berlin, description: "IANA tz name. Defaults to `UTC` when omitted or empty. A name that is not a timezone is refused with 400." }
                 schedulesFollowSiteTime:
                   type: boolean
                   description: |
@@ -5108,7 +5108,7 @@ paths:
               type: object
               properties:
                 name: { type: string, maxLength: 200 }
-                timezone: { type: string }
+                timezone: { type: string, example: Europe/Berlin, description: "IANA tz name, or empty for a site with no timezone. A name that is not a timezone is refused with 400." }
                 timeFormat: { type: string, enum: [12h, 24h] }
                 schedulesFollowSiteTime:
                   type: boolean
