@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { firstTabStop } from '@/test/focus'
 
 const hootMcpCommand = vi.fn()
 let isMac = false
@@ -57,6 +58,24 @@ describe('SettingsDialog', () => {
     await screen.findByRole('button', { name: 'hoot mcp' })
     expect(navItem('general')?.getAttribute('aria-current')).toBe('page')
     expect(navItem('hoot mcp')?.getAttribute('aria-current')).toBeNull()
+  })
+
+  it('opens focused on itself, so no page in its nav wears a focus ring', async () => {
+    show()
+
+    const dialog = screen.getByRole('dialog', { name: 'settings' })
+    expect(document.activeElement).toBe(dialog)
+    await screen.findByRole('button', { name: 'hoot mcp' })
+    expect(firstTabStop(dialog)).toBe(navItem('general'))
+  })
+
+  it('marks keyboard focus in the nav quietly, the way the dashboard does, never with a ring', async () => {
+    show()
+    await screen.findByRole('button', { name: 'hoot mcp' })
+
+    expect(navItem('general')?.className).not.toMatch(/ring-|outline-none/)
+    expect(navItem('hoot mcp')?.className).not.toMatch(/ring-|outline-none/)
+    expect(navItem('hoot mcp')?.className).toMatch(/\bbtn-sweep\b/)
   })
 
   it('switches pages from the nav', async () => {

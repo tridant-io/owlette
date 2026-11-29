@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { firstTabStop } from '@/test/focus'
 
 const runAgent = vi.fn()
 vi.mock('@/lib/agentCli', () => ({ runAgent: (...args: unknown[]) => runAgent(...args) }))
@@ -49,6 +50,32 @@ describe('RestartCountdown', () => {
     const toggle = screen.getByRole('switch', { name: 'pause the countdown' })
     expect(toggle.parentElement?.firstElementChild).toBe(toggle)
     expect(toggle.nextElementSibling?.contains(screen.getByText('pause the countdown'))).toBe(true)
+  })
+
+  it('opens focused on itself: not on the pause switch, and never on restart now', () => {
+    render(<RestartCountdown open onClose={vi.fn()} />)
+
+    const dialog = screen.getByTestId('restart-countdown')
+    expect(document.activeElement).toBe(dialog)
+    fireEvent.keyDown(dialog, { key: 'Enter' })
+    expect(runAgent).not.toHaveBeenCalled()
+    expect(firstTabStop(dialog)).toBe(screen.getByRole('switch', { name: 'pause the countdown' }))
+  })
+
+  it('spaces the description, the clock, its status and the pause row by one gap alone', () => {
+    render(<RestartCountdown open onClose={vi.fn()} />)
+
+    // each line's box runs cap height to baseline, so the dialog's gap is the space
+    // the eye sees; a line box's own leading made the gaps uneven
+    const lines = [
+      screen.getByText(/owlette could not keep it running/),
+      screen.getByTestId('restart-remaining'),
+      screen.getByText('restarting automatically'),
+    ]
+    for (const line of lines) {
+      expect(line.className).toMatch(/\[text-box:trim-(both|end)_cap_alphabetic\]/)
+      expect(line.className).not.toMatch(/(^|\s)-?[mp][tby]?-/)
+    }
   })
 
   it('holds the clock while paused and resumes it afterwards', () => {

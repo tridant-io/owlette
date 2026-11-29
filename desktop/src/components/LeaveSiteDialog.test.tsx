@@ -148,6 +148,12 @@ describe('LeaveSiteDialog', () => {
     expect(serviceStop).not.toHaveBeenCalled()
   })
 
+  it('opens focused on itself, not wearing a focus ring on cancel', () => {
+    open()
+
+    expect(document.activeElement).toBe(screen.getByTestId('leave-site-dialog'))
+  })
+
   it('names the site by id when no display name has reached this machine', () => {
     // What `siteNameOf` hands over when the service has not published a name:
     // the id, so the sentence still says which site it means.
