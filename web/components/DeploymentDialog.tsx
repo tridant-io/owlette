@@ -196,16 +196,16 @@ export default function DeploymentDialog({
     if (!deploymentName.trim()) {
       // Edit mode so the user can type a name
       setEditingName(true);
-      toast.error('Enter a name first');
+      toast.error('enter a name first');
       return;
     }
 
     if (checksumStatus === 'computing') {
-      toast.error('Still computing checksum — one moment');
+      toast.error('still computing checksum — one moment');
       return;
     }
     if (!SHA256_HEX_RE.test(sha256Checksum)) {
-      toast.error('Checksum required', {
+      toast.error('checksum required', {
         description: 'agents refuse installs without a sha256 checksum. wait for auto-compute or enter one manually.',
       });
       return;
@@ -243,16 +243,16 @@ export default function DeploymentDialog({
       if (isTemplateSelected) {
         // Update existing user-saved template
         await onUpdateTemplate(selectedTemplateId, templateData);
-        toast.success('Template updated');
+        toast.success('template updated');
       } else {
         // New template — system presets are never overwritten
         const newId = await onCreateTemplate(templateData);
         setSelectedItem(`${TEMPLATE_PREFIX}${newId}`);
-        toast.success('Saved as new template');
+        toast.success('saved as new template');
       }
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
-      toast.error(message || 'Failed to save template');
+      toast.error(message || 'failed to save template');
     }
   };
 
@@ -266,7 +266,7 @@ export default function DeploymentDialog({
 
     try {
       await onDeleteTemplate(selectedTemplateId);
-      toast.success('Template deleted successfully');
+      toast.success('template deleted successfully');
 
       setSelectedItem('');
       setDeploymentName('');
@@ -278,7 +278,7 @@ export default function DeploymentDialog({
       resetChecksum();
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
-      toast.error(message || 'Failed to delete template');
+      toast.error(message || 'failed to delete template');
       setShowDeleteConfirm(false);
     }
   };
@@ -307,14 +307,14 @@ export default function DeploymentDialog({
 
   const handleDeploy = async () => {
     if (!installerUrl.trim()) {
-      toast.error('Please provide an installer URL');
+      toast.error('provide an installer URL');
       return;
     }
 
     try {
       new URL(installerUrl);
     } catch {
-      toast.error('Invalid installer URL format');
+      toast.error('invalid installer URL format');
       return;
     }
 
@@ -325,16 +325,16 @@ export default function DeploymentDialog({
     }
 
     if (selectedMachines.size === 0) {
-      toast.error('Please select at least one machine');
+      toast.error('select at least one machine');
       return;
     }
 
     if (checksumStatus === 'computing') {
-      toast.error('Still computing checksum — one moment');
+      toast.error('still computing checksum — one moment');
       return;
     }
     if (!SHA256_HEX_RE.test(sha256Checksum)) {
-      toast.error('Checksum required', {
+      toast.error('checksum required', {
         description: 'agents refuse installs without a sha256 checksum. wait for auto-compute or enter one manually.',
       });
       return;
@@ -400,7 +400,7 @@ export default function DeploymentDialog({
         override ? { override } : undefined,
       );
 
-      toast.success(`Deployment started! Installing on ${selectedMachines.size} machine${selectedMachines.size > 1 ? 's' : ''}`);
+      toast.success(`deployment started! installing on ${selectedMachines.size} machine${selectedMachines.size > 1 ? 's' : ''}`);
 
       setDeploymentName('');
       setInstallerName('');
@@ -421,7 +421,7 @@ export default function DeploymentDialog({
     } catch (error: unknown) {
       console.error('Deployment error:', error);
       const message = error instanceof Error ? error.message : String(error);
-      toast.error(message || 'Failed to create deployment');
+      toast.error(message || 'failed to create deployment');
     } finally {
       setDeploying(false);
     }

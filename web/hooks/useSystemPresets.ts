@@ -100,7 +100,7 @@ export function useSystemPresets(): UseSystemPresetsReturn {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(preset),
     });
-    if (!response.ok) throw new Error(await readApiError(response, 'Failed to create system preset'));
+    if (!response.ok) throw new Error(await readApiError(response, 'failed to create system preset'));
 
     const body = await response.json();
     return body.presetId;
@@ -120,7 +120,7 @@ export function useSystemPresets(): UseSystemPresetsReturn {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(updates),
     });
-    if (!response.ok) throw new Error(await readApiError(response, 'Failed to update system preset'));
+    if (!response.ok) throw new Error(await readApiError(response, 'failed to update system preset'));
   };
 
   /** admin only */
@@ -132,7 +132,7 @@ export function useSystemPresets(): UseSystemPresetsReturn {
     const response = await fetch(`/api/platform/system-presets/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
-    if (!response.ok) throw new Error(await readApiError(response, 'Failed to delete system preset'));
+    if (!response.ok) throw new Error(await readApiError(response, 'failed to delete system preset'));
   };
 
   const getPresetById = (id: string): SystemPreset | undefined => {

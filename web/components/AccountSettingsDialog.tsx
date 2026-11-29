@@ -203,14 +203,14 @@ export function AccountSettingsDialog({ open, onOpenChange, initialSection }: Ac
         setLlmConfigured(true);
         setLlmSaved({ provider: llmProvider, model: llmChosenModel });
         setLlmApiKey('');
-        toast.success(keyTyped ? 'API key saved' : 'Model saved');
+        toast.success(keyTyped ? 'API key saved' : 'model saved');
         if (keyTyped) fetchLlmModels(llmProvider);
       } else {
         const err = await res.json().catch(() => ({}));
-        toast.error(err.error || (keyTyped ? 'Failed to save API key' : 'Failed to save model'));
+        toast.error(err.error || (keyTyped ? 'failed to save API key' : 'failed to save model'));
       }
     } catch (e) {
-      toast.error(`Failed to save: ${e instanceof Error ? e.message : 'Unknown error'}`);
+      toast.error(`failed to save: ${e instanceof Error ? e.message : 'unknown error'}`);
     }
     setLlmSaving(false);
   };
@@ -268,7 +268,7 @@ export function AccountSettingsDialog({ open, onOpenChange, initialSection }: Ac
     if (!file) return;
 
     if (!file.type.startsWith('image/')) {
-      toast.error('Invalid File', { description: 'Please choose an image file.' });
+      toast.error('invalid file', { description: 'choose an image file.' });
       return;
     }
 
@@ -278,8 +278,8 @@ export function AccountSettingsDialog({ open, onOpenChange, initialSection }: Ac
       ({ blob } = await cropAndResizeSquare(file));
     } catch (err: unknown) {
       setPhotoUploading(false);
-      const message = err instanceof Error ? err.message : 'Failed to prepare the selected image.';
-      toast.error('Could Not Process Image', { description: message });
+      const message = err instanceof Error ? err.message : 'failed to prepare the selected image.';
+      toast.error('could not process image', { description: message });
       return;
     }
 
@@ -851,7 +851,7 @@ export function AccountSettingsDialog({ open, onOpenChange, initialSection }: Ac
                                 setLlmApiKey('');
                                 toast.success('API key removed');
                               } catch {
-                                toast.error('Failed to remove API key');
+                                toast.error('failed to remove API key');
                               }
                               setLlmSaving(false);
                             }}

@@ -81,7 +81,7 @@ test('clicking "send test email" with a stubbed success response shows the succe
   ).toBeVisible({ timeout: 10_000 });
   await page.getByRole('button', { name: /^send test email$/i }).click();
 
-  await expect(page.getByText('Test email sent successfully!', { exact: true })).toBeVisible();
+  await expect(page.getByText('test email sent successfully!', { exact: true })).toBeVisible();
   // Scope to main so the toast's duplicate text doesn't trip strict-mode.
   const main = page.getByRole('main');
   await expect(main.getByText('Email sent successfully', { exact: true })).toBeVisible();
@@ -102,7 +102,7 @@ test('clicking "send test email" with a stubbed failure surfaces the error', asy
   ).toBeVisible({ timeout: 10_000 });
   await page.getByRole('button', { name: /^send test email$/i }).click();
 
-  await expect(page.getByText('Failed to send test email', { exact: true })).toBeVisible();
+  await expect(page.getByText('failed to send test email', { exact: true })).toBeVisible();
   // Scope to main; the toast description echoes the same `error` / `details` strings.
   const main = page.getByRole('main');
   await expect(main.getByText('Failed to send email', { exact: true })).toBeVisible();

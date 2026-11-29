@@ -109,7 +109,7 @@ test('the dashboard hides what the server refuses, and killing a process and res
   await card.getByRole('button', { name: `kill ${PROCESS_NAME}` }).click();
   const kill = page.getByRole('dialog', { name: 'kill process' });
   await kill.getByRole('button', { name: 'kill process', exact: true }).click();
-  await expect(page.getByText(`Kill command sent for "${PROCESS_NAME}"`)).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText(`kill command sent for "${PROCESS_NAME}"`)).toBeVisible({ timeout: 10_000 });
 
   await card.getByTestId('machine-context-menu-trigger').click();
   await page.getByRole('menu').getByTestId('machine-context-menu-reboot').click();

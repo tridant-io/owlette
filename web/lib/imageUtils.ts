@@ -19,7 +19,7 @@ export async function cropAndResizeSquare(
   quality = 0.9
 ): Promise<ProcessedImage> {
   if (!file.type.startsWith('image/')) {
-    throw new Error('Selected file is not an image.');
+    throw new Error('selected file is not an image.');
   }
 
   const sourceUrl = URL.createObjectURL(file);
@@ -35,7 +35,7 @@ export async function cropAndResizeSquare(
     canvas.height = edge;
     const ctx = canvas.getContext('2d');
     if (!ctx) {
-      throw new Error('Canvas 2D context unavailable.');
+      throw new Error('canvas 2D context unavailable.');
     }
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
@@ -45,7 +45,7 @@ export async function cropAndResizeSquare(
       canvas.toBlob(resolve, 'image/jpeg', quality)
     );
     if (!blob) {
-      throw new Error('Failed to encode image.');
+      throw new Error('failed to encode image.');
     }
 
     const dataUrl = canvas.toDataURL('image/jpeg', quality);
@@ -59,7 +59,7 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('Failed to load image.'));
+    img.onerror = () => reject(new Error('failed to load image.'));
     img.src = src;
   });
 }

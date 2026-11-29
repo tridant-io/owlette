@@ -157,7 +157,7 @@ export function useTalonPresets(siteId: string | null): UseTalonPresetsReturn {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(preset),
     });
-    if (!response.ok) throw new Error(await readApiError(response, 'Failed to create talon preset'));
+    if (!response.ok) throw new Error(await readApiError(response, 'failed to create talon preset'));
 
     const body = await response.json();
     return body.presetId;
@@ -174,7 +174,7 @@ export function useTalonPresets(siteId: string | null): UseTalonPresetsReturn {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(updates),
     });
-    if (!response.ok) throw new Error(await readApiError(response, 'Failed to update talon preset'));
+    if (!response.ok) throw new Error(await readApiError(response, 'failed to update talon preset'));
   }, [siteId]);
 
   const deletePreset = useCallback(async (id: string): Promise<void> => {
@@ -183,7 +183,7 @@ export function useTalonPresets(siteId: string | null): UseTalonPresetsReturn {
     const response = await fetch(`/api/sites/${encodeURIComponent(siteId)}/presets/talon/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
-    if (!response.ok) throw new Error(await readApiError(response, 'Failed to delete talon preset'));
+    if (!response.ok) throw new Error(await readApiError(response, 'failed to delete talon preset'));
   }, [siteId]);
 
   return {

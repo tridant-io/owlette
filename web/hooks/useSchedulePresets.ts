@@ -130,7 +130,7 @@ export function useSchedulePresets(siteId: string | null): UseSchedulePresetsRet
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(preset),
     });
-    if (!response.ok) throw new Error(await readApiError(response, 'Failed to create schedule preset'));
+    if (!response.ok) throw new Error(await readApiError(response, 'failed to create schedule preset'));
 
     const body = await response.json();
     return body.presetId;
@@ -147,7 +147,7 @@ export function useSchedulePresets(siteId: string | null): UseSchedulePresetsRet
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(updates),
     });
-    if (!response.ok) throw new Error(await readApiError(response, 'Failed to update schedule preset'));
+    if (!response.ok) throw new Error(await readApiError(response, 'failed to update schedule preset'));
   }, [siteId]);
 
   const deletePreset = useCallback(async (id: string): Promise<void> => {
@@ -156,7 +156,7 @@ export function useSchedulePresets(siteId: string | null): UseSchedulePresetsRet
     const response = await fetch(`/api/sites/${encodeURIComponent(siteId)}/presets/schedule/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
-    if (!response.ok) throw new Error(await readApiError(response, 'Failed to delete schedule preset'));
+    if (!response.ok) throw new Error(await readApiError(response, 'failed to delete schedule preset'));
   }, [siteId]);
 
   return {

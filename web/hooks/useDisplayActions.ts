@@ -56,7 +56,7 @@ export function useDisplayActions(siteId: string, machineId: string): UseDisplay
    * the next heartbeat. Final boundary — holds whatever the caller passed.
    */
   const captureLayout = async (monitors: MonitorInfo[], userEmail: string): Promise<void> => {
-    if (!siteId || !machineId) throw new Error('Site and machine required');
+    if (!siteId || !machineId) throw new Error('site and machine required');
 
     setApplying(true);
     try {
@@ -76,7 +76,7 @@ export function useDisplayActions(siteId: string, machineId: string): UseDisplay
    * (`enabled`, `auto_enforce`) survive.
    */
   const clearLayout = async (): Promise<void> => {
-    if (!siteId || !machineId) throw new Error('Site and machine required');
+    if (!siteId || !machineId) throw new Error('site and machine required');
 
     setApplying(true);
     try {
@@ -86,7 +86,7 @@ export function useDisplayActions(siteId: string, machineId: string): UseDisplay
           'Idempotency-Key': makeIdempotencyKey(`display-layout-clear-${machineId}`),
         },
       });
-      if (!response.ok) throw new Error(await readApiError(response, 'Failed to clear display layout'));
+      if (!response.ok) throw new Error(await readApiError(response, 'failed to clear display layout'));
     } finally {
       setApplying(false);
     }
@@ -104,7 +104,7 @@ export function useDisplayActions(siteId: string, machineId: string): UseDisplay
   const dispatchTopologyCommand = async (
     monitors: MonitorInfo[],
   ): Promise<ApplyDispatchResult> => {
-    if (!siteId || !machineId) throw new Error('Site and machine required');
+    if (!siteId || !machineId) throw new Error('site and machine required');
 
     const applyId = crypto.randomUUID().replace(/-/g, '');
     const commandId = await postMachineCommand(siteId, machineId, 'apply_display_topology', {
@@ -129,7 +129,7 @@ export function useDisplayActions(siteId: string, machineId: string): UseDisplay
    * Must land inside the revert deadline (default 30s); a late ack is a no-op.
    */
   const ackLayout = async (applyId: string): Promise<string> => {
-    if (!siteId || !machineId) throw new Error('Site and machine required');
+    if (!siteId || !machineId) throw new Error('site and machine required');
     if (!applyId) throw new Error('applyId required');
 
     return postMachineCommand(siteId, machineId, 'ack_display_topology', { applyId });
@@ -141,7 +141,7 @@ export function useDisplayActions(siteId: string, machineId: string): UseDisplay
    * dedups per (site, machine, hash) for a tab lifetime.
    */
   const enumerateDisplayModes = async (): Promise<string> => {
-    if (!siteId || !machineId) throw new Error('Site and machine required');
+    if (!siteId || !machineId) throw new Error('site and machine required');
 
     return postMachineCommand(siteId, machineId, 'enumerate_display_modes', {});
   };
@@ -156,7 +156,7 @@ export function useDisplayActions(siteId: string, machineId: string): UseDisplay
    * keeps the agent-managed `circuitBreaker` subtree intact.
    */
   const setAutoRestore = async (enabled: boolean, userEmail: string): Promise<void> => {
-    if (!siteId || !machineId) throw new Error('Site and machine required');
+    if (!siteId || !machineId) throw new Error('site and machine required');
 
     setApplying(true);
     try {
@@ -171,7 +171,7 @@ export function useDisplayActions(siteId: string, machineId: string): UseDisplay
   };
 
   const setRemoteApplyEnabled = async (enabled: boolean): Promise<void> => {
-    if (!siteId || !machineId) throw new Error('Site and machine required');
+    if (!siteId || !machineId) throw new Error('site and machine required');
 
     setApplying(true);
     try {
@@ -187,7 +187,7 @@ export function useDisplayActions(siteId: string, machineId: string): UseDisplay
    * bypasses the apply kill switch and is safe with `remoteApplyEnabled: false`.
    */
   const testDisplayApply = async (): Promise<string> => {
-    if (!siteId || !machineId) throw new Error('Site and machine required');
+    if (!siteId || !machineId) throw new Error('site and machine required');
 
     return postMachineCommand(siteId, machineId, 'test_display_apply', {});
   };
@@ -203,7 +203,7 @@ export function useDisplayActions(siteId: string, machineId: string): UseDisplay
    * merge-write preserves the rest of the config doc.
    */
   const resetAutoRestoreBreaker = async (): Promise<void> => {
-    if (!siteId || !machineId) throw new Error('Site and machine required');
+    if (!siteId || !machineId) throw new Error('site and machine required');
 
     setApplying(true);
     try {
@@ -244,7 +244,7 @@ async function putDisplayLayout(
     },
     body: JSON.stringify(body),
   });
-  if (!response.ok) throw new Error(await readApiError(response, 'Failed to update display layout'));
+  if (!response.ok) throw new Error(await readApiError(response, 'failed to update display layout'));
 }
 
 async function postMachineCommand(
@@ -261,7 +261,7 @@ async function postMachineCommand(
     },
     body: JSON.stringify({ type, params }),
   });
-  if (!response.ok) throw new Error(await readApiError(response, 'Failed to dispatch display command'));
+  if (!response.ok) throw new Error(await readApiError(response, 'failed to dispatch display command'));
   const body = await response.json();
   return body.data?.commandId ?? body.commandId;
 }

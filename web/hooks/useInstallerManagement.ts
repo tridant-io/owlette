@@ -106,11 +106,11 @@ export function useInstallerManagement() {
       onProgress?: (progress: number) => void,
     ): Promise<void> => {
       if (!user) {
-        throw new Error('You must be logged in to upload');
+        throw new Error('you must be logged in to upload');
       }
       const platform = platformFromExtension(file.name);
       if (!platform) {
-        throw new Error('Installer must be a .exe, .pkg or .deb file');
+        throw new Error('installer must be a .exe, .pkg or .deb file');
       }
 
       try {

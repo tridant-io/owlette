@@ -41,7 +41,7 @@ test('a stored key keeps working when only the model changes', async ({ page }) 
   await expect(save).toBeEnabled();
   await save.click();
 
-  await expect(page.getByText('Model saved', { exact: true })).toBeVisible();
+  await expect(page.getByText('model saved', { exact: true })).toBeVisible();
   await expect(save).toBeDisabled();
 
   const stored = (await llmDoc().get()).data();
