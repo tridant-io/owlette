@@ -347,9 +347,28 @@ function normalizeIp(value: string): string {
 
 /**
  * Per-process fallback when Redis is unavailable: each limiter's own limit, in a fixed window
- * from its first request. Self-cleaning.
+ * from its first request. Self-cleaning, and capped: a count lives as long as its limiter's
+ * window (up to 4 h), so the cap, not the sweep, bounds the map.
  */
 const inMemoryStore = new Map<string, { count: number; resetAt: number }>();
+const IN_MEMORY_MAX_ENTRIES = 10_000;
+
+function evictExpired(now: number) {
+  for (const [key, entry] of inMemoryStore) {
+    if (now >= entry.resetAt) {
+      inMemoryStore.delete(key);
+    }
+  }
+}
+
+/** room for one more count: expired ones go first, then the oldest (a map keeps insertion order). */
+function makeRoom(now: number) {
+  if (inMemoryStore.size < IN_MEMORY_MAX_ENTRIES) return;
+  evictExpired(now);
+  if (inMemoryStore.size >= IN_MEMORY_MAX_ENTRIES) {
+    inMemoryStore.delete(inMemoryStore.keys().next().value as string);
+  }
+}
 
 /** keyed as upstash keys it, so limiters sharing an identifier never share a count. */
 function inMemoryKey(limiter: RateLimiter, identifier: string): string {
@@ -369,6 +388,9 @@ function checkInMemoryRateLimit(limiter: RateLimiter, identifier: string): {
 
   if (!entry || now >= entry.resetAt) {
     const resetAt = now + limiter.windowMs;
+    // a renewed count moves to the back, so the oldest is the first in the map
+    inMemoryStore.delete(key);
+    makeRoom(now);
     inMemoryStore.set(key, { count: 1, resetAt });
     return {
       success: true,
@@ -416,15 +438,8 @@ function peekInMemoryRateLimit(
   };
 }
 
-// Evict expired entries — unbounded growth otherwise.
-const cleanupTimer = setInterval(() => {
-  const now = Date.now();
-  for (const [key, entry] of inMemoryStore) {
-    if (now >= entry.resetAt) {
-      inMemoryStore.delete(key);
-    }
-  }
-}, 60_000);
+// Evict expired entries between requests too.
+const cleanupTimer = setInterval(() => evictExpired(Date.now()), 60_000);
 if (typeof cleanupTimer.unref === 'function') {
   cleanupTimer.unref();
 }

@@ -320,6 +320,42 @@ describe('each limiter keeps its own count', () => {
       expect(api[19]).toMatchObject({ limit: 300, remaining: 280 });
     });
 
+    describe('holding at most 10,000 counts', () => {
+      const CAP = 10_000;
+      let now = 1_800_000_000_000;
+
+      beforeEach(() => {
+        jest.spyOn(Date, 'now').mockImplementation(() => now);
+      });
+
+      it('drops the oldest count to make room, and keeps the rest', async () => {
+        const { lib } = load(false);
+        // one a key an hour, so a key that is still counted refuses its second request
+        const spend = async (key: string) => (await lib.checkRateLimit(lib.displayAlertRateLimit, key)).success;
+        for (let i = 0; i < CAP; i++) await spend(`key-${i}`);
+
+        expect(await spend(`key-${CAP}`)).toBe(true);
+
+        expect(await spend('key-0')).toBe(true);
+        expect(await spend('key-2')).toBe(false);
+        expect(await spend(`key-${CAP - 1}`)).toBe(false);
+      });
+
+      it('drops counts whose window has passed before any that are still counting', async () => {
+        const { lib } = load(false);
+        // the oldest half counts for an hour, the newest for 30 s
+        for (let i = 0; i < CAP / 2; i++) await lib.checkRateLimit(lib.displayAlertRateLimit, `long-${i}`);
+        for (let i = 0; i < CAP / 2; i++) await lib.checkRateLimit(lib.swoopStallReportRateLimit, `short-${i}`);
+        now += 31_000;
+
+        for (let i = 0; i < CAP / 2; i++) {
+          expect((await lib.checkRateLimit(lib.displayAlertRateLimit, `new-${i}`)).success).toBe(true);
+        }
+
+        expect((await lib.checkRateLimit(lib.displayAlertRateLimit, 'long-0')).success).toBe(false);
+      });
+    });
+
     it('peeks at the limiter it is given', async () => {
       const { lib } = load(false);
       for (let i = 0; i < 10; i++) await lib.checkRateLimit(lib.authRateLimit, ADDRESS);
