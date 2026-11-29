@@ -1204,28 +1204,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }),
       });
     } catch (error) {
-      toast.error('Reset Failed', {
-        description: 'Network error — please check your connection and try again.',
+      toast.error('reset failed', {
+        description: 'network error — please check your connection and try again.',
       });
       throw error;
     }
 
     if (!res.ok) {
       if (res.status === 429) {
-        toast.error('Too Many Requests', {
-          description: 'Too many attempts. Please wait a few minutes and try again.',
+        toast.error('too many requests', {
+          description: 'too many attempts. please wait a few minutes and try again.',
         });
       } else if (res.status === 403) {
-        toast.error('Verification Failed', {
-          description: 'Please complete the verification challenge and try again.',
+        toast.error('verification failed', {
+          description: 'please complete the verification challenge and try again.',
         });
       } else if (res.status === 400) {
-        toast.error('Invalid Email', {
-          description: 'Please enter a valid email address.',
+        toast.error('invalid email', {
+          description: 'please enter a valid email address.',
         });
       } else {
-        toast.error('Reset Failed', {
-          description: 'Could not send the reset email. Please try again.',
+        toast.error('reset failed', {
+          description: 'could not send the reset email. please try again.',
         });
       }
       throw new Error(`forgot-password failed (${res.status})`);
