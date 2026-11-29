@@ -17,6 +17,7 @@ import { AddMemberDialog } from '@/components/admin/sites/AddMemberDialog';
 import { ChangeAccessDialog, memberLabel } from '@/components/admin/sites/ChangeAccessDialog';
 import { accessLabel } from '@/components/admin/sites/MachineAccessField';
 import { displayRole, type DisplayedRole } from '@/components/admin/sites/displayRole';
+import { TransferOwnershipDialog } from '@/components/admin/sites/TransferOwnershipDialog';
 import { NO_SUCCESSOR, TalonSuccessorPicker } from '@/components/TalonSuccessorPicker';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -99,14 +100,16 @@ function AccessCell({ machineIds, machines }: { machineIds: string[] | null; mac
 
 /**
  * a site's members: who can reach it, their site role, their swoop mode and their
- * machine scope. every role word goes through `displayRole`, so `superadmin` never
- * reaches the screen.
+ * machine scope, and the owner's hand-over to one of them. every role word goes
+ * through `displayRole`, so `superadmin` never reaches the screen. `billed` says
+ * whether the site's billing runs, which a transfer stops at the period end.
  */
-export function SiteMembersSection({ siteId }: { siteId: string }) {
-  const { user } = useAuth();
+export function SiteMembersSection({ siteId, billed }: { siteId: string; billed: boolean }) {
+  const { user, isSiteOwner } = useAuth();
   // a superadmin without a member row reads the members and changes none (adr 0021)
   const memberLocked = useMemberLock(siteId);
-  const { members, loading, error, refresh, addMember, removeMember, updateMember } = useSiteMembers(siteId);
+  const { members, loading, error, refresh, addMember, removeMember, updateMember, transferOwnership } =
+    useSiteMembers(siteId);
   const { fetchSiteAuthored } = useTalonReassign();
   const { membersMayWatch } = useSwoopSettings(siteId).settings;
   const siteMachines = useSiteMachines(siteId);
@@ -114,6 +117,12 @@ export function SiteMembersSection({ siteId }: { siteId: string }) {
 
   const [addOpen, setAddOpen] = useState(false);
   const [accessTarget, setAccessTarget] = useState<SiteMember | null>(null);
+  const [transferTarget, setTransferTarget] = useState<SiteMember | null>(null);
+  // the route lets the owner hand the site on, or a superadmin who is a member (a superadmin's
+  // isSiteOwner is true everywhere): SiteSettings draws its owner the same way
+  const mayTransfer = !memberLocked && isSiteOwner(siteId);
+  const ownerRow = members.find((member) => member.role === 'owner');
+  const outgoingOwner = ownerRow?.uid === user?.uid ? null : ownerRow ? memberLabel(ownerRow) : 'the current owner';
 
   const [removeOpen, setRemoveOpen] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<SiteMember | null>(null);
@@ -240,6 +249,8 @@ export function SiteMembersSection({ siteId }: { siteId: string }) {
                     const canChangeAccess = !memberLocked && member.role !== 'owner' && member.uid !== user?.uid;
                     // ownership moves by transfer, never by removal
                     const canRemove = !memberLocked && member.role !== 'owner';
+                    // never your own row: a superadmin takes a site over through the api, not this menu
+                    const canTransfer = mayTransfer && member.role !== 'owner' && member.uid !== user?.uid;
                     const busy = removingUid === member.uid;
                     const swoop = SWOOP_MODE_LABELS[effectiveSwoopMode(shown, member.swoop, membersMayWatch)];
 
@@ -292,7 +303,7 @@ export function SiteMembersSection({ siteId }: { siteId: string }) {
                         </td>
 
                         <td className="order-2 w-12 pr-3 pt-2 pb-1 md:w-auto md:p-4">
-                          {!canChangeAccess && !canRemove ? (
+                          {!canChangeAccess && !canTransfer && !canRemove ? (
                             <div className="flex items-center justify-end text-muted-foreground">—</div>
                           ) : (
                             <div className="flex items-center justify-end">
@@ -323,7 +334,19 @@ export function SiteMembersSection({ siteId }: { siteId: string }) {
                                       change access...
                                     </DropdownMenuItem>
                                   )}
-                                  {canChangeAccess && canRemove && <DropdownMenuSeparator className="bg-border" />}
+                                  {canTransfer && (
+                                    <DropdownMenuItem
+                                      onClick={() => setTransferTarget(member)}
+                                      disabled={busy}
+                                      className="text-foreground cursor-pointer focus:text-foreground"
+                                    >
+                                      <Crown className="h-4 w-4 mr-2" />
+                                      transfer ownership...
+                                    </DropdownMenuItem>
+                                  )}
+                                  {(canChangeAccess || canTransfer) && canRemove && (
+                                    <DropdownMenuSeparator className="bg-border" />
+                                  )}
                                   {canRemove && (
                                     <DropdownMenuItem
                                       onClick={() => openRemove(member)}
@@ -377,6 +400,18 @@ export function SiteMembersSection({ siteId }: { siteId: string }) {
           updateMember={updateMember}
           onOpenChange={(open) => {
             if (!open) setAccessTarget(null);
+          }}
+        />
+      )}
+
+      {transferTarget && (
+        <TransferOwnershipDialog
+          member={transferTarget}
+          outgoingOwner={outgoingOwner}
+          billed={billed}
+          transferOwnership={transferOwnership}
+          onOpenChange={(open) => {
+            if (!open) setTransferTarget(null);
           }}
         />
       )}

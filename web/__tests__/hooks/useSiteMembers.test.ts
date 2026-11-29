@@ -177,6 +177,9 @@ describe('useSiteMembers', () => {
     await expect(
       result.current.updateMember('member-uid', { swoop: 'control' }),
     ).rejects.toThrow('no site selected');
+    await expect(result.current.transferOwnership('member-uid')).rejects.toThrow(
+      'no site selected',
+    );
     await act(async () => {
       await result.current.refresh();
     });
@@ -494,6 +497,70 @@ describe('useSiteMembers', () => {
       expect((err as SiteMemberApiError).message).toBe(
         'the site owner cannot be removed via this endpoint',
       );
+    });
+  });
+
+  describe('transferOwnership', () => {
+    const transferBody = {
+      siteId: 'site-a',
+      previousOwnerUid: 'owner-uid',
+      newOwnerUid: 'member-uid',
+    };
+
+    it('posts the successor with an Idempotency-Key, returns the body, and refetches', async () => {
+      fetchMock.mockImplementation(async (_url: string, init?: RequestInit) =>
+        init?.method === 'POST'
+          ? jsonResponse(transferBody)
+          : jsonResponse({ members: [OWNER, MEMBER] }),
+      );
+      const { result } = renderHook(() => useSiteMembers('site-a'));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      fetchMock.mockClear();
+
+      let returned: unknown;
+      await act(async () => {
+        returned = await result.current.transferOwnership('member-uid');
+      });
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock.mock.calls[0][0]).toBe('/api/sites/site-a/transfer-ownership');
+      const init = fetchMock.mock.calls[0][1] as RequestInit;
+      expect(init.method).toBe('POST');
+      expect(JSON.parse(init.body as string)).toEqual({ successorUid: 'member-uid' });
+      const headers = init.headers as Record<string, string>;
+      expect(headers['Idempotency-Key']).toEqual(expect.any(String));
+      expect(returned).toEqual(transferBody);
+      expect(lastUrl(fetchMock)).toBe('/api/sites/site-a/members');
+    });
+
+    it('rejects a refusal with its status, code and detail, and does not refetch', async () => {
+      fetchMock.mockImplementation(async (_url: string, init?: RequestInit) =>
+        init?.method === 'POST'
+          ? jsonResponse(
+              {
+                title: 'only the owner may transfer ownership',
+                detail: "transferring a site is the owner's decision; administering it is not enough",
+                code: 'not_owner',
+              },
+              { ok: false, status: 403 },
+            )
+          : jsonResponse({ members: [OWNER] }),
+      );
+      const { result } = renderHook(() => useSiteMembers('site-a'));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      fetchMock.mockClear();
+
+      const err = await result.current.transferOwnership('member-uid').then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(err).toBeInstanceOf(SiteMemberApiError);
+      expect((err as SiteMemberApiError).status).toBe(403);
+      expect((err as SiteMemberApiError).code).toBe('not_owner');
+      expect((err as SiteMemberApiError).message).toBe(
+        "transferring a site is the owner's decision; administering it is not enough",
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(1);
     });
   });
 

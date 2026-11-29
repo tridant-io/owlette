@@ -131,7 +131,7 @@ export function SiteSettings({
       {/* the sections with dialogs are keyed on the site, so one left open never acts on the next site */}
       {effective === 'members' && (
         <MemberLockSection siteId={site.id}>
-          <SiteMembersSection key={site.id} siteId={site.id} />
+          <SiteMembersSection key={site.id} siteId={site.id} billed={billed} />
         </MemberLockSection>
       )}
       {/* no lock fieldset here: restarting a machine is theirs to do, so the list locks its own controls */}
