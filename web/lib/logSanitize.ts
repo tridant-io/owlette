@@ -44,3 +44,49 @@ export function sanitizeForLog(value: unknown): string {
     ? `${flattened.slice(0, MAX_LOG_FIELD_LENGTH)}...[truncated]`
     : flattened;
 }
+
+// in order: the json rule before the others, so none of them leaves part of the quoted input behind.
+const SECRETS: ReadonlyArray<readonly [RegExp, string]> = [
+  // v8 quotes the start of the text it could not parse, which is often a request body
+  [/'[\s\S]', (?:\.\.\.)?"[\s\S]*"(?:\.\.\.)? is not valid JSON/g, '[input] is not valid JSON'],
+  [/\beyJ[\w-]+\.[\w-]+\.[\w-]*/g, '[jwt]'],
+  [/\b(Bearer|Basic)\s+[^\s,;'"]+/gi, '$1 [redacted]'],
+  [/\bowk_[\w-]+/g, '[redacted]'],
+  [
+    /\b((?:x-api-|api[_-]?)key|(?:access|refresh|id)?[_-]?token|client[_-]?secret|secret|password|authorization|(?:set-)?cookie)(["']?\s*[:=]\s*["']?)[^\s"',;&}]+/gi,
+    '$1$2[redacted]',
+  ],
+  [/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '[email]'],
+  // opaque runs: mixed case with digits (refresh tokens, oauth codes, signatures) or long hex. a slash
+  // ends a run, so a firestore path or a file path stays readable.
+  [/(?=[\w+=-]*\d)(?=[\w+=-]*[a-z])(?=[\w+=-]*[A-Z])[\w+=-]{32,}/g, '[redacted]'],
+  [/\b[0-9a-fA-F]{32,}\b/g, '[redacted]'],
+];
+
+/**
+ * Take out what an error message can carry that must never reach a log: tokens,
+ * credentials, api keys, emails and quoted request input. Best effort, so a
+ * caller still never logs a request, its headers or its body.
+ */
+export function scrubSecrets(text: string): string {
+  return SECRETS.reduce((scrubbed, [pattern, replacement]) => scrubbed.replace(pattern, replacement), text);
+}
+
+const STACK_FRAMES = 5;
+
+/**
+ * One log field for a caught error: its name and message, then its top stack
+ * frames, scrubbed and flattened. Built from those fields alone, never from the
+ * error object, whose own properties can hold a request or a response.
+ */
+export function describeErrorForLog(error: unknown): string {
+  if (!(error instanceof Error)) return sanitizeForLog(scrubSecrets(String(error)));
+  // the stack's first lines repeat the message, so only the frames are taken from it
+  const frames = (error.stack ?? '')
+    .split('\n')
+    .filter((line) => /^\s+at /.test(line))
+    .slice(0, STACK_FRAMES)
+    .map((line) => line.trim());
+  const summary = sanitizeForLog(scrubSecrets(`${error.name}: ${error.message}`));
+  return frames.length > 0 ? `${summary} | ${sanitizeForLog(scrubSecrets(frames.join(' | ')))}` : summary;
+}

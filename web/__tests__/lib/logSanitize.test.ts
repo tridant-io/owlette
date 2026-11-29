@@ -7,7 +7,26 @@
  * CodeQL flags `js/log-injection` across the hoot routes.
  */
 
-import { MAX_LOG_FIELD_LENGTH, sanitizeForLog } from '@/lib/logSanitize';
+import { MAX_LOG_FIELD_LENGTH, sanitizeForLog, scrubSecrets } from '@/lib/logSanitize';
+
+describe('scrubSecrets', () => {
+  it('keeps what says where an error happened', () => {
+    const text =
+      'No document to update: projects/p/databases/(default)/documents/sites/site-A/machines/TD-WALL-01 ' +
+      'at handler (/app/web/.next/server/app/api/agent/auth/device-code/authorize/route.js:1:2345)';
+    expect(scrubSecrets(text)).toBe(text);
+  });
+
+  it.each([
+    ['a token in a query', 'GET /x?token=s3cr3tValue&site=a', 'GET /x?token=[redacted]&site=a'],
+    ['a json credential', '{"refresh_token":"1//0gAbc"}', '{"refresh_token":"[redacted]"}'],
+    ['a cookie header', 'cookie: __session=abc123', 'cookie: [redacted]'],
+    ['an x-api-key header', 'x-api-key: owk_abc', 'x-api-key: [redacted]'],
+    ['a long hex secret', `key ${'a1b2c3d4'.repeat(8)} refused`, 'key [redacted] refused'],
+  ])('takes out %s', (_label, text, scrubbed) => {
+    expect(scrubSecrets(text)).toBe(scrubbed);
+  });
+});
 
 describe('sanitizeForLog', () => {
   it('defuses a forged log line', () => {
