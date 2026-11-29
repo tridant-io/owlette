@@ -164,6 +164,8 @@ class FirebaseClient:
     # with __new__ and skip __init__. See _on_removed_from_site and
     # _start_owed_inventory_sync.
     _removed = False
+    # the config listener and a refused heartbeat can notice a removal at once
+    _removal_lock = threading.Lock()
     _inventory_sync_owed = False
 
     def __init__(self, auth_manager: AuthManager, project_id: str, site_id: str, config_cache_path: str = "config/firebase_cache.json"):
@@ -446,9 +448,10 @@ class FirebaseClient:
                 f"This machine's config on site {self.site_id} is gone, but it now "
                 f"belongs to {configured_site} (a site move) - not leaving the site")
             return
-        if self._removed:
-            return
-        self._removed = True
+        with self._removal_lock:
+            if self._removed:
+                return
+            self._removed = True
         self.logger.warning(
             "This machine was removed from the site on the dashboard - "
             "stopping all cloud writes")

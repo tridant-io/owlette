@@ -1206,6 +1206,35 @@ class TestRemovedFromSite:
         left.assert_called_once()
         assert client._removed is True
 
+    def test_two_removals_noticed_at_once_leave_the_site_once(self, connected_client):
+        # the config listener and a refused heartbeat can notice it together.
+        # a read of _removed answers what it read once both have read it
+        client, on_config_changed = connected_client
+        left = MagicMock()
+        client.register_removed_callback(left)
+        reached = threading.Barrier(2, timeout=1)
+        state = {'removed': False}
+
+        def read(_client):
+            value = state['removed']
+            try:
+                reached.wait()
+            except threading.BrokenBarrierError:
+                pass
+            return value
+
+        def write(_client, value):
+            state['removed'] = value
+
+        client.__class__ = type('RacedClient', (FirebaseClient,), {'_removed': property(read, write)})
+        both = [threading.Thread(target=client._on_removed_from_site) for _ in range(2)]
+        for thread in both:
+            thread.start()
+        for thread in both:
+            thread.join(timeout=5)
+
+        left.assert_called_once()
+
 
 def _refused():
     """What the REST client raises when the rules refuse a request."""
