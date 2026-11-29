@@ -98,6 +98,16 @@ describe('AccountSettingsDialog', () => {
     }
   });
 
+  // radix would focus the first section row, and chromium draws that as keyboard focus
+  // even when a click opened the dialog
+  it('opens focused on itself, so no section row wears a focus outline, and tab starts at the nav', async () => {
+    const user = renderDialog();
+
+    expect(document.activeElement).toBe(screen.getByRole('dialog', { name: 'account settings' }));
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getAllByRole('button', { name: /^profile$/ })[0]);
+  });
+
   it('labels the email field', () => {
     renderDialog('profile');
     expect(screen.getByRole('textbox', { name: 'email' })).toHaveValue('owner@example.test');
