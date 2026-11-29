@@ -314,6 +314,22 @@ const pickerList = (page: Page, picker: 'user' | 'site') => page.getByRole('dial
 // since playwright matches a name by part and "clear user filter" holds "user"
 const pickerButton = (page: Page, picker: 'user' | 'site') => page.getByRole('button', { name: picker, exact: true });
 
+// a visible label names each picker, on its left and on its row, as the admin site picker's does
+async function expectLabelledPicker(page: Page, picker: 'user' | 'site') {
+  const label = page.locator('label', { hasText: new RegExp(`^${picker}$`) });
+  const trigger = pickerButton(page, picker);
+  await expect(label).toBeVisible();
+  await expect(label).toHaveAttribute('for', (await trigger.getAttribute('id')) ?? '');
+  await expect(trigger).not.toHaveAttribute('aria-label');
+  const l = (await label.boundingBox())!;
+  const t = (await trigger.boundingBox())!;
+  expect(l.x + l.width).toBeLessThanOrEqual(t.x);
+  const middle = l.y + l.height / 2;
+  expect(middle).toBeGreaterThan(t.y);
+  expect(middle).toBeLessThan(t.y + t.height);
+  return label;
+}
+
 // several can be picked, so the list stays open after a row: escape closes it, as a person would
 async function pick(page: Page, picker: 'user' | 'site', option: string) {
   await pickerButton(page, picker).click();
@@ -417,6 +433,20 @@ test.describe('the page, as a superadmin', () => {
     await pick(page, 'site', 'every site');
     await expect(page).toHaveURL(/\/admin\/activity$/);
     await expect(item(page, PLATFORM)).toBeVisible();
+  });
+
+  test('a "user" and a "site" label on the filters\' left name them, and a click on one opens it', async ({ page }) => {
+    await page.goto('/admin/activity');
+    await expectLabelledPicker(page, 'user');
+    const site = await expectLabelledPicker(page, 'site');
+    // at the project's 1280px window the labels still leave the date range on the pickers' row
+    const t = (await pickerButton(page, 'site').boundingBox())!;
+    const d = (await page.getByRole('combobox', { name: 'date range' }).boundingBox())!;
+    expect(d.x).toBeGreaterThan(t.x + t.width);
+    expect(Math.abs(d.y + d.height / 2 - (t.y + t.height / 2))).toBeLessThan(2);
+
+    await site.click();
+    await expect(pickerList(page, 'site')).toBeVisible();
   });
 
   test('an opened row shows its record and its shortcuts set the filters', async ({ page }) => {
@@ -591,6 +621,11 @@ test.describe('the page at a phone width', () => {
     for (const button of await views.all()) await expectFullyWithinViewport(page, button, 'a view button');
     await expectFullyWithinViewport(page, pickerButton(page, 'user'), 'the user filter');
     await expectFullyWithinViewport(page, pickerButton(page, 'site'), 'the site filter');
+    // each label stays beside its filter: the pair shares one row with nothing cut off
+    for (const picker of ['user', 'site'] as const) {
+      await expectFullyWithinViewport(page, await expectLabelledPicker(page, picker), `the ${picker} label`);
+    }
+    await attachPicture(page, page.locator('label', { hasText: /^user$/ }).locator('../..'), 'the filters at 390px, dark');
     await expectFullyWithinViewport(page, page.getByRole('combobox', { name: 'date range' }), 'the date range');
     await expectFullyWithinViewport(page, page.getByRole('button', { name: 'refresh activity' }), 'refresh');
 

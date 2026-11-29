@@ -13,7 +13,7 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { SitePicker } from '@/components/SitePicker';
+import { AdminSitePicker } from '@/components/admin/AdminSitePicker';
 import {
   Dialog,
   DialogContent,
@@ -392,12 +392,7 @@ export default function AlertsPage() {
           toolbar={
             <>
               {sites.length > 1 && (
-                <SitePicker
-                  sites={sites}
-                  value={selectedSiteId}
-                  onChange={handleSiteChange}
-                  className="min-w-32 flex-1 sm:w-[180px] sm:flex-none"
-                />
+                <AdminSitePicker sites={sites} value={selectedSiteId} onChange={handleSiteChange} />
               )}
 
               {/* in the toolbar, not the actions: on a phone the actions share the title's row */}

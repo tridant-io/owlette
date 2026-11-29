@@ -1,12 +1,13 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { Activity as ActivityIcon, ChevronDown, Loader2, RefreshCw, X } from 'lucide-react';
 import { useActivity, type ActivityRow, type ActivityView } from '@/hooks/useActivity';
 import { useSites } from '@/hooks/useFirestore';
 import { useUserManagement } from '@/hooks/useUserManagement';
 import { useAuth } from '@/contexts/AuthContext';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
+import { ToolbarLabel } from '@/components/admin/ToolbarLabel';
 import { SegmentedControl } from '@/components/admin/SegmentedControl';
 import { SiteSwitcherList, siteFilterHostProps } from '@/components/SiteSwitcherList';
 import { Badge } from '@/components/ui/badge';
@@ -240,7 +241,8 @@ function ActivityResults({
 // behind a trigger styled as the date range's select beside it. it takes several, so a row
 // toggles and the list stays open, and its trigger names and announces them as the logs
 // page's multi-select does. while it filters, an x on the trigger clears it, placed and drawn
-// as the sites page's filter places and draws its own
+// as the sites page's filter places and draws its own. a visible label on its left names it, as
+// the admin site picker's does
 function FilterPicker({
   label,
   noun,
@@ -258,6 +260,8 @@ function FilterPicker({
 }) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  const labelId = `${id}-label`;
   const items = useMemo(() => {
     // an id from the url that the list has not loaded yet still shows as itself
     const known = new Set(options.map((o) => o.value));
@@ -273,66 +277,74 @@ function FilterPicker({
         ? items.find((i) => i.id === values[0])?.name
         : `${values.length} ${noun}`;
   return (
-    <div className="relative min-w-0 flex-1 basis-36 md:w-52 md:flex-none">
-      <Popover modal open={open} onOpenChange={setOpen}>
-        <PopoverTrigger asChild>
-          <button
-            ref={triggerRef}
-            type="button"
-            // not a combobox: it opens a panel of checkboxes, as the multi-select's trigger does
-            aria-haspopup="dialog"
-            aria-expanded={open}
-            aria-label={label}
-            onKeyDown={(e) => {
-              if (e.key !== 'ArrowDown') return;
-              e.preventDefault();
-              setOpen(true);
-            }}
-            className="flex h-9 w-full min-w-0 items-center justify-between gap-2 whitespace-nowrap rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30 dark:hover:bg-input/50"
+    <div className="flex min-w-0 flex-1 basis-36 items-center gap-2 md:flex-none">
+      <ToolbarLabel id={labelId} htmlFor={id}>
+        {label}
+      </ToolbarLabel>
+      {/* the date range's width: with the labels beside them, wider pickers push it onto a
+          second row at a 1280px window */}
+      <div className="relative min-w-0 flex-1 md:w-44 md:flex-none">
+        <Popover modal open={open} onOpenChange={setOpen}>
+          <PopoverTrigger asChild>
+            <button
+              ref={triggerRef}
+              id={id}
+              type="button"
+              // not a combobox: it opens a panel of checkboxes, as the multi-select's trigger does
+              aria-haspopup="dialog"
+              aria-expanded={open}
+              aria-labelledby={labelId}
+              onKeyDown={(e) => {
+                if (e.key !== 'ArrowDown') return;
+                e.preventDefault();
+                setOpen(true);
+              }}
+              className="flex h-9 w-full min-w-0 items-center justify-between gap-2 whitespace-nowrap rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30 dark:hover:bg-input/50"
+            >
+              {/* room on its right for the x, which sits on the trigger beside the chevron */}
+              <span className={cn('truncate', values.length > 0 && 'pr-6')}>{shown}</span>
+              <ChevronDown aria-hidden className="size-4 shrink-0 text-muted-foreground opacity-50" />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent
+            align="start"
+            aria-label={noun}
+            className="w-64 min-w-(--radix-popover-trigger-width) max-w-[calc(100vw-2rem)] p-0"
+            {...siteFilterHostProps}
           >
-            {/* room on its right for the x, which sits on the trigger beside the chevron */}
-            <span className={cn('truncate', values.length > 0 && 'pr-6')}>{shown}</span>
-            <ChevronDown aria-hidden className="size-4 shrink-0 text-muted-foreground opacity-50" />
+            <SiteSwitcherList
+              surface="popover"
+              noun={noun}
+              sites={items}
+              leading={leading}
+              checkedIds={values.length > 0 ? values : [ANY]}
+              full={full}
+              onPick={(id) =>
+                onChange(id === ANY ? [] : values.includes(id) ? values.filter((v) => v !== id) : [...values, id])
+              }
+            />
+            {full && (
+              <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
+                at most {MAX_FILTER_IDS} {noun}
+              </p>
+            )}
+          </PopoverContent>
+        </Popover>
+        {/* beside the trigger, not in it: a button inside a button is not valid html */}
+        {values.length > 0 && (
+          <button
+            type="button"
+            aria-label={`clear ${label} filter`}
+            onClick={() => {
+              onChange([]);
+              triggerRef.current?.focus();
+            }}
+            className="absolute right-9 top-1/2 -translate-y-1/2 cursor-pointer rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
+          >
+            <X className="h-3.5 w-3.5" />
           </button>
-        </PopoverTrigger>
-        <PopoverContent
-          align="start"
-          aria-label={noun}
-          className="w-64 min-w-(--radix-popover-trigger-width) max-w-[calc(100vw-2rem)] p-0"
-          {...siteFilterHostProps}
-        >
-          <SiteSwitcherList
-            surface="popover"
-            noun={noun}
-            sites={items}
-            leading={leading}
-            checkedIds={values.length > 0 ? values : [ANY]}
-            full={full}
-            onPick={(id) =>
-              onChange(id === ANY ? [] : values.includes(id) ? values.filter((v) => v !== id) : [...values, id])
-            }
-          />
-          {full && (
-            <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
-              at most {MAX_FILTER_IDS} {noun}
-            </p>
-          )}
-        </PopoverContent>
-      </Popover>
-      {/* beside the trigger, not in it: a button inside a button is not valid html */}
-      {values.length > 0 && (
-        <button
-          type="button"
-          aria-label={`clear ${label} filter`}
-          onClick={() => {
-            onChange([]);
-            triggerRef.current?.focus();
-          }}
-          className="absolute right-9 top-1/2 -translate-y-1/2 cursor-pointer rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
-      )}
+        )}
+      </div>
     </div>
   );
 }
