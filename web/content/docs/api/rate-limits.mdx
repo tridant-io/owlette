@@ -102,6 +102,8 @@ a paired machine's own calls to `/api/agent/site`, `/api/agent/screenshot`, `/ap
 
 an installer waiting to pair polls `/api/agent/auth/device-code/poll` against a bucket of its own: 30 polls a minute per device code, keyed to the code rather than an IP, for the same reason. polls for a device code that does not exist are capped at 400 an hour per IP; once an address spends them, its device-code polls get `429` until the hour turns. polls by pairing phrase (`/ADD=`) stay keyed to the client IP, at 300 an hour, in a bucket no other route shares.
 
+`owlette auth login` polls `/api/cli/device-code/poll` the same way, on counts of its own: 30 polls a minute per device code, and 400 an hour per IP for device codes that do not exist.
+
 if the shared limiter store is unreachable, each of these buckets keeps its own limit, counted per process. that fallback is a guardrail local to one server, not a distributed quota.
 
 ### per-minute capability buckets
