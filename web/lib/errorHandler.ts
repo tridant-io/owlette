@@ -54,6 +54,20 @@ const FIREBASE_ERROR_MESSAGES: Record<string, string> = {
   'timeout': 'request timed out. please try again',
 };
 
+// what a browser's fetch says when the request never reached the server: chrome and
+// edge, firefox, safari. exact strings, so an app message that starts the same is kept.
+const NETWORK_FAILURE_TEXTS = new Set([
+  'Failed to fetch',
+  'NetworkError when attempting to fetch resource.',
+  'Load failed',
+]);
+
+export const NETWORK_ERROR_MESSAGE = "can't reach the server. check your connection and try again.";
+
+/** The app's copy in place of a browser's network-failure text; anything else is returned as is. */
+export const networkErrorCopy = <T>(text: T): T | string =>
+  typeof text === 'string' && NETWORK_FAILURE_TEXTS.has(text) ? NETWORK_ERROR_MESSAGE : text;
+
 /** Full detail in development, generic user-facing strings in production. */
 export const sanitizeError = (error: unknown): string => {
   const isDevelopment = process.env.NODE_ENV === 'development';
