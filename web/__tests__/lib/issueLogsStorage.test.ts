@@ -80,7 +80,7 @@ describe('issueLogsKey', () => {
   });
 
   // a machine id is the hostname, and windows takes unicode letters in one
-  it('takes a machine id in any script', () => {
+  it('takes a machine id of unicode letters', () => {
     expect(issueLogsKey('site-1', 'Müller-PC')).toMatch(/^issues\/site-1\/Müller-PC\/[0-9a-f-]{36}\.zip$/);
     expect(issueLogsKey('site-1', '展示-01')).toMatch(/^issues\/site-1\/展示-01\//);
   });

@@ -122,7 +122,7 @@ describe('normalizeMachineIdsInput', () => {
     });
   });
 
-  it('accepts a hostname in any script', () => {
+  it('accepts a hostname of unicode letters', () => {
     expect(normalizeMachineIdsInput(['Müller-PC', '展示-01'], { allowNull: false })).toEqual({
       ok: true,
       value: ['Müller-PC', '展示-01'],

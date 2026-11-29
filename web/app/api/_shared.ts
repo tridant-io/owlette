@@ -667,8 +667,8 @@ export async function requireSiteMachineAuthAndScope(
  *   that serves screenshots refuses or withholds them on false.
  *
  * machineId is checked against MACHINE_ID_RE, the rule pairing takes too: 1-128
- * unicode letters, digits, marks, `_`, `-` or `.`, because machine ids have
- * several historical shapes (`mach_*`, hostnames in any script, uuids, a mac's
+ * unicode letters, marks and digits, plus `_`, `.` and `-`, because machine ids
+ * have several historical shapes (`mach_*`, unicode hostnames, uuids, a mac's
  * dotted hostname).
  *
  * No `checkRoostVersion()` — machine endpoints aren't part of the roost surface

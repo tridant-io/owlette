@@ -11982,9 +11982,9 @@ components:
         An id that cannot be a document id (a slash, `.` or `..`, the reserved
         `__name__` form, over 1,500 bytes) answers 400 with `errors.machineId`.
         The command status, process read, screenshot and issue-log routes also
-        need the machine id rule pairing holds an id to: 1-128 letters in any
-        script, digits, marks, underscores, hyphens or dots, not `.` or `..`,
-        nor the `__name__` form.
+        need the API's machine id rule, which pairing holds an id to as well:
+        1-128 Unicode letters, marks and digits, plus `_`, `.` and `-`; not `.`
+        or `..`, nor the `__name__` form.
 
     VersionRefPath:
       name: versionRef
