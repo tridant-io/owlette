@@ -30,10 +30,12 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Bell, Plus, Trash2, Loader2, Zap, Pencil, Sparkles, X } from 'lucide-react';
 import { toast } from '@/lib/toast';
+import { cn } from '@/lib/utils';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
 import { AlertEmailToggles } from '@/components/AlertEmailToggles';
 import { ActivityEmailSettings } from '@/components/admin/activity/ActivityEmailSettings';
 import { CompactButton } from '@/components/admin/CompactButton';
+import { SECTION_TITLE_CLASS } from '@/components/admin/Panel';
 import { MemberLockSection } from '@/components/MemberLock';
 import { useMemberLock } from '@/hooks/useMemberLock';
 import { UpgradeGate, usePlanGated } from '@/components/plan/UpgradeGate';
@@ -429,7 +431,7 @@ export default function AlertsPage() {
 
         {/* the built-in alerts are each person's own emails, the same on every site (owner, 2026-11-11) */}
         <section aria-labelledby="alerts-built-in" className="mb-6 md:mb-8">
-          <h2 id="alerts-built-in" className="mb-3 text-sm font-medium text-foreground">
+          <h2 id="alerts-built-in" className={cn(SECTION_TITLE_CLASS, 'mb-3 text-foreground')}>
             built-in <span className="font-normal text-muted-foreground">· your emails, from every site</span>
           </h2>
           <AlertEmailToggles />
@@ -438,14 +440,14 @@ export default function AlertsPage() {
         {/* activity mail is platform mail, not a person's preference (owner, 2026-11-15) */}
         {isSuperadmin && (
           <section aria-labelledby="alerts-platform" className="mb-6 md:mb-8">
-            <h2 id="alerts-platform" className="mb-3 text-sm font-medium text-foreground">
+            <h2 id="alerts-platform" className={cn(SECTION_TITLE_CLASS, 'mb-3 text-foreground')}>
               platform <span className="font-normal text-muted-foreground">· superadmins only</span>
             </h2>
             <ActivityEmailSettings />
           </section>
         )}
 
-        <h2 className="mb-3 text-sm font-medium text-foreground">custom rules</h2>
+        <h2 className={cn(SECTION_TITLE_CLASS, 'mb-3 text-foreground')}>custom rules</h2>
         <MemberLockSection siteId={selectedSiteId}>
 
         {/* only the rules wait for their site: the sections above stay as they are,
@@ -461,7 +463,8 @@ export default function AlertsPage() {
         {rules.length === 0 && !loading && (
           <div className="flex flex-col items-center justify-center py-10 sm:py-16 text-center">
             <Bell className="h-12 w-12 text-muted-foreground/30 mb-4" />
-            <h2 className="text-lg font-medium text-foreground mb-2">no alert rules configured</h2>
+            {/* under custom rules, so a step below its title */}
+            <h3 className="text-base font-medium text-foreground mb-2">no alert rules configured</h3>
             <p className="text-muted-foreground text-sm mb-6 max-w-md">
               create alert rules to get notified when machine metrics like CPU, memory, disk, or
               GPU exceed your defined thresholds.

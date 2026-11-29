@@ -59,6 +59,29 @@ describe('UninstallDialog — software list', () => {
     expect(row).toHaveAttribute('aria-pressed', 'false');
   });
 
+  // the sweep itself is globals.css, which jsdom never loads: this pins the classes
+  it('sweeps a software row on hover and keyboard focus like the app menus, not with a flat fill, and leaves the picked one unswept', async () => {
+    const user = userEvent.setup();
+    render(
+      <UninstallDialog open onOpenChange={jest.fn()} siteId="site-A" onCreateUninstall={jest.fn()} />,
+    );
+
+    const picked = await screen.findByRole('button', { name: /^TouchDesigner/ });
+    await user.click(picked);
+    const other = screen.getByRole('button', { name: /^Resolume Arena/ });
+    expect(picked).toHaveAttribute('aria-pressed', 'true');
+    // the picked row keeps its cyan tint unswept, as the screenshot history's shown capture does
+    expect(picked).not.toHaveClass('btn-sweep');
+    // on the row's own button, so keyboard focus sweeps it too
+    expect(other).toHaveClass('btn-sweep');
+    // muted misses aa on the sweep in dark, so a swept row's publisher takes the stronger tone
+    expect(screen.getByText('Resolume')).toHaveClass(
+      'group-hover:text-accent-foreground/80',
+      'group-focus-visible:text-accent-foreground/80',
+    );
+    for (const row of [picked, other]) expect(row.className).not.toMatch(/hover:bg-/);
+  });
+
   it('names the filter clear button', async () => {
     const user = userEvent.setup();
     render(
