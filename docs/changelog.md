@@ -30,6 +30,12 @@ All notable changes to owlette are documented here. The format is based on [Keep
 - sign-ups from one network address are limited to 50 an hour, up from 10, and sign-in and 2FA steps to 120 a minute, up from 10. [more](https://owlette.app/docs/api/rate-limits#buckets)
 - a sign-up the verification check refuses no longer leaves an account you can neither use nor register again; it says why.
 - **update owlette** is on the dashboard above the machines list for a site's owners and admins, not only on the deploy page, and its messages read in lowercase. [more](https://owlette.app/docs/agent/self-update#from-the-dashboard)
+- a site timezone that isn't a real zone, or an offset such as `+05:00`, is refused, and one already stored no longer breaks the schedule editor. [more](https://owlette.app/docs/dashboard/timezones)
+- a process's name, paths and arguments have length limits, so one long value can't leave a machine's processes unsaveable. [more](https://owlette.app/docs/dashboard/process-management)
+- pages say "can't reach the server, retrying..." instead of loading forever when the server stops answering, and a stalled sign-in no longer holds up the dashboard.
+- a request your browser can't send says the server can't be reached, not "failed to fetch".
+- a site's billing section says how linking tridant ended, as the plan page does.
+- sign-in, sign-out and account messages read in lowercase.
 
 ## [4.2.8] - 2026-11-28
 
