@@ -115,7 +115,7 @@ export function parsePushArgs(args) {
 }
 
 /** branches whose work stays on this machine: release, local and private work is checked here, not on b4a */
-const PRIVATE_BRANCH = /^(?:release|local|private)\/|security/i
+export const PRIVATE_BRANCH = /^(?:release|local|private)\/|security/i
 
 /**
  * Every commit and push in a Bash or PowerShell call that lands in `project`,

@@ -221,7 +221,7 @@ Reviews are judged on calibration, not volume. Three accurate findings are more 
 
 The `deploy-agent.mjs` hook auto-copies edited `agent/src/*.py` files to `C:\ProgramData\Owlette\agent\src\`. It then restarts the service itself, which every mirrored file needs since 3.0.0.
 
-The hook fires for an Edit or Write under `agent/src/` in **any** worktree, not only the main checkout, and copies by file name. In a worktree that must not reach the installed agent (a release branch, an audit, anything not at the installed version), change `agent/src/*.py` with a script run from the shell instead, and say that you did.
+The hook fires for an Edit or Write under `agent/src/` in **any** worktree, not only the main checkout, and copies by file name. It skips the copy, and says so on stderr, when the file's worktree has an `agent/VERSION` other than the installed `C:\ProgramData\Owlette\agent\VERSION`, or sits on a `release/*`, `local/*`, `private/*` or `*security*` branch. A worktree at the installed version on other work still reaches the installed agent: in one that must not (an audit, say), change `agent/src/*.py` with a script run from the shell instead, and say that you did.
 
 The hook copies unelevated, so after each agent install it needs `powershell -File scripts/bootstrap-windows.ps1 -DevGrant` from an elevated prompt (the installer resets `agent\src`), which grants only the developer's own account Modify on `agent\src` and `app` (`-RemoveDevGrant` reverts it). While the grant is in place, the service logs a DevMode warning at every start.
 
