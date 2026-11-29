@@ -46,6 +46,16 @@ Roughly prioritized. Not a commitment — just a living list of what's next.
 
 ---
 
+## machines
+
+- **Wake a machine from another machine (wake-on-LAN)** — raised 2026-11-16, not planned, behind the work already queued. A wake packet is a LAN broadcast, so the web app cannot send it; an online machine on the same network can. The small version: a wake button on an offline machine sends a command to every online machine on its last-known subnet, each sends the packet (stdlib UDP, no new package), and hoot gets the same command as a tool. The agent turns on the OS half of wake-on-LAN itself (the adapter's wake setting on Windows, `ethtool` on Linux, `pmset womp` on a Mac). Copy says "wake sent"; the heartbeat coming back is the only proof.
+  - Limits the UI has to state: wired Ethernet only, one online machine on the same LAN, and the firmware decides whether a machine wakes from a full shutdown. Waking from the OS's sleep state works on nearly any hardware; a Mac wakes from sleep only, never from off.
+  - It does nothing for a hung machine or after a power cut (that is the BIOS "power on after AC loss" setting).
+  - Left out until someone asks: vendor BIOS tooling (Dell, HP, Lenovo), a test-wake flow, a wake-ready badge.
+  - Open before a plan: whether the machine's wired MAC and subnet are stored where the server can read them while it is offline (the agent collects the MAC in `agent/src/hardware_profile.py`), and whether the agent may turn Windows fast startup off, which a wake from shutdown usually needs.
+
+---
+
 ## notifications
 
 - **SMS alerts** — email is live. SMS (via Twilio or similar) is the main gap vs sudoSignals Standard tier.

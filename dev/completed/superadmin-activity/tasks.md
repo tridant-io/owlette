@@ -1,5 +1,5 @@
 # Superadmin activity monitoring — Tasks
-**Progress**: 10/12 complete
+**Progress**: 10/12 complete, shipped in 4.2.3. Open: Task 5.1 (verify) and Task 5.2 (prove it on dev).
 
 Every task: read `context.md` first (shapes, decisions, files never to touch). Work only in
 `C:\Users\admin\Documents\Git-restored\Owlette-activity-wt`. UI copy is lowercase. After

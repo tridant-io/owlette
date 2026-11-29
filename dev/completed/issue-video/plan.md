@@ -1,5 +1,5 @@
 # A video on submitted issues — Plan
-**Created**: 2026-10-15 | **Branch**: `feat/issue-video` (worktree `../Owlette-4114-wt`, stacked on fix/issue-toast-screenshots, PR #391)
+**Created**: 2026-10-15 | **Status**: Shipped in 4.1.17 (2026-10-15) | **Branch**: `feat/issue-video` (worktree `../Owlette-4114-wt`, stacked on fix/issue-toast-screenshots, PR #391)
 
 The owner asked to let users attach videos as well as screenshots, with a file size limit, and chose **1 video per issue, up to 100 MB**. This plan extends the screenshot design in dev/active/issue-screenshots/plan.md and keeps its security model: the app stages files under random ids, the request carries only ids, and the service reads only from the staging folder with the same checks.
 

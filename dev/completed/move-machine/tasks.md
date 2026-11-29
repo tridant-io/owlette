@@ -1,5 +1,5 @@
 # Move a machine between sites — Tasks
-**Progress**: 16/16 complete (wave 4 release pending)
+**Progress**: 16/16 complete, released in 4.2.3. Task 4.1's box stays open for its proof on real machines.
 
 ## Rules for every task
 

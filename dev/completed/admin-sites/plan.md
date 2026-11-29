@@ -1,5 +1,5 @@
 # Admin sites page and swoop mode (release 2) — Plan
-**Created**: 2026-11-04 | **Revised**: 2026-11-04, against two critiques; the swoop mode was folded in | **Status**: Active (not started; builds on dev after 4.1.26 merges)
+**Created**: 2026-11-04 | **Revised**: 2026-11-04, against two critiques; the swoop mode was folded in | **Status**: Shipped in 4.1.27 (2026-11-04)
 
 Owner rulings this plan follows: `owner-decisions.md` items 4, 5, 6, 8, 11, 12, 13 and 14 (copied into context.md).
 

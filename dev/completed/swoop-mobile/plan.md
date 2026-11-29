@@ -1,4 +1,5 @@
 # swoop on a phone
+**Status**: Shipped in 4.1.24 (#447, 2026-10-27). Owed when it merged: a check on a real phone.
 
 owner asks, 2026-10-26: one icon for the session bar on a phone, pinch to zoom, a
 cursor preview so you know where a tap lands, and anything else that helps.

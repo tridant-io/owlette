@@ -1,5 +1,5 @@
 # Admin sites page and swoop mode (release 2) — Tasks
-**Progress**: 0/43 complete
+**Progress**: shipped in 4.1.27 (2026-11-04). The boxes below were not kept up as the work landed, so an open box here does not mean open work.
 
 Read first: `context.md` (rulings, decisions, copy rules, commands, seams) and `plan.md`. All paths are relative to the repo root. Anchors such as `file.tsx:120` are origin/dev @ ab4689bb (4.1.25). 4.1.26 merges before this work starts, so if a line has moved, find it by the quoted code. Every user-facing string below is final copy (lowercase house style). Comments are lowercase and explain only the non-obvious why of the code as it now is; a comment never tells a later release what to do (those notes live in context.md "Seams for release 3"). After each edit, run `cd web && npx eslint <files you touched>` and fix what you introduced. Never touch `firestore.rules`, `.claude/hooks/` or `.claude/settings.json`.
 

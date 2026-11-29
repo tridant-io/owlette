@@ -1,5 +1,5 @@
 # Superadmin activity monitoring — Plan
-**Created**: 2026-11-15 | **Status**: Active
+**Created**: 2026-11-15 | **Status**: Shipped in 4.2.3 (#527, merged 2026-11-15)
 
 Owner's ask (2026-11-14): a panel that shows all activity across all users, with built-in
 measures to detect suspicious behaviour and report it by email.
