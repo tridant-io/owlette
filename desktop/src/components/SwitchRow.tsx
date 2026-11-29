@@ -25,7 +25,8 @@ export function SwitchRow({
   return (
     <div className={cn('flex items-start gap-2 sm:gap-4', className)}>
       {children}
-      <div className="flex min-w-0 flex-col gap-1">
+      {/* 6px down to the hint, as web's SwitchRow sets it */}
+      <div className="flex min-w-0 flex-col gap-1.5">
         <Label htmlFor={id} className="leading-snug">
           {label}
         </Label>
