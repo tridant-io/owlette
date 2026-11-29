@@ -181,12 +181,8 @@ const NOT_404: Readonly<Record<string, string>> = {
   // only the machine's own agent records these, so a person is refused first
   'POST issue-logs/upload-url': 'agent only',
   'POST screenshots/finalize': 'agent only',
-  // keyed on a swoop session or the person's step-up, which are answered first
-  'POST swoop/sessions/[sessionId]/kick': 'session',
-  'POST swoop/sessions/[sessionId]/lease': 'session',
-  'DELETE swoop/sessions/[sessionId]': 'session',
-  'POST swoop/sessions/[sessionId]/stall': 'session',
-  'POST swoop/step-up': 'step-up',
+  // a step-up asks for the second-factor proof before it reads anything
+  'POST swoop/step-up': 'proof first',
 };
 
 /** writes that may leave something under a machine the site does not have, and why */
@@ -214,6 +210,16 @@ const BODIES: Readonly<Record<string, unknown>> = {
   'POST uninstall': { software_name: 'show', uninstall_command: 'msiexec /x {0}' },
   'DELETE uninstall': { software_name: 'show' },
   'POST swoop/sessions': { fp: FINGERPRINT },
+  'POST swoop/sessions/[sessionId]/kick': { viewerId: 'viewer-0001' },
+  'POST swoop/sessions/[sessionId]/lease': { viewerId: 'viewer-0001', fp: FINGERPRINT },
+  'POST swoop/sessions/[sessionId]/stall': {
+    viewerId: 'viewer-0001',
+    kind: 'decode',
+    action: 'none',
+    codec: null,
+    stalledMs: 1000,
+    hostFrames: 0,
+  },
 };
 
 function walkRouteFiles(dir: string, out: string[] = []): string[] {

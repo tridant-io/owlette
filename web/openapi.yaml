@@ -8441,6 +8441,7 @@ paths:
                     properties:
                       machineId: { type: string }
                       commandId: { type: string, nullable: true, description: The relayed `dismiss_reboot_pending`, or null when the machine could not be commanded. }
+        '400': { $ref: '#/components/responses/Problem400' }
         '401': { $ref: '#/components/responses/Problem401' }
         '403': { $ref: '#/components/responses/Problem403' }
         '404': { $ref: '#/components/responses/Problem404' }
@@ -9423,6 +9424,7 @@ paths:
                       sessionPassedCeremony:
                         type: boolean
                         description: This sign-in itself passed a second factor, so it can read a window at all.
+        '400': { $ref: '#/components/responses/Problem400' }
         '401': { $ref: '#/components/responses/Problem401' }
         '403':
           description: |
@@ -10323,6 +10325,7 @@ paths:
                     properties:
                       processId: { type: string }
                       alreadyDeleted: { type: boolean }
+        '400': { $ref: '#/components/responses/Problem400' }
         '401': { $ref: '#/components/responses/Problem401' }
         '403': { $ref: '#/components/responses/Problem403' }
         '429': { $ref: '#/components/responses/Problem429' }
