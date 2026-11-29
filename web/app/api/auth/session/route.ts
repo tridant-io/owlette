@@ -17,8 +17,9 @@ import { withRateLimit } from '@/lib/withRateLimit';
 import { getAdminAuth, getAdminDb } from '@/lib/firebase-admin';
 import { apiError } from '@/lib/apiErrorResponse';
 import { appLinkMfaFromIdToken, type AppLinkMfa } from '@/lib/appLink.server';
-import { SESSION_LIFETIME_DAYS } from '@/lib/sessionCutoff.server';
+import { MAX_SESSION_LIFETIME_DAYS, SESSION_LIFETIME_DAYS } from '@/lib/sessionCutoff.server';
 import { recordAuthFailure, recordSignIn } from '@/lib/authEvents.server';
+import { ApiAuthError, requirePreMfaSession } from '@/lib/apiAuth.server';
 
 /**
  * POST /api/auth/session — create a session after successful Firebase auth.
@@ -70,9 +71,9 @@ export const POST = withRateLimit(async (request: NextRequest) => {
       );
     }
 
-    if (durationDays && (typeof durationDays !== 'number' || durationDays < 1 || durationDays > 30)) {
+    if (durationDays && (typeof durationDays !== 'number' || durationDays < 1 || durationDays > MAX_SESSION_LIFETIME_DAYS)) {
       return NextResponse.json(
-        { error: 'Invalid duration (must be 1-30 days)' },
+        { error: `Invalid duration (must be 1-${MAX_SESSION_LIFETIME_DAYS} days)` },
         { status: 400 }
       );
     }
@@ -143,21 +144,29 @@ export async function DELETE() {
  * GET /api/auth/session — session status.
  * `{ authenticated, userId, expiresAt, mfaRequired, mfaVerified, mfaCompletedAt }`; the
  * mfa* fields are null for pre-Wave-2 sessions and are UX hints only — the proxy is the
- * authoritative MFA gate, not this response.
+ * authoritative MFA gate, not this response. A cookie the API refuses (signed out, or
+ * minted before the account's cutoff) reads as no session.
  */
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const noSession = {
+    authenticated: false,
+    userId: null,
+    expiresAt: null,
+    mfaRequired: null,
+    mfaVerified: null,
+    mfaCompletedAt: null,
+  };
   try {
+    try {
+      await requirePreMfaSession(request);
+    } catch (error) {
+      if (error instanceof ApiAuthError) return NextResponse.json(noSession);
+      throw error;
+    }
     const sessionData = await getSessionData();
 
     if (!sessionData) {
-      return NextResponse.json({
-        authenticated: false,
-        userId: null,
-        expiresAt: null,
-        mfaRequired: null,
-        mfaVerified: null,
-        mfaCompletedAt: null,
-      });
+      return NextResponse.json(noSession);
     }
 
     return NextResponse.json({

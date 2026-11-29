@@ -615,7 +615,7 @@ export async function destroySession(): Promise<void> {
 
   try {
     if (userId && sessionId && typeof expiresAt === 'number' && expiresAt > Date.now()) {
-      await recordSignOut(userId, sessionId, expiresAt);
+      await recordSignOut(userId, sessionId);
     }
   } finally {
     session.destroy();

@@ -44,10 +44,10 @@ sessions are [iron-session](https://github.com/vvo/iron-session) cookies: sealed
 
 a session ends before its expiry when the account changes what proves it. every API request compares the session's `issuedAt` with two times, and refuses an older session with `401`:
 
-- `users/{uid}.sessionsValidAfter`, set whenever a second factor is added or removed, a [superadmin reset](#superadmin-factor-reset) included. the browser that made the change keeps its session; every other one ends at once
+- `users/{uid}.sessionsValidAfter`, set whenever a second factor is added or removed, a [superadmin reset](#superadmin-factor-reset) included. the browser that made the change keeps its session; every other one ends at once. a sign-out that finds 100 others still on record sets it too (see below)
 - Firebase Auth's `tokensValidAfterTime` for the account, which a password reset or change moves. each server reads it at most once a minute per account, so a session started before the reset ends within a minute, the one that changed the password included
 
-signing out ends that browser's session on the server as well as in the browser: its `sessionId` goes into `users/{uid}.signedOutSessions` until the session would have expired, and every API request refuses a cookie carrying it with `401`, so a copy of the cookie stops working too. the account's other browsers keep their sessions. the ID lasts the whole sign-in, through every page load; a cookie minted before it existed gets one at its next page load.
+signing out ends that browser's session on the server as well as in the browser: its `sessionId` goes into `users/{uid}.signedOutSessions` for 30 days, longer than any copy of the cookie can last, and every API request refuses a cookie carrying it with `401`, so a copy of the cookie stops working too. `GET /api/auth/session` reports such a cookie as signed out. with 100 sign-outs still on record, the next one sets `sessionsValidAfter` instead, which ends every session of the account, and the record starts again. the account's other browsers keep their sessions. the ID lasts the whole sign-in, through every page load; a cookie minted before it existed gets one at its next page load.
 
 a browser whose session ended signs in again, and is asked for its second factor again even if the old session had passed it. a cookie minted before `issuedAt` existed is dated by its 7-day expiry. an account that changed none of these keeps every session it has.
 

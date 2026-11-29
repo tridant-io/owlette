@@ -665,8 +665,8 @@ the user's profile and preferences. **access**: the user reads their own and may
 | `mfaSecret`, `backupCodes` | string, array | encrypted TOTP secret and hashed backup codes. server only. |
 | `mfaFactors` | map | `{ totp, passkeys, backupCodes }`, the authoritative second-factor tally, and how many backup codes are left. server only. |
 | `mfaEnrolled`, `requiresMfaSetup` | boolean | derived from `mfaFactors`; server only. `requiresMfaSetup` re-arms when the last factor is removed, and the proxy redirects such a session to `/setup-2fa`. |
-| `sessionsValidAfter` | number | ms, written with every second-factor change. a dashboard session started before it stops working, except the one that made the change, which is re-stamped. server only. |
-| `signedOutSessions` | map | session ID → ms, written at sign-out. a dashboard session whose `sessionId` is here stops working. each ID is kept until its session would have expired, and lapsed ones are dropped at the next sign-out. server only. |
+| `sessionsValidAfter` | number | ms, written with every second-factor change, and by a sign-out that finds `signedOutSessions` full. a dashboard session started before it stops working, except the one that made the change, which is re-stamped. server only. |
+| `signedOutSessions` | map | session ID → ms, written at sign-out. a dashboard session whose `sessionId` is here stops working. each ID is kept 30 days, and lapsed ones are dropped at the next sign-out. with 100 still on record, a sign-out sets `sessionsValidAfter` instead and empties the map. server only. |
 | `totpLastStep` | number | the time step of the last authenticator code accepted, so a code works once. server only. |
 
 `mfaFactors`, `mfaEnrolled` and `requiresMfaSetup` have exactly one writer, `lib/mfaFactors.server.ts`; the routes that spend or replace backup codes write `mfaFactors.backupCodes` beside them, through its `backupCodeCountUpdate`.

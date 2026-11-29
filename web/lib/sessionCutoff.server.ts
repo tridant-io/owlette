@@ -1,6 +1,7 @@
 /**
  * Three things end a login session before its expiry:
- * - `users/{uid}.sessionsValidAfter` (epoch ms), set by a factor change (`applyMfaFactorChange`);
+ * - `users/{uid}.sessionsValidAfter` (epoch ms), set by a factor change (`applyMfaFactorChange`),
+ *   or by a sign-out that finds the record of sign-outs full;
  * - Firebase Auth's `tokensValidAfterTime` for the uid, which a password reset or change moves;
  * - signing out, which keeps the session's id in `users/{uid}.signedOutSessions` (`recordSignOut`).
  * The first two end every session minted before them, signing out only that one. An account
@@ -12,6 +13,13 @@ import { getAdminAuth, getAdminDb } from '@/lib/firebase-admin';
 /** how long a login session lasts. every caller mints this, so a cookie from before `issuedAt` is dated by its expiry */
 export const SESSION_LIFETIME_DAYS = 7;
 const SESSION_LIFETIME_MS = SESSION_LIFETIME_DAYS * 24 * 60 * 60 * 1000;
+
+/** the longest a sign-in may ask for (`durationDays`); iron-session's 14-day seal lapses sooner */
+export const MAX_SESSION_LIFETIME_DAYS = 30;
+const MAX_SESSION_LIFETIME_MS = MAX_SESSION_LIFETIME_DAYS * 24 * 60 * 60 * 1000;
+
+/** past this many sign-outs on record, the next one ends every session instead, so `users/{uid}` stays small */
+const MAX_SIGNED_OUT_SESSIONS = 100;
 
 /** how long one Auth lookup answers for a uid, per instance */
 const REVOCATION_CACHE_MS = 60_000;
@@ -65,24 +73,31 @@ export function sessionRevoked(
 }
 
 /**
- * Signs one session out on the server, so every copy of its cookie is refused, until `keepUntil`
- * (its expiry), when they would all have lapsed anyway; lapsed ids are dropped as it writes. An
- * account with no user document yet keeps nothing, since a write here would create the document.
+ * Signs one session out on the server, so every copy of its cookie is refused. The id is kept for
+ * the longest life any copy can have, since every re-mint of the sign-in keeps it and may ask for
+ * up to MAX_SESSION_LIFETIME_DAYS; lapsed ids are dropped as it writes. With MAX_SIGNED_OUT_SESSIONS
+ * still on record it sets `sessionsValidAfter` instead, which ends every session of the account,
+ * and starts the record again. An account with no user document yet keeps nothing, since a write
+ * here would create the document.
  */
-export async function recordSignOut(uid: string, sessionId: string, keepUntil: number): Promise<void> {
+export async function recordSignOut(uid: string, sessionId: string): Promise<void> {
   const db = getAdminDb();
   const ref = db.collection('users').doc(uid);
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists) return;
-    const ended = snap.data()?.signedOutSessions;
-    // a copy of the cookie signing out again must not shorten how long the id is kept
-    if (isSignedOut(sessionId, ended)) return;
+    const recorded = snap.data()?.signedOutSessions;
+    if (isSignedOut(sessionId, recorded)) return;
     const now = Date.now();
-    const live = isRecord(ended)
-      ? Object.fromEntries(Object.entries(ended).filter(([, until]) => typeof until === 'number' && until > now))
+    const live = isRecord(recorded)
+      ? Object.fromEntries(Object.entries(recorded).filter(([, until]) => typeof until === 'number' && until > now))
       : {};
-    tx.update(ref, { signedOutSessions: { ...live, [sessionId]: keepUntil } });
+    if (Object.keys(live).length >= MAX_SIGNED_OUT_SESSIONS) {
+      console.warn('[sessionCutoff] sign-out record full for', uid, '— ending every session instead');
+      tx.update(ref, { sessionsValidAfter: now, signedOutSessions: {} });
+      return;
+    }
+    tx.update(ref, { signedOutSessions: { ...live, [sessionId]: now + MAX_SESSION_LIFETIME_MS } });
   });
 }
 

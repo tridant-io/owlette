@@ -66,19 +66,21 @@ jest.mock('@/lib/firebase-admin', () => {
   };
 });
 
-import { DELETE, POST } from '@/app/api/auth/session/route';
+import { DELETE, GET, POST } from '@/app/api/auth/session/route';
 import { requireSession } from '@/lib/apiAuth.server';
 import { markSessionMfaVerified } from '@/lib/sessionManager.server';
 
 type Browser = Map<string, string>;
 
+const DAY = 24 * 60 * 60 * 1000;
+
 /** the every-load POST AuthContext makes with the browser's Firebase id token */
-async function postSession(browser: Browser): Promise<void> {
+async function postSession(browser: Browser, body: Record<string, unknown> = {}): Promise<void> {
   jar = browser;
   const res = await POST(
     new NextRequest('http://localhost/api/auth/session', {
       method: 'POST',
-      body: JSON.stringify({ idToken: UID }),
+      body: JSON.stringify({ idToken: UID, ...body }),
     }),
   );
   expect(res.status).toBe(200);
@@ -104,6 +106,20 @@ function copyCookie(browser: Browser): string {
 
 const replay = (cookie: string) =>
   requireSession(new NextRequest('http://localhost/api/sites', { headers: { cookie } }));
+
+/** the session status route, asked with a copy of the cookie */
+async function statusOf(cookie: string): Promise<{ authenticated: boolean; userId: string | null }> {
+  jar = new Map([['__session', cookie.replace(/^__session=/, '')]]);
+  const res = await GET(new NextRequest('http://localhost/api/auth/session', { headers: { cookie } }));
+  return res.json();
+}
+
+/** a clock the test moves; iron-session's seal reads it too */
+function holdClock(): { advance: (ms: number) => void } {
+  let now = Date.now();
+  jest.spyOn(Date, 'now').mockImplementation(() => now);
+  return { advance: (ms) => { now += ms; } };
+}
 
 beforeEach(() => {
   users.set(UID, {
@@ -173,6 +189,58 @@ describe('signing out', () => {
     await postSession(other);
 
     await expect(replay(copyCookie(other))).rejects.toMatchObject({ status: 403, code: 'mfa_challenge_required' });
+  });
+
+  it('reports a signed-out copy as no session on the status route', async () => {
+    const laptop: Browser = new Map();
+    await signIn(laptop);
+    const copy = copyCookie(laptop);
+    expect(await statusOf(copy)).toMatchObject({ authenticated: true, userId: UID });
+
+    await signOut(laptop);
+
+    expect(await statusOf(copy)).toMatchObject({ authenticated: false, userId: null });
+  });
+
+  it('keeps a copy refused for as long as any copy of that sign-in could last', async () => {
+    const clock = holdClock();
+    const laptop: Browser = new Map();
+    await postSession(laptop, { durationDays: 30 });
+    await markSessionMfaVerified();
+    const thirtyDayCopy = copyCookie(laptop);
+    // the next page load mints the same sign-in again, at the default 7 days
+    await postSession(laptop);
+    await signOut(laptop);
+
+    clock.advance(8 * DAY);
+    // another sign-out on the account drops whatever has lapsed by then
+    const phone: Browser = new Map();
+    await signIn(phone);
+    await signOut(phone);
+
+    await expect(replay(thirtyDayCopy)).rejects.toMatchObject({ status: 401, code: 'session_revoked' });
+  });
+
+  it('past 100 sign-outs on record, signs out every browser and starts the record again', async () => {
+    const clock = holdClock();
+    const onRecord = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`earlier-${i}`, Date.now() + DAY]));
+    users.set(UID, { ...users.get(UID), signedOutSessions: onRecord });
+    const laptop: Browser = new Map();
+    const phone: Browser = new Map();
+    await signIn(laptop);
+    await signIn(phone);
+    const phoneCopy = copyCookie(phone);
+
+    clock.advance(1_000);
+    await signOut(laptop);
+
+    await expect(replay(phoneCopy)).rejects.toMatchObject({ status: 401, code: 'session_revoked' });
+    expect(users.get(UID)?.signedOutSessions).toEqual({});
+    expect(users.get(UID)?.sessionsValidAfter).toBe(Date.now());
+
+    clock.advance(1_000);
+    await signIn(laptop);
+    await expect(replay(copyCookie(laptop))).resolves.toBe(UID);
   });
 
   it('drops the record of sessions that have lapsed when it writes a new one', async () => {
