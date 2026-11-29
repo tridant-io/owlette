@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import { Check, Loader2 } from 'lucide-react';
 import type { Issue, IssueStatus } from '@/hooks/useIssues';
+import { SECTION_TITLE_CLASS } from '@/components/admin/Panel';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -79,7 +80,7 @@ export function IssueStatusControl({
       aria-labelledby="issue-triage-heading"
       className={cn('rounded-xl border border-border bg-card p-4', className)}
     >
-      <h2 id="issue-triage-heading" className="text-sm font-semibold text-foreground">
+      <h2 id="issue-triage-heading" className={cn(SECTION_TITLE_CLASS, 'text-foreground')}>
         triage
       </h2>
 

@@ -9,7 +9,9 @@
  *   2. every .mjs under .claude/hooks parses (node --check)
  *   3. only lib/hook-output.mjs writes stdout, so the schema lives in one place
  *   4. each registered hook, fed a no-op call for its event, emits nothing or
- *      valid hook JSON; so do the lib/hook-output.mjs writers
+ *      valid hook JSON; so do the lib/hook-output.mjs writers. every lib
+ *      module links, and the commit gate stays silent on a commit outside any
+ *      repo (its lib loads only once a call commits)
  *   5. every skill, agent and command has frontmatter Claude Code will load:
  *      skills are folders, names match, and no single-line value carries an
  *      unquoted ": " (invalid YAML, so the file is silently dropped)
@@ -18,7 +20,8 @@
  */
 
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -93,6 +96,24 @@ for (const { event, file } of registered) {
   const run = spawnSync(process.execPath, [file], { input: JSON.stringify({ ...input, cwd: ROOT }), cwd: ROOT, encoding: 'utf-8', timeout: 30000 })
   const err = run.status !== 0 ? `exited ${run.status}` : schemaError(event, run.stdout)
   if (err) fail(`${relative(ROOT, file)} (${event}): ${err}`)
+}
+
+// a lib module that does not link (a missing export) parses fine, so import each one
+for (const file of hookFiles(join(HOOKS, 'lib'))) {
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', `await import('${pathToFileURL(file).href}')`], { encoding: 'utf-8' })
+  if (run.status !== 0) fail(`${relative(ROOT, file)} does not import: ${run.stderr.split('\n').find((l) => /Error/.test(l))}`)
+}
+
+// the commit gate loads its lib only once a call commits; outside any repo it must still stay silent
+{
+  const outside = mkdtempSync(join(tmpdir(), 'claude-hooks-check-'))
+  const input = JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git commit -m x' }, cwd: outside })
+  const run = spawnSync(process.execPath, [join(HOOKS, 'pre-commit-check.mjs')], {
+    input, cwd: outside, encoding: 'utf-8', timeout: 30000, env: { ...process.env, CLAUDE_PROJECT_DIR: outside },
+  })
+  const err = run.status !== 0 ? `exited ${run.status}` : run.stdout.trim() ? `wrote ${run.stdout.trim().slice(0, 200)}` : null
+  if (err) fail(`.claude/hooks/pre-commit-check.mjs (a commit outside any repo): ${err}`)
+  rmdirSync(outside)
 }
 
 const lib = pathToFileURL(OUTPUT_LIB).href

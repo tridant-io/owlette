@@ -393,7 +393,8 @@ export function AddMachineButton({
                     <p className="text-xs text-muted-foreground">
                       generate a pre-authorized pairing phrase. use it with the windows installer&apos;s
                       <code className="mx-1 px-1 py-0.5 bg-card-sunken rounded text-foreground">/ADD=</code>
-                      flag, or in a pairing preseed on macos and linux, to add machines to this site unattended.
+                      flag, or in a pairing preseed on macos and linux, to add a machine to this site unattended.
+                      each phrase pairs one machine and expires after 10 minutes, so generate one per machine.
                     </p>
                   </div>
                   <div className="space-y-2">

@@ -5,7 +5,7 @@
  * scripts/check-claude-hooks.mjs fails CI on a hook that writes stdout itself.
  */
 
-/** Text the model sees after this event (PostToolUse, UserPromptSubmit, SessionStart). */
+/** Text the model sees with this event's result (PreToolUse, PostToolUse, UserPromptSubmit, SessionStart). */
 export function addContext(hookEventName, additionalContext) {
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext } }))
 }

@@ -3,7 +3,7 @@
  *
  * ```ts
  * export const POST = withRateLimit(handler, {
- *   strategy: 'auth',  // 'tokenExchange' | 'tokenRefresh' | 'user'
+ *   strategy: 'auth',  // 'tokenExchange' | 'tokenRefresh' | 'pairingMint' | 'pairingAuthorize' | 'user'
  *   identifier: 'ip',  // 'user' for authenticated endpoints
  * });
  * ```
@@ -15,6 +15,8 @@ import {
   signupRateLimit,
   tokenExchangeRateLimit,
   tokenRefreshRateLimit,
+  pairingMintRateLimit,
+  pairingAuthorizeRateLimit,
   userRateLimit,
   agentAlertRateLimit,
   uploadRateLimit,
@@ -26,7 +28,17 @@ import {
 } from './rateLimit';
 import { problem, ProblemType } from './apiErrors';
 
-type RateLimitStrategy = 'auth' | 'signup' | 'tokenExchange' | 'tokenRefresh' | 'user' | 'agentAlert' | 'upload' | 'api';
+type RateLimitStrategy =
+  | 'auth'
+  | 'signup'
+  | 'tokenExchange'
+  | 'tokenRefresh'
+  | 'pairingMint'
+  | 'pairingAuthorize'
+  | 'user'
+  | 'agentAlert'
+  | 'upload'
+  | 'api';
 type IdentifierType = 'ip' | 'user';
 
 interface RateLimitOptions {
@@ -45,7 +57,9 @@ function reasonFor(strategy: RateLimitStrategy, identifier: IdentifierType): Rat
     strategy === 'auth' ||
     strategy === 'signup' ||
     strategy === 'tokenExchange' ||
-    strategy === 'tokenRefresh'
+    strategy === 'tokenRefresh' ||
+    strategy === 'pairingMint' ||
+    strategy === 'pairingAuthorize'
   ) {
     return 'endpoint-rate';
   }
@@ -135,6 +149,8 @@ export function withRateLimit<TArgs extends unknown[]>(
       options.strategy === 'signup' ? signupRateLimit :
       options.strategy === 'tokenExchange' ? tokenExchangeRateLimit :
       options.strategy === 'tokenRefresh' ? tokenRefreshRateLimit :
+      options.strategy === 'pairingMint' ? pairingMintRateLimit :
+      options.strategy === 'pairingAuthorize' ? pairingAuthorizeRateLimit :
       options.strategy === 'user' ? userRateLimit :
       options.strategy === 'agentAlert' ? agentAlertRateLimit :
       options.strategy === 'upload' ? uploadRateLimit :

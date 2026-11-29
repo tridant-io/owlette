@@ -5,13 +5,15 @@
  * /admin/alerts is open to site admins, but its `platform` section (the activity
  * email card) is for superadmins only: absent for everyone else, and after
  * `built-in` and before `custom rules` for a superadmin. It stays mounted while a
- * site's rules load, or an address being typed into the card is lost.
+ * site's rules load, or an address being typed into the card is lost. each
+ * section's title sits above what it holds.
  */
 import React from 'react';
 import { act, render, screen } from '@testing-library/react';
 import { getDoc } from 'firebase/firestore';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import AlertsPage from '@/app/admin/alerts/page';
+import { SECTION_TITLE_CLASS } from '@/components/admin/Panel';
 
 let mockIsSuperadmin = false;
 jest.mock('@/contexts/AuthContext', () => ({
@@ -101,4 +103,18 @@ it('hides it from a site admin', async () => {
   await screen.findByRole('heading', { name: 'custom rules' });
   expect(screen.queryByRole('heading', { name: /^platform/ })).not.toBeInTheDocument();
   expect(screen.queryByText('activity email card')).not.toBeInTheDocument();
+});
+
+// owner review 2026-11-28: the section titles read at the size of the settings under them
+it("sets each section's title above what it holds, the empty rules state under custom rules", async () => {
+  mockIsSuperadmin = true;
+  renderPage();
+
+  await screen.findByRole('heading', { name: /^platform/ });
+  for (const name of [/^built-in/, /^platform/, 'custom rules']) {
+    expect(screen.getByRole('heading', { level: 2, name })).toHaveClass(SECTION_TITLE_CLASS);
+  }
+  expect(await screen.findByRole('heading', { level: 3, name: 'no alert rules configured' })).toHaveClass(
+    'text-base',
+  );
 });
