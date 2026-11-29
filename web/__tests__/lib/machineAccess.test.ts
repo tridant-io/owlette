@@ -7,6 +7,7 @@
  */
 
 import {
+  isMachineDocumentId,
   MAX_MACHINE_SCOPE,
   narrowsMachineScope,
   normalizeMachineIdsInput,
@@ -105,7 +106,7 @@ describe('normalizeMachineIdsInput', () => {
     });
   });
 
-  it.each(['a/b', '.', '..'])('refuses the machine id %p', (bad) => {
+  it.each(['a/b', '.', '..', '__x__', '____'])('refuses the machine id %p', (bad) => {
     expect(normalizeMachineIdsInput(['m1', bad], { allowNull: true })).toEqual({
       ok: false,
       error: `machine id "${bad}" is not a valid machine id`,
@@ -120,6 +121,13 @@ describe('normalizeMachineIdsInput', () => {
     });
   });
 
+  it('accepts ids that only start or end with underscores', () => {
+    expect(normalizeMachineIdsInput(['__a', 'b__', '___'], { allowNull: false })).toEqual({
+      ok: true,
+      value: ['___', '__a', 'b__'],
+    });
+  });
+
   it('refuses an entry that is not a string', () => {
     expect(normalizeMachineIdsInput([3], { allowNull: false })).toMatchObject({ ok: false });
   });
@@ -130,5 +138,15 @@ describe('normalizeMachineIdsInput', () => {
       error: COUNT_ERROR,
     });
     expect(normalizeMachineIdsInput(null, { allowNull: true })).toEqual({ ok: true, value: null });
+  });
+});
+
+describe('isMachineDocumentId', () => {
+  it.each(['Büro PC', 'kiosk 1', '__a', 'm'.repeat(128)])('takes %p', (id) => {
+    expect(isMachineDocumentId(id)).toBe(true);
+  });
+
+  it.each(['', '.', '..', 'a/b', '__x__', '____', 'm'.repeat(1501), 'é'.repeat(751)])('refuses %p', (id) => {
+    expect(isMachineDocumentId(id)).toBe(false);
   });
 });

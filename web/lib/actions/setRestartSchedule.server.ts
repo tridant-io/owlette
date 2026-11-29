@@ -14,7 +14,7 @@
 import { getAdminDb } from '@/lib/firebase-admin';
 import { emitMutation } from '@/lib/auditLogClient';
 import logger from '@/lib/logger';
-import { ActionInputError, type ActionContext } from './createProcess.server';
+import { ActionInputError, assertMachineExists, type ActionContext } from './createProcess.server';
 
 export interface RestartScheduleEntryInput {
   id: string;
@@ -103,6 +103,7 @@ export async function setRestartSchedule(
   input: SetRestartScheduleInput,
 ): Promise<SetRestartScheduleResult> {
   validateSchedule(input.schedule);
+  await assertMachineExists(ctx.siteId, input.machineId);
 
   const db = getAdminDb();
   const configRef = db

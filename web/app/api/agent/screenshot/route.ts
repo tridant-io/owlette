@@ -3,7 +3,7 @@ import { getAdminAuth, getAdminDb, getAdminStorage } from '@/lib/firebase-admin'
 import { FieldValue } from 'firebase-admin/firestore';
 import { withRateLimit } from '@/lib/withRateLimit';
 import { apiError } from '@/lib/apiErrorResponse';
-import { screenshotImageUrl } from '@/lib/screenshotStorage.server';
+import { recordMachineScreenshot, screenshotImageUrl } from '@/lib/screenshotStorage.server';
 
 /**
  * POST /api/agent/screenshot — agent uploads a base64 JPEG (Bearer agent id
@@ -14,6 +14,7 @@ import { screenshotImageUrl } from '@/lib/screenshotStorage.server';
  *           .../history/{timestamp}.jpg (every capture kept), both private
  * Firestore: machines/{machineId}.lastScreenshot and its screenshots/ subcollection,
  *           each recording the path and its image-route url.
+ * A machine the site does not have answers 404, and nothing is stored.
  */
 export const POST = withRateLimit(
   async (request: NextRequest) => {
@@ -65,6 +66,12 @@ export const POST = withRateLimit(
         );
       }
 
+      const db = getAdminDb();
+      const machine = await db.collection('sites').doc(siteId).collection('machines').doc(machineId).get();
+      if (!machine.exists) {
+        return NextResponse.json({ error: 'machine not found' }, { status: 404 });
+      }
+
       const storage = getAdminStorage();
       const bucketName = process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET;
       if (!bucketName) {
@@ -90,25 +97,6 @@ export const POST = withRateLimit(
       // Cache-buster: the path is fixed, so browsers would serve a stale image.
       const urlWithCacheBuster = `${screenshotImageUrl(siteId, machineId, filePath)}&t=${Date.now()}`;
 
-      const db = getAdminDb();
-      const machineRef = db
-        .collection('sites')
-        .doc(siteId)
-        .collection('machines')
-        .doc(machineId);
-
-      await machineRef.set(
-        {
-          lastScreenshot: {
-            url: urlWithCacheBuster,
-            path: filePath,
-            timestamp: FieldValue.serverTimestamp(),
-            sizeKB,
-          },
-        },
-        { merge: true }
-      );
-
       const captureTimestamp = Date.now(); // storage path only
       const historyPath = `screenshots/${siteId}/${machineId}/history/${captureTimestamp}.jpg`;
       const historyFile = bucket.file(historyPath);
@@ -120,12 +108,20 @@ export const POST = withRateLimit(
         },
       });
 
-      await machineRef.collection('screenshots').add({
-        url: screenshotImageUrl(siteId, machineId, historyPath),
-        path: historyPath,
-        timestamp: FieldValue.serverTimestamp(),
-        sizeKB,
-      });
+      const recorded = await recordMachineScreenshot(
+        siteId,
+        machineId,
+        { url: urlWithCacheBuster, path: filePath, timestamp: FieldValue.serverTimestamp(), sizeKB },
+        {
+          url: screenshotImageUrl(siteId, machineId, historyPath),
+          path: historyPath,
+          timestamp: FieldValue.serverTimestamp(),
+          sizeKB,
+        },
+      );
+      if (!recorded) {
+        return NextResponse.json({ error: 'machine not found' }, { status: 404 });
+      }
 
       console.log(`[agent/screenshot] Screenshot uploaded for ${machineId} (${sizeKB}KB) → Storage + history`);
 
