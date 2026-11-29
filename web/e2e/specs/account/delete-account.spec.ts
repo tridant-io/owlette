@@ -73,6 +73,9 @@ async function expectRefusalInTheDialog(page: Page, user: TestUser, why: string,
   // the dialog stays open to try again
   await expect(page.getByRole('button', { name: 'delete my account' })).toBeEnabled();
 
+  // a hovered toast holds still. the open dialog's overlay takes the pointer, so the hover
+  // is sent to the toast itself
+  await toast.dispatchEvent('mouseover');
   for (const width of [1280, 375]) {
     await page.setViewportSize({ width, height: 812 });
     for (const colorScheme of ['light', 'dark'] as const) {
@@ -80,8 +83,7 @@ async function expectRefusalInTheDialog(page: Page, user: TestUser, why: string,
       await expect
         .poll(() => page.evaluate(() => document.documentElement.classList.contains('dark')))
         .toBe(colorScheme === 'dark');
-      // a hovered toast holds still
-      await toast.hover();
+      await expect(toast).toBeVisible();
       await page.screenshot({ path: test.info().outputPath(`${shot}-${width}-${colorScheme}.png`) });
     }
   }
