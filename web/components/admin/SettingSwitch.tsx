@@ -1,8 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
+import { SwitchRow } from '@/components/ui/switch-row';
 import { toast } from '@/lib/toast';
 
 interface ImmediateSwitchProps {
@@ -63,14 +63,8 @@ export function ImmediateSwitch({ id, label, checked, loading, url, field, locke
 /** an immediate switch with its label and a line under it. */
 export function SettingSwitch({ id, label, description, ...rest }: ImmediateSwitchProps & { description: string }) {
   return (
-    <div className="flex items-center justify-between gap-4">
-      <div className="min-w-0 space-y-0.5">
-        <Label htmlFor={id} className="text-foreground">
-          {label}
-        </Label>
-        <p className="text-xs text-muted-foreground">{description}</p>
-      </div>
+    <SwitchRow id={id} label={label} description={description}>
       <ImmediateSwitch id={id} label={label} {...rest} />
-    </div>
+    </SwitchRow>
   );
 }

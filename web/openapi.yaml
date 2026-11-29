@@ -4885,8 +4885,10 @@ paths:
       summary: list sites accessible to the caller
       description: |
         Lists sites visible to the caller, sorted by name. Session and
-        Firebase ID-token callers see the sites they own or are assigned
-        to (a superadmin sees every site). An API key sees its owner's
+        Firebase ID-token callers see every site they are a member of (an
+        active member row on the site), and any site their legacy assignment
+        list or a site's `owner` field still names; a superadmin sees every
+        site. An API key sees its owner's
         sites narrowed to the ids in its `site` scopes; a key with only
         roost/machine/chat/user/installer scopes gets an empty list.
         Unscoped legacy keys are refused (401) unless explicitly
@@ -7416,8 +7418,11 @@ paths:
         `check_path` command is not on this allowlist, for any caller: it has a
         session-only route of its own and refuses API keys.
 
-        Returns 409 `machine_offline` if `machines/{machineId}.online`
-        is `false` — the command is NOT queued.
+        Returns 409 `machine_offline` unless the machine reads online as the
+        dashboard reads it: `machines/{machineId}.online` is `true`, the
+        machine is not `asleep`, and its `lastHeartbeat` is under 5 minutes
+        old, so an agent that stopped without writing `online: false` is
+        refused too — the command is NOT queued.
 
         Once plans apply, after 1 April 2027, every type except `update_owlette`,
         `cancel_reboot`, `dismiss_reboot_pending` and `cancel_mcp_tool` needs the site's plan to include remote
@@ -8808,7 +8813,8 @@ paths:
               schema: { $ref: '#/components/schemas/ProblemDetails' }
         '409':
           description: |
-            `code: machine_offline` — the machine document does not read `online: true`.
+            `code: machine_offline` — the machine does not read online: its `online` flag
+            is not `true`, it is `asleep`, or its `lastHeartbeat` is 5 minutes old or more.
             `code: session_full` — four other people are already in the machine's
             session; a seat comes back when one of them leaves.
           content:

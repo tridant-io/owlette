@@ -21,6 +21,7 @@ import { isSiteMember, MEMBERS_ONLY_CHANGE, type Actor } from '@/lib/capabilitie
 import { callTier } from '@/lib/hoot/launchChange';
 import { keyedHash, toolCallHash } from '@/lib/hoot/launchAudit.server';
 import { isPublishedInstaller } from '@/lib/latestInstaller.server';
+import { machineOnlineState } from '@/lib/machineOnline';
 import { PLAN_REQUIRED_DETAIL, requireEntitlement, type PlanFlag } from '@/lib/plan.server';
 import { toolTierOf } from '@/lib/mcp-tools';
 import { SCREENS_MEMBERS_ONLY } from '@/lib/screenshotStorage.server';
@@ -297,7 +298,7 @@ function toolCallAuditAttributes(payload: Record<string, unknown>): Record<strin
 export interface ExecuteMachineCommandOptions {
   /** Injected Firestore for tests; production omits it. */
   db?: ReturnType<typeof getAdminDb>;
-  /** Override the wall-clock `now` — unit tests use this for deterministic command ids. */
+  /** Override the wall-clock `now`, which mints the command id and ages the heartbeat for the online check. */
   now?: () => number;
   /** the caller is a session-only dashboard route, and may queue `DASHBOARD_ONLY_COMMAND_TYPES`. */
   dashboardOnly?: boolean;
@@ -391,7 +392,8 @@ export async function executeMachineCommand(
     );
   }
   const machineData = machineSnap.data() ?? {};
-  if (machineData.online === false) {
+  // the dashboard's reading: a flag stuck true over a dead agent, or an asleep machine, is not online
+  if (machineOnlineState(machineData, Math.floor(now / 1000)) !== 'online') {
     throw new ExecuteMachineCommandError(
       409,
       'machine_offline',

@@ -140,6 +140,12 @@ beforeEach(() => {
 })
 
 describe('ReportIssueDialog', () => {
+  it('opens focused on itself, not wearing a focus ring on the category select', () => {
+    open()
+
+    expect(document.activeElement).toBe(screen.getByTestId('report-issue-dialog'))
+  })
+
   it('cannot be submitted empty', () => {
     open()
     const submit = screen.getByRole('button', { name: 'submit' }) as HTMLButtonElement

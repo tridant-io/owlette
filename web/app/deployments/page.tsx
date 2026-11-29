@@ -215,7 +215,7 @@ const DeploymentRow = React.memo(function DeploymentRow({
               variant="ghost"
               aria-label={`details for ${deployment.name}`}
               onClick={(e) => e.stopPropagation()}
-              className="h-7 w-7 pointer-coarse:h-10 pointer-coarse:w-10 p-0 text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer"
+              className="h-7 w-7 pointer-coarse:h-10 pointer-coarse:w-10 p-0 text-muted-foreground"
             >
               <ChevronDown className={`h-4 w-4 transition-transform ${isSelected ? 'rotate-180' : ''}`} />
             </Button>
@@ -230,7 +230,7 @@ const DeploymentRow = React.memo(function DeploymentRow({
                     variant="ghost"
                     onClick={(e) => e.stopPropagation()}
                     aria-label={`deployment actions for ${deployment.name}`}
-                    className="h-7 w-7 pointer-coarse:h-10 pointer-coarse:w-10 p-0 text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer"
+                    className="h-7 w-7 pointer-coarse:h-10 pointer-coarse:w-10 p-0 text-muted-foreground"
                   >
                     <MoreVertical className="h-4 w-4" />
                   </Button>
@@ -327,7 +327,7 @@ const DeploymentRow = React.memo(function DeploymentRow({
                                   disabled={rowRetrying}
                                   onClick={() => onRetryTarget(deployment, target.machineId)}
                                   aria-label={`retry deployment to ${target.machineId}`}
-                                  className="h-7 px-2 text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer"
+                                  className="h-7 px-2 text-muted-foreground"
                                 >
                                   <RefreshCw className={`h-4 w-4 ${rowRetrying ? 'animate-spin' : ''}`} />
                                 </Button>

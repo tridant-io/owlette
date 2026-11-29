@@ -10,7 +10,13 @@ import crypto from 'crypto';
 import { test, expect, type Page } from '../../helpers/test';
 import { getAdminDb } from '../../helpers/emulator';
 import { roleState } from '../../helpers/roles';
-import { grantMembership, releaseFixtureSite, seedMachine, seedSite } from '../../helpers/seed';
+import {
+  grantMembership,
+  heartbeatOnlineMachines,
+  releaseFixtureSite,
+  seedMachine,
+  seedSite,
+} from '../../helpers/seed';
 
 const SUFFIX = crypto.randomBytes(4).toString('hex');
 const SITE_ID = `site-swoop-members-${SUFFIX}`;
@@ -18,6 +24,8 @@ const MACHINE_ID = `mach-swoop-members-${SUFFIX}`;
 const SESSIONS = `/api/sites/${SITE_ID}/machines/${MACHINE_ID}/swoop/sessions`;
 const FP = `sha-256 ${Array.from({ length: 32 }, (_, i) => ((i * 7) % 256).toString(16).padStart(2, '0').toUpperCase()).join(':')}`;
 const CLIENT_CAPS = { codecs: ['h264'], hardware: [], playoutDelay: true, webCodecsHevc: false };
+
+test.beforeEach(() => heartbeatOnlineMachines(SITE_ID));
 
 test.beforeAll(async () => {
   await seedSite({ id: SITE_ID, name: `Swoop members ${SUFFIX}`, owner: 'someone-else', timezone: 'UTC' });

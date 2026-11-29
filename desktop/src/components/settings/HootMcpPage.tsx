@@ -1,6 +1,7 @@
 import { Check, Copy } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
+import { SwitchRow } from '@/components/SwitchRow'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
@@ -16,7 +17,6 @@ import {
   type FleetState,
   type HootTool,
 } from '@/lib/ipc'
-import { SettingsRow } from './SettingsRow'
 
 /** How often the page asks again what the service knows; the host's own poll is the same. */
 const REFRESH_MS = 10_000
@@ -113,9 +113,10 @@ export function HootMcpPage({
 
   return (
     <div className="flex flex-col">
-      <SettingsRow
-        htmlFor="settings-hoot-switch"
+      <SwitchRow
+        id="settings-hoot-switch"
         label={`let ai tools on this computer act on other machines in ${siteName ?? 'your site'}`}
+        className="py-3"
       >
         <Switch
           id="settings-hoot-switch"
@@ -123,7 +124,7 @@ export function HootMcpPage({
           disabled={!usable}
           onCheckedChange={(next) => (next ? onTurnOn() : onTurnOff())}
         />
-      </SettingsRow>
+      </SwitchRow>
 
       {!paired ? (
         <Status>join a site first.</Status>

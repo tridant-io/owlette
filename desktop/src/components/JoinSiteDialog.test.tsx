@@ -97,6 +97,13 @@ describe('JoinSiteDialog', () => {
     expect(startAgentRun).toHaveBeenCalledWith('join', expect.anything())
   })
 
+  it('opens focused on itself, not wearing a focus ring on cancel', async () => {
+    fakeRun()
+    await open()
+
+    expect(document.activeElement).toBe(screen.getByTestId('join-site-dialog'))
+  })
+
   it('shows the phrase the helper streams back, then the status underneath it', async () => {
     const run = fakeRun()
     await open()

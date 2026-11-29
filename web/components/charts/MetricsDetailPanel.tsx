@@ -208,8 +208,8 @@ function toggleButtonClass(isSelected: boolean): string {
   return cn(
     'text-xs h-8 px-3 transition-colors',
     isSelected
-      ? 'bg-accent text-foreground border-transparent ring-1 ring-primary/40 hover:bg-accent'
-      : 'bg-card text-muted-foreground border border-border hover:bg-accent/40 hover:text-foreground',
+      ? 'bg-accent text-foreground border-transparent ring-1 ring-primary/40'
+      : 'bg-card text-muted-foreground border border-border',
   );
 }
 

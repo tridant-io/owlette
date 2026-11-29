@@ -13,7 +13,7 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { SitePicker } from '@/components/SitePicker';
+import { AdminSitePicker } from '@/components/admin/AdminSitePicker';
 import {
   Dialog,
   DialogContent,
@@ -378,7 +378,7 @@ export default function AlertsPage() {
               size="icon"
               onClick={dismissDisplayAlertsBanner}
               aria-label="dismiss display alerts banner"
-              className="h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground hover:bg-accent-cyan/10 cursor-pointer"
+              className="h-7 w-7 shrink-0 text-muted-foreground"
             >
               <X className="h-4 w-4" />
             </Button>
@@ -392,12 +392,7 @@ export default function AlertsPage() {
           toolbar={
             <>
               {sites.length > 1 && (
-                <SitePicker
-                  sites={sites}
-                  value={selectedSiteId}
-                  onChange={handleSiteChange}
-                  className="min-w-32 flex-1 sm:w-[180px] sm:flex-none"
-                />
+                <AdminSitePicker sites={sites} value={selectedSiteId} onChange={handleSiteChange} />
               )}
 
               {/* in the toolbar, not the actions: on a phone the actions share the title's row */}
@@ -405,7 +400,7 @@ export default function AlertsPage() {
               <UpgradeGate flag="control" siteId={selectedSiteId} feature="alert rules" variant="inline">
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="outline" className="hover:bg-accent! hover:text-foreground! cursor-pointer" disabled={saving || loading}>
+                    <Button variant="outline" disabled={saving || loading}>
                       <Zap className="h-4 w-4 mr-2" />
                       presets
                     </Button>
@@ -474,7 +469,7 @@ export default function AlertsPage() {
               <div className="flex flex-wrap justify-center gap-3">
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="outline" className="hover:bg-accent! hover:text-foreground! cursor-pointer">
+                    <Button variant="outline">
                       <Zap className="h-4 w-4 mr-2" />
                       add from presets
                     </Button>
@@ -511,11 +506,14 @@ export default function AlertsPage() {
                 key={rule.id}
                 className="flex items-center gap-2 p-3 sm:gap-4 sm:p-4 rounded-lg border border-border bg-card"
               >
+                {/* on the name's line, as SwitchRow puts a switch on its label's; the
+                    buttons stay centred at the far end */}
                 <Switch
                   checked={rule.enabled}
                   onCheckedChange={() => handleToggleEnabled(rule.id)}
                   disabled={saving}
                   aria-label={`enable ${rule.name}`}
+                  className="self-start mt-0.5"
                 />
                 <div
                   className={`flex-1 min-w-0 ${memberLocked ? '' : 'cursor-pointer'}`}
@@ -545,7 +543,7 @@ export default function AlertsPage() {
                   variant="ghost"
                   onClick={() => openEditDialog(rule)}
                   disabled={saving}
-                  className="h-8 w-8 text-muted-foreground hover:text-foreground hover:bg-accent cursor-pointer"
+                  className="h-8 w-8 text-muted-foreground"
                 >
                   <Pencil className="h-3.5 w-3.5" />
                 </IconButton>

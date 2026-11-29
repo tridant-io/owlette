@@ -116,7 +116,7 @@ beforeEach(() => {
   mocks.set.mockResolvedValue(undefined);
   mocks.collectionGet.mockResolvedValue(querySnapshot([]));
   mocks.get.mockReset();
-  mocks.get.mockImplementation(() => Promise.resolve(docSnapshot(MACHINE, { online: true })));
+  mocks.get.mockImplementation(() => Promise.resolve(docSnapshot(MACHINE, { online: true, lastHeartbeat: new Date() })));
 });
 
 describe('who may call it', () => {

@@ -232,10 +232,10 @@ export default function SystemPresetDialog({
             {/* the deeper cyan by day: the base cyan on its own tint over --secondary misses aa */}
             <Button
               type="button"
-              variant="outline"
+              variant="outline-accent"
               onClick={handleAutoFillTd}
               disabled={fetchingTd}
-              className="w-full border-accent-cyan/50 bg-accent-cyan/10 text-accent-cyan-hover dark:text-accent-cyan hover:bg-accent-cyan/20 hover:text-accent-cyan-hover cursor-pointer"
+              className="w-full border-accent-cyan/50 bg-accent-cyan/10 text-accent-cyan-hover dark:text-accent-cyan"
             >
               {fetchingTd ? (
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />

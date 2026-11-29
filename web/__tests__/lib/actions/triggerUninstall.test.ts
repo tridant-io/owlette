@@ -22,6 +22,8 @@ import {
   TriggerUninstallError,
 } from '@/lib/actions/triggerUninstall.server';
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 interface SetCall {
   path: string;
   payload: Record<string, unknown>;
@@ -315,6 +317,32 @@ describe('triggerUninstall — machine + software lookup', () => {
       code: 'machine_offline',
     });
     expect(fake.setCalls).toHaveLength(0);
+  });
+
+  // the dashboard's reading (lib/machineOnline.ts): an agent that died leaves the
+  // flag true, and an asleep machine is offered no uninstall there either
+  it.each([
+    ['an agent that died with its flag stuck online', { online: true, lastHeartbeat: Timestamp.fromMillis(Date.now() - 18 * DAY_MS) }],
+    ['an asleep machine', { online: true, asleep: true, lastHeartbeat: Timestamp.now() }],
+  ])('returns machine_offline when requireOnline=true on %s', async (_label, machine) => {
+    const fake = buildFakeDb();
+    fake.setMachine(machine);
+    await expect(
+      triggerUninstall('site-a', 'm1', { software_name: 'TD' }, { db: fake.db, requireOnline: true }),
+    ).rejects.toMatchObject({
+      name: 'TriggerUninstallError',
+      code: 'machine_offline',
+      message: 'machine m1 is currently offline; uninstall cannot be queued until it reconnects',
+    });
+    expect(fake.setCalls).toHaveLength(0);
+  });
+
+  it('queues when requireOnline=true and the machine heartbeats', async () => {
+    const fake = buildFakeDb();
+    fake.setMachine({ online: true, lastHeartbeat: Timestamp.now() });
+    fake.setSoftware([{ name: 'TD', uninstall_command: '"C:/td/uninst.exe"', installer_type: 'inno' }]);
+    await triggerUninstall('site-a', 'm1', { software_name: 'TD' }, { db: fake.db, requireOnline: true });
+    expect(fake.setCalls).toHaveLength(1);
   });
 
   it('returns software_not_found when no installed_software record matches', async () => {

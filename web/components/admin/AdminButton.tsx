@@ -6,27 +6,22 @@ import type { ComponentProps } from 'react';
 
 // Pre-wired admin button variants — eliminates verbose className strings throughout admin pages.
 // Use these instead of raw <Button variant="outline" className="border-border bg-...">
+// Each sets only a resting look: the hover is its button.tsx variant's sweep.
 
-const VARIANT_CLASSES = {
-  outline: 'border-border bg-background text-foreground hover:bg-accent! hover:text-foreground!',
-  card:    'border-border bg-card text-foreground hover:bg-accent! hover:text-foreground!',
-  danger:  'border-border text-destructive hover:text-destructive!',
-  primary: '',
+const VARIANTS = {
+  outline: { variant: 'outline', className: 'border-border bg-background text-foreground' },
+  card:    { variant: 'outline', className: 'border-border bg-card text-foreground' },
+  danger:  { variant: 'outline-destructive', className: 'border-border' },
+  primary: { variant: 'default', className: '' },
 } as const;
 
-type AdminVariant = keyof typeof VARIANT_CLASSES;
+type AdminVariant = keyof typeof VARIANTS;
 
 type AdminButtonProps = Omit<ComponentProps<typeof Button>, 'variant'> & {
   adminVariant: AdminVariant;
 };
 
 export function AdminButton({ adminVariant, className, ...props }: AdminButtonProps) {
-  const isDefault = adminVariant === 'primary';
-  return (
-    <Button
-      variant={isDefault ? 'default' : 'outline'}
-      className={cn(VARIANT_CLASSES[adminVariant], className)}
-      {...props}
-    />
-  );
+  const { variant, className: look } = VARIANTS[adminVariant];
+  return <Button variant={variant} className={cn(look, className)} {...props} />;
 }

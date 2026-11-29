@@ -172,6 +172,10 @@ const ADMIN = 'user-admin';
 const MEMBER = 'user-member';
 const FP = 'sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99';
 const SID = 'sid0000000000000000000000000001';
+const DAY_SEC = 24 * 60 * 60;
+
+/** a machine doc as a running agent keeps it: the flag, and a heartbeat in seconds */
+const live = () => ({ online: true, lastHeartbeat: Math.floor(Date.now() / 1000) });
 
 /** Documents the route reads, keyed by their full Firestore path. */
 const staged = new Map<string, Record<string, unknown> | null>();
@@ -344,7 +348,7 @@ beforeEach(() => {
 
   staged.clear();
   staged.set(`sites/${SITE}/settings/swoop`, { enabled: true });
-  staged.set(`sites/${SITE}/machines/${MACHINE}`, { online: true });
+  staged.set(`sites/${SITE}/machines/${MACHINE}`, live());
   mocks.get.mockImplementation((path: string) =>
     Promise.resolve(docSnapshot(path.split('/').pop() ?? '', staged.get(path) ?? null)),
   );
@@ -468,6 +472,28 @@ describe('POST swoop/sessions', () => {
 
     expect(status).toBe(409);
     expect(body.code).toBe('machine_offline');
+    expect(mockRing).not.toHaveBeenCalled();
+  });
+
+  // the dashboard's reading (lib/machineOnline.ts): an agent that died leaves the
+  // flag true, and an asleep machine cannot take a session
+  it.each([
+    ['an agent that died with its flag stuck online', { online: true, lastHeartbeat: Math.floor(Date.now() / 1000) - 18 * DAY_SEC }],
+    ['an asleep machine', { ...live(), asleep: true }],
+  ])('refuses %s with the offline 409 and never rings it', async (_label, machine) => {
+    staged.set(`sites/${SITE}/machines/${MACHINE}`, machine);
+
+    const res = await POST(
+      createMockRequest(url(), { method: 'POST', body: { control: false, fp: FP } }),
+      routeContext(),
+    );
+    const { status, body } = await parseResponse(res);
+
+    expect(status).toBe(409);
+    expect(body).toMatchObject({
+      code: 'machine_offline',
+      detail: 'this machine is offline; swoop cannot reach it until it reconnects.',
+    });
     expect(mockRing).not.toHaveBeenCalled();
   });
 
@@ -830,7 +856,7 @@ describe('POST swoop/sessions', () => {
     expect(offline.status).toBe(409);
     expect(continuitySpent()).toBe(false);
 
-    staged.set(`sites/${SITE}/machines/${MACHINE}`, { online: true });
+    staged.set(`sites/${SITE}/machines/${MACHINE}`, live());
     const retry = await POST(continuityRequest(continuity.token), routeContext());
     expect(retry.status).toBe(201);
     expect(continuitySpent()).toBe(true);
@@ -1236,7 +1262,7 @@ describe('POST swoop/sessions — a machine scope', () => {
       .map(([, entry]) => entry.denyReason);
 
   // the other machine is on the site and online, so only the scope can refuse it
-  beforeEach(() => staged.set(`sites/${SITE}/machines/${OTHER}`, { online: true }));
+  beforeEach(() => staged.set(`sites/${SITE}/machines/${OTHER}`, live()));
 
   it.each([
     ['a scoped admin', ADMIN, 'admin', {}],

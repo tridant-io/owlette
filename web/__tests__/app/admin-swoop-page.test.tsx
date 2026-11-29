@@ -3,7 +3,8 @@
  * @jest-environment jsdom
  *
  * /admin/swoop — the sites table with each site's swoop switch (a stub here;
- * SwoopSiteTable.test.tsx covers it), then one table of the swoop sessions on
+ * SwoopSiteTable.test.tsx covers it), fed the sites whose switch the caller may
+ * change and the header's filter over them, then one table of the swoop sessions on
  * every site the user can see, read per site from
  * `GET /api/sites/{siteId}/swoop/sessions`. A site the user is only a member of
  * answers 403 and is left out quietly; kill goes through the machine's own
@@ -17,10 +18,15 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { toast } from '@/lib/toast';
 import SwoopPage from '@/app/admin/swoop/page';
 
+// the sites whose switch the caller may change; null for every site, as a superadmin's
+let mockAdminOf: string[] | null = null;
+// one function for every render, as AuthContext's is
+const mockIsSiteAdmin = (siteId: string) => mockAdminOf === null || mockAdminOf.includes(siteId);
 jest.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({
     user: { uid: 'super-1' },
-    isSuperadmin: true,
+    isSuperadmin: mockAdminOf === null,
+    isSiteAdmin: mockIsSiteAdmin,
     userSites: [],
     userPreferences: { timeFormat: '12h' },
   }),
@@ -41,8 +47,13 @@ jest.mock('@/lib/toast', () => ({
 }));
 
 jest.mock('@/components/admin/SwoopSiteTable', () => ({
-  SwoopSiteTable: ({ sites, loading }: { sites: { id: string }[]; loading: boolean }) => (
-    <div data-testid="swoop-site-table" data-sites={sites.map((site) => site.id).join(',')} data-loading={String(loading)} />
+  SwoopSiteTable: ({ sites, loading, query }: { sites: { id: string }[]; loading: boolean; query: string }) => (
+    <div
+      data-testid="swoop-site-table"
+      data-sites={sites.map((site) => site.id).join(',')}
+      data-loading={String(loading)}
+      data-query={query}
+    />
   ),
 }));
 
@@ -78,6 +89,7 @@ function reply({ status, body }: Reply) {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockAdminOf = null;
   for (const key of Object.keys(sessionsBySite)) delete sessionsBySite[key];
   killReply = { status: 200, body: { ok: true, data: { machineId: 'kiosk-1', sid: 's1', via: 'command' } } };
   fetchMock = jest.fn(async (input: RequestInfo | URL) => {
@@ -207,5 +219,62 @@ describe('/admin/swoop', () => {
     expect(screen.getByText('loading sessions...')).toBeInTheDocument();
     expect(await screen.findByText('no one is in a swoop session right now')).toBeInTheDocument();
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  });
+});
+
+describe('the sites table and its filter', () => {
+  const filterInput = () => screen.getByRole('textbox', { name: 'filter sites' });
+  const table = () => screen.getByTestId('swoop-site-table');
+
+  it('hands the table only the sites whose switch the caller may change, and asks every site for sessions', async () => {
+    mockAdminOf = ['site-b'];
+    renderPage();
+
+    expect(table()).toHaveAttribute('data-sites', 'site-b');
+    await screen.findByText('no one is in a swoop session right now');
+    for (const site of ['site-a', 'site-b']) {
+      expect(fetchMock).toHaveBeenCalledWith(`/api/sites/${site}/swoop/sessions`, { cache: 'no-store' });
+    }
+  });
+
+  it('is offered over two or more of those sites, never focused on its own, and says what it does', async () => {
+    renderPage();
+
+    expect(filterInput()).not.toHaveFocus();
+    expect(filterInput()).toHaveAttribute('placeholder', 'filter sites…');
+    expect(table()).toHaveAttribute('data-query', '');
+    await screen.findByText('no one is in a swoop session right now');
+  });
+
+  it('hands the table what is typed, trimmed, and escape clears it', async () => {
+    const user = renderPage();
+
+    await user.type(filterInput(), '  alp ');
+    expect(table()).toHaveAttribute('data-query', 'alp');
+
+    await user.keyboard('{Escape}');
+    expect(filterInput()).toHaveValue('');
+    expect(table()).toHaveAttribute('data-query', '');
+  });
+
+  it('clears from its clear button and keeps the focus in the filter', async () => {
+    const user = renderPage();
+    expect(screen.queryByRole('button', { name: 'clear filter' })).toBeNull();
+
+    await user.type(filterInput(), 'alp');
+    await user.click(screen.getByRole('button', { name: 'clear filter' }));
+
+    expect(filterInput()).toHaveValue('');
+    expect(filterInput()).toHaveFocus();
+    expect(table()).toHaveAttribute('data-query', '');
+  });
+
+  it('is not offered over a single site', async () => {
+    mockAdminOf = ['site-a'];
+    renderPage();
+
+    expect(screen.queryByRole('textbox', { name: 'filter sites' })).toBeNull();
+    expect(table()).toHaveAttribute('data-query', '');
+    await screen.findByText('no one is in a swoop session right now');
   });
 });

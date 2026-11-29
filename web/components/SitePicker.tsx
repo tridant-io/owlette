@@ -12,19 +12,29 @@ import { cn } from '@/lib/utils';
  * a site field: the header switcher's list, with its filter past ten sites and
  * each site's machine count, behind a trigger that looks like a select.
  * owlette swoop's picker and the admin pages pick their site with it.
- * `className` sizes the trigger.
+ * `className` sizes the trigger. without `aria-labelledby` it is named "site"
+ * for a screen reader alone; given one, a visible label names it instead, and
+ * `id` lets that label's `htmlFor` open it.
  */
 export function SitePicker({
   sites,
   value,
   onChange,
+  disabled,
+  placeholder = 'select site',
   className,
+  id,
+  'aria-labelledby': labelledBy,
   'data-testid': testId,
 }: {
   sites: readonly { id: string; name: string }[];
   value: string;
   onChange: (siteId: string) => void;
+  disabled?: boolean;
+  placeholder?: string;
   className?: string;
+  id?: string;
+  'aria-labelledby'?: string;
   'data-testid'?: string;
 }) {
   const { machineScope } = useAuth();
@@ -38,13 +48,16 @@ export function SitePicker({
     // select was, so a click outside closes the list and opens nothing under it
     <Popover modal open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        {/* still a combobox: a screen reader hears the site beside the "site" label, which a
-            button named "site" would hide, and down opens the list as it did */}
+        {/* still a combobox, not a plain button: a screen reader hears the picked site beside
+            its name, which a button would hide behind the name, and down opens the list as it did */}
         <button
           type="button"
           role="combobox"
+          id={id}
           data-testid={testId}
-          aria-label="site"
+          disabled={disabled}
+          aria-label={labelledBy ? undefined : 'site'}
+          aria-labelledby={labelledBy}
           aria-expanded={open}
           aria-controls={open ? listId : undefined}
           onKeyDown={(e) => {
@@ -53,11 +66,11 @@ export function SitePicker({
             setOpen(true);
           }}
           className={cn(
-            'flex h-9 w-fit min-w-0 max-w-full items-center justify-between gap-2 whitespace-nowrap rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground shadow-xs outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30 dark:hover:bg-input/50',
+            'flex h-9 w-fit min-w-0 max-w-full items-center justify-between gap-2 whitespace-nowrap rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground shadow-xs outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30 dark:hover:bg-input/50',
             className,
           )}
         >
-          <span className={cn('truncate', !name && 'text-muted-foreground')}>{name ?? 'select site'}</span>
+          <span className={cn('truncate', !name && 'text-muted-foreground')}>{name ?? placeholder}</span>
           <ChevronDown aria-hidden className="size-4 shrink-0 opacity-50" />
         </button>
       </PopoverTrigger>

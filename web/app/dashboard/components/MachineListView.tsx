@@ -1008,10 +1008,10 @@ export const MachineRow = memo(function MachineRow({
                                         restart
                                       </Button>
                                       <Button
-                                        variant="ghost"
+                                        variant="ghost-destructive"
                                         size="sm"
                                         onClick={() => onKillProcess(process.id, process.name)}
-                                        className="bg-card border border-border text-danger hover:bg-danger-surface hover:text-danger disabled:cursor-not-allowed disabled:opacity-50"
+                                        className="bg-card border border-border disabled:cursor-not-allowed disabled:opacity-50"
                                         disabled={process.status !== 'RUNNING' && process.status !== 'LAUNCHING' && process.status !== 'STALLED'}
                                       >
                                         <Square className="h-3 w-3 mr-1" />
@@ -1121,11 +1121,11 @@ export const MachineRow = memo(function MachineRow({
                                       <Tooltip>
                                         <TooltipTrigger asChild>
                                           <Button
-                                            variant="ghost"
+                                            variant="ghost-destructive"
                                             size="sm"
                                             onClick={() => onKillProcess(process.id, process.name)}
                                             aria-label={`kill ${process.name}`}
-                                            className="bg-card border border-border text-danger hover:bg-danger-surface hover:text-danger disabled:cursor-not-allowed disabled:opacity-50 h-8 w-8 p-0"
+                                            className="bg-card border border-border disabled:cursor-not-allowed disabled:opacity-50 h-8 w-8 p-0"
                                             disabled={process.status !== 'RUNNING' && process.status !== 'LAUNCHING' && process.status !== 'STALLED'}
                                           >
                                             <Square className="h-3 w-3" />
@@ -1148,10 +1148,10 @@ export const MachineRow = memo(function MachineRow({
                   {canConfigure && (
                     <div className="flex justify-center pt-3">
                       <Button
-                        variant="ghost"
+                        variant="ghost-accent"
                         size="sm"
                         onClick={onCreateProcess}
-                        className="bg-card border border-border text-accent-cyan hover:bg-accent-cyan/15 hover:text-accent-cyan"
+                        className="bg-card border border-border"
                       >
                         <Plus className="h-3 w-3 mr-1" />
                         add process
@@ -1164,10 +1164,10 @@ export const MachineRow = memo(function MachineRow({
                   <p className="mb-4 text-sm">no processes configured for this machine</p>
                   {canConfigure && (
                     <Button
-                      variant="ghost"
+                      variant="ghost-accent"
                       size="sm"
                       onClick={onCreateProcess}
-                      className="bg-card border border-border text-accent-cyan hover:bg-accent-cyan/15 hover:text-accent-cyan"
+                      className="bg-card border border-border"
                     >
                       <Plus className="h-3 w-3 mr-1" />
                       add process

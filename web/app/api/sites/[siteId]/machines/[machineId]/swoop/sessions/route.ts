@@ -31,6 +31,7 @@ import { ApiAuthError } from '@/lib/apiAuth.server';
 import { authorizedSiteHandler, type SiteRouteHandler } from '@/lib/authorizedHandler.server';
 import { Capability } from '@/lib/capabilities';
 import logger from '@/lib/logger';
+import { machineOnlineState } from '@/lib/machineOnline';
 import {
   evaluateSwoopAccess,
   hasEnrolledFactor,
@@ -264,7 +265,8 @@ const coreHandler: SiteRouteHandler<SwoopRouteParams> = async (request, ctx, { p
         code: 'machine_not_found',
       });
     }
-    if (machineSnap.data()?.online !== true) {
+    // read as the dashboard reads it: a flag stuck true over a dead agent, or an asleep machine, never rings
+    if (machineOnlineState(machineSnap.data() ?? {}, Math.floor(Date.now() / 1000)) !== 'online') {
       return problem({
         type: ProblemType.Conflict,
         title: 'machine offline',

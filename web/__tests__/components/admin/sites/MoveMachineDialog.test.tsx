@@ -5,11 +5,14 @@
  * MoveMachineDialog, the machines section's "move to another site". it asks
  * through useMachineMove for the source site, refuses up front an agent too old
  * to follow, says an offline machine follows when it comes back, closes on a
- * request and stays open with the server's words on a refusal.
+ * request and stays open with the server's words on a refusal. its site field
+ * is the admin panel's site picker, with the header switcher's filter past ten
+ * sites.
  */
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MoveMachineDialog } from '@/components/admin/sites/MoveMachineDialog';
+import { SITE_FILTER_THRESHOLD } from '@/components/SiteSwitcherList';
 import { useMachineMove, type MachineMoveResult } from '@/hooks/useMachineMove';
 import type { SiteMachine } from '@/hooks/useSiteMachines';
 import { MOVE_EXISTS, MOVE_OFFLINE, MOVE_TOO_OLD } from '@/lib/machineMove';
@@ -21,17 +24,8 @@ jest.mock('@/lib/toast', () => ({
 }));
 
 jest.mock('@/hooks/useMachineMove', () => ({ useMachineMove: jest.fn() }));
-
-// radix measures its popovers with a ResizeObserver, drives pointers with
-// pointer capture and scrolls select items into view; jsdom has none of them.
-global.ResizeObserver = class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-};
-window.HTMLElement.prototype.hasPointerCapture = jest.fn();
-window.HTMLElement.prototype.releasePointerCapture = jest.fn();
-window.HTMLElement.prototype.scrollIntoView = jest.fn();
+// the site picker's counts read firestore, which is not what is on trial here
+jest.mock('@/hooks/useSiteMachineCounts', () => ({ useSiteMachineCounts: () => ({}) }));
 
 const SOURCE = { id: 'elm-gate', name: 'lobby' };
 const TARGETS = [
@@ -64,7 +58,11 @@ function machine(overrides: Partial<SiteMachine> = {}): SiteMachine {
   };
 }
 
-function renderDialog({ row = machine(), open = true }: { row?: SiteMachine; open?: boolean } = {}) {
+function renderDialog({
+  row = machine(),
+  open = true,
+  targets = TARGETS,
+}: { row?: SiteMachine; open?: boolean; targets?: { id: string; name: string }[] } = {}) {
   const onOpenChange = jest.fn();
   const onMoved = jest.fn();
   const user = userEvent.setup();
@@ -74,7 +72,7 @@ function renderDialog({ row = machine(), open = true }: { row?: SiteMachine; ope
       onOpenChange={onOpenChange}
       machine={current}
       sourceSite={SOURCE}
-      targetSites={TARGETS}
+      targetSites={targets}
       onMoved={onMoved}
     />
   );
@@ -88,12 +86,14 @@ function renderDialog({ row = machine(), open = true }: { row?: SiteMachine; ope
 }
 
 const dialog = () => screen.getByRole('dialog', { name: 'move kiosk' });
-const siteSelect = () => screen.getByRole('combobox', { name: 'move to' });
+const sitePicker = () => screen.getByRole('combobox', { name: 'move to' });
 const moveButton = () => screen.getByRole('button', { name: 'move machine' });
 
+const siteList = () => screen.findByRole('dialog', { name: 'sites' });
+
 async function pick(user: ReturnType<typeof userEvent.setup>, site: string) {
-  await user.click(siteSelect());
-  await user.click(screen.getByRole('option', { name: site }));
+  await user.click(sitePicker());
+  await user.click(within(await siteList()).getByRole('button', { name: site }));
 }
 
 describe('MoveMachineDialog', () => {
@@ -103,7 +103,7 @@ describe('MoveMachineDialog', () => {
     expect(dialog()).toHaveAccessibleDescription(
       "kiosk leaves lobby and joins the site you pick, within seconds while it is online. it needs no restart and nobody at the machine. its processes come with it. its screenshots and command history on lobby are deleted, and members limited to it here lose it.",
     );
-    expect(siteSelect()).toHaveTextContent('pick a site');
+    expect(sitePicker()).toHaveTextContent('pick a site');
     expect(useMachineMove).toHaveBeenCalledWith('elm-gate');
   });
 
@@ -113,7 +113,7 @@ describe('MoveMachineDialog', () => {
     expect(moveButton()).toBeDisabled();
     await pick(user, 'gallery');
 
-    expect(siteSelect()).toHaveTextContent('gallery');
+    expect(sitePicker()).toHaveTextContent('gallery');
     expect(moveButton()).toBeEnabled();
   });
 
@@ -126,7 +126,7 @@ describe('MoveMachineDialog', () => {
 
     expect(screen.getByText(MOVE_TOO_OLD('kiosk', shown, SITE_MOVE_MIN_AGENT_VERSION))).toBeInTheDocument();
     expect(moveButton()).toBeDisabled();
-    expect(siteSelect()).toBeDisabled();
+    expect(sitePicker()).toBeDisabled();
     // nothing to wait for when it can't move at all
     expect(screen.queryByText(MOVE_OFFLINE('kiosk'))).not.toBeInTheDocument();
   });
@@ -191,7 +191,7 @@ describe('MoveMachineDialog', () => {
     expect(onMoved).not.toHaveBeenCalled();
     expect(onOpenChange).not.toHaveBeenCalled();
     expect(dialog()).toBeInTheDocument();
-    expect(siteSelect()).toHaveTextContent('gallery');
+    expect(sitePicker()).toHaveTextContent('gallery');
     expect(moveButton()).toBeEnabled();
   });
 
@@ -201,7 +201,7 @@ describe('MoveMachineDialog', () => {
 
     expect(screen.getByRole('button', { name: 'moving…' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'cancel' })).toBeDisabled();
-    expect(siteSelect()).toBeDisabled();
+    expect(sitePicker()).toBeDisabled();
   });
 
   it('cancel closes without requesting', async () => {
@@ -214,6 +214,42 @@ describe('MoveMachineDialog', () => {
     expect(requestMove).not.toHaveBeenCalled();
   });
 
+  it("has the header switcher's filter past ten sites, and enter picks the first match", async () => {
+    const targets = Array.from({ length: SITE_FILTER_THRESHOLD + 1 }, (_, i) => ({ id: `site-${i}`, name: `site ${i}` }));
+    const { user } = renderDialog({ targets });
+
+    await user.click(sitePicker());
+    const filter = within(await siteList()).getByRole('textbox', { name: 'filter sites' });
+    await waitFor(() => expect(filter).toHaveFocus());
+    await user.keyboard('site 9');
+    await user.keyboard('{Enter}');
+
+    expect(sitePicker()).toHaveTextContent('site 9');
+    expect(moveButton()).toBeEnabled();
+  });
+
+  it('spends a first escape on the filter, and the next closes the list but not the dialog', async () => {
+    const targets = Array.from({ length: SITE_FILTER_THRESHOLD + 1 }, (_, i) => ({ id: `site-${i}`, name: `site ${i}` }));
+    const { user, onOpenChange } = renderDialog({ targets });
+
+    await user.click(sitePicker());
+    const list = await siteList();
+    const filter = within(list).getByRole('textbox', { name: 'filter sites' });
+    await waitFor(() => expect(filter).toHaveFocus());
+    await user.keyboard('site 9');
+    await user.keyboard('{Escape}');
+
+    expect(filter).toHaveValue('');
+    expect(screen.getByRole('dialog', { name: 'sites' })).toBe(list);
+
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'sites' })).toBeNull());
+    expect(dialog()).toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(sitePicker()).toHaveFocus();
+  });
+
   it('starts each open with no site picked', async () => {
     const { user, update } = renderDialog();
 
@@ -221,7 +257,7 @@ describe('MoveMachineDialog', () => {
     await act(async () => update(false));
     await act(async () => update(true));
 
-    expect(siteSelect()).toHaveTextContent('pick a site');
+    expect(sitePicker()).toHaveTextContent('pick a site');
     expect(moveButton()).toBeDisabled();
   });
 });

@@ -304,12 +304,14 @@ quiet and precise. the fill is flat at rest and wakes up with a directional swee
 - **Outline:** input-navy fill with a hairline-blue border. never revert it to the old `--input` border, which is invisible on a card.
 - **Secondary / Ghost:** control-navy fill, or no fill. ghost picks up only the sweep tint, except as a toggle that is on (`aria-pressed`), which takes the accent fill.
 - **Destructive:** alarm coral at 60% with white text. `ghost-destructive` is a red glyph with no fill, for icon-only deletes.
+- **Tinted:** `outline-destructive`, `outline-accent`, `outline-warm`, `outline-warning`, `ghost-accent` and `ghost-warning` keep a red, cyan, warm or warning label on the sweep, at its hover step where the colour has one. a call site sets only its resting fill and border, never a `hover:bg-*`; a source guard (`web/__tests__/styles/no-button-hover-overrides.test.ts`) holds that.
 - **Link:** opts out of the sweep and uses the highlighter link below.
 - **Icon-only:** always `IconButton` (`web/components/ui/icon-button.tsx`). its `label` is required and becomes both the accessible name and the tooltip, and it defaults to `type="button"` so it never submits a form by accident.
 
 ### Keyboard Focus
 - **Default:** keyboard focus is deliberately quiet: a 1px outline at 30% alpha (`oklch(0.5 0.15 250 / 0.3)`) at a 2px offset, buttons add a faint 1px `--ring` at 20% plus the sweep fill, inputs keep their 3px ring at 50%, and menu and listbox rows use their highlight fill. there is no strong focus ring anywhere.
 - **Launch mode toggle:** its segments draw no focus outline. owner call on 2026-11-20: outlines are for form fields. whether that reaches other buttons is still open.
+- **Dialog open:** radix's auto-focus counts as keyboard focus in chromium, even after a click, so a dialog whose first control is a button, a switch, a select or a nav row opens with that control outlined. account settings and the desktop app's dialogs focus the dialog itself instead (`onOpenAutoFocus`, with `outline-none` on the content); tab still starts at that control. a dialog that opens on a text field keeps radix's default.
 - **Clipping:** a box that scrolls or clips, flush with a control, cuts the ring off. give it an inline gutter cancelled by a negative margin (`-ml-1 px-1`, or `DialogBody`), and scroll padding (`scroll-py-1`) where tabbing scrolls a control in.
 
 **The Quiet Focus Rule.** focus stays subtle: no full-strength or inset cyan ring on any surface. owner call on 2026-10-02, after a 2px ring added for wcag 1.4.11 read as a box drawn over the ui. the quiet outline measures about 1.3:1, under that criterion's 3:1, and the trade is deliberate. reopen it only with the owner.
@@ -333,6 +335,7 @@ quiet and precise. the fill is flat at rest and wakes up with a directional swee
 - **Style:** a 30% input-navy fill, a 1px border, 4px radius, 36px tall.
 - **Focus:** the border goes cyan, with a 3px cyan ring at 50%.
 - **Error:** a destructive border plus a 3px destructive ring that stays visible after blur, so an invalid field can be found at a glance. native date and time pickers follow `color-scheme` per theme.
+- **Switches:** on web, a setting's switch sits in a `SwitchRow` (`web/components/ui/switch-row.tsx`): the switch first, its label right beside it and an optional line under the label, never pushed to the far side of its panel (owner call on 2026-11-28). a table's switch column comes first, beside the name it is for (admin → swoop). a list card's switch leads it on the name's line, with the card's buttons left at the far end (alert rules, webhooks). a compact toolbar toggle (show deleted accounts, auto-restore) leads with its switch, its short label right after it. `web/__tests__/styles/switch-first.test.ts` fails a switch, or the lone cell or wrapper holding it, that comes after anything in its row, and a row that spreads it with `justify-between`.
 
 ### Navigation
 - **Header:** 56px, console-navy, bottom hairline. it holds the owlette eye mark plus the word "owlette", then `/`-separated breadcrumbs in muted steel. the site and page crumbs open frosted dropdowns. the active page shows in readout white with its lucide icon. under `md` the crumbs collapse into a drawer.

@@ -26,7 +26,14 @@ import type { WriteBatch } from 'firebase-admin/firestore';
 import { authenticator } from 'otplib';
 import { getAdminAuth, getAdminDb } from '../../helpers/emulator';
 import { dedicatedUser, seedDedicatedUser } from '../../helpers/coverageSeed';
-import { grantMembership, seedMachine, seedSite, seedUser, type TestUser } from '../../helpers/seed';
+import {
+  grantMembership,
+  heartbeatOnlineMachines,
+  seedMachine,
+  seedSite,
+  seedUser,
+  type TestUser,
+} from '../../helpers/seed';
 import { ageSignInCeremony } from '../../helpers/signInCeremony';
 import { unspentTotp } from '../../helpers/totp';
 import { mintApiKey, revokeApiKey } from '../../helpers/apiKey';
@@ -204,6 +211,8 @@ function recordSwoopResponses(page: Page): string[] {
   });
   return seen;
 }
+
+test.beforeEach(() => heartbeatOnlineMachines(SITE_ID));
 
 test.beforeAll(async () => {
   await seedSite({ id: SITE_ID, name: `Swoop ${SUFFIX}`, owner: 'someone-else', timezone: 'UTC' });
@@ -555,7 +564,10 @@ test.describe('the viewer page', () => {
         r.status() === 201,
       { timeout: 45_000 },
     ).catch(() => null);
-    await getAdminDb().doc(`sites/${SITE_ID}/machines/${RETURNING_ID}`).set({ online: true }, { merge: true });
+    // as an agent comes back: the flag and a heartbeat together, or the machine still reads offline
+    await getAdminDb()
+      .doc(`sites/${SITE_ID}/machines/${RETURNING_ID}`)
+      .set({ online: true, lastHeartbeat: Math.floor(Date.now() / 1000) }, { merge: true });
     expect(await minted, `swoop responses seen: ${seen.join(' | ')}`).not.toBeNull();
 
     // the next attempt got a session: the refusal line is gone and the page waits for the host.

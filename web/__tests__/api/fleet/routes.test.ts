@@ -216,7 +216,7 @@ beforeEach(() => {
   writeAuditEntryBlockingSpy.mockResolvedValue(undefined);
   checkRateLimitSpy.mockResolvedValue({ ok: true, limit: 300, remaining: 299, resetAtMs: Date.now() + 60_000, rateLimitReason: 'endpoint-rate' });
   requireEntitlementSpy.mockResolvedValue(null);
-  for (const id of [SENDER, OTHER_SENDER, M1, M2]) docs.set(machinePath(id), { online: true });
+  for (const id of [SENDER, OTHER_SENDER, M1, M2]) docs.set(machinePath(id), { online: true, lastHeartbeat: new Date() });
   seedGrant({
     [SENDER]: { maxTier: 2, machineIds: [M1] },
     [OTHER_SENDER]: { maxTier: 2, machineIds: [M1] },

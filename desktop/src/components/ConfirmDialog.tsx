@@ -7,6 +7,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { focusDialogItself } from '@/lib/dialogFocus'
 
 /**
  * One confirmation, described rather than rendered.
@@ -32,7 +33,11 @@ interface ConfirmDialogProps {
 export function ConfirmDialog({ request, onClose }: ConfirmDialogProps) {
   return (
     <Dialog open={request !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-sm" showCloseButton={false}>
+      <DialogContent
+        className="outline-none sm:max-w-sm"
+        showCloseButton={false}
+        onOpenAutoFocus={focusDialogItself}
+      >
         <DialogHeader>
           <DialogTitle>{request?.title}</DialogTitle>
           <DialogDescription>{request?.description}</DialogDescription>

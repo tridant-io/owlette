@@ -9,6 +9,7 @@ import { IconButton } from '@/components/ui/icon-button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
+import { SwitchRow } from '@/components/ui/switch-row';
 import {
   Dialog,
   DialogContent,
@@ -616,16 +617,13 @@ export default function RestartScheduleDialog({
               )}
             </div>
 
-            <div className="flex items-center justify-between">
-              <Label htmlFor="restart-enabled" className="text-sm">
-                enable scheduled restarts
-              </Label>
+            <SwitchRow id="restart-enabled" label="enable scheduled restarts">
               <Switch
                 id="restart-enabled"
                 checked={enabled}
                 onCheckedChange={setEnabled}
               />
-            </div>
+            </SwitchRow>
 
             <div className={`space-y-2 ${enabled ? '' : 'opacity-50 pointer-events-none'}`}>
               {entries.length === 0 && (

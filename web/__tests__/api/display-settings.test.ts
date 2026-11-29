@@ -70,6 +70,10 @@ const OTHER_MACHINE = 'machine-2';
 const ADMIN = 'user-admin';
 const MEMBER = 'user-member';
 const SETTINGS_PATH = `sites/${SITE}/settings/display`;
+const DAY_SEC = 24 * 60 * 60;
+
+/** a machine doc as a running agent keeps it: the flag, and a heartbeat in seconds */
+const live = () => ({ online: true, lastHeartbeat: Math.floor(Date.now() / 1000) });
 
 /** documents the routes read, keyed by their full firestore path. */
 const staged = new Map<string, Record<string, unknown> | null>();
@@ -110,7 +114,7 @@ beforeEach(() => {
   );
   // the query answers with the online machines only; the filter it asks for is
   // asserted separately.
-  mocks.collectionGet.mockResolvedValue(querySnapshot([{ id: MACHINE, data: { online: true } }]));
+  mocks.collectionGet.mockResolvedValue(querySnapshot([{ id: MACHINE, data: live() }]));
 
   seedSiteOwner(SITE);
   seedMember(SITE, ADMIN, 'admin');
@@ -236,11 +240,29 @@ describe('PATCH display-settings', () => {
     expect(commandWrites()).toHaveLength(0);
   });
 
+  // the flag query can't read a heartbeat's age, so the dashboard's reading
+  // (lib/machineOnline.ts) runs on what it returns
+  it('nudges no machine whose agent died with its flag stuck online, nor an asleep one', async () => {
+    mocks.collectionGet.mockResolvedValue(
+      querySnapshot([
+        { id: MACHINE, data: live() },
+        { id: 'machine-stuck', data: { online: true, lastHeartbeat: Math.floor(Date.now() / 1000) - 18 * DAY_SEC } },
+        { id: 'machine-asleep', data: { ...live(), asleep: true } },
+      ]),
+    );
+
+    const { status, body } = await parseResponse(await patch({ keepAwake: false }));
+
+    expect(status).toBe(200);
+    expect(body.data).toEqual({ settings: { keepAwake: false }, refreshed: 1 });
+    expect(commandWrites().map((c) => c.id)).toEqual([expect.stringMatching(/^site_settings_refresh_machine_1_\d+$/)]);
+  });
+
   it('one machine failing to take the command does not fail the rest', async () => {
     mocks.collectionGet.mockResolvedValue(
       querySnapshot([
-        { id: MACHINE, data: { online: true } },
-        { id: OTHER_MACHINE, data: { online: true } },
+        { id: MACHINE, data: live() },
+        { id: OTHER_MACHINE, data: live() },
       ]),
     );
     mocks.set

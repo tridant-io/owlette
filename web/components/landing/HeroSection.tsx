@@ -58,7 +58,7 @@ export function HeroSection({ headline }: HeroSectionProps) {
           <Button asChild size="lg" className="text-background font-semibold px-8 h-12 text-base">
             <Link href="/register">get started</Link>
           </Button>
-          <Button asChild variant="outline" size="lg" className="border-border/50 hover:bg-accent-warm/10 hover:border-accent-warm/30 h-12 text-base text-muted-foreground">
+          <Button asChild variant="outline" size="lg" className="border-border/50 h-12 text-base text-muted-foreground">
             <Link href="/demo" target="_blank">see the live demo</Link>
           </Button>
         </div>
