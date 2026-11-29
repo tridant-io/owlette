@@ -1,5 +1,6 @@
 /**
- * Account — deleting your own account (`DELETE /api/users/me`), its agent tokens.
+ * Account — deleting your own account (`DELETE /api/users/me`): its agent tokens, and the
+ * hoot share links it made, whose public page answers 404 afterwards.
  *
  * A machine someone paired on a site they don't own belongs to that site, so its token
  * keeps working after they delete their account: a fielded agent refused a refresh
@@ -16,7 +17,7 @@ import crypto from 'crypto';
 import { test, expect, type APIRequestContext } from '../../helpers/test';
 import { FieldValue } from 'firebase-admin/firestore';
 import { AUTH_EMULATOR_URL, getAdminAuth, getAdminDb } from '../../helpers/emulator';
-import { dedicatedUser, seedDedicatedUser } from '../../helpers/coverageSeed';
+import { dedicatedUser, seedChatShare, seedDedicatedUser } from '../../helpers/coverageSeed';
 import { seedSite } from '../../helpers/seed';
 
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -56,6 +57,17 @@ async function passwordIdToken(request: APIRequestContext, email: string, passwo
   return ((await res.json()) as { idToken: string }).idToken;
 }
 
+/** delete the account the way the dashboard does, with a fresh password sign-in. */
+async function deleteAccount(request: APIRequestContext, email: string, password: string): Promise<Record<string, unknown>> {
+  const idToken = await passwordIdToken(request, email, password);
+  const res = await request.delete('/api/users/me', {
+    headers: { Authorization: `Bearer ${idToken}`, 'Idempotency-Key': crypto.randomUUID() },
+  });
+  const body = await res.text();
+  expect(res.status(), body).toBe(200);
+  return JSON.parse(body) as Record<string, unknown>;
+}
+
 test("deleting your account keeps the machines you paired on a site you don't own", async ({ request }) => {
   const db = getAdminDb();
   const tokens = db.collection('agent_refresh_tokens');
@@ -69,13 +81,8 @@ test("deleting your account keeps the machines you paired on a site you don't ow
   const gone = await seedAgentToken(OWN_SITE, user.uid);
 
   try {
-    const idToken = await passwordIdToken(request, user.email, user.password);
-    const res = await request.delete('/api/users/me', {
-      headers: { Authorization: `Bearer ${idToken}`, 'Idempotency-Key': crypto.randomUUID() },
-    });
-    const body = await res.text();
-    expect(res.status(), body).toBe(200);
-    expect(JSON.parse(body).deletedCounts).toMatchObject({ sites: 1, agentRefreshTokens: 1 });
+    const result = await deleteAccount(request, user.email, user.password);
+    expect(result.deletedCounts).toMatchObject({ sites: 1, agentRefreshTokens: 1 });
 
     expect((await tokens.doc(kept.hash).get()).exists, "the token on the site they don't own").toBe(true);
     expect((await tokens.doc(gone.hash).get()).exists, 'the token on the site the deletion took').toBe(false);
@@ -88,6 +95,34 @@ test("deleting your account keeps the machines you paired on a site you don't ow
       db.recursiveDelete(db.collection('sites').doc(MEMBER_SITE)),
       db.recursiveDelete(db.collection('sites').doc(OWN_SITE)),
       db.collection('site_ids').doc(OWN_SITE).delete(),
+      db.recursiveDelete(db.collection('users').doc(user.uid)),
+      getAdminAuth().deleteUser(user.uid),
+    ]);
+  }
+});
+
+test('deleting your account takes down the share links you made', async ({ request }) => {
+  const db = getAdminDb();
+  const user = dedicatedUser('member', `selfdelete-share-${RUN}`);
+  user.sites = [];
+  await seedDedicatedUser(user);
+  // `shr_` + 18 random bytes, the shape the public page accepts
+  const token = await seedChatShare({
+    token: `shr_${crypto.randomBytes(18).toString('base64url')}`,
+    chatId: `e2e-selfdelete-chat-${RUN}`,
+    createdBy: user.uid,
+  });
+
+  try {
+    expect((await request.get(`/share/${token}`)).status(), 'the link before the delete').toBe(200);
+
+    const result = await deleteAccount(request, user.email, user.password);
+
+    expect((await request.get(`/share/${token}`)).status(), 'the link after the delete').toBe(404);
+    expect(result.deletedCounts).toMatchObject({ chatShares: 1 });
+  } finally {
+    await Promise.allSettled([
+      db.collection('chat_shares').doc(token).delete(),
       db.recursiveDelete(db.collection('users').doc(user.uid)),
       getAdminAuth().deleteUser(user.uid),
     ]);

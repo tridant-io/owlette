@@ -1238,6 +1238,43 @@ describe('deleteOwnAccount — edge cases', () => {
     expect(fake.deleteCalls).toContain(`alert_digests/${userId}`);
   });
 
+  it("deletes the hoot share links the person created and keeps other people's", async () => {
+    const userId = 'uid_sharer';
+    const fake = buildFakeDb({
+      seedDocs: {
+        [`users/${userId}`]: { exists: true, data: { sites: [], role: 'member' } },
+        'chat_shares/shr_mine': { exists: true, data: { chatId: 'chat_mine', siteId: 's1', createdBy: userId } },
+        'chat_shares/shr_theirs': { exists: true, data: { chatId: 'chat_theirs', siteId: 's1', createdBy: 'uid_bob' } },
+      },
+    });
+
+    const result = await deleteOwnAccount({ userId, operationId: 'op_shares', db: fake.db, auth: null, storage: null });
+
+    if (result.kind !== 'ok') throw new Error('expected ok result');
+    expect(result.deletedCounts.chatShares).toBe(1);
+    expect(fake.batchDeleteCalls).toContain('chat_shares/shr_mine');
+    expect(fake.batchDeleteCalls).not.toContain('chat_shares/shr_theirs');
+  });
+
+  it("counts the person's share links on a dry run and deletes none", async () => {
+    const userId = 'uid_sharer_dry';
+    const fake = buildFakeDb({
+      seedDocs: {
+        [`users/${userId}`]: { exists: true, data: { sites: [], role: 'member' } },
+        'chat_shares/shr_mine': { exists: true, data: { chatId: 'chat_mine', siteId: 's1', createdBy: userId } },
+      },
+    });
+
+    const result = await deleteOwnAccount({
+      userId, operationId: 'op_shares_dry', db: fake.db, auth: null, storage: null, dryRun: true,
+    });
+
+    if (result.kind !== 'ok') throw new Error('expected ok result');
+    expect(result.deletedCounts.chatShares).toBe(1);
+    expect(result.deletedPaths).toContain('chat_shares/shr_mine');
+    expect(fake.batchDeleteCalls).toEqual([]);
+  });
+
   it('revokes + deletes the Firebase Auth user when an Auth admin is provided', async () => {
     const userId = 'uid_auth';
     const revokeRefreshTokens = jest.fn(async () => undefined);

@@ -12,7 +12,8 @@
  *
  * Also drained so a self-deleted user leaves no residue: users/{uid}/{passkeys,
  * trustedDevices,verified_networks,api_keys}, top-level api_keys lookups, mfa_pending/{uid},
- * chats by userId, and Storage users/{uid}/*.
+ * chats by userId, the hoot share links they made (chat_shares by createdBy), and Storage
+ * users/{uid}/*.
  * The Firebase Auth user is revoked + deleted server-side afterwards; the client's own
  * post-response deleteUser() raced that and should be dropped.
  *
@@ -29,6 +30,7 @@ import type { Auth } from 'firebase-admin/auth';
 import type { Storage } from 'firebase-admin/storage';
 import { ALERT_DIGESTS, DIGEST_EVENTS } from '@/lib/alerts/digest.server';
 import { getAdminAuth, getAdminDb, getAdminStorage } from '@/lib/firebase-admin';
+import { CHAT_SHARES_COLLECTION } from '@/lib/hoot/shareStore.server';
 import logger from '@/lib/logger';
 import { cancelMovesForSite } from '@/lib/machineMoves.server';
 import { deleteScreenshotsBestEffort } from '@/lib/screenshotStorage.server';
@@ -105,6 +107,7 @@ export type DeleteOwnAccountResult =
         agentRefreshTokens: number;
         chats: number;
         chatMessages: number;
+        chatShares: number;
         storageObjects: number;
       };
       /** Whether the Firebase Auth user record was revoked + deleted (live runs only). */
@@ -151,6 +154,7 @@ function emptyDeletedCounts() {
     agentRefreshTokens: 0,
     chats: 0,
     chatMessages: 0,
+    chatShares: 0,
     storageObjects: 0,
   };
 }
@@ -330,8 +334,9 @@ async function drainApiKeys(
 
 /**
  * Delete docs matching a query on a top-level collection (agent_refresh_tokens by
- * `siteId`, chats by `userId`). Firestore does not cascade subcollections, so callers
- * pass `drainSubcollection='messages'` for chats. Returns docs deleted (or counted).
+ * `siteId`, chats by `userId`, chat_shares by `createdBy`). Firestore does not cascade
+ * subcollections, so callers pass `drainSubcollection='messages'` for chats. Returns docs
+ * deleted (or counted).
  */
 async function drainQueryWhereEquals(
   ctx: CascadeContext,
@@ -655,6 +660,7 @@ export async function deleteOwnAccount(
             agentRefreshTokens: numberOr0(counts.agentRefreshTokens),
             chats: numberOr0(counts.chats),
             chatMessages: numberOr0(counts.chatMessages),
+            chatShares: numberOr0(counts.chatShares),
             storageObjects: numberOr0(counts.storageObjects),
           },
           authRevoked: Boolean(data.authRevoked),
@@ -805,6 +811,9 @@ export async function deleteOwnAccount(
   const chats = await drainQueryWhereEquals(ctx, 'chats', 'userId', ctx.userId, {
     drainSubcollection: 'messages',
   });
+  // a share holds its own copy of the conversation, so it goes with the chats. the public
+  // page answers a missing link as it does a revoked one
+  const chatShares = await drainQueryWhereEquals(ctx, CHAT_SHARES_COLLECTION, 'createdBy', ctx.userId);
   const storageObjects = await drainUserStorage(ctx);
 
   // 6. Delete the user doc
@@ -840,6 +849,7 @@ export async function deleteOwnAccount(
     agentRefreshTokens,
     chats: chats.deleted,
     chatMessages: chats.subDeleted,
+    chatShares: chatShares.deleted,
     storageObjects,
   };
 
