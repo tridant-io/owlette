@@ -8,7 +8,7 @@
  * __tests__/lib/environment.test.ts.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { TEST_SITES, seedMachine } from '../../helpers/seed';
 

@@ -7,7 +7,7 @@
  * admin on the sites pages, the h1 only an admitted page renders.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 
 /** Site-scoped destinations: global role `admin` and above. */

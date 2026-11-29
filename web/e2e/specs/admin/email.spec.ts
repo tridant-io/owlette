@@ -8,7 +8,7 @@
  * Stubbed rather than hitting Resend — deterministic, and no live API key in the emulator env.
  */
 
-import { test, expect, type Page, type Route } from '@playwright/test';
+import { test, expect, type Page, type Route } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 
 test.use(roleState('superadmin'));

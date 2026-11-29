@@ -11,17 +11,20 @@
  * in the component yet; add assertions here when they ship.
  */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '../../helpers/test';
 import { FieldValue } from 'firebase-admin/firestore';
 import { getAdminDb } from '../../helpers/emulator';
 import { roleState } from '../../helpers/roles';
 import { revokeMembership, seedMachine, seedMemberRow, TEST_USERS } from '../../helpers/seed';
+import { failCommand } from '../../helpers/stubAgent';
 
 const SITE_ID = 'site-A';
 const MACHINE_ID = 'e2e-display-machine';
 // its own machine: the auto-restore test stores and clears a layout, and the tests above
 // expect none stored
 const AUTO_RESTORE_MACHINE_ID = 'e2e-display-auto-restore';
+// its own machine too: the self-test shows only while restore is off
+const SELF_TEST_MACHINE_ID = 'e2e-display-self-test';
 
 test.beforeAll(async () => {
   await seedMachine(SITE_ID, MACHINE_ID);
@@ -179,6 +182,59 @@ test.describe('display panel — auto-restore without a stored layout', () => {
 
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  });
+});
+
+test.describe('display panel — apply self-test', () => {
+  test.use(roleState('admin'));
+
+  const machine = () => getAdminDb().collection('sites').doc(SITE_ID).collection('machines').doc(SELF_TEST_MACHINE_ID);
+
+  /** the queued `test_display_apply`: opening the panel also queues a mode catalogue request */
+  async function pendingSelfTestId(): Promise<string | undefined> {
+    const pending = (await machine().collection('commands').doc('pending').get()).data() ?? {};
+    return Object.keys(pending).find((id) => pending[id]?.type === 'test_display_apply');
+  }
+
+  // test shows only until restore is enabled; a retry starts with no command queued or answered
+  test.beforeEach(async () => {
+    await seedMachine(SITE_ID, SELF_TEST_MACHINE_ID);
+    await getAdminDb()
+      .collection('config')
+      .doc(SITE_ID)
+      .collection('machines')
+      .doc(SELF_TEST_MACHINE_ID)
+      .set({ displays: { remoteApplyEnabled: false } }, { merge: true });
+    await machine().collection('commands').doc('pending').delete();
+    await machine().collection('commands').doc('completed').delete();
+  });
+
+  test('a failed test shows the agent error and stops spinning', async ({ page }) => {
+    await openDisplayPanel(page, SELF_TEST_MACHINE_ID);
+
+    const panel = page.getByTestId('display-layout-panel');
+    const button = panel.getByTestId('display-test-apply-button');
+    await button.click();
+    await expect(button).toBeDisabled();
+
+    await expect.poll(pendingSelfTestId).toBeDefined();
+    const commandId = (await pendingSelfTestId()) as string;
+    // what the service writes when nobody is signed in at the machine
+    await failCommand(
+      SITE_ID,
+      SELF_TEST_MACHINE_ID,
+      commandId,
+      'Error: DisplayErrorCode.HELPER_FAILED: no active console session; display helper requires an interactive user',
+      { cmdType: 'test_display_apply' },
+    );
+
+    const banner = panel.getByTestId('display-test-apply-result');
+    await expect(banner).toHaveText(
+      'self-test failed: no active console session; display helper requires an interactive user',
+    );
+    await expect(banner).toHaveAttribute('role', 'alert');
+    await expect(button).toBeEnabled();
+    await expect(button).toHaveText('test');
   });
 });
 

@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 
 // Public landing page — no auth required.
 test.use({ storageState: { cookies: [], origins: [] } });

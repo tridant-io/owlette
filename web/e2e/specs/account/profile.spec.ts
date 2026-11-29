@@ -8,7 +8,7 @@
  * carry a mutated auth record into later runs.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { getAdminAuth } from '../../helpers/emulator';
 import { TEST_USERS } from '../../helpers/seed';

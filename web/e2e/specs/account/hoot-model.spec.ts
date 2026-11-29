@@ -7,7 +7,7 @@
  * not a real one, so the model list is the built-in fallback.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { getAdminDb } from '../../helpers/emulator';
 import { TEST_USERS } from '../../helpers/seed';

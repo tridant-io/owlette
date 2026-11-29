@@ -10,7 +10,7 @@
  * Identity Toolkit, which this emulator suite cannot reach.
  */
 
-import { test, expect, type Page, type PlaywrightTestArgs } from '@playwright/test';
+import { test, expect, type Page, type PlaywrightTestArgs } from '../../helpers/test';
 import { getAdminDb } from '../../helpers/emulator';
 import { roleState } from '../../helpers/roles';
 import { TEST_SITES, seedMachine } from '../../helpers/seed';

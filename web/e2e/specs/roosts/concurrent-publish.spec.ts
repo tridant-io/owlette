@@ -12,7 +12,7 @@
  * authenticated session, as in `access-control/admin-api-403.spec.ts`.
  */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { getAdminDb } from '../../helpers/emulator';
 import {

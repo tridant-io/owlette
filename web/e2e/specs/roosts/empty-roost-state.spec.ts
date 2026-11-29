@@ -4,7 +4,7 @@
  * layout, no JS errors. No data plane.
  */
 
-import { test, expect, type ConsoleMessage } from '@playwright/test';
+import { test, expect, type ConsoleMessage } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { getAdminDb } from '../../helpers/emulator';
 import { seedMachine, seedRoost } from '../../helpers/seed';
