@@ -1,10 +1,14 @@
 /**
- * Account — deleting your own account (`DELETE /api/users/me`): its agent tokens, and the
- * hoot share links it made, whose public page answers 404 afterwards.
+ * Account — deleting your own account (`DELETE /api/users/me`): the site it owns alone, its
+ * agent tokens, and the hoot share links it made, whose public page answers 404 afterwards.
  *
- * A machine someone paired on a site they don't own belongs to that site, so its token
- * keeps working after they delete their account: a fielded agent refused a refresh
- * unpairs. The tokens of a site the deletion takes with it go.
+ * A site the person owns alone goes whole, through the site delete: its members, webhooks,
+ * settings and `config/{siteId}` as well as its machines, and its fleet sessions outside it.
+ * A site they only belong to keeps all of that. While a machine is switching into the site, the
+ * delete answers 409 `move_switching` and keeps everything. A machine someone paired on a site
+ * they don't own belongs to that site, so its token keeps working after they delete their
+ * account: a fielded agent refused a refresh unpairs. The tokens of a site the deletion takes
+ * with it go.
  *
  * The delete is live, so the sites and the user are the spec's own, never site-A, whose
  * token list admin/tokens.spec.ts reads. After it, each token is refreshed the way a
@@ -57,18 +61,47 @@ async function passwordIdToken(request: APIRequestContext, email: string, passwo
   return ((await res.json()) as { idToken: string }).idToken;
 }
 
-/** delete the account the way the dashboard does, with a fresh password sign-in. */
-async function deleteAccount(request: APIRequestContext, email: string, password: string): Promise<Record<string, unknown>> {
+/** what a site keeps beside its machines, some of it outside the site doc. returns the paths. */
+async function seedSiteRecords(siteId: string): Promise<string[]> {
+  const db = getAdminDb();
+  const paths = [
+    `sites/${siteId}/webhooks/e2e-webhook`,
+    `sites/${siteId}/webhook_secrets/e2e-webhook`,
+    `sites/${siteId}/settings/fleet`,
+    `config/${siteId}`,
+    `config/${siteId}/machines/${MACHINE_ID}`,
+    `fleet_sessions/e2e-selfdelete-${siteId}`,
+  ];
+  await Promise.all(paths.map((path) => db.doc(path).set({ siteId, machineId: MACHINE_ID })));
+  return paths;
+}
+
+/** the paths of `paths` whose document exists. */
+async function existing(paths: string[]): Promise<string[]> {
+  const snaps = await Promise.all(paths.map((path) => getAdminDb().doc(path).get()));
+  return paths.filter((_, i) => snaps[i].exists);
+}
+
+/** ask for the delete the way the dashboard does, with a fresh password sign-in. */
+async function requestAccountDelete(
+  request: APIRequestContext,
+  email: string,
+  password: string,
+): Promise<{ status: number; body: Record<string, unknown> }> {
   const idToken = await passwordIdToken(request, email, password);
   const res = await request.delete('/api/users/me', {
     headers: { Authorization: `Bearer ${idToken}`, 'Idempotency-Key': crypto.randomUUID() },
   });
-  const body = await res.text();
-  expect(res.status(), body).toBe(200);
-  return JSON.parse(body) as Record<string, unknown>;
+  return { status: res.status(), body: (await res.json()) as Record<string, unknown> };
 }
 
-test("deleting your account keeps the machines you paired on a site you don't own", async ({ request }) => {
+async function deleteAccount(request: APIRequestContext, email: string, password: string): Promise<Record<string, unknown>> {
+  const { status, body } = await requestAccountDelete(request, email, password);
+  expect(status, JSON.stringify(body)).toBe(200);
+  return body;
+}
+
+test('deleting your account removes the site you own alone and keeps the one you belong to', async ({ request }) => {
   const db = getAdminDb();
   const tokens = db.collection('agent_refresh_tokens');
   const user = dedicatedUser('member', `selfdelete-${RUN}`);
@@ -79,10 +112,41 @@ test("deleting your account keeps the machines you paired on a site you don't ow
   await seedDedicatedUser(user);
   const kept = await seedAgentToken(MEMBER_SITE, user.uid);
   const gone = await seedAgentToken(OWN_SITE, user.uid);
+  const ownPaths = [`sites/${OWN_SITE}`, `sites/${OWN_SITE}/members/${user.uid}`, ...(await seedSiteRecords(OWN_SITE))];
+  const memberPaths = [
+    `sites/${MEMBER_SITE}`,
+    `sites/${MEMBER_SITE}/members/e2e-selfdelete-owner`,
+    ...(await seedSiteRecords(MEMBER_SITE)),
+  ];
+  // a machine switching into the site, as the move's credential fetch leaves it
+  const move = db.doc(`machine_moves/e2e-selfdelete-source:${MACHINE_ID}`);
+  const requestedAt = Date.now();
+  await move.set({
+    moveId: `e2e-selfdelete-source:${MACHINE_ID}`,
+    sourceSiteId: 'e2e-selfdelete-source',
+    targetSiteId: OWN_SITE,
+    machineId: MACHINE_ID,
+    status: 'switching',
+    requestedBy: user.uid,
+    requestedAt,
+    expiresAt: requestedAt + 7 * 86_400_000,
+  });
 
   try {
+    const all = [...ownPaths, ...memberPaths, `users/${user.uid}`];
+    expect(await existing(all), 'seeded').toEqual(all);
+
+    const refused = await requestAccountDelete(request, user.email, user.password);
+    expect(refused.status, JSON.stringify(refused.body)).toBe(409);
+    expect(refused.body).toMatchObject({ code: 'move_switching', siteId: OWN_SITE });
+    expect(await existing(all), 'after the refusal').toEqual(all);
+    await move.delete();
+
     const result = await deleteAccount(request, user.email, user.password);
     expect(result.deletedCounts).toMatchObject({ sites: 1, agentRefreshTokens: 1 });
+
+    expect(await existing(ownPaths), 'what is left of the site they owned alone').toEqual([]);
+    expect(await existing(memberPaths), 'the site they belong to').toEqual(memberPaths);
 
     expect((await tokens.doc(kept.hash).get()).exists, "the token on the site they don't own").toBe(true);
     expect((await tokens.doc(gone.hash).get()).exists, 'the token on the site the deletion took').toBe(false);
@@ -92,9 +156,15 @@ test("deleting your account keeps the machines you paired on a site you don't ow
     await Promise.allSettled([
       tokens.doc(kept.hash).delete(),
       tokens.doc(gone.hash).delete(),
+      move.delete(),
       db.recursiveDelete(db.collection('sites').doc(MEMBER_SITE)),
       db.recursiveDelete(db.collection('sites').doc(OWN_SITE)),
+      db.recursiveDelete(db.collection('config').doc(MEMBER_SITE)),
+      db.recursiveDelete(db.collection('config').doc(OWN_SITE)),
+      db.doc(`fleet_sessions/e2e-selfdelete-${MEMBER_SITE}`).delete(),
+      db.doc(`fleet_sessions/e2e-selfdelete-${OWN_SITE}`).delete(),
       db.collection('site_ids').doc(OWN_SITE).delete(),
+      db.collection('deleted_sites').doc(OWN_SITE).delete(),
       db.recursiveDelete(db.collection('users').doc(user.uid)),
       getAdminAuth().deleteUser(user.uid),
     ]);

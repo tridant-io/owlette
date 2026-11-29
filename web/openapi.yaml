@@ -10029,7 +10029,9 @@ paths:
       tags: [Users]
       summary: delete the authenticated user's own account
       description: |
-        Self-delete cascade for the current user. Requires a session or
+        Self-delete cascade for the current user. Each site the caller owns
+        alone is deleted as `DELETE /api/sites/{siteId}` deletes it; sites they
+        only belong to are kept. Requires a session or
         Firebase ID token and rejects API keys (`401`). `?dryRun=1` (or
         `true`/`yes`) scans and reports without deleting. Resumable: progress is
         keyed by `Idempotency-Key` when sent, else by a fixed per-user id, so a
@@ -10087,7 +10089,7 @@ paths:
                     description: Every path on a dry run; the first 200 on a live run.
         '401': { $ref: '#/components/responses/Problem401' }
         '403': { $ref: '#/components/responses/Problem403' }
-        '409': { description: 'The caller owns a site with other members (`code: needs_successor`, `ownedSharedSites`); transfer ownership first.' }
+        '409': { description: 'The caller owns a site with other members (`code: needs_successor`, `ownedSharedSites`); transfer ownership first. Or a machine is switching into or out of a site the caller owns alone (`code: move_switching`, `siteId`); the account is kept; try again once it has moved.' }
         '500': { $ref: '#/components/responses/Problem500' }
 
   /api/sites/{siteId}/machines/{machineId}/processes:

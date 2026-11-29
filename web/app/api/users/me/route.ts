@@ -47,6 +47,7 @@ import { securityConfig } from '@/lib/securityConfig.server';
 import { generateCorrelationId } from '@/lib/auditLog.server';
 import { deleteOwnAccount } from '@/lib/actions/deleteOwnAccount.server';
 import logger from '@/lib/logger';
+import { ACCOUNT_DELETE_MOVING } from '@/lib/machineMove';
 
 interface ActorRecord {
   actor: UserActor;
@@ -223,6 +224,8 @@ export async function DELETE(request: NextRequest) {
       userId,
       dryRun,
       operationId,
+      actor,
+      correlationId,
     });
   } catch (err) {
     void writeSelfDeleteAudit(
@@ -276,6 +279,38 @@ export async function DELETE(request: NextRequest) {
       instance: request.nextUrl.pathname,
       code: 'needs_successor',
       ownedSharedSites: result.ownedSharedSites,
+    });
+  }
+
+  // 4b. A machine is switching into or out of a site the account owns alone, which the
+  //     site delete refuses. The account is kept; audited as a deny like 4a.
+  if (result.kind === 'move_switching') {
+    void writeSelfDeleteAudit(
+      {
+        correlationId,
+        actor: { type: 'user', userId, role },
+        capability: Capability.USER_SELF_DELETE,
+        target: { kind: 'user', id: userId },
+        outcome: 'deny',
+        denyReason: 'move_switching',
+        metadata: {
+          route: request.nextUrl.pathname,
+          method: 'DELETE',
+          siteId: result.siteId,
+          operationId,
+        },
+        enforcementBypassed,
+      },
+      false,
+    );
+    return problem({
+      type: ProblemType.Conflict,
+      title: 'cannot delete: a machine is moving sites',
+      status: 409,
+      detail: ACCOUNT_DELETE_MOVING(result.direction, result.siteId),
+      instance: request.nextUrl.pathname,
+      code: 'move_switching',
+      siteId: result.siteId,
     });
   }
 

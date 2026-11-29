@@ -32,3 +32,7 @@ export const MOVE_OFFLINE = (name: string) =>
 /** why a site can't be deleted while a machine is switching into or out of it. */
 export const SITE_DELETE_MOVING = (direction: 'into' | 'out of') =>
   `a machine is moving ${direction} this site right now. try again in a minute.`;
+
+/** the same, for deleting an account that owns the site alone. */
+export const ACCOUNT_DELETE_MOVING = (direction: 'into' | 'out of', siteId: string) =>
+  `a machine is moving ${direction} your site ${siteId} right now. try again in a minute.`;
