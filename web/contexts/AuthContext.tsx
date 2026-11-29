@@ -125,12 +125,24 @@ const UNRESOLVED_MEMBERSHIP: { sites: undefined; fallbacks: readonly string[] } 
   fallbacks: Object.freeze([]),
 });
 
+/**
+ * How long the auth listener waits for the session cookie before it lets the app go on,
+ * as it already does when the request fails. On a protected page that refuses nothing:
+ * the proxy served the page only after accepting this browser's cookie, and this request
+ * refreshes it. Aborted, not left running, so a late answer can't set a cookie after a
+ * sign-out.
+ */
+export const SESSION_REQUEST_TIMEOUT_MS = 10_000;
+
 const createSessionCookie = async (userId: string, idToken: string): Promise<void> => {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), SESSION_REQUEST_TIMEOUT_MS);
   try {
     const response = await fetch('/api/auth/session', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ userId, idToken }),
+      signal: controller.signal,
     });
 
     if (!response.ok) {
@@ -138,6 +150,8 @@ const createSessionCookie = async (userId: string, idToken: string): Promise<voi
     }
   } catch (error) {
     console.error('[Session] Failed to create session:', error);
+  } finally {
+    clearTimeout(timeout);
   }
 };
 
