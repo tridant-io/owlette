@@ -427,6 +427,9 @@ def test_a_ring_spawns_the_streamer_and_a_service_stop_kills_it(wired):
     assert wait_for(lambda: not proc.is_running()), 'the streamer outlived the service'
     assert svc._swoop_shutdown.is_set()
     assert wait_for(lambda: svc.swoop_doorbell.state == sd.STATE_STOPPED)
+    assert wait_for(lambda: backend.host_events), 'the session end was never audited'
+    assert backend.host_events == [
+        {'type': 'session_ended', 'sid': 'sid-1', 'reason': 'service_stop'}]
 
 
 def test_a_ring_and_a_stop_never_touch_connection_manager(wired):
