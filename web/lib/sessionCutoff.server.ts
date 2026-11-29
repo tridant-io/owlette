@@ -76,8 +76,8 @@ export function sessionRevoked(
  * Signs one session out on the server, so every copy of its cookie is refused. The id is kept for
  * the longest life any copy can have, since every re-mint of the sign-in keeps it and may ask for
  * up to MAX_SESSION_LIFETIME_DAYS; lapsed ids are dropped as it writes. With MAX_SIGNED_OUT_SESSIONS
- * still on record it sets `sessionsValidAfter` instead, which ends every session of the account,
- * and starts the record again. An account with no user document yet keeps nothing, since a write
+ * still on record it sets `sessionsValidAfter`, which ends every session of the account, and starts
+ * the record again from this one. An account with no user document yet keeps nothing, since a write
  * here would create the document.
  */
 export async function recordSignOut(uid: string, sessionId: string): Promise<void> {
@@ -89,15 +89,18 @@ export async function recordSignOut(uid: string, sessionId: string): Promise<voi
     const recorded = snap.data()?.signedOutSessions;
     if (isSignedOut(sessionId, recorded)) return;
     const now = Date.now();
+    const thisOne = { [sessionId]: now + MAX_SESSION_LIFETIME_MS };
     const live = isRecord(recorded)
       ? Object.fromEntries(Object.entries(recorded).filter(([, until]) => typeof until === 'number' && until > now))
       : {};
     if (Object.keys(live).length >= MAX_SIGNED_OUT_SESSIONS) {
       console.warn('[sessionCutoff] sign-out record full for', uid, '— ending every session instead');
-      tx.update(ref, { sessionsValidAfter: now, signedOutSessions: {} });
+      // the cutoff is strict, so a session minted this same millisecond survives it: keep this
+      // one's id so the sign-out itself never depends on the clock
+      tx.update(ref, { sessionsValidAfter: now, signedOutSessions: thisOne });
       return;
     }
-    tx.update(ref, { signedOutSessions: { ...live, [sessionId]: now + MAX_SESSION_LIFETIME_MS } });
+    tx.update(ref, { signedOutSessions: { ...live, ...thisOne } });
   });
 }
 

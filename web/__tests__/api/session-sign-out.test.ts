@@ -235,12 +235,25 @@ describe('signing out', () => {
     await signOut(laptop);
 
     await expect(replay(phoneCopy)).rejects.toMatchObject({ status: 401, code: 'session_revoked' });
-    expect(users.get(UID)?.signedOutSessions).toEqual({});
+    expect(Object.keys(users.get(UID)?.signedOutSessions as object)).toHaveLength(1);
     expect(users.get(UID)?.sessionsValidAfter).toBe(Date.now());
 
     clock.advance(1_000);
     await signIn(laptop);
     await expect(replay(copyCookie(laptop))).resolves.toBe(UID);
+  });
+
+  it('refuses the cookie that found the record full, even within the same millisecond', async () => {
+    holdClock();
+    const onRecord = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`earlier-${i}`, Date.now() + DAY]));
+    users.set(UID, { ...users.get(UID), signedOutSessions: onRecord });
+    const laptop: Browser = new Map();
+    await signIn(laptop);
+    const copy = copyCookie(laptop);
+
+    await signOut(laptop);
+
+    await expect(replay(copy)).rejects.toMatchObject({ status: 401, code: 'session_revoked' });
   });
 
   it('drops the record of sessions that have lapsed when it writes a new one', async () => {
