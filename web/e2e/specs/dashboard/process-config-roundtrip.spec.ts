@@ -383,7 +383,6 @@ test('the edit dialog stops at each text limit and keeps a longer value the mach
     { ...SEEDED_PROCESSES[0], file_path: longArgs },
     SEEDED_PROCESSES[1],
   ]);
-  if (testInfo.project.name === 'mobile-chromium') await page.setViewportSize({ width: 375, height: 812 });
   await page.goto('/dashboard');
   const dialog = await openEditDialog(page, ALPHA_NAME);
 
@@ -393,12 +392,16 @@ test('the edit dialog stops at each text limit and keeps a longer value the mach
   await expect(name).toHaveValue('n'.repeat(200));
   await expect(dialog.locator('#edit-file-path')).toHaveValue(longArgs);
 
-  for (const colorScheme of ['light', 'dark'] as const) {
-    await page.emulateMedia({ colorScheme });
-    await expect
-      .poll(() => page.evaluate(() => document.documentElement.classList.contains('dark')))
-      .toBe(colorScheme === 'dark');
-    await page.screenshot({ path: testInfo.outputPath(`process-name-limit-${colorScheme}.png`) });
+  // this spec runs on desktop only, so the phone width is set here for the shots
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 812 });
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme });
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.classList.contains('dark')))
+        .toBe(colorScheme === 'dark');
+      await page.screenshot({ path: testInfo.outputPath(`process-name-limit-${width}-${colorScheme}.png`) });
+    }
   }
 
   await dialog.getByRole('button', { name: /^save changes$/i }).click();
