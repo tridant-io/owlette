@@ -8,7 +8,7 @@
  * stays put with its bar, which is all the layout needs.
  */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '../../helpers/test';
 import { getAdminDb } from '../../helpers/emulator';
 import { roleState } from '../../helpers/roles';
 import { seedMachine } from '../../helpers/seed';

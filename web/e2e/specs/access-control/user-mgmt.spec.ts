@@ -4,7 +4,7 @@
  * role-change dialog, and the self-demote guard.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 
 test.use(roleState('superadmin'));

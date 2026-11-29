@@ -12,7 +12,7 @@
  * phone and the superadmin's view, in dark.
  */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '../../helpers/test';
 import { DEMO_PAIR_PHRASE, DEMO_SITE } from '@/lib/demo-data';
 import { expectFullyWithinViewport, stabilize } from '../../helpers/mobile';
 import { FIRESTORE_EMULATOR_URL } from '../../helpers/emulator';

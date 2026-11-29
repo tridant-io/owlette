@@ -16,7 +16,7 @@
  * password so reruns are deterministic.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { getAdminAuth, AUTH_EMULATOR_URL, EMULATOR_PROJECT_ID } from '../../helpers/emulator';
 import { seedUser, type TestUser } from '../../helpers/seed';
 

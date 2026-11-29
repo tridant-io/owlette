@@ -7,7 +7,7 @@
  * `dev/active/roost-version-rename/reference/rename-map.md` §2/§7/§8 before the
  * route existed — compiles standalone, passes once the route lands.
  */
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { getAdminDb } from '../../helpers/emulator';
 import { seedRoostWithVersionHistory } from '../../helpers/seed';

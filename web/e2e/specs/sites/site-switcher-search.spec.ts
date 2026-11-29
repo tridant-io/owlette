@@ -24,7 +24,7 @@
  */
 
 import crypto from 'crypto';
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '../../helpers/test';
 import { FieldValue } from 'firebase-admin/firestore';
 import { getAdminDb } from '../../helpers/emulator';
 import { assertNoHorizontalOverflow, expectFullyWithinViewport } from '../../helpers/mobile';

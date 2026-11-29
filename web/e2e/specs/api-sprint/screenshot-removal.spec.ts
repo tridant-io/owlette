@@ -6,7 +6,7 @@
  * runs against the storage emulator, which the web app's admin sdk writes to.
  */
 import crypto from 'crypto';
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { getStorage } from 'firebase-admin/storage';
 import { mintApiKey, revokeApiKey, authHeaders, type MintedApiKey } from '../../helpers/apiKey';
 import { agentIdToken } from '../../helpers/agentToken';

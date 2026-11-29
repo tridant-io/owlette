@@ -14,7 +14,7 @@
 
 import crypto from 'crypto';
 import { Timestamp } from 'firebase-admin/firestore';
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '../../helpers/test';
 import { mintApiKey, revokeApiKey, authHeaders, type MintedApiKey } from '../../helpers/apiKey';
 import { getAdminDb } from '../../helpers/emulator';
 import { roleState } from '../../helpers/roles';

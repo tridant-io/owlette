@@ -10,7 +10,7 @@
  * so the dispatch specs' "exactly one deployment" assertions hold.
  */
 
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '../../helpers/test';
 import { Timestamp } from 'firebase-admin/firestore';
 import { getAdminDb } from '../../helpers/emulator';
 import { clippedFocusRings } from '../../helpers/focusRing';

@@ -6,7 +6,7 @@
  * seeded at that moment, as the mint would have made it.
  */
 
-import { test, expect, type Page, type PlaywrightTestArgs } from '@playwright/test';
+import { test, expect, type Page, type PlaywrightTestArgs } from '../../helpers/test';
 import { getAdminDb } from '../../helpers/emulator';
 import { roleState } from '../../helpers/roles';
 import { TEST_SITES, seedMachine } from '../../helpers/seed';

@@ -5,7 +5,7 @@
  * and no entry ends in "no macos build". The release notes follow the downloads.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { deleteDocIfExists, seedInstallerLatest } from '../../helpers/coverageSeed';
 
 test.use({ storageState: { cookies: [], origins: [] } });

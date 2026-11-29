@@ -8,7 +8,7 @@
  * is untouched and the cancel test does not depend on order.
  */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { getAdminDb } from '../../helpers/emulator';
 import { grantMembership, releaseFixtureSite, revokeMembership, seedSite, TEST_USERS } from '../../helpers/seed';
