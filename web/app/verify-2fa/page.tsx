@@ -148,11 +148,18 @@ function Verify2FAContent() {
       const data = await response.json();
 
       if (!response.ok || data.error) {
-        toast.error(data.error || 'invalid code', {
-          description: isBackupCode
-            ? 'the backup code you entered is incorrect.'
-            : 'please check your authenticator app and try again.',
-        });
+        if (response.status === 429) {
+          // the account's attempt budget is spent: another code, right or wrong, is refused too
+          toast.error('too many attempts', {
+            description: 'please wait a few minutes and try again.',
+          });
+        } else {
+          toast.error(data.error || 'invalid code', {
+            description: isBackupCode
+              ? 'the backup code you entered is incorrect.'
+              : 'please check your authenticator app and try again.',
+          });
+        }
         setIsSubmitting(false);
         setVerificationCode('');
         return;

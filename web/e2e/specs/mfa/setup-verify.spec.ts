@@ -225,6 +225,31 @@ test('verify-2fa WITHOUT trust: session survives reload (preserve path, no devic
   ).toBe(false);
 });
 
+// a spent attempt budget is not a wrong code: the toast said "Rate limit exceeded / please
+// check your authenticator app", sending the person back to typing codes into the lockout.
+test('a locked-out code check says to wait and stays on the challenge', async ({ page }) => {
+  const { user } = await seedMfaUser(`mfa-lockout-${Date.now()}`);
+  await signIn(page, user.email, user.password);
+  await expect(page).toHaveURL(/\/verify-2fa/, { timeout: 20_000 });
+
+  // verify-login's answer once the account's budget is spent (rateLimitedResponse with
+  // mfa_attempts_exceeded); the e2e server runs with rate limiting off
+  await page.route('**/api/mfa/verify-login', (route) =>
+    route.fulfill({
+      status: 429,
+      contentType: 'application/problem+json',
+      body: JSON.stringify({ title: 'rate limited', status: 429, error: 'Rate limit exceeded', code: 'mfa_attempts_exceeded' }),
+    }),
+  );
+  await page.getByPlaceholder('000000').fill('123456');
+  await page.getByRole('button', { name: /^verify$/i }).click();
+
+  await expect(page.getByText('too many attempts', { exact: true })).toBeVisible();
+  await expect(page.getByText('please wait a few minutes and try again.', { exact: true })).toBeVisible();
+  await expect(page.getByText(/check your authenticator app/)).toHaveCount(0);
+  await expect(page).toHaveURL(/\/verify-2fa/);
+});
+
 test('device trust is user-scoped — a different user on the same browser is still challenged', async ({
   browser,
 }) => {
