@@ -43,15 +43,19 @@ function rows() {
     .getAllByRole('row')
     .slice(1)
     .map((row) => [
-      within(row).getAllByRole('cell')[0].textContent,
+      within(row).getAllByRole('cell')[1].textContent,
       within(row).getByTestId('swoop-switch').getAttribute('data-site'),
     ]);
 }
 
-it('heads its two columns site and swoop', () => {
+// owner, 2026-11-28: a switch sits right beside what it names, never at the far side of its panel
+it('leads each row with its switch, right before the site name', () => {
   renderTable();
 
-  expect(screen.getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['site', 'swoop']);
+  expect(screen.getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['swoop', 'site']);
+  for (const row of screen.getAllByRole('row').slice(1)) {
+    expect(within(row).getAllByRole('cell')[0]).toContainElement(within(row).getByTestId('swoop-switch'));
+  }
 });
 
 it('lists only the sites whose switch the caller may change, each with its own switch', () => {

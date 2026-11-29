@@ -29,6 +29,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import { SwitchRow } from '@/components/ui/switch-row';
 import { Textarea } from '@/components/ui/textarea';
 import {
   TALON_COMMAND_TYPES,
@@ -328,28 +329,20 @@ export function OutputsCard({
 
                   {/* The one permission this output carries, so it says plainly
                       what it does and does not extend to. */}
-                  <div className="space-y-1 rounded-md border border-border p-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <Label
-                        htmlFor={`talon-output-${index}-allow-actions`}
-                        className="text-xs text-foreground"
-                      >
-                        let hoot act
-                      </Label>
-                      <Switch
-                        id={`talon-output-${index}-allow-actions`}
-                        checked={draft.allowActions}
-                        onCheckedChange={(checked) => patch(index, { allowActions: checked === true })}
-                        disabled={disabled}
-                        aria-label={`output ${index + 1} let hoot act`}
-                      />
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      off, hoot investigates and writes up what it found. on, it can also restart
-                      processes, restart services and free disk space on that machine. either way it
-                      can never run scripts, write files, deploy, or reboot.
-                    </p>
-                  </div>
+                  <SwitchRow
+                    id={`talon-output-${index}-allow-actions`}
+                    label="let hoot act"
+                    description="off, hoot investigates and writes up what it found. on, it can also restart processes, restart services and free disk space on that machine. either way it can never run scripts, write files, deploy, or reboot."
+                    className="rounded-md border border-border p-2"
+                  >
+                    <Switch
+                      id={`talon-output-${index}-allow-actions`}
+                      checked={draft.allowActions}
+                      onCheckedChange={(checked) => patch(index, { allowActions: checked === true })}
+                      disabled={disabled}
+                      aria-label={`output ${index + 1} let hoot act`}
+                    />
+                  </SwitchRow>
                 </div>
               )}
 

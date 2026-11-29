@@ -24,19 +24,20 @@ export function SwoopSiteTable({ sites, loading }: { sites: Site[]; loading: boo
           <Table>
             <TableHeader>
               <TableRow className="border-border hover:bg-card">
+                {/* the switch leads its row, right beside the site it is for, as SwitchRow does */}
+                <TableHead className="w-px text-foreground">swoop</TableHead>
                 <TableHead className="text-foreground">site</TableHead>
-                <TableHead className="text-foreground text-right">swoop</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {eligible.map((site) => (
                 <TableRow key={site.id} className="border-border hover:bg-muted/50">
+                  <TableCell>
+                    <SwoopSwitch siteId={site.id} siteName={site.name} />
+                  </TableCell>
                   <TableCell className="text-foreground whitespace-normal wrap-anywhere">
                     {site.name}
                     <MemberLockRowHint siteId={site.id} />
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <SwoopSwitch siteId={site.id} siteName={site.name} />
                   </TableCell>
                 </TableRow>
               ))}
