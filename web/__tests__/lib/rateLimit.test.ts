@@ -307,12 +307,12 @@ describe('each limiter keeps its own count', () => {
     it('holds each limiter to its own limit for one identifier', async () => {
       const { lib } = load(false);
 
-      const auth = [];
-      for (let i = 0; i < 11; i++) auth.push(await lib.checkRateLimit(lib.authRateLimit, ADDRESS));
-      expect(auth.filter((r) => r.success)).toHaveLength(10);
-      expect(auth[10]).toMatchObject({ success: false, limit: 10, remaining: 0 });
-      expect(auth[10].retryAfter).toBeGreaterThan(0);
-      expect(auth[10].retryAfter).toBeLessThanOrEqual(60);
+      const resets = [];
+      for (let i = 0; i < 11; i++) resets.push(await lib.checkRateLimit(lib.forgotPasswordRateLimit, ADDRESS));
+      expect(resets.filter((r) => r.success)).toHaveLength(10);
+      expect(resets[10]).toMatchObject({ success: false, limit: 10, remaining: 0 });
+      expect(resets[10].retryAfter).toBeGreaterThan(0);
+      expect(resets[10].retryAfter).toBeLessThanOrEqual(60);
 
       const api = [];
       for (let i = 0; i < 20; i++) api.push(await lib.checkRateLimit(lib.apiRateLimit, ADDRESS));
@@ -358,9 +358,9 @@ describe('each limiter keeps its own count', () => {
 
     it('peeks at the limiter it is given', async () => {
       const { lib } = load(false);
-      for (let i = 0; i < 10; i++) await lib.checkRateLimit(lib.authRateLimit, ADDRESS);
+      for (let i = 0; i < 10; i++) await lib.checkRateLimit(lib.forgotPasswordRateLimit, ADDRESS);
 
-      expect((await lib.peekRateLimit(lib.authRateLimit, ADDRESS)).success).toBe(false);
+      expect((await lib.peekRateLimit(lib.forgotPasswordRateLimit, ADDRESS)).success).toBe(false);
       expect((await lib.peekRateLimit(lib.apiRateLimit, ADDRESS)).success).toBe(true);
     });
   });
@@ -369,10 +369,10 @@ describe('each limiter keeps its own count', () => {
     const { lib, upstash } = load(true);
     jest.spyOn(upstash.Ratelimit.prototype, 'limit').mockRejectedValue(new Error('redis unreachable'));
 
-    const auth = [];
-    for (let i = 0; i < 11; i++) auth.push(await lib.checkRateLimit(lib.authRateLimit, ADDRESS));
+    const resets = [];
+    for (let i = 0; i < 11; i++) resets.push(await lib.checkRateLimit(lib.forgotPasswordRateLimit, ADDRESS));
 
-    expect(auth.filter((r) => r.success)).toHaveLength(10);
+    expect(resets.filter((r) => r.success)).toHaveLength(10);
     expect((await lib.checkRateLimit(lib.apiRateLimit, ADDRESS)).success).toBe(true);
   });
 
