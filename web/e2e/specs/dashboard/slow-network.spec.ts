@@ -2,12 +2,14 @@
  * A slow or broken network must not leave a page on its loading word for ever. A session
  * request the server never answers gives way to the signed-in shell, whose cookie still
  * works; a firestore that stops answering turns the loading word into "can't reach the
- * server, retrying..." until it answers again.
+ * server, retrying..." until it answers again, and a page that had already loaded gets a
+ * strip under its header saying the same.
  */
 
-import { test, expect, type Page, type TestInfo } from '../../helpers/test';
+import { test, expect, type Page } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { FIRESTORE_EMULATOR_URL } from '../../helpers/emulator';
+import { shootBothThemesAndSizes } from '../../helpers/themeShots';
 
 test.use(roleState('admin'));
 
@@ -20,20 +22,12 @@ async function cutFirestore(page: Page) {
   await page.route(isFirestore, (route) => route.abort());
 }
 
-/** the new state in both themes, on a desktop and a 375 px phone; leaves the page as it found it. */
-async function shootBothThemesAndSizes(page: Page, testInfo: TestInfo, name: string) {
-  const original = page.viewportSize();
-  for (const colorScheme of ['dark', 'light'] as const) {
-    for (const [size, viewport] of [['desktop', { width: 1280, height: 720 }], ['375', { width: 375, height: 812 }]] as const) {
-      await page.emulateMedia({ colorScheme });
-      await page.setViewportSize(viewport);
-      await expect(page.locator('html')).toHaveClass(new RegExp(`\\b${colorScheme}\\b`));
-      await page.screenshot({ path: testInfo.outputPath(`${name}-${colorScheme}-${size}.png`) });
-    }
-  }
-  // the suite pins dark
-  await page.emulateMedia({ colorScheme: 'dark' });
-  if (original) await page.setViewportSize(original);
+/** firestore stops answering a page that has it open: new requests fail, and the listen stream it holds drops. */
+async function dropFirestore(page: Page) {
+  await cutFirestore(page);
+  // a moment offline ends the stream already open, which a route never sees
+  await page.context().setOffline(true);
+  await page.context().setOffline(false);
 }
 
 test('a session request that never answers still opens the dashboard, signed in', async ({ page }) => {
@@ -80,4 +74,41 @@ test('a firestore that stops answering says so on the logs page', async ({ page 
   await page.goto('/logs');
 
   await expect(page.getByText(UNREACHABLE)).toBeVisible({ timeout: 20_000 });
+});
+
+test('a firestore that stops answering a loaded page puts a strip under its header, which goes when it answers again', async ({ page }, testInfo) => {
+  test.setTimeout(120_000);
+  await page.goto('/dashboard');
+  const switcher = page.getByTestId('site-switcher-trigger');
+  await expect(switcher).toBeVisible({ timeout: 20_000 });
+  const strip = page.getByTestId('server-answering-banner');
+  await expect(strip).toHaveCount(0);
+
+  await dropFirestore(page);
+  await expect(strip).toHaveText(UNREACHABLE, { timeout: 30_000 });
+  // below the header, which stays whole above it
+  const header = (await page.locator('header').first().boundingBox())!;
+  expect((await strip.boundingBox())!.y).toBeGreaterThanOrEqual(header.y + header.height - 1);
+  await expect(switcher).toBeVisible();
+  // the page's cascade fades a row in as it is added
+  await expect(strip).toHaveCSS('opacity', '1');
+  await shootBothThemesAndSizes(page, testInfo, 'dashboard-strip');
+
+  await page.unroute(isFirestore);
+  // the sdk reconnects on its own backoff
+  await expect(strip).toHaveCount(0, { timeout: 60_000 });
+  await expect(switcher).toBeVisible();
+});
+
+test('the admin panel gets the same strip, at the top of its content', async ({ page }, testInfo) => {
+  test.setTimeout(120_000);
+  await page.goto('/admin/sites');
+  await expect(page.getByRole('heading', { level: 1, name: 'sites', exact: true })).toBeVisible({ timeout: 20_000 });
+
+  await dropFirestore(page);
+  await expect(page.locator('main').first().getByTestId('server-answering-banner')).toHaveText(UNREACHABLE, { timeout: 30_000 });
+  await shootBothThemesAndSizes(page, testInfo, 'admin-strip');
+
+  await page.unroute(isFirestore);
+  await expect(page.getByTestId('server-answering-banner')).toHaveCount(0, { timeout: 60_000 });
 });
