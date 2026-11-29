@@ -731,6 +731,12 @@ webview never picks a theme itself.
   webview background to match: `#020B16` dark, `#F4F7FB` light (the light
   `--background`, `oklch(0.975 0.006 250)`). Under `system` the colour follows
   the theme the OS reports, and dark when it reports nothing.
+- On Windows 11 the same paint colours the 1 px edge DWM draws round the
+  frameless window, grey by default, with the `--border` token
+  (`DWMWA_BORDER_COLOR`): `#143C62` dark (`oklch(0.35 0.08 250)`), `#D0D9E2`
+  light (`oklch(0.88 0.016 250)`), so every repaint below recolours it too. The
+  rounded corners and the shadow stay. Windows 10 refuses the attribute and
+  keeps its own edge.
 - The page never reads its own `prefers-color-scheme`: WebView2 keeps the colour
   scheme the webview was created with, and tauri changes it only on an OS theme
   change, never when the window is pinned or freed. So the host tells the page.
@@ -741,7 +747,7 @@ webview never picks a theme itself.
   host's answer. `class="dark"` in `index.html` covers the moment before that.
 - `set_appearance_theme` re-themes the open window at once, announces the theme
   and then stores the choice. `WindowEvent::ThemeChanged` repaints the background
-  and announces the theme when the OS re-themes an unpinned window.
+  and the edge and announces the theme when the OS re-themes an unpinned window.
 - Linux is the least certain: tao takes the OS theme from GTK's
   `prefer-dark-theme` setting, a portal reporting no preference reads as light,
   and switching back to `system` while running clears the OS dark preference

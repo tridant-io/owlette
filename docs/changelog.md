@@ -14,6 +14,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 ### fixed
 
 - the **Low Disk** alert preset fires on a nearly full disk, not an empty one; edit older ones to `>` 90. [more](https://owlette.app/docs/dashboard/admin/email-alerts#threshold-alert-rules)
+- on Windows 11 the desktop app's window edge takes the app's own line colour instead of Windows' grey.
 - a display layout's **test** result reads in lowercase, as the rest of the dashboard does.
 - a display layout's **test** shows why it failed, and stops spinning after 45 seconds when the machine never answers.
 - **admin** → **hoot** says a machine "may act on others" only while its switch is on.
