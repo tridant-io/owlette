@@ -25,6 +25,7 @@ import {
   checkRateLimit,
   getRateLimitHeaders,
   type RateLimitedReason,
+  type RateLimiter,
 } from './rateLimit';
 import { problem, ProblemType } from './apiErrors';
 
@@ -40,6 +41,19 @@ type RateLimitStrategy =
   | 'upload'
   | 'api';
 type IdentifierType = 'ip' | 'user';
+
+const LIMITERS: Record<RateLimitStrategy, RateLimiter> = {
+  auth: authRateLimit,
+  signup: signupRateLimit,
+  tokenExchange: tokenExchangeRateLimit,
+  tokenRefresh: tokenRefreshRateLimit,
+  pairingMint: pairingMintRateLimit,
+  pairingAuthorize: pairingAuthorizeRateLimit,
+  user: userRateLimit,
+  agentAlert: agentAlertRateLimit,
+  upload: uploadRateLimit,
+  api: apiRateLimit,
+};
 
 interface RateLimitOptions {
   strategy: RateLimitStrategy;
@@ -144,18 +158,7 @@ export function withRateLimit<TArgs extends unknown[]>(
   options: RateLimitOptions
 ) {
   return async (request: NextRequest, ...rest: TArgs): Promise<NextResponse> => {
-    const ratelimiter =
-      options.strategy === 'auth' ? authRateLimit :
-      options.strategy === 'signup' ? signupRateLimit :
-      options.strategy === 'tokenExchange' ? tokenExchangeRateLimit :
-      options.strategy === 'tokenRefresh' ? tokenRefreshRateLimit :
-      options.strategy === 'pairingMint' ? pairingMintRateLimit :
-      options.strategy === 'pairingAuthorize' ? pairingAuthorizeRateLimit :
-      options.strategy === 'user' ? userRateLimit :
-      options.strategy === 'agentAlert' ? agentAlertRateLimit :
-      options.strategy === 'upload' ? uploadRateLimit :
-      options.strategy === 'api' ? apiRateLimit :
-      null;
+    const ratelimiter = LIMITERS[options.strategy];
 
     let identifier: string;
     let usedApiKeyIdentifier = false;

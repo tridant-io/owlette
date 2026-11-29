@@ -195,8 +195,8 @@ const webServer = {
     // three back-to-back sign-ins blow the 10/min per-IP auth-session limit.
     UPSTASH_REDIS_REST_URL: '',
     UPSTASH_REDIS_REST_TOKEN: '',
-    // In-memory limiter too (15/min per IP): back-to-back admin-API specs hit it
-    // and 429 on contracts unrelated to the test. Production ignores this var.
+    // In-memory limiter too (each route's own limit per IP): back-to-back admin-API
+    // specs hit it and 429 on contracts unrelated to the test. Production ignores this var.
     E2E_DISABLE_RATE_LIMIT: 'true',
     // Makes r2Client.server.ts:hasChunk() read the seeded Firestore
     // `siteChunks/{digest}` rows instead of a real R2 HeadObject — required by

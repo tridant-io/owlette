@@ -159,7 +159,7 @@ every site member sees the button, but authorizing needs `MACHINE_ENROLL`, so a 
 
 **losing the token.** a `401` or `403` answer to a refresh makes the agent wipe its token store, and the machine has to pair again. a revocation therefore lands at the machine's next refresh: the access token it already holds keeps working until then, for up to an hour.
 
-**rate limits**, with the shared Redis limiter configured: minting a phrase allows 200 an hour per IP, and authorizing one 300 an hour per signed-in user. polling by device code allows 30 a minute per code, and 400 an hour per IP for codes that do not exist; polling by phrase allows 300 an hour per IP, and refresh 120. without Redis every endpoint falls back to 15 a minute per process.
+**rate limits**, with the shared Redis limiter configured: minting a phrase allows 200 an hour per IP, and authorizing one 300 an hour per signed-in user. polling by device code allows 30 a minute per code, and 400 an hour per IP for codes that do not exist; polling by phrase allows 300 an hour per IP, and refresh 120. without Redis each of these limits is counted per process.
 
 ### moving to another site
 

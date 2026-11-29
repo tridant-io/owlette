@@ -18,13 +18,11 @@ if (process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN) 
   });
   console.log('[RateLimit] Upstash Redis initialized');
 } else {
-  // Not "disabled": every endpoint collapses to the same flat 15/min/identifier
-  // budget, per replica — a ~90x loosening for signupRateLimit (10/hr) before
-  // you multiply by replica count. Say so plainly.
+  // not "disabled": each limiter keeps its own limit, but per replica, so n
+  // replicas allow n times every limit. say so plainly.
   console.warn(
     '[RateLimit] Upstash Redis not configured — falling back to a per-process ' +
-    'in-memory limiter (15 req/min/identifier, NOT shared across replicas). ' +
-    'Per-endpoint limits are not enforced in this mode. ' +
+    'in-memory limiter (each limiter keeps its own limit, NOT shared across replicas). ' +
     'Set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN to enable ' +
     'distributed rate limiting.'
   );
@@ -40,15 +38,38 @@ export function isDistributedRateLimitEnabled(): boolean {
 
 const isDevEnv = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.includes('-dev');
 
+const WINDOW_UNIT_MS = { s: 1_000, m: 60_000, h: 3_600_000 };
+
+/**
+ * a limiter's declared budget beside its upstash instance (null without redis), so the
+ * in-memory fallback counts each limiter under its own prefix and limit, as redis does.
+ */
+export interface RateLimiter {
+  prefix: string;
+  tokens: number;
+  windowMs: number;
+  upstash: Ratelimit | null;
+}
+
+function rateLimiter(
+  prefix: string,
+  algorithm: 'fixedWindow' | 'slidingWindow',
+  tokens: number,
+  window: `${number} ${keyof typeof WINDOW_UNIT_MS}`,
+): RateLimiter {
+  const [amount, unit] = window.split(' ') as [string, keyof typeof WINDOW_UNIT_MS];
+  return {
+    prefix,
+    tokens,
+    windowMs: Number(amount) * WINDOW_UNIT_MS[unit],
+    upstash: redis
+      ? new Ratelimit({ redis, limiter: Ratelimit[algorithm](tokens, window), prefix, analytics: true })
+      : null,
+  };
+}
+
 /** General auth endpoints: 10/min per IP. */
-export const authRateLimit = redis
-  ? new Ratelimit({
-      redis,
-      limiter: Ratelimit.slidingWindow(10, '1 m'),
-      prefix: 'auth',
-      analytics: true,
-    })
-  : null;
+export const authRateLimit = rateLimiter('auth', 'slidingWindow', 10, '1 m');
 
 /**
  * Self-serve signup — guards POST /api/users/bootstrap, which creates a
@@ -56,34 +77,18 @@ export const authRateLimit = redis
  * signups from one IP are rare, so 10/hr blunts a spraying bot without
  * blocking a human onboarding a team. Dev gets 100/hr.
  */
-export const signupRateLimit = redis
-  ? new Ratelimit({
-      redis,
-      limiter: Ratelimit.slidingWindow(isDevEnv ? 100 : 10, '1 h'),
-      prefix: 'signup',
-      analytics: true,
-    })
-  : null;
+export const signupRateLimit = rateLimiter('signup', 'slidingWindow', isDevEnv ? 100 : 10, '1 h');
 
 /** Second-factor codes: 10 per 15 min per account, whatever the ip, on every route that checks one. */
-export const mfaAttemptRateLimit = redis
-  ? new Ratelimit({
-      redis,
-      limiter: Ratelimit.slidingWindow(10, '15 m'),
-      prefix: 'mfa-attempt',
-      analytics: true,
-    })
-  : null;
+export const mfaAttemptRateLimit = rateLimiter('mfa-attempt', 'slidingWindow', 10, '15 m');
 
 /** CLI device-code login and the app sign-in handoff: 60/hr per IP prod, 200/hr dev. */
-export const tokenExchangeRateLimit = redis
-  ? new Ratelimit({
-      redis,
-      limiter: Ratelimit.slidingWindow(isDevEnv ? 200 : 60, '1 h'),
-      prefix: 'token-exchange',
-      analytics: true,
-    })
-  : null;
+export const tokenExchangeRateLimit = rateLimiter(
+  'token-exchange',
+  'slidingWindow',
+  isDevEnv ? 200 : 60,
+  '1 h',
+);
 
 /**
  * pairing phrase mints, per ip on a bucket of their own: a venue's installers mint from its
@@ -93,14 +98,12 @@ export const tokenExchangeRateLimit = redis
  */
 export const PAIRING_MINT_RATE_LIMIT_PER_HOUR = 200;
 
-export const pairingMintRateLimit = redis
-  ? new Ratelimit({
-      redis,
-      limiter: Ratelimit.slidingWindow(PAIRING_MINT_RATE_LIMIT_PER_HOUR, '1 h'),
-      prefix: 'pairing-mint',
-      analytics: true,
-    })
-  : null;
+export const pairingMintRateLimit = rateLimiter(
+  'pairing-mint',
+  'slidingWindow',
+  PAIRING_MINT_RATE_LIMIT_PER_HOUR,
+  '1 h',
+);
 
 /**
  * pairing polls by a device code that does not exist, per ip: a made-up code costs a query and
@@ -111,14 +114,12 @@ export const pairingMintRateLimit = redis
  */
 export const DEVICE_CODE_POLL_MISS_RATE_LIMIT_PER_HOUR = 2 * PAIRING_MINT_RATE_LIMIT_PER_HOUR;
 
-export const deviceCodePollMissRateLimit = redis
-  ? new Ratelimit({
-      redis,
-      limiter: Ratelimit.fixedWindow(DEVICE_CODE_POLL_MISS_RATE_LIMIT_PER_HOUR, '1 h'),
-      prefix: 'device-code-poll-miss',
-      analytics: true,
-    })
-  : null;
+export const deviceCodePollMissRateLimit = rateLimiter(
+  'device-code-poll-miss',
+  'fixedWindow',
+  DEVICE_CODE_POLL_MISS_RATE_LIMIT_PER_HOUR,
+  '1 h',
+);
 
 /**
  * pairing phrase authorizations, per signed-in user (per ip before sign-in): /add spends a
@@ -128,33 +129,28 @@ export const deviceCodePollMissRateLimit = redis
  */
 export const PAIRING_AUTHORIZE_RATE_LIMIT_PER_HOUR = 300;
 
-export const pairingAuthorizeRateLimit = redis
-  ? new Ratelimit({
-      redis,
-      limiter: Ratelimit.slidingWindow(PAIRING_AUTHORIZE_RATE_LIMIT_PER_HOUR, '1 h'),
-      prefix: 'pairing-authorize',
-      analytics: true,
-    })
-  : null;
+export const pairingAuthorizeRateLimit = rateLimiter(
+  'pairing-authorize',
+  'slidingWindow',
+  PAIRING_AUTHORIZE_RATE_LIMIT_PER_HOUR,
+  '1 h',
+);
 
 /**
  * pairing polls by device code, per code and never per ip: a venue's machines
  * share its NAT address, and the fielded installer gives up on a 429. it polls
  * every 5 s (12 a minute) for its code's 10 minutes, so 30 a minute clears that
- * and still stops a loop that lost its sleep; the no-redis fallback's 15 a
- * minute per key clears it too. the code is 64 random bytes, so a key per code
- * opens no guessing.
+ * and still stops a loop that lost its sleep. the code is 64 random bytes, so a
+ * key per code opens no guessing.
  */
 export const DEVICE_CODE_POLL_RATE_LIMIT_PER_MINUTE = 30;
 
-export const deviceCodePollRateLimit = redis
-  ? new Ratelimit({
-      redis,
-      limiter: Ratelimit.fixedWindow(DEVICE_CODE_POLL_RATE_LIMIT_PER_MINUTE, '1 m'),
-      prefix: 'device-code-poll',
-      analytics: true,
-    })
-  : null;
+export const deviceCodePollRateLimit = rateLimiter(
+  'device-code-poll',
+  'fixedWindow',
+  DEVICE_CODE_POLL_RATE_LIMIT_PER_MINUTE,
+  '1 m',
+);
 
 /**
  * pairing polls by phrase (`/ADD=`), per ip on a bucket of their own. a phrase
@@ -164,64 +160,27 @@ export const deviceCodePollRateLimit = redis
  */
 export const PAIR_PHRASE_POLL_RATE_LIMIT_PER_HOUR = 300;
 
-export const pairPhrasePollRateLimit = redis
-  ? new Ratelimit({
-      redis,
-      limiter: Ratelimit.fixedWindow(PAIR_PHRASE_POLL_RATE_LIMIT_PER_HOUR, '1 h'),
-      prefix: 'pair-phrase-poll',
-      analytics: true,
-    })
-  : null;
+export const pairPhrasePollRateLimit = rateLimiter(
+  'pair-phrase-poll',
+  'fixedWindow',
+  PAIR_PHRASE_POLL_RATE_LIMIT_PER_HOUR,
+  '1 h',
+);
 
 /** Token refresh: 120/hr per IP — agents refresh hourly, so ~120 machines per NAT. */
-export const tokenRefreshRateLimit = redis
-  ? new Ratelimit({
-      redis,
-      limiter: Ratelimit.slidingWindow(120, '1 h'),
-      prefix: 'token-refresh',
-      analytics: true,
-    })
-  : null;
+export const tokenRefreshRateLimit = rateLimiter('token-refresh', 'slidingWindow', 120, '1 h');
 
 /** Authenticated user operations: 60/hr per user. */
-export const userRateLimit = redis
-  ? new Ratelimit({
-      redis,
-      limiter: Ratelimit.fixedWindow(60, '1 h'),
-      prefix: 'user-ops',
-      analytics: true,
-    })
-  : null;
+export const userRateLimit = rateLimiter('user-ops', 'fixedWindow', 60, '1 h');
 
 /** Agent alerts: 5/hr per IP — a broken agent must not spam email. */
-export const agentAlertRateLimit = redis
-  ? new Ratelimit({
-      redis,
-      limiter: Ratelimit.fixedWindow(5, '1 h'),
-      prefix: 'agent-alert',
-      analytics: true,
-    })
-  : null;
+export const agentAlertRateLimit = rateLimiter('agent-alert', 'fixedWindow', 5, '1 h');
 
 /** Verification email resends: 5/hr per user — every call is a real email send. */
-export const verifyEmailRateLimit = redis
-  ? new Ratelimit({
-      redis,
-      limiter: Ratelimit.fixedWindow(5, '1 h'),
-      prefix: 'verify-email',
-      analytics: true,
-    })
-  : null;
+export const verifyEmailRateLimit = rateLimiter('verify-email', 'fixedWindow', 5, '1 h');
 
 /** Installer uploads: 5/hr per IP against storage abuse; 30/hr in dev. */
-export const uploadRateLimit = redis
-  ? new Ratelimit({
-      redis,
-      limiter: Ratelimit.fixedWindow(isDevEnv ? 30 : 5, '1 h'),
-      prefix: 'upload',
-      analytics: true,
-    })
-  : null;
+export const uploadRateLimit = rateLimiter('upload', 'fixedWindow', isDevEnv ? 30 : 5, '1 h');
 
 /**
  * Screenshot upload urls: 1000/hr per machine. Keyed on the machine, never the
@@ -232,28 +191,19 @@ export const uploadRateLimit = redis
  * legitimate cadence with headroom, and still bounds a stuck capture loop or a
  * leaked machine credential.
  */
-export const screenshotUploadRateLimit = redis
-  ? new Ratelimit({
-      redis,
-      limiter: Ratelimit.fixedWindow(1000, '1 h'),
-      prefix: 'screenshot-upload',
-      analytics: true,
-    })
-  : null;
+export const screenshotUploadRateLimit = rateLimiter(
+  'screenshot-upload',
+  'fixedWindow',
+  1000,
+  '1 h',
+);
 
 /**
  * Issue-log upload urls: 5/hr per machine, keyed on the machine for the same
  * NAT reason as screenshots. A person submits an issue by hand, so five an
  * hour is generous, and each url can land up to 150 MiB in the bucket.
  */
-export const issueLogsUploadRateLimit = redis
-  ? new Ratelimit({
-      redis,
-      limiter: Ratelimit.fixedWindow(5, '1 h'),
-      prefix: 'issue-logs-upload',
-      analytics: true,
-    })
-  : null;
+export const issueLogsUploadRateLimit = rateLimiter('issue-logs-upload', 'fixedWindow', 5, '1 h');
 
 /**
  * fleet session mints, per machine and never per ip (the site's machines share
@@ -262,112 +212,59 @@ export const issueLogsUploadRateLimit = redis
  */
 export const FLEET_SESSION_RATE_LIMIT_PER_HOUR = 30;
 
-export const fleetSessionRateLimit = redis
-  ? new Ratelimit({
-      redis,
-      limiter: Ratelimit.fixedWindow(FLEET_SESSION_RATE_LIMIT_PER_HOUR, '1 h'),
-      prefix: 'fleet-session',
-      analytics: true,
-    })
-  : null;
+export const fleetSessionRateLimit = rateLimiter(
+  'fleet-session',
+  'fixedWindow',
+  FLEET_SESSION_RATE_LIMIT_PER_HOUR,
+  '1 h',
+);
 
 /** a machine dropping its own fleet grant, per machine: a click, never a loop. */
 export const FLEET_GRANT_RATE_LIMIT_PER_MINUTE = 10;
 
-export const fleetGrantRateLimit = redis
-  ? new Ratelimit({
-      redis,
-      limiter: Ratelimit.fixedWindow(FLEET_GRANT_RATE_LIMIT_PER_MINUTE, '1 m'),
-      prefix: 'fleet-grant',
-      analytics: true,
-    })
-  : null;
+export const fleetGrantRateLimit = rateLimiter(
+  'fleet-grant',
+  'fixedWindow',
+  FLEET_GRANT_RATE_LIMIT_PER_MINUTE,
+  '1 m',
+);
 
 /**
  * Web issue upload urls: 20/hr per user. One call signs a whole issue's
  * screenshots and videos (up to 100 MB), so twenty covers retries and still
  * bounds how much one account can land in the bucket.
  */
-export const webIssueUploadRateLimit = redis
-  ? new Ratelimit({
-      redis,
-      limiter: Ratelimit.fixedWindow(20, '1 h'),
-      prefix: 'web-issue-upload',
-      analytics: true,
-    })
-  : null;
+export const webIssueUploadRateLimit = rateLimiter('web-issue-upload', 'fixedWindow', 20, '1 h');
 
 /**
  * Swoop stall reports: 1 per 30 s per session. A report is one log line about
  * a frozen picture, and a page declares a stall at most once per episode.
  */
-export const swoopStallReportRateLimit = redis
-  ? new Ratelimit({
-      redis,
-      limiter: Ratelimit.fixedWindow(1, '30 s'),
-      prefix: 'swoop-stall',
-      analytics: true,
-    })
-  : null;
+export const swoopStallReportRateLimit = rateLimiter('swoop-stall', 'fixedWindow', 1, '30 s');
 
 /**
  * Webhook probes: 60/hr per user. A probe posts to a url the caller picks, so
  * this bounds what one account can send while it iterates on a verifier.
  */
-export const webhookProbeRateLimit = redis
-  ? new Ratelimit({
-      redis,
-      limiter: Ratelimit.fixedWindow(60, '1 h'),
-      prefix: 'webhook-probe',
-      analytics: true,
-    })
-  : null;
+export const webhookProbeRateLimit = rateLimiter('webhook-probe', 'fixedWindow', 60, '1 h');
 
 /** API key consumers: 300/hr per IP — headroom for CI. */
-export const apiRateLimit = redis
-  ? new Ratelimit({
-      redis,
-      limiter: Ratelimit.fixedWindow(300, '1 h'),
-      prefix: 'api-ops',
-      analytics: true,
-    })
-  : null;
+export const apiRateLimit = rateLimiter('api-ops', 'fixedWindow', 300, '1 h');
 
 /** Process alerts: 3/hr per machineId:processName — crash loops must not spam. */
-export const processAlertRateLimit = redis
-  ? new Ratelimit({
-      redis,
-      limiter: Ratelimit.fixedWindow(3, '1 h'),
-      prefix: 'process-alert',
-      analytics: true,
-    })
-  : null;
+export const processAlertRateLimit = rateLimiter('process-alert', 'fixedWindow', 3, '1 h');
 
 /** Display alerts: 1/hr per (machineId, eventType). Drift overrides below. */
-export const displayAlertRateLimit = redis
-  ? new Ratelimit({
-      redis,
-      limiter: Ratelimit.fixedWindow(1, '1 h'),
-      prefix: 'display-alert',
-      analytics: true,
-    })
-  : null;
+export const displayAlertRateLimit = rateLimiter('display-alert', 'fixedWindow', 1, '1 h');
 
 /**
  * Drift: 1 per 4h. Drift flaps the most in the field (rack vibration, EDID
  * handshake retries, bad cables); a 1h window still lets one loose cable email
  * the operator six times a day.
  */
-export const displayDriftRateLimit = redis
-  ? new Ratelimit({
-      redis,
-      limiter: Ratelimit.fixedWindow(1, '4 h'),
-      prefix: 'display-drift',
-      analytics: true,
-    })
-  : null;
+export const displayDriftRateLimit = rateLimiter('display-drift', 'fixedWindow', 1, '4 h');
 
-/** Drift gets the 4h window, everything else the 1h default. Null without Redis. */
+/** Drift gets the 4h window, everything else the 1h default. */
 export function getDisplayAlertRateLimit(eventType: string) {
   return eventType === 'display_drift'
     ? displayDriftRateLimit
@@ -432,12 +329,18 @@ function normalizeIp(value: string): string {
   return trimmed.slice(0, 64);
 }
 
-/** Per-process fallback when Redis is unavailable. Fixed window, self-cleaning. */
+/**
+ * Per-process fallback when Redis is unavailable: each limiter's own limit, in a fixed window
+ * from its first request. Self-cleaning.
+ */
 const inMemoryStore = new Map<string, { count: number; resetAt: number }>();
-const IN_MEMORY_WINDOW_MS = 60_000; // 1 minute
-const IN_MEMORY_MAX_REQUESTS = 15; // per window per identifier
 
-function checkInMemoryRateLimit(identifier: string): {
+/** keyed as upstash keys it, so limiters sharing an identifier never share a count. */
+function inMemoryKey(limiter: RateLimiter, identifier: string): string {
+  return `${limiter.prefix}:${identifier}`;
+}
+
+function checkInMemoryRateLimit(limiter: RateLimiter, identifier: string): {
   success: boolean;
   limit: number;
   remaining: number;
@@ -445,25 +348,26 @@ function checkInMemoryRateLimit(identifier: string): {
   retryAfter?: number;
 } {
   const now = Date.now();
-  const entry = inMemoryStore.get(identifier);
+  const key = inMemoryKey(limiter, identifier);
+  const entry = inMemoryStore.get(key);
 
   if (!entry || now >= entry.resetAt) {
-    const resetAt = now + IN_MEMORY_WINDOW_MS;
-    inMemoryStore.set(identifier, { count: 1, resetAt });
+    const resetAt = now + limiter.windowMs;
+    inMemoryStore.set(key, { count: 1, resetAt });
     return {
       success: true,
-      limit: IN_MEMORY_MAX_REQUESTS,
-      remaining: IN_MEMORY_MAX_REQUESTS - 1,
+      limit: limiter.tokens,
+      remaining: limiter.tokens - 1,
       reset: resetAt,
     };
   }
 
   entry.count++;
-  const remaining = Math.max(0, IN_MEMORY_MAX_REQUESTS - entry.count);
-  if (entry.count > IN_MEMORY_MAX_REQUESTS) {
+  const remaining = Math.max(0, limiter.tokens - entry.count);
+  if (entry.count > limiter.tokens) {
     return {
       success: false,
-      limit: IN_MEMORY_MAX_REQUESTS,
+      limit: limiter.tokens,
       remaining: 0,
       reset: entry.resetAt,
       retryAfter: Math.max(1, Math.ceil((entry.resetAt - now) / 1000)),
@@ -471,22 +375,25 @@ function checkInMemoryRateLimit(identifier: string): {
   }
   return {
     success: true,
-    limit: IN_MEMORY_MAX_REQUESTS,
+    limit: limiter.tokens,
     remaining,
     reset: entry.resetAt,
   };
 }
 
 /** the in-memory budget's verdict on `identifier`, spending none. */
-function peekInMemoryRateLimit(identifier: string): Awaited<ReturnType<typeof checkRateLimit>> {
+function peekInMemoryRateLimit(
+  limiter: RateLimiter,
+  identifier: string,
+): Awaited<ReturnType<typeof checkRateLimit>> {
   const now = Date.now();
-  const entry = inMemoryStore.get(identifier);
-  if (!entry || now >= entry.resetAt || entry.count < IN_MEMORY_MAX_REQUESTS) {
+  const entry = inMemoryStore.get(inMemoryKey(limiter, identifier));
+  if (!entry || now >= entry.resetAt || entry.count < limiter.tokens) {
     return { success: true };
   }
   return {
     success: false,
-    limit: IN_MEMORY_MAX_REQUESTS,
+    limit: limiter.tokens,
     remaining: 0,
     reset: entry.resetAt,
     retryAfter: Math.max(1, Math.ceil((entry.resetAt - now) / 1000)),
@@ -506,9 +413,9 @@ if (typeof cleanupTimer.unref === 'function') {
   cleanupTimer.unref();
 }
 
-/** Check a limit for `identifier` (IP, user id, ...); falls back to in-memory. */
+/** Check `limiter` for `identifier` (IP, user id, ...); falls back to in-memory. */
 export async function checkRateLimit(
-  ratelimiter: Ratelimit | null,
+  limiter: RateLimiter,
   identifier: string
 ): Promise<{
   success: boolean;
@@ -517,18 +424,18 @@ export async function checkRateLimit(
   reset?: number;
   retryAfter?: number;
 }> {
-  // E2E escape hatch: back-to-back admin calls across specs trip the 15/min
-  // in-memory bucket. Set only in playwright.config.ts's webServer env.
+  // E2E escape hatch: back-to-back admin calls across specs trip the
+  // in-memory limits. Set only in playwright.config.ts's webServer env.
   if (process.env.E2E_DISABLE_RATE_LIMIT === 'true') {
     return { success: true };
   }
 
-  if (!ratelimiter) {
-    return checkInMemoryRateLimit(identifier);
+  if (!limiter.upstash) {
+    return checkInMemoryRateLimit(limiter, identifier);
   }
 
   try {
-    const result = await ratelimiter.limit(identifier);
+    const result = await limiter.upstash.limit(identifier);
 
     return {
       success: result.success,
@@ -540,7 +447,7 @@ export async function checkRateLimit(
   } catch (error) {
     console.error('[RateLimit] Redis error, falling back to in-memory rate limit:', error);
     // Degrade to in-memory rather than fail open.
-    return checkInMemoryRateLimit(identifier);
+    return checkInMemoryRateLimit(limiter, identifier);
   }
 }
 
@@ -549,19 +456,19 @@ export async function checkRateLimit(
  * read before the work and spent with `checkRateLimit` after it. Falls back to in-memory.
  */
 export async function peekRateLimit(
-  ratelimiter: Ratelimit | null,
+  limiter: RateLimiter,
   identifier: string
 ): Promise<Awaited<ReturnType<typeof checkRateLimit>>> {
   if (process.env.E2E_DISABLE_RATE_LIMIT === 'true') {
     return { success: true };
   }
 
-  if (!ratelimiter) {
-    return peekInMemoryRateLimit(identifier);
+  if (!limiter.upstash) {
+    return peekInMemoryRateLimit(limiter, identifier);
   }
 
   try {
-    const { remaining, reset, limit } = await ratelimiter.getRemaining(identifier);
+    const { remaining, reset, limit } = await limiter.upstash.getRemaining(identifier);
     if (remaining > 0) {
       return { success: true };
     }
@@ -574,7 +481,7 @@ export async function peekRateLimit(
     };
   } catch (error) {
     console.error('[RateLimit] Redis error, falling back to in-memory rate limit:', error);
-    return peekInMemoryRateLimit(identifier);
+    return peekInMemoryRateLimit(limiter, identifier);
   }
 }
 
