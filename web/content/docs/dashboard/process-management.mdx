@@ -74,11 +74,11 @@ windows are wall-clock rules, not absolute instants. which clock they are read a
 
 | setting | type | default | description |
 |---------|------|---------|-------------|
-| **name** | string | required | display name. |
+| **name** | string | required | display name, up to 200 characters. |
 | **launch mode** | enum | `off` | `off` (not managed), `always on` (kept running, relaunched after a crash), or `scheduled` (runs only inside its schedule blocks). |
-| **executable path** / **app path** / **program path** | string | required | full path to what the process runs: an `.exe` on Windows (`C:\Program Files\...\app.exe`), an `.app` bundle on macOS (`/Applications/YourApp.app`), a binary on Linux (`/usr/bin/your-program`). stored as `exe_path` on every platform. |
-| **file path / command arguments** | string | `""` | a file to open, or arguments to pass. a path that exists is passed as one argument, never split on its spaces. |
-| **working directory** | string | `""` | directory the process runs in. |
+| **executable path** / **app path** / **program path** | string | required | full path to what the process runs: an `.exe` on Windows (`C:\Program Files\...\app.exe`), an `.app` bundle on macOS (`/Applications/YourApp.app`), a binary on Linux (`/usr/bin/your-program`). stored as `exe_path` on every platform. up to 1,024 characters. |
+| **file path / command arguments** | string | `""` | a file to open, or arguments to pass. a path that exists is passed as one argument, never split on its spaces. up to 4,096 characters. |
+| **working directory** | string | `""` | directory the process runs in, up to 1,024 characters. |
 | **task priority** | enum | `normal` | `low`, `normal`, `high` or `realtime`. **Windows only.** |
 | **window visibility** | enum | `normal` | `normal` for a visible window, or `hidden` for console apps. **Windows only.** |
 | **launch delay (sec)** | number | `0` | seconds to wait before launching, for boot ordering. |
@@ -87,6 +87,8 @@ windows are wall-clock rules, not absolute instants. which clock they are read a
 | **schedule configuration** | blocks | `null` | blocks of days and start/stop ranges. pinned open in `scheduled` mode, and opened in `off` or `always on` from the gear at the end of the launch-mode control. blocks saved from `off` or `always on` are kept with the process and do not change its launch mode. a `scheduled` process with no saved blocks starts the editor on a weekday 09:00-17:00 block. |
 
 paths must be absolute and cannot be symbolic links; on Windows they cannot be network (UNC) paths either. the agent refuses a launch that breaks either rule.
+
+the dialog stops typing at each text limit, and the API refuses a longer value with a 400 `invalid_field` that names the field and its limit. a longer value already on the machine, set there by its agent, is kept when you save another change.
 
 ---
 

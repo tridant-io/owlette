@@ -10154,15 +10154,15 @@ paths:
               type: object
               required: [name, exe_path]
               properties:
-                name: { type: string }
-                exe_path: { type: string, description: "The launch target — an `.exe` on Windows, an `.app` bundle on macOS, a binary on Linux." }
-                file_path: { type: string }
-                cwd: { type: string }
-                priority: { type: string, example: Normal, description: "Windows only — `Low`, `Normal`, `High` or `Realtime`; macOS and Linux agents ignore it. Not validated by the API. Defaults to `Normal`." }
-                visibility: { type: string, example: Normal, description: "Windows only — `Normal` or `Hidden` (hidden works for console apps only); legacy `Show` / `Hide` read as `Normal` / `Hidden`. macOS and Linux agents ignore it. Not validated by the API." }
-                time_delay: { type: string, pattern: '^(\d+(\.\d*)?|\.\d+)?$', description: "Seconds to wait before a relaunch, as a string. An empty string stores the default `0`; anything else that is not a number of zero or more is refused." }
-                time_to_init: { type: string, pattern: '^(\d+(\.\d*)?|\.\d+)?$', description: "Seconds the process is given to start, as a string. An empty string stores the default `10`; anything else that is not a number of zero or more is refused." }
-                relaunch_attempts: { type: string, description: "Relaunches before escalating to a machine restart, as a string. `0` relaunches forever and never restarts the machine. Defaults to `3`." }
+                name: { type: string, maxLength: 200 }
+                exe_path: { type: string, maxLength: 1024, description: "The launch target — an `.exe` on Windows, an `.app` bundle on macOS, a binary on Linux." }
+                file_path: { type: string, maxLength: 4096 }
+                cwd: { type: string, maxLength: 1024 }
+                priority: { type: string, maxLength: 64, example: Normal, description: "Windows only — `Low`, `Normal`, `High` or `Realtime`; macOS and Linux agents ignore it. Not checked against that list by the API. Defaults to `Normal`." }
+                visibility: { type: string, maxLength: 64, example: Normal, description: "Windows only — `Normal` or `Hidden` (hidden works for console apps only); legacy `Show` / `Hide` read as `Normal` / `Hidden`. macOS and Linux agents ignore it. Not checked against that list by the API." }
+                time_delay: { type: string, maxLength: 64, pattern: '^(\d+(\.\d*)?|\.\d+)?$', description: "Seconds to wait before a relaunch, as a string. An empty string stores the default `0`; anything else that is not a number of zero or more is refused." }
+                time_to_init: { type: string, maxLength: 64, pattern: '^(\d+(\.\d*)?|\.\d+)?$', description: "Seconds the process is given to start, as a string. An empty string stores the default `10`; anything else that is not a number of zero or more is refused." }
+                relaunch_attempts: { type: string, maxLength: 64, description: "Relaunches before escalating to a machine restart, as a string. `0` relaunches forever and never restarts the machine. Defaults to `3`." }
                 launch_mode:
                   type: string
                   enum: [off, always, scheduled]
@@ -10231,7 +10231,10 @@ paths:
       summary: partial update a process
       description: |
         Update one or more process fields. `processId` and `id` cannot be
-        mutated. Duplicate-name attempts return 409. Requires `machine=<machineId>:write`.
+        mutated. Duplicate-name attempts return 409. A text field over its
+        `maxLength` returns 400 `invalid_field`, except a value equal to the one
+        already stored, which the agent may have written longer. Requires
+        `machine=<machineId>:write`.
       security:
         - apiKey: []
         - bearerApiKey: []
@@ -10246,15 +10249,15 @@ paths:
               type: object
               additionalProperties: false
               properties:
-                name: { type: string }
-                exe_path: { type: string, description: "The launch target — an `.exe` on Windows, an `.app` bundle on macOS, a binary on Linux." }
-                file_path: { type: string }
-                cwd: { type: string }
-                priority: { type: string, example: Normal, description: "Windows only — `Low`, `Normal`, `High` or `Realtime`; macOS and Linux agents ignore it. Not validated by the API. Defaults to `Normal`." }
-                visibility: { type: string, example: Normal, description: "Windows only — `Normal` or `Hidden` (hidden works for console apps only); legacy `Show` / `Hide` read as `Normal` / `Hidden`. macOS and Linux agents ignore it. Not validated by the API." }
-                time_delay: { type: string, pattern: '^(\d+(\.\d*)?|\.\d+)?$', description: "Seconds to wait before a relaunch, as a string. An empty string stores the default `0`; anything else that is not a number of zero or more is refused." }
-                time_to_init: { type: string, pattern: '^(\d+(\.\d*)?|\.\d+)?$', description: "Seconds the process is given to start, as a string. An empty string stores the default `10`; anything else that is not a number of zero or more is refused." }
-                relaunch_attempts: { type: string, description: "Relaunches before escalating to a machine restart, as a string. `0` relaunches forever and never restarts the machine. Defaults to `3`." }
+                name: { type: string, maxLength: 200 }
+                exe_path: { type: string, maxLength: 1024, description: "The launch target — an `.exe` on Windows, an `.app` bundle on macOS, a binary on Linux." }
+                file_path: { type: string, maxLength: 4096 }
+                cwd: { type: string, maxLength: 1024 }
+                priority: { type: string, maxLength: 64, example: Normal, description: "Windows only — `Low`, `Normal`, `High` or `Realtime`; macOS and Linux agents ignore it. Not checked against that list by the API. Defaults to `Normal`." }
+                visibility: { type: string, maxLength: 64, example: Normal, description: "Windows only — `Normal` or `Hidden` (hidden works for console apps only); legacy `Show` / `Hide` read as `Normal` / `Hidden`. macOS and Linux agents ignore it. Not checked against that list by the API." }
+                time_delay: { type: string, maxLength: 64, pattern: '^(\d+(\.\d*)?|\.\d+)?$', description: "Seconds to wait before a relaunch, as a string. An empty string stores the default `0`; anything else that is not a number of zero or more is refused." }
+                time_to_init: { type: string, maxLength: 64, pattern: '^(\d+(\.\d*)?|\.\d+)?$', description: "Seconds the process is given to start, as a string. An empty string stores the default `10`; anything else that is not a number of zero or more is refused." }
+                relaunch_attempts: { type: string, maxLength: 64, description: "Relaunches before escalating to a machine restart, as a string. `0` relaunches forever and never restarts the machine. Defaults to `3`." }
                 autolaunch: { type: boolean }
                 launch_mode:
                   type: string

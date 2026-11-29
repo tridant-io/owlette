@@ -50,6 +50,7 @@ import { MissingPathDialog } from './components/MissingPathDialog';
 import { machinesNotice, NoMachinesForYou, MachinesLoadError } from './components/MachinesNotice';
 import { usePathCheck, type PathWarning } from '@/hooks/usePathCheck';
 import { PATH_FIELDS, withArgs, type PathField } from '@/lib/pathCheck';
+import { PROCESS_FIELD_MAX_LENGTH } from '@/lib/processPayloadValidation';
 import { useDeviceCodeAuthorize } from '@/hooks/useDeviceCodeAuthorize';
 import { useSitePlan } from '@/hooks/useSitePlan';
 import { UpdateOwletteButton } from '@/components/UpdateOwletteButton';
@@ -1339,6 +1340,7 @@ export default function DashboardPage() {
               <Input
                 id="edit-name"
                 value={editProcessForm.name}
+                maxLength={PROCESS_FIELD_MAX_LENGTH.name}
                 onChange={(e) => setEditProcessForm({ ...editProcessForm, name: e.target.value })}
                 className="border-border bg-card text-foreground"
               />
@@ -1403,6 +1405,7 @@ export default function DashboardPage() {
               <Input
                 id="edit-exe-path"
                 value={editProcessForm.exe_path}
+                maxLength={PROCESS_FIELD_MAX_LENGTH.exe_path}
                 onChange={(e) => setEditProcessForm({ ...editProcessForm, exe_path: e.target.value })}
                 className="border-border bg-card text-foreground"
                 placeholder={editLaunchCopy.placeholder}
@@ -1415,6 +1418,7 @@ export default function DashboardPage() {
               <Input
                 id="edit-file-path"
                 value={editProcessForm.file_path}
+                maxLength={PROCESS_FIELD_MAX_LENGTH.file_path}
                 onChange={(e) => setEditProcessForm({ ...editProcessForm, file_path: e.target.value })}
                 className="border-border bg-card text-foreground"
                 placeholder="optional"
@@ -1427,6 +1431,7 @@ export default function DashboardPage() {
               <Input
                 id="edit-cwd"
                 value={editProcessForm.cwd}
+                maxLength={PROCESS_FIELD_MAX_LENGTH.cwd}
                 onChange={(e) => setEditProcessForm({ ...editProcessForm, cwd: e.target.value })}
                 className="border-border bg-card text-foreground"
                 placeholder="optional"
