@@ -10,7 +10,7 @@
  *   - No pauseAt — it would skip multiple interval iterations in one step.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { seedMachine } from '../../helpers/seed';
 

@@ -6,7 +6,7 @@
  * that arrives, moves or expands fades in at once instead of waiting.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { getAdminDb } from '../../helpers/emulator';
 import { roleState } from '../../helpers/roles';
 import { TEST_SITES, seedMachine } from '../../helpers/seed';

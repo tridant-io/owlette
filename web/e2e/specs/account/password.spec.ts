@@ -20,7 +20,7 @@
  * dashboard never rendered a signed-in shell.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { getAdminAuth, AUTH_EMULATOR_URL, EMULATOR_PROJECT_ID } from '../../helpers/emulator';
 import { seedUser, type TestUser } from '../../helpers/seed';
 import { clippedFocusRings } from '../../helpers/focusRing';
@@ -51,7 +51,7 @@ test.afterEach(async () => {
   await getAdminAuth().updateUser(PW_USER.uid, { password: PW_USER.password });
 });
 
-async function signIn(page: import('@playwright/test').Page, email: string, password: string) {
+async function signIn(page: import('../../helpers/test').Page, email: string, password: string) {
   await page.goto('/login');
   await page.getByLabel(/email/i).fill(email);
   await page.getByLabel(/password/i).first().fill(password);
@@ -77,7 +77,7 @@ async function signInStatus(email: string, password: string): Promise<number> {
 }
 
 async function openSecuritySection(
-  page: import('@playwright/test').Page,
+  page: import('../../helpers/test').Page,
   currentPasswordForSignIn: string,
 ) {
   await signIn(page, PW_USER.email, currentPasswordForSignIn);

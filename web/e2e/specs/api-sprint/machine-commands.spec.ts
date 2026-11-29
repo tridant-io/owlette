@@ -8,7 +8,7 @@
  * active hours to an agent that would run it at once), 403 scope_insufficient (no machine:write).
  */
 import crypto from 'crypto';
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { mintApiKey, revokeApiKey, authHeaders, type MintedApiKey } from '../../helpers/apiKey';
 import { getAdminDb } from '../../helpers/emulator';
 import { heartbeatOnlineMachines, seedMachine, seedMemberRow, releaseFixtureSite } from '../../helpers/seed';

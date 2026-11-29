@@ -17,7 +17,7 @@
  */
 
 import crypto from 'crypto';
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '../../helpers/test';
 import { MAX_MACHINE_SCOPE } from '@/lib/machineAccess';
 import type { TalonDoc } from '@/lib/talons/types';
 import { dedicatedUser, seedDedicatedUser } from '../../helpers/coverageSeed';

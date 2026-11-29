@@ -11,7 +11,7 @@
  * short-circuits before validation.
  */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 
 const ADMIN_ENDPOINTS = [

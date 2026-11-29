@@ -9,7 +9,7 @@
  */
 
 import crypto from 'crypto';
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '../../helpers/test';
 import { getAdminAuth, getAdminDb } from '../../helpers/emulator';
 import { CORE, FREE, clearPlanState, endTrial, signIn, siteEntitlements } from '../../helpers/plans';
 import {

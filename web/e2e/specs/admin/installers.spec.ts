@@ -18,7 +18,7 @@
  */
 
 import { createHash } from 'crypto';
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { Timestamp } from 'firebase-admin/firestore';
 import { installerFileName, type InstallerPlatform } from '@/lib/installerPlatform';
 import { roleState } from '../../helpers/roles';
