@@ -5011,7 +5011,7 @@ paths:
                     letter. Reserved: admin, api, auth, config, dashboard, deployments,
                     login, logout, register, settings, setup, sites, users.
                 name: { type: string, maxLength: 200 }
-                timezone: { type: string, nullable: true, description: IANA tz name. Defaults to `UTC` when omitted or empty. }
+                timezone: { type: string, nullable: true, example: Europe/Berlin, description: "IANA tz name. Defaults to `UTC` when omitted or empty. A name that is not a timezone, or an offset such as `+05:00`, is refused with 400; a valid one is stored with the casing `Intl` gives it (`europe/berlin` as `Europe/Berlin`)." }
                 schedulesFollowSiteTime:
                   type: boolean
                   description: |
@@ -5110,14 +5110,14 @@ paths:
               type: object
               properties:
                 name: { type: string, maxLength: 200 }
-                timezone: { type: string }
+                timezone: { type: string, example: Europe/Berlin, description: "IANA tz name, or empty for a site with no timezone. A name that is not a timezone, or an offset such as `+05:00`, is refused with 400; a valid one is stored with the casing `Intl` gives it (`europe/berlin` as `Europe/Berlin`)." }
                 timeFormat: { type: string, enum: [12h, 24h] }
                 schedulesFollowSiteTime:
                   type: boolean
                   description: |
                     Evaluate process schedules in the site's timezone instead of
                     each machine's own clock. `true` is rejected with 400 unless
-                    the site ends the request with a non-empty `timezone` — send
+                    the site ends the request with a valid `timezone` — send
                     both fields in one request to set the timezone and enable
                     site time together. `false` is always accepted.
       responses:
@@ -7891,7 +7891,10 @@ paths:
         '401': { $ref: '#/components/responses/Problem401' }
         '403': { $ref: '#/components/responses/Problem403' }
         '404':
-          description: Site not found or no access, or no object at `storagePath` (the upload never completed).
+          description: |
+            Site not found or no access, a machine the site does not have
+            (`machine_not_found`, and nothing is written), or no object at
+            `storagePath` (the upload never completed).
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/ProblemDetails' }
@@ -8130,9 +8133,9 @@ paths:
       summary: toggle Hoot tool dispatch for a machine
       description: |
         Toggles the machine's `cortexEnabled` flag; when false, hoot tool calls
-        (chat and autonomous) are refused for the machine. An unknown machine
-        currently answers 500, not 404. Error bodies on this route are
-        `{ type: "about:blank", title, status, code, detail }` without
+        (chat and autonomous) are refused for the machine. A machine the site
+        does not have answers 404 `machine_not_found`. 4xx bodies on this route
+        are `{ type: "about:blank", title, status, code, detail }` without
         `requestId`/`docsUrl`.
 
         ### Authentication and scopes
@@ -8443,6 +8446,7 @@ paths:
                     properties:
                       machineId: { type: string }
                       commandId: { type: string, nullable: true, description: The relayed `dismiss_reboot_pending`, or null when the machine could not be commanded. }
+        '400': { $ref: '#/components/responses/Problem400' }
         '401': { $ref: '#/components/responses/Problem401' }
         '403': { $ref: '#/components/responses/Problem403' }
         '404': { $ref: '#/components/responses/Problem404' }
@@ -9426,6 +9430,7 @@ paths:
                       sessionPassedCeremony:
                         type: boolean
                         description: This sign-in itself passed a second factor, so it can read a window at all.
+        '400': { $ref: '#/components/responses/Problem400' }
         '401': { $ref: '#/components/responses/Problem401' }
         '403':
           description: |
@@ -10035,7 +10040,9 @@ paths:
       tags: [Users]
       summary: delete the authenticated user's own account
       description: |
-        Self-delete cascade for the current user. Requires a session or
+        Self-delete cascade for the current user. Each site the caller owns
+        alone is deleted as `DELETE /api/sites/{siteId}` deletes it; sites they
+        only belong to are kept. Requires a session or
         Firebase ID token and rejects API keys (`401`). `?dryRun=1` (or
         `true`/`yes`) scans and reports without deleting. Resumable: progress is
         keyed by `Idempotency-Key` when sent, else by a fixed per-user id, so a
@@ -10085,7 +10092,7 @@ paths:
                   deletedCounts:
                     type: object
                     additionalProperties: { type: integer }
-                    description: Per-path document counts (machines, deployments, logs, sites, users, memberSitesRemoved, passkeys, trustedDevices, verifiedNetworks, apiKeys, apiKeyLookups, mfaPending, alertDigests, agentRefreshTokens, chats, chatMessages, storageObjects).
+                    description: Per-path document counts (machines, deployments, logs, sites, users, memberSitesRemoved, passkeys, trustedDevices, verifiedNetworks, apiKeys, apiKeyLookups, mfaPending, alertDigests, agentRefreshTokens, chats, chatMessages, chatShares, storageObjects).
                   authRevoked: { type: boolean }
                   deletedPaths:
                     type: array
@@ -10093,7 +10100,7 @@ paths:
                     description: Every path on a dry run; the first 200 on a live run.
         '401': { $ref: '#/components/responses/Problem401' }
         '403': { $ref: '#/components/responses/Problem403' }
-        '409': { description: 'The caller owns a site with other members (`code: needs_successor`, `ownedSharedSites`); transfer ownership first.' }
+        '409': { description: 'The caller owns a site with other members (`code: needs_successor`, `ownedSharedSites`; `detail` names them); transfer ownership first. Or a machine is switching into or out of a site the caller owns alone (`code: move_switching`, `siteId`); the account is kept; try again once it has moved.' }
         '500': { $ref: '#/components/responses/Problem500' }
 
   /api/sites/{siteId}/machines/{machineId}/processes:
@@ -10160,15 +10167,15 @@ paths:
               type: object
               required: [name, exe_path]
               properties:
-                name: { type: string }
-                exe_path: { type: string, description: "The launch target — an `.exe` on Windows, an `.app` bundle on macOS, a binary on Linux." }
-                file_path: { type: string }
-                cwd: { type: string }
-                priority: { type: string, example: Normal, description: "Windows only — `Low`, `Normal`, `High` or `Realtime`; macOS and Linux agents ignore it. Not validated by the API. Defaults to `Normal`." }
-                visibility: { type: string, example: Normal, description: "Windows only — `Normal` or `Hidden` (hidden works for console apps only); legacy `Show` / `Hide` read as `Normal` / `Hidden`. macOS and Linux agents ignore it. Not validated by the API." }
-                time_delay: { type: string, pattern: '^(\d+(\.\d*)?|\.\d+)?$', description: "Seconds to wait before a relaunch, as a string. An empty string stores the default `0`; anything else that is not a number of zero or more is refused." }
-                time_to_init: { type: string, pattern: '^(\d+(\.\d*)?|\.\d+)?$', description: "Seconds the process is given to start, as a string. An empty string stores the default `10`; anything else that is not a number of zero or more is refused." }
-                relaunch_attempts: { type: string, description: "Relaunches before escalating to a machine restart, as a string. `0` relaunches forever and never restarts the machine. Defaults to `3`." }
+                name: { type: string, maxLength: 200 }
+                exe_path: { type: string, maxLength: 1024, description: "The launch target — an `.exe` on Windows, an `.app` bundle on macOS, a binary on Linux." }
+                file_path: { type: string, maxLength: 4096 }
+                cwd: { type: string, maxLength: 1024 }
+                priority: { type: string, maxLength: 64, example: Normal, description: "Windows only — `Low`, `Normal`, `High` or `Realtime`; macOS and Linux agents ignore it. Not checked against that list by the API. Defaults to `Normal`." }
+                visibility: { type: string, maxLength: 64, example: Normal, description: "Windows only — `Normal` or `Hidden` (hidden works for console apps only); legacy `Show` / `Hide` read as `Normal` / `Hidden`. macOS and Linux agents ignore it. Not checked against that list by the API." }
+                time_delay: { type: string, maxLength: 64, pattern: '^(\d+(\.\d*)?|\.\d+)?$', description: "Seconds to wait before a relaunch, as a string. An empty string stores the default `0`; anything else that is not a number of zero or more is refused." }
+                time_to_init: { type: string, maxLength: 64, pattern: '^(\d+(\.\d*)?|\.\d+)?$', description: "Seconds the process is given to start, as a string. An empty string stores the default `10`; anything else that is not a number of zero or more is refused." }
+                relaunch_attempts: { type: string, maxLength: 64, description: "Relaunches before escalating to a machine restart, as a string. `0` relaunches forever and never restarts the machine. Defaults to `3`." }
                 launch_mode:
                   type: string
                   enum: [off, always, scheduled]
@@ -10237,7 +10244,10 @@ paths:
       summary: partial update a process
       description: |
         Update one or more process fields. `processId` and `id` cannot be
-        mutated. Duplicate-name attempts return 409. Requires `machine=<machineId>:write`.
+        mutated. Duplicate-name attempts return 409. A text field over its
+        `maxLength` returns 400 `invalid_field`, except a value equal to the one
+        already stored, which the agent may have written longer. Requires
+        `machine=<machineId>:write`.
       security:
         - apiKey: []
         - bearerApiKey: []
@@ -10252,15 +10262,15 @@ paths:
               type: object
               additionalProperties: false
               properties:
-                name: { type: string }
-                exe_path: { type: string, description: "The launch target — an `.exe` on Windows, an `.app` bundle on macOS, a binary on Linux." }
-                file_path: { type: string }
-                cwd: { type: string }
-                priority: { type: string, example: Normal, description: "Windows only — `Low`, `Normal`, `High` or `Realtime`; macOS and Linux agents ignore it. Not validated by the API. Defaults to `Normal`." }
-                visibility: { type: string, example: Normal, description: "Windows only — `Normal` or `Hidden` (hidden works for console apps only); legacy `Show` / `Hide` read as `Normal` / `Hidden`. macOS and Linux agents ignore it. Not validated by the API." }
-                time_delay: { type: string, pattern: '^(\d+(\.\d*)?|\.\d+)?$', description: "Seconds to wait before a relaunch, as a string. An empty string stores the default `0`; anything else that is not a number of zero or more is refused." }
-                time_to_init: { type: string, pattern: '^(\d+(\.\d*)?|\.\d+)?$', description: "Seconds the process is given to start, as a string. An empty string stores the default `10`; anything else that is not a number of zero or more is refused." }
-                relaunch_attempts: { type: string, description: "Relaunches before escalating to a machine restart, as a string. `0` relaunches forever and never restarts the machine. Defaults to `3`." }
+                name: { type: string, maxLength: 200 }
+                exe_path: { type: string, maxLength: 1024, description: "The launch target — an `.exe` on Windows, an `.app` bundle on macOS, a binary on Linux." }
+                file_path: { type: string, maxLength: 4096 }
+                cwd: { type: string, maxLength: 1024 }
+                priority: { type: string, maxLength: 64, example: Normal, description: "Windows only — `Low`, `Normal`, `High` or `Realtime`; macOS and Linux agents ignore it. Not checked against that list by the API. Defaults to `Normal`." }
+                visibility: { type: string, maxLength: 64, example: Normal, description: "Windows only — `Normal` or `Hidden` (hidden works for console apps only); legacy `Show` / `Hide` read as `Normal` / `Hidden`. macOS and Linux agents ignore it. Not checked against that list by the API." }
+                time_delay: { type: string, maxLength: 64, pattern: '^(\d+(\.\d*)?|\.\d+)?$', description: "Seconds to wait before a relaunch, as a string. An empty string stores the default `0`; anything else that is not a number of zero or more is refused." }
+                time_to_init: { type: string, maxLength: 64, pattern: '^(\d+(\.\d*)?|\.\d+)?$', description: "Seconds the process is given to start, as a string. An empty string stores the default `10`; anything else that is not a number of zero or more is refused." }
+                relaunch_attempts: { type: string, maxLength: 64, description: "Relaunches before escalating to a machine restart, as a string. `0` relaunches forever and never restarts the machine. Defaults to `3`." }
                 autolaunch: { type: boolean }
                 launch_mode:
                   type: string
@@ -10326,6 +10336,7 @@ paths:
                     properties:
                       processId: { type: string }
                       alreadyDeleted: { type: boolean }
+        '400': { $ref: '#/components/responses/Problem400' }
         '401': { $ref: '#/components/responses/Problem401' }
         '403': { $ref: '#/components/responses/Problem403' }
         '429': { $ref: '#/components/responses/Problem429' }
@@ -10789,7 +10800,7 @@ paths:
         '401': { description: Unauthorized }
         '403': { description: 'Turnstile challenge failed.' }
         '422': { $ref: '#/components/responses/Problem422' }
-        '429': { description: 'Sign-up limit — 10 per hour per IP in production.' }
+        '429': { description: 'Sign-up limit — 50 per hour per IP in production.' }
 
   /api/users/{uid}:
     parameters:
@@ -11959,7 +11970,12 @@ components:
       required: true
       schema:
         type: string
-      description: Machine id (path param on `/api/sites/{siteId}/machines/{machineId}`).
+      description: |
+        Machine id (path param on `/api/sites/{siteId}/machines/{machineId}`).
+        An id that cannot be a document id (a slash, `.` or `..`, the reserved
+        `__name__` form, over 1,500 bytes) answers 400 with `errors.machineId`.
+        The command status, process read, screenshot and issue-log routes also
+        need 1-128 letters, digits, underscores, hyphens or dots.
 
     VersionRefPath:
       name: versionRef

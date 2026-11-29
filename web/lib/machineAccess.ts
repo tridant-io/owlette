@@ -19,10 +19,40 @@ import { FIRESTORE_IN_LIMIT } from '@/lib/logFilters';
 /** at most this many machines per scoped member: the dashboard lists them with one documentId() `in` query */
 export const MAX_MACHINE_SCOPE = FIRESTORE_IN_LIMIT;
 
-// the api's machine id rule, for requireMachineAuthAndScope and machine scope
-// alike. dots are in because a mac paired before its id dropped `.local` keeps
-// a dotted hostname (`Mac.localdomain`); `.` and `..` can't be document ids.
-export const MACHINE_ID_RE = /^(?!\.\.?$)[A-Za-z0-9_.-]{1,128}$/;
+// the api's machine id rule, for the machine gates and machine scope alike.
+// dots are in because a mac paired before its id dropped `.local` keeps a
+// dotted hostname (`Mac.localdomain`); `.`, `..` and firestore's reserved
+// `__name__` form can't be document ids.
+export const MACHINE_ID_RE = /^(?!\.\.?$)(?!__.*__$)[A-Za-z0-9_.-]{1,128}$/;
+export const MACHINE_ID_RULE = 'must be 1-128 chars: letters, digits, underscore, hyphen, dot; not . or .., nor __name__';
+
+/**
+ * whether firestore can hold the id as a document id. pairing takes any id up
+ * to 128 chars without a slash or control character, and the agent seeds it
+ * from the hostname, so a route that has always served such machines refuses
+ * only what firestore itself would.
+ */
+export function isMachineDocumentId(id: string): boolean {
+  return (
+    id.length > 0 &&
+    id !== '.' &&
+    id !== '..' &&
+    !id.includes('/') &&
+    !/^__.*__$/.test(id) &&
+    utf8Length(id) <= 1500
+  );
+}
+
+// counted by hand: jsdom has no TextEncoder and the browser has no Buffer
+function utf8Length(value: string): number {
+  let bytes = 0;
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0;
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+  }
+  return bytes;
+}
+export const MACHINE_DOCUMENT_ID_RULE = 'must be a document id: no slash, not . or .., nor __name__, at most 1,500 bytes';
 
 function uniqueSorted(ids: readonly string[]): string[] {
   return [...new Set(ids)].sort();

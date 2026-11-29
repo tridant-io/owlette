@@ -332,6 +332,11 @@ export const POST = withRateLimit(async (request: NextRequest) => {
             'body.name': [result.reason],
           });
         }
+        if (result.kind === 'invalid_timezone') {
+          return problemValidation(result.reason, {
+            'body.timezone': [result.reason],
+          });
+        }
         if (result.kind === 'id_retired') {
           return problem({
             type: ProblemType.Conflict,

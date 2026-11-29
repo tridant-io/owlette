@@ -88,15 +88,15 @@ owlette process create --site <siteId> --machine <machineId> --name <name> --exe
 |---|---|---|---|
 | `--site <siteId>` | string | yes | site that owns the machine |
 | `--machine <machineId>` | string | yes | machine to add the process to |
-| `--name <name>` | string | yes | display name, unique on the machine |
-| `--exe <path>` | string | yes | absolute path to the executable |
-| `--cwd <path>` | string | no | working directory |
+| `--name <name>` | string | yes | display name, unique on the machine, up to 200 characters |
+| `--exe <path>` | string | yes | absolute path to the executable, up to 1,024 characters |
+| `--cwd <path>` | string | no | working directory, up to 1,024 characters |
 | `--priority <priority>` | string | no | Windows priority label — `Low`, `Normal`, `High` or `Realtime` |
 | `--visibility <visibility>` | string | no | Windows window state — `Normal` or `Hidden` |
 | `--launch-mode <mode>` | `off` or `always` | no | `off` leaves the process unmanaged; `always` keeps it running and relaunches it after a crash |
 | `--idempotency-key <key>` | string | no | `Idempotency-Key` header |
 
-`--priority` and `--visibility` are stored exactly as given — the server does not check them. use the values the dashboard writes, shown above and in the CLI's `--help`. both apply only on Windows; macOS and Linux agents ignore them.
+`--priority` and `--visibility` are stored exactly as given — the server checks only that each is 64 characters or fewer. use the values the dashboard writes, shown above and in the CLI's `--help`. both apply only on Windows; macOS and Linux agents ignore them.
 
 `--launch-mode scheduled` passes the CLI's check but the server refuses it with `400 missing_schedules`, because `create` cannot send schedule blocks. create the process, then run [`schedule`](#schedule) with `--mode scheduled`.
 
@@ -136,6 +136,8 @@ owlette process update <processId> --site <siteId> --machine <machineId> [--name
 | `--visibility <visibility>` | string | no | as for [`create`](#create) |
 | `--launch-mode <mode>` | `off` or `always` | no | as for [`create`](#create); `scheduled` is refused the same way — use [`schedule`](#schedule) |
 | `--idempotency-key <key>` | string | no | `Idempotency-Key` header |
+
+the length limits are those of [`create`](#create); a value equal to the one the process already holds passes at any length.
 
 `--json` prints `{ "processId": "..." }`.
 

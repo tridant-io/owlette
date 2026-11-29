@@ -3,6 +3,7 @@
 import { type ReactNode, useEffect } from 'react';
 import { usePathname } from 'next/navigation';
 import { AuthProvider } from '@/contexts/AuthContext';
+import { ServerAnsweringProvider } from '@/contexts/ServerAnsweringContext';
 import { ThemePreferenceSync } from '@/components/ThemePreferenceSync';
 
 /**
@@ -23,7 +24,7 @@ export function LazyAuthProvider({ children }: { children: ReactNode }) {
   return (
     <AuthProvider>
       <ThemePreferenceSync />
-      {children}
+      <ServerAnsweringProvider>{children}</ServerAnsweringProvider>
     </AuthProvider>
   );
 }

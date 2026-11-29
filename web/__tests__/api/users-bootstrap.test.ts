@@ -254,7 +254,7 @@ describe('POST /api/users/bootstrap — abuse controls', () => {
     mockCheckRateLimit.mockResolvedValue({
       success: false,
       retryAfter: 30,
-      limit: 10,
+      limit: 50,
       remaining: 0,
       reset: 1_000_000,
     });

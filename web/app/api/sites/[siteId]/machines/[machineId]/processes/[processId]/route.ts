@@ -5,6 +5,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { problemFromError } from '@/lib/apiErrors';
 import { withRateLimit } from '@/lib/withRateLimit';
 import { ApiAuthError, resolveAuth } from '@/lib/apiAuth.server';
 import { getAdminDb } from '@/lib/firebase-admin';
@@ -242,6 +243,5 @@ function errorResponse(error: unknown, ctx: string): NextResponse {
   if (error instanceof ProcessConfigError) {
     return problem(error.status, error.code || 'process_config_error', error.message);
   }
-  console.error(`${ctx}:`, error);
-  return problem(500, 'internal_error', error instanceof Error ? error.message : 'Internal server error');
+  return problemFromError(error, ctx);
 }

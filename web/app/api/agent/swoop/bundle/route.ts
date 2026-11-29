@@ -216,5 +216,5 @@ export const POST = withRateLimit(
       return apiError(error, 'agent/swoop/bundle');
     }
   },
-  { strategy: 'api', identifier: 'ip' },
+  { strategy: 'agent', identifier: 'machine' },
 );

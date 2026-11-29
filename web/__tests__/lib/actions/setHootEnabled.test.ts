@@ -4,13 +4,14 @@ import type { Actor } from '@/lib/capabilities';
 
 const mockUpdate = jest.fn().mockResolvedValue(undefined);
 const mockEmitMutation = jest.fn();
+let mockMachineExists = true;
 
 jest.mock('@/lib/firebase-admin', () => ({
   getAdminDb: () => ({
     collection: () => ({
       doc: () => ({
         collection: () => ({
-          doc: () => ({ update: mockUpdate }),
+          doc: () => ({ get: async () => ({ exists: mockMachineExists }), update: mockUpdate }),
         }),
       }),
     }),
@@ -34,6 +35,7 @@ const CTX: ActionContext = { siteId: SITE, actor: ACTOR, auditActor: 'user:uid' 
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockMachineExists = true;
 });
 
 describe('setHootEnabled', () => {
@@ -78,5 +80,16 @@ describe('setHootEnabled', () => {
     ).rejects.toThrow();
     expect(mockUpdate).not.toHaveBeenCalled();
     expect(mockEmitMutation).not.toHaveBeenCalled();
+  });
+});
+
+describe('a machine the site does not have', () => {
+  it('is refused with 404 machine_not_found, and nothing is written', async () => {
+    mockMachineExists = false;
+    await expect(setHootEnabled(CTX, { machineId: MACHINE, enabled: true })).rejects.toMatchObject({
+      status: 404,
+      code: 'machine_not_found',
+    });
+    expect(mockUpdate).not.toHaveBeenCalled();
   });
 });

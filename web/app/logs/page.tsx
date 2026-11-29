@@ -11,6 +11,7 @@ import { Card } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { MultiSelect } from '@/components/ui/multi-select';
 import { PageHeader } from '@/components/PageHeader';
+import { LoadingWord } from '@/components/LoadingWord';
 import { collection, query, orderBy, limit, getDocs, where, startAfter, Query, DocumentData, Timestamp, onSnapshot } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { Button } from '@/components/ui/button';
@@ -824,7 +825,7 @@ export default function LogsPage() {
   if (loading || sitesLoading) {
     return (
       <div className="flex items-center justify-center min-h-screen">
-        <div className="text-muted-foreground">loading...</div>
+        <div className="text-muted-foreground"><LoadingWord /></div>
       </div>
     );
   }

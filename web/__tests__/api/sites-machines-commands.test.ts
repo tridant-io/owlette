@@ -1575,6 +1575,11 @@ describe('GET /api/sites/{siteId}/machines/{machineId}/commands/{commandId}', ()
 
 /* POST .../screenshots/upload-url */
 describe('POST /api/sites/{siteId}/machines/{machineId}/screenshots/upload-url', () => {
+  // the route signs only for a machine the site has
+  beforeEach(() => {
+    mocks.get.mockImplementation(() => Promise.resolve(docSnapshot(MACHINE, { online: true })));
+  });
+
   it('200 issues signed write url with 5-min ttl + canonical path', async () => {
     const req = createMockRequest(
       `http://localhost/api/sites/${SITE}/machines/${MACHINE}/screenshots/upload-url`,

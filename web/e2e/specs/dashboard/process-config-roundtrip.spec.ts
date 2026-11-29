@@ -373,6 +373,45 @@ test('deleting a process removes only that row from the config doc', async ({ pa
   expect(await readConfigChangeFlag(SITE_ID, MACHINE_ID)).toBe(true);
 });
 
+// the agent writes the config doc too, so a machine can hold a longer value than
+// the dialog takes: saving another change keeps it, and typing stops at the limit.
+test('the edit dialog stops at each text limit and keeps a longer value the machine holds', async ({
+  page,
+}, testInfo) => {
+  const longArgs = `--config ${'x'.repeat(5000)}`;
+  await seedMachineWithProcesses(SITE_ID, MACHINE_ID, [
+    { ...SEEDED_PROCESSES[0], file_path: longArgs },
+    SEEDED_PROCESSES[1],
+  ]);
+  await page.goto('/dashboard');
+  const dialog = await openEditDialog(page, ALPHA_NAME);
+
+  const name = dialog.locator('#edit-name');
+  await name.fill('');
+  await name.pressSequentially('n'.repeat(210));
+  await expect(name).toHaveValue('n'.repeat(200));
+  await expect(dialog.locator('#edit-file-path')).toHaveValue(longArgs);
+
+  // this spec runs on desktop only, so the phone width is set here for the shots
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 812 });
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme });
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.classList.contains('dark')))
+        .toBe(colorScheme === 'dark');
+      await page.screenshot({ path: testInfo.outputPath(`process-name-limit-${width}-${colorScheme}.png`) });
+    }
+  }
+
+  await dialog.getByRole('button', { name: /^save changes$/i }).click();
+  await expect(dialog).toBeHidden();
+
+  const alpha = configProcessById(await readConfigProcesses(SITE_ID, MACHINE_ID), ALPHA_ID);
+  expect(alpha.name).toBe('n'.repeat(200));
+  expect(alpha.file_path).toBe(longArgs);
+});
+
 test('a save that violates client-side validation never reaches the config doc', async ({
   page,
 }) => {

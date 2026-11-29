@@ -50,7 +50,7 @@ test('member can flip temperatureUnit C→F and timeFormat 12h→24h; Firestore 
   await page.getByRole('button', { name: /^save changes$/i }).click();
 
   // updateUserPreferences toasts on the non-silent path.
-  await expect(page.getByText('Preferences Updated', { exact: true })).toBeVisible();
+  await expect(page.getByText('preferences updated', { exact: true })).toBeVisible();
 
   // The real contract assertion: read back through the Admin SDK.
   const db = getAdminDb();
@@ -73,5 +73,5 @@ test('save without any change is a no-op (toast does not fire)', async ({ page }
   await page.getByRole('button', { name: /^save changes$/i }).click();
 
   await expect(page.getByRole('heading', { name: 'preferences', exact: true })).toHaveCount(0);
-  await expect(page.getByText('Preferences Updated', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('preferences updated', { exact: true })).toHaveCount(0);
 });

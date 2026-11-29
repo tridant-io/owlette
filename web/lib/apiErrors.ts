@@ -6,6 +6,7 @@
 import { NextResponse } from 'next/server';
 import * as Sentry from '@sentry/nextjs';
 import { MEMBERS_ONLY_CHANGE } from '@/lib/capabilities';
+import { describeErrorForLog } from '@/lib/logSanitize';
 
 /** Public identifiers clients switch on — keep stable across versions. */
 export const ProblemType = {
@@ -121,12 +122,12 @@ export function problemFromError(
   // Server-side only; never surfaces to the client.
   if (err instanceof Error) {
     Sentry.captureException(err, { tags: { context, surface: 'v2-api' } });
-    console.error(`[v2-api error - ${context}]`, err.message, err.stack);
+    console.error(`[v2-api error - ${context}]`, describeErrorForLog(err));
   } else {
     Sentry.captureMessage(`non-error thrown: ${String(err).slice(0, 200)}`, {
       tags: { context, surface: 'v2-api' },
     });
-    console.error(`[v2-api non-error - ${context}]`, err);
+    console.error(`[v2-api non-error - ${context}]`, describeErrorForLog(err));
   }
   return problem({
     type: ProblemType.Internal,
@@ -197,6 +198,22 @@ export function problemNotFound(detail = 'resource not found'): NextResponse {
     status: 404,
     detail,
   });
+}
+
+/** a machine the site does not have; `machine_not_found` is the code callers key on */
+export function problemMachineNotFound(): NextResponse {
+  return problem({
+    type: ProblemType.NotFound,
+    title: 'machine not found',
+    status: 404,
+    detail: 'machine not found',
+    code: 'machine_not_found',
+  });
+}
+
+/** a path machine id the gate's rule refuses; swoop's viewer reads `errors.machineId` */
+export function problemInvalidMachineId(rule: string): NextResponse {
+  return problemValidation('invalid machineId format', { machineId: [rule] });
 }
 
 export function problemRateLimited(

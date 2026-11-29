@@ -15,6 +15,7 @@
 
 import { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
+import { linkTridantHref } from '@/components/plan/LinkResult';
 import { foundersRate, PlanTierPicker } from '@/components/plan/PlanTierPicker';
 import { EmailUnverifiedNotice, LinkRequiredNotice } from '@/components/plan/UpgradeNotices';
 import { Button } from '@/components/ui/button';
@@ -167,7 +168,7 @@ export function UpgradeSiteDialog({ open, onOpenChange, site, current }: Upgrade
               doing="upgrading a site"
               linkHref={
                 account?.linkAvailable
-                  ? `/api/auth/tridant/link?return=${encodeURIComponent(siteSettingsPath(site.id, 'billing'))}`
+                  ? linkTridantHref(siteSettingsPath(site.id, 'billing'))
                   : null
               }
             />

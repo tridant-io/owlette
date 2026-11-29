@@ -23,12 +23,14 @@ import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import {
   problemFromError,
+  problemMachineNotFound,
   problemValidation,
 } from '@/lib/apiErrors';
 import {
   applyAuthDeprecations,
   requireMachineAuthAndScope,
 } from '../../../../../../_shared';
+import { getAdminDb } from '@/lib/firebase-admin';
 import { issueScreenshotUploadUrl } from '@/lib/screenshotStorage.server';
 import { checkRateLimit, screenshotUploadRateLimit } from '@/lib/rateLimit';
 import { applyRateLimitCounters, rateLimitedResponse } from '@/lib/withRateLimit';
@@ -56,6 +58,10 @@ async function handlePost(request: NextRequest, { params }: RouteParams) {
       console.warn(`[screenshots/upload-url] rate limited: ${rateLimitKey}`);
       return rateLimitedResponse(rateResult, 'endpoint-rate');
     }
+
+    // a machine the site no longer has gets no url into its folder
+    const machine = await getAdminDb().collection('sites').doc(siteId).collection('machines').doc(machineId).get();
+    if (!machine.exists) return problemMachineNotFound();
 
     // Body is optional and only `contentType` is honored, but still parsed so a malformed
     // payload 400s instead of being silently ignored.

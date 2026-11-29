@@ -49,6 +49,40 @@ describe.each([
   });
 });
 
+// every process on a machine lives in one config document, which tops out at 1 MiB,
+// so one oversized value would leave the machine's config unwritable.
+describe.each([
+  ['name', 200],
+  ['exe_path', 1024],
+  ['file_path', 4096],
+  ['cwd', 1024],
+  ['priority', 64],
+  ['visibility', 64],
+  ['time_delay', 64],
+  ['time_to_init', 64],
+  ['relaunch_attempts', 64],
+] as const)('a new process\'s %s', (field, limit) => {
+  // digits, so the seconds fields read it as a number of seconds
+  const created = (length: number) =>
+    validateCreateProcessFields({ name: 'app', exe_path: 'C:\\app.exe', [field]: '1'.repeat(length) });
+
+  it(`takes ${limit} characters`, () => {
+    expect(created(limit).ok).toBe(true);
+  });
+
+  it(`refuses ${limit + 1} characters, naming the field and its limit`, () => {
+    const result = created(limit + 1);
+    expect(result).toEqual({
+      ok: false,
+      error: {
+        status: 400,
+        code: 'invalid_field',
+        detail: `\`${field}\` must be ${limit} characters or fewer.`,
+      },
+    });
+  });
+});
+
 function block(start: string, stop: string) {
   return [{ days: ['mon'], ranges: [{ start, stop }] }];
 }

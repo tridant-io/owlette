@@ -7,6 +7,7 @@
  * Body: `{ schedule: { enabled, entries: [{ id, days: ["mon",…], time: "03:00" }] } }`.
  */
 import { NextResponse } from 'next/server';
+import { problemFromError } from '@/lib/apiErrors';
 import { withRateLimit } from '@/lib/withRateLimit';
 import { resolveAuth } from '@/lib/apiAuth.server';
 import { authorizedSiteHandler } from '@/lib/authorizedHandler.server';
@@ -58,12 +59,7 @@ const putWrapped = authorizedSiteHandler<{ siteId: string; machineId: string }>(
       throw e;
     }
   } catch (error: unknown) {
-    console.error('sites/machines/reboot-schedule PUT:', error);
-    return problem(
-      500,
-      'internal_error',
-      error instanceof Error ? error.message : 'Internal server error',
-    );
+    return problemFromError(error, 'sites/[siteId]/machines/[machineId]/reboot-schedule:PUT');
   }
 });
 

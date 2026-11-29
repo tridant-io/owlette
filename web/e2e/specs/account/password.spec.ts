@@ -5,11 +5,11 @@
  * password" toggle; AuthContext's `updatePassword` re-authenticates via
  * `EmailAuthProvider.credential(...)` then calls Firebase's `updatePassword`.
  *
- * Covers the happy path (save → "Password Updated" toast + emulator REST sign-in with
+ * Covers the happy path (save → "password updated" toast + emulator REST sign-in with
  * the NEW password succeeds — load-bearing, because firebase-admin.UserRecord carries
  * no password-update timestamp) and the wrong-current-password edge, where re-auth
  * fails with 'auth/wrong-password' / 'auth/invalid-credential' and AuthContext
- * surfaces "Current password is incorrect."
+ * surfaces "current password is incorrect."
  *
  * FIXTURE ISOLATION — use the dedicated `password-test-user`, never TEST_USERS.member.
  * Firebase revokes ALL refresh tokens on a password change, which would leave
@@ -100,7 +100,7 @@ test('user can change password; new password authenticates against the emulator'
   await page.getByRole('button', { name: /^save changes$/i }).click();
 
   // Success toast from updatePassword's happy path.
-  await expect(page.getByText('Password Updated', { exact: true })).toBeVisible();
+  await expect(page.getByText('password updated', { exact: true })).toBeVisible();
 
   // Auth emulator REST — new password works, old password doesn't.
   const newStatus = await signInStatus(PW_USER.email, newPassword);
@@ -110,7 +110,7 @@ test('user can change password; new password authenticates against the emulator'
   expect(oldStatus).toBe(400);
 });
 
-test('submitting a wrong current password surfaces "Current password is incorrect"', async ({ page }) => {
+test('submitting a wrong current password surfaces "current password is incorrect"', async ({ page }) => {
   const newPassword = `e2e-never-applied-pw-${Date.now()}`;
 
   await openSecuritySection(page, PW_USER.password);
@@ -122,9 +122,9 @@ test('submitting a wrong current password surfaces "Current password is incorrec
   await page.getByRole('button', { name: /^save changes$/i }).click();
 
   // AuthContext's specific 'auth/wrong-password' / 'auth/invalid-credential'
-  // branch fires a toast with description "Current password is incorrect."
+  // branch fires a toast with description "current password is incorrect."
   await expect(
-    page.getByText('Current password is incorrect.', { exact: true }),
+    page.getByText('current password is incorrect.', { exact: true }),
   ).toBeVisible();
 
   // Seeded password still works — the save never went through.

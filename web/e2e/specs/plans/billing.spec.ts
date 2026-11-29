@@ -260,6 +260,63 @@ test('an account tridant id already knows sees the link notice on the plan page'
   expect(account.get('trialStartedAt') ?? null).toBeNull();
 });
 
+// the upgrade dialog starts a link that comes back to the billing section. the e2e server has no oidc
+// client, so the callback's redirect is stood in for by its url.
+test.describe('a tridant link that comes back to the billing section', () => {
+  const linkResult = (page: Page) => page.getByRole('region', { name: 'billing' }).getByTestId(/^link-/);
+  const cleanUrl = new RegExp(`/admin/sites/${LINK_SITE.id}\\?section=billing$`);
+
+  test('says the tridant sign-in was cancelled, and keeps saying it once the url drops the result', async ({
+    page,
+  }, testInfo) => {
+    await signIn(page, LINKER);
+    await page.goto(`${billingPath(LINK_SITE.id)}&link=failed&code=access_denied`);
+
+    await expect(linkResult(page)).toHaveAttribute('data-testid', 'link-failed');
+    await expect(linkResult(page)).toHaveText('the tridant sign-in was cancelled, so nothing was linked.');
+    await expect(page).toHaveURL(cleanUrl);
+    await expect(linkResult(page)).toBeVisible();
+
+    // shot once the plan has loaded under the notice
+    await expect(page.getByRole('region', { name: 'billing' }).getByRole('button', { name: 'upgrade' })).toBeVisible();
+    for (const width of [1280, 375]) {
+      await page.setViewportSize({ width, height: 812 });
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme });
+        await expect
+          .poll(() => page.evaluate(() => document.documentElement.classList.contains('dark')))
+          .toBe(colorScheme === 'dark');
+        await linkResult(page).scrollIntoViewIfNeeded();
+        await page.screenshot({ path: testInfo.outputPath(`billing-link-failed-${width}-${colorScheme}.png`) });
+      }
+    }
+  });
+
+  test('says when the tridant sign-in owns no tridant account', async ({ page }) => {
+    await signIn(page, LINKER);
+    await page.goto(`${billingPath(LINK_SITE.id)}&link=no_org`);
+
+    await expect(linkResult(page)).toHaveAttribute('data-testid', 'link-no-org');
+    await expect(linkResult(page)).toHaveText(
+      "that tridant sign-in doesn't own a tridant account, so there was nothing to link. sign in as the owner and link again.",
+    );
+    await expect(page).toHaveURL(cleanUrl);
+  });
+
+  test('lists the tridant accounts to choose from, each linking back to this section', async ({ page }) => {
+    const orgs = Buffer.from(JSON.stringify([{ id: 'org_north', name: 'north studio' }]), 'utf8').toString('base64url');
+    await signIn(page, LINKER);
+    await page.goto(`${billingPath(LINK_SITE.id)}&link=choose&orgs=${orgs}`);
+
+    await expect(linkResult(page)).toHaveAttribute('data-testid', 'link-choose');
+    await expect(linkResult(page).getByRole('link', { name: 'north studio' })).toHaveAttribute(
+      'href',
+      `/api/auth/tridant/link?return=${encodeURIComponent(billingPath(LINK_SITE.id))}&org=org_north`,
+    );
+    await expect(page).toHaveURL(cleanUrl);
+  });
+});
+
 test('an account whose trial tridant id says was already used gets no trial, and the plan page says why', async ({
   page,
 }) => {
