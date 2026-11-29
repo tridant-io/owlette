@@ -161,8 +161,10 @@ class FirebaseClient:
     """
 
     # Class-level because the heartbeat and keep-awake tests build the client
-    # with __new__ and skip __init__. See _on_removed_from_site.
+    # with __new__ and skip __init__. See _on_removed_from_site and
+    # _start_owed_inventory_sync.
     _removed = False
+    _inventory_sync_owed = False
 
     def __init__(self, auth_manager: AuthManager, project_id: str, site_id: str, config_cache_path: str = "config/firebase_cache.json"):
         """
@@ -266,6 +268,9 @@ class FirebaseClient:
 
         # Track last synced software inventory hash to prevent unnecessary writes
         self._last_software_inventory_hash: Optional[str] = None
+        # The start-up inventory sync, owed until the first heartbeat lands.
+        self._inventory_sync_owed = True
+        self._inventory_sync_lock = threading.Lock()
 
         # Wall-clock secs of the last landed heartbeat write (presence or metrics
         # — both carry lastHeartbeat); 0.0 until one lands.
@@ -772,18 +777,8 @@ class FirebaseClient:
             self._seed_seen_commands()
             self.connection_manager._restart_all_threads()
             self.logger.debug("Listener threads started (supervised by ConnectionManager)")
-
-            # Backgrounded: inventory enumeration is slow
-            def _sync_inventory_bg():
-                try:
-                    self._sync_software_inventory(force=True)
-                    self.logger.info("Initial software inventory synced to Firestore")
-                except Exception as e:
-                    self.logger.error(f"Failed to sync initial software inventory: {e}")
-            threading.Thread(target=_sync_inventory_bg, daemon=True, name="InventorySync").start()
         else:
             self.logger.warning("Listener threads NOT started (offline mode)")
-            self.logger.warning("Software inventory NOT synced (offline mode)")
 
     def _seed_seen_commands(self):
         """Pre-populate _seen_commands from the completed doc on startup.
@@ -1719,7 +1714,6 @@ class FirebaseClient:
             })
 
             self._last_heartbeat_time = time.time()
-            return True
 
         except Exception as e:
             self.logger.error(f"Error uploading metrics: {e}")
@@ -1727,6 +1721,30 @@ class FirebaseClient:
                 return False
             self.connection_manager.report_error(e, "Metrics upload")
             return False
+
+        self._start_owed_inventory_sync()
+        return True
+
+    def _start_owed_inventory_sync(self):
+        """Start the start-up installed-software sync, once, after the first
+        heartbeat that lands: the machine doc exists then, so the sync's
+        writes are not refused. On a moved machine's new site the doc appears
+        only at the move's confirm. Backgrounded: inventory enumeration is slow.
+        """
+        if not self._inventory_sync_owed:
+            return
+        with self._inventory_sync_lock:
+            if not self._inventory_sync_owed:
+                return
+            self._inventory_sync_owed = False
+
+        def _sync_inventory_bg():
+            try:
+                self._sync_software_inventory(force=True)
+                self.logger.info("Initial software inventory synced to Firestore")
+            except Exception as e:
+                self.logger.error(f"Failed to sync initial software inventory: {e}")
+        threading.Thread(target=_sync_inventory_bg, daemon=True, name="InventorySync").start()
 
     # Fast (<30s) and concurrency-safe. cancel_sync, cancel_mcp_tool and
     # cancel_installation MUST stay on this lane or they serialise behind the

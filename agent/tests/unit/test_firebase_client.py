@@ -180,7 +180,10 @@ class TestMetrics:
             "processes": {"proc1": {"status": "running"}},
         }
 
-        firebase_client._upload_metrics(metrics_data)
+        # a landed heartbeat starts the start-up inventory sync: not under test
+        with patch.object(firebase_client, '_sync_software_inventory'):
+            firebase_client._upload_metrics(metrics_data)
+            _join_inventory_syncs()
 
         assert mock_doc_ref.update.called
 
@@ -1438,3 +1441,76 @@ class TestRemovalSeenOnARefusedWrite:
 
         left.assert_not_called()
         report.assert_called()
+
+
+def _join_inventory_syncs():
+    """Wait out every start-up inventory sync's thread."""
+    for thread in threading.enumerate():
+        if thread.name == 'InventorySync':
+            thread.join(timeout=5)
+
+
+class TestStartUpInventoryWaitsForTheMachineDoc:
+    """The start-up installed-software sync ran once, from start(). On a moved
+    machine's new site the machine doc appears only at the move's confirm and
+    writes before it are refused, so that sync was lost and nothing ran it
+    again. It starts on the first heartbeat that lands: the doc exists then."""
+
+    METRICS = {'memory': {}, 'processes': {}}
+
+    @pytest.fixture
+    def machine_ref(self, mock_rest_client):
+        """The machine doc's reference, as presence and the heartbeat reach it."""
+        return (mock_rest_client.collection.return_value.document.return_value
+                .collection.return_value.document.return_value)
+
+    @pytest.fixture
+    def client(self, firebase_client):
+        """A client whose start() runs no threads of its own but the
+        inventory sync's; yields (client, the syncs it ran)."""
+        synced = []
+        manager = firebase_client.connection_manager
+        manager._state = ConnectionState.CONNECTED
+        with patch.object(manager, 'report_error'), \
+             patch.object(manager, 'start_watchdog'), \
+             patch.object(manager, '_restart_all_threads'), \
+             patch.object(firebase_client, '_slow_command_worker_loop'), \
+             patch.object(firebase_client, '_metrics_loop'), \
+             patch.object(firebase_client, '_seed_seen_commands'), \
+             patch.object(firebase_client, '_fetch_site_metadata'), \
+             patch.object(firebase_client, '_ensure_profile', return_value=None), \
+             patch.object(firebase_client, '_ensure_display_profile', return_value=None), \
+             patch.object(firebase_client, '_sync_software_inventory',
+                          side_effect=lambda force=False: synced.append(force)), \
+             patch('firebase_client.shared_utils.get_system_metrics', return_value=self.METRICS):
+            yield firebase_client, synced
+        _join_inventory_syncs()
+
+    def test_a_start_whose_heartbeat_lands_syncs_the_inventory_once(self, client):
+        client, synced = client
+
+        client.start()
+        client._upload_metrics(self.METRICS)
+        _join_inventory_syncs()
+
+        assert synced == [True]
+
+    def test_a_start_whose_writes_are_refused_syncs_once_a_heartbeat_lands(self, client, machine_ref):
+        # a moved machine on its new site, before the move's confirm
+        client, synced = client
+        machine_ref.set.side_effect = _refused()
+        machine_ref.update.side_effect = _refused()
+
+        client.start()
+        client._upload_metrics(self.METRICS)
+        _join_inventory_syncs()
+        assert synced == []
+
+        # the confirm made the doc
+        machine_ref.set.side_effect = None
+        machine_ref.update.side_effect = None
+        client._upload_metrics(self.METRICS)
+        client._upload_metrics(self.METRICS)
+        _join_inventory_syncs()
+
+        assert synced == [True]
