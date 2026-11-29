@@ -976,7 +976,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // server records the sign-out
         toast.error('sign-out not confirmed', {
           description:
-            "this browser is signed out, but the server didn't confirm it. sign in and sign out again to end the session on the server.",
+            "the server didn't confirm it, so the session may still be open. sign in and sign out again to end it.",
         });
       }
     } catch (error: unknown) {

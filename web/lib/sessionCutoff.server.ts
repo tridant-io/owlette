@@ -97,7 +97,10 @@ export async function recordSignOut(uid: string, sessionId: string): Promise<voi
       console.warn('[sessionCutoff] sign-out record full for', uid, '— ending every session instead');
       // the cutoff is strict, so a session minted this same millisecond survives it: keep this
       // one's id so the sign-out itself never depends on the clock
-      tx.update(ref, { sessionsValidAfter: now, signedOutSessions: thisOne });
+      // never move an existing cutoff backwards when instances' clocks disagree
+      const previous = snap.data()?.sessionsValidAfter;
+      const cutoff = typeof previous === 'number' ? Math.max(now, previous) : now;
+      tx.update(ref, { sessionsValidAfter: cutoff, signedOutSessions: thisOne });
       return;
     }
     tx.update(ref, { signedOutSessions: { ...live, ...thisOne } });
