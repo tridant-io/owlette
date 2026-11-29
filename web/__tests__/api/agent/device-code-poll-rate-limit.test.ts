@@ -337,9 +337,12 @@ describe('POST /api/agent/auth/device-code/poll rate limit, without redis', () =
 
   it('caps polls for made-up codes per network there too', async () => {
     const statuses: number[] = [];
-    for (let i = 0; i < 40; i += 1) statuses.push((await POST(request({ deviceCode: madeUpCode() }))).status);
+    for (let i = 0; i < DEVICE_CODE_POLL_MISS_RATE_LIMIT_PER_HOUR + 10; i += 1) {
+      statuses.push((await POST(request({ deviceCode: madeUpCode() }))).status);
+    }
 
-    expect(statuses.filter((status) => status === 429).length).toBeGreaterThan(0);
-    expect(mockCodeQueries).toBe(statuses.filter((status) => status === 404).length);
+    expect(statuses.filter((status) => status === 404)).toHaveLength(DEVICE_CODE_POLL_MISS_RATE_LIMIT_PER_HOUR);
+    expect(statuses.filter((status) => status === 429)).toHaveLength(10);
+    expect(mockCodeQueries).toBe(DEVICE_CODE_POLL_MISS_RATE_LIMIT_PER_HOUR);
   });
 });

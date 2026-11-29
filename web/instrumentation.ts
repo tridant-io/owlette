@@ -19,9 +19,8 @@ async function checkRateLimitBackend() {
   const message =
     "[RateLimit] PRODUCTION BOOT WITHOUT DISTRIBUTED RATE LIMITING. " +
     "UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN are missing, so every " +
-    "endpoint has collapsed to the per-process in-memory fallback " +
-    "(15 req/min/identifier, per replica). Per-endpoint limits — including the " +
-    "signup limiter — are NOT being enforced.";
+    "limiter counts in memory, per replica, NOT across them: every limit — " +
+    "including the signup limiter — is multiplied by the replica count.";
 
   console.error("=".repeat(72));
   console.error(message);

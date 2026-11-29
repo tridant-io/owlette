@@ -7,6 +7,9 @@
  *   identifier: 'ip',  // 'user' for authenticated endpoints
  * });
  * ```
+ *
+ * a paired machine's own routes take `{ strategy: 'agent', identifier: 'machine' }`: keyed on
+ * the machine its agent token names, or per ip while the token does not verify.
  */
 
 import type { NextRequest, NextResponse } from 'next/server';
@@ -22,10 +25,13 @@ import {
   agentAlertRateLimit,
   uploadRateLimit,
   apiRateLimit,
+  agentApiRateLimit,
   getClientIp,
   checkRateLimit,
+  peekRateLimit,
   getRateLimitHeaders,
   type RateLimitedReason,
+  type RateLimiter,
 } from './rateLimit';
 import { problem, ProblemType } from './apiErrors';
 
@@ -40,8 +46,24 @@ type RateLimitStrategy =
   | 'user'
   | 'agentAlert'
   | 'upload'
-  | 'api';
-type IdentifierType = 'ip' | 'user';
+  | 'api'
+  | 'agent';
+type IdentifierType = 'ip' | 'user' | 'machine';
+
+const LIMITERS: Record<RateLimitStrategy, RateLimiter> = {
+  auth: authRateLimit,
+  forgotPassword: forgotPasswordRateLimit,
+  signup: signupRateLimit,
+  tokenExchange: tokenExchangeRateLimit,
+  tokenRefresh: tokenRefreshRateLimit,
+  pairingMint: pairingMintRateLimit,
+  pairingAuthorize: pairingAuthorizeRateLimit,
+  user: userRateLimit,
+  agentAlert: agentAlertRateLimit,
+  upload: uploadRateLimit,
+  api: apiRateLimit,
+  agent: agentApiRateLimit,
+};
 
 interface RateLimitOptions {
   strategy: RateLimitStrategy;
@@ -66,7 +88,7 @@ function reasonFor(strategy: RateLimitStrategy, identifier: IdentifierType): Rat
   ) {
     return 'endpoint-rate';
   }
-  if (strategy === 'upload' || strategy === 'agentAlert') {
+  if (strategy === 'upload' || strategy === 'agentAlert' || strategy === 'agent') {
     return 'endpoint-rate';
   }
   return 'global-rate';
@@ -147,24 +169,28 @@ export function withRateLimit<TArgs extends unknown[]>(
   options: RateLimitOptions
 ) {
   return async (request: NextRequest, ...rest: TArgs): Promise<NextResponse> => {
-    const ratelimiter =
-      options.strategy === 'auth' ? authRateLimit :
-      options.strategy === 'forgotPassword' ? forgotPasswordRateLimit :
-      options.strategy === 'signup' ? signupRateLimit :
-      options.strategy === 'tokenExchange' ? tokenExchangeRateLimit :
-      options.strategy === 'tokenRefresh' ? tokenRefreshRateLimit :
-      options.strategy === 'pairingMint' ? pairingMintRateLimit :
-      options.strategy === 'pairingAuthorize' ? pairingAuthorizeRateLimit :
-      options.strategy === 'user' ? userRateLimit :
-      options.strategy === 'agentAlert' ? agentAlertRateLimit :
-      options.strategy === 'upload' ? uploadRateLimit :
-      options.strategy === 'api' ? apiRateLimit :
-      null;
+    let ratelimiter = LIMITERS[options.strategy];
 
     let identifier: string;
     let usedApiKeyIdentifier = false;
 
-    if (options.identifier === 'ip') {
+    if (options.identifier === 'machine') {
+      // read before the token is checked, so a spent budget stops the checking too
+      const unverifiedKey = `agent_api_unauthorized:${getClientIp(request)}`;
+      const unverified = await peekRateLimit(apiRateLimit, unverifiedKey);
+      if (!unverified.success) {
+        console.warn(`[RateLimit] Rate limit exceeded for ${options.strategy}:`, unverifiedKey);
+        return rateLimitedResponse(unverified, options.reason ?? reasonFor(options.strategy, options.identifier));
+      }
+      const { agentClaims } = await import('@/lib/agentAuth.server');
+      const agent = await agentClaims(request);
+      if (agent) {
+        identifier = `agent_api:${agent.siteId}:${agent.machineId}`;
+      } else {
+        ratelimiter = apiRateLimit;
+        identifier = unverifiedKey;
+      }
+    } else if (options.identifier === 'ip') {
       const apiKeyIdentifier = options.strategy === 'api'
         ? await getApiKeyRateLimitIdentifier(request)
         : null;

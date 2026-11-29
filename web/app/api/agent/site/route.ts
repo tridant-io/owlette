@@ -128,5 +128,5 @@ export const GET = withRateLimit(
       return apiError(error, 'agent/site');
     }
   },
-  { strategy: 'api', identifier: 'ip' }
+  { strategy: 'agent', identifier: 'machine' }
 );

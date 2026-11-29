@@ -228,7 +228,7 @@ the email page reads the configuration from `GET /api/platform/email/config` and
 | API key expiry | once per rung per key, recorded on the key before the email is sent |
 | digest | one email per person per period, whatever the scheduler does: each period is claimed before it is sent and goes out under one Resend idempotency key |
 
-these limits need the deployment's Upstash Redis; without it every endpoint falls back to one flat per-process limit. see [rate limiting](/docs/setup/environment-variables#rate-limiting-required).
+these limits need the deployment's Upstash Redis; without it each limit is counted per process, not across the deployment. see [rate limiting](/docs/setup/environment-variables#rate-limiting-required).
 
 ---
 
