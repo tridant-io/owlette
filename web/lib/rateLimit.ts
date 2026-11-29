@@ -243,11 +243,13 @@ export const fleetGrantRateLimit = rateLimiter(
 /**
  * a paired machine's own calls (its site, swoop, hoot key and screenshot routes), per machine
  * and never per ip, for the same NAT reason. a machine reads its site every 15 minutes and, with
- * swoop on, mints a doorbell token every 195-240 s: about 21 an hour, so 120 leaves room for
- * reconnects, syncs and swoop sessions and still stops a loop at 2 a minute. a call whose token
- * does not verify counts per ip against `apiRateLimit` instead (`withRateLimit`).
+ * swoop on, mints a doorbell token every 195-240 s and refreshes a live session's bundle every
+ * 240 s: about 40 an hour. while signaling is down under a live session the streamer asks for a
+ * bundle every 20 s, about 200 an hour, so 300 (what one machine alone on its address had
+ * before) keeps that machine able to redial and still stops a loop at 5 a minute. a call whose
+ * token does not verify counts per ip against `apiRateLimit` instead (`withRateLimit`).
  */
-export const AGENT_API_RATE_LIMIT_PER_HOUR = 120;
+export const AGENT_API_RATE_LIMIT_PER_HOUR = 300;
 
 export const agentApiRateLimit = rateLimiter(
   'agent-api',

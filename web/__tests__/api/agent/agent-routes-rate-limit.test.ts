@@ -98,6 +98,16 @@ describe('a paired machine\'s own calls, from one network', () => {
     expect(statuses.every((status) => status === 200)).toBe(true);
   });
 
+  // while signaling is down under a live session the streamer asks for a bundle every 20 s
+  it('never refuses a machine redialling a live session every 20 s for an hour, on top of its usual 40 calls', async () => {
+    const statuses: number[] = [];
+    for (let i = 0; i < 3600 / 20 + 40; i += 1) {
+      statuses.push((await getSite(request(machineToken(0)))).status);
+    }
+
+    expect(statuses.every((status) => status === 200)).toBe(true);
+  });
+
   it('refuses a machine past its own hourly budget, with Retry-After, and only that machine', async () => {
     const responses: Response[] = [];
     for (let i = 0; i < AGENT_API_RATE_LIMIT_PER_HOUR + 10; i += 1) {
