@@ -63,7 +63,7 @@ test.describe('mobile superadmin shells', () => {
     await assertNoHorizontalOverflow(page);
   });
 
-  // as the sites list's row: the name and the switch, then the owner on a line of its own
+  // as the sites list's row: the switch and the name, then the owner on a line of its own
   test("swoop's sites table puts the owner under the name and fits a phone", async ({ page }) => {
     await page.goto('/admin/swoop');
     const swoopSwitch = page.getByRole('switch', { name: 'swoop on Site C (Owned)', exact: true });
@@ -71,8 +71,8 @@ test.describe('mobile superadmin shells', () => {
     const owner = row.getByText(TEST_USERS.owner.email, { exact: true });
     await expect(owner).toBeVisible({ timeout: 15_000 });
 
-    // the name's cell holds the member lock's hint too: the owner starts below all of it
-    const nameCell = row.getByRole('cell').first();
+    // the name's cell, after the switch's, holds the member lock's hint too: the owner starts below all of it
+    const nameCell = row.getByRole('cell').nth(1);
     await expect(nameCell).toContainText('Site C (Owned)');
     const nameBox = await nameCell.boundingBox();
     const ownerBox = await owner.boundingBox();

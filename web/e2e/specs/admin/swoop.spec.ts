@@ -210,6 +210,7 @@ test.describe('as a site admin of another site', () => {
     const row = page.getByRole('row').filter({
       has: page.getByRole('switch', { name: 'swoop on Site A (Assigned)', exact: true }),
     });
-    await expect(row.getByRole('cell').nth(1)).toHaveText('admin');
+    // the switch, the site, then the role
+    await expect(row.getByRole('cell').nth(2)).toHaveText('admin');
   });
 });

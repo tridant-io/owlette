@@ -306,10 +306,12 @@ export function WebhookList({ siteId }: { siteId: string }) {
           // actions wrap under them, so nothing is pushed past the edge
           className={`flex flex-wrap sm:flex-nowrap items-center gap-x-4 gap-y-2 p-3 sm:p-4 rounded-lg border border-border bg-card ${!webhook.enabled ? 'opacity-80' : ''}`}
         >
+          {/* on the name's line, as SwitchRow puts a switch on its label's */}
           <Switch
             checked={webhook.enabled}
             onCheckedChange={() => handleToggle(webhook)}
             aria-label={`enable ${webhook.name}`}
+            className="self-start mt-0.5"
           />
 
           {/* Left: name inline, url + pills stacked below */}

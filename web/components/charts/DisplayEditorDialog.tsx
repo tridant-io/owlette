@@ -25,6 +25,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import { SwitchRow } from '@/components/ui/switch-row';
 import { Button } from '@/components/ui/button';
 import type { MonitorInfo } from '@/hooks/useDisplayState';
 
@@ -300,16 +301,13 @@ export function DisplayEditorDialog({
           </div>
 
           {/* Primary display toggle */}
-          <div className="flex items-center justify-between gap-4">
-            <Label htmlFor="display-primary" className="text-foreground">
-              primary display
-            </Label>
+          <SwitchRow id="display-primary" label="primary display">
             <Switch
               id="display-primary"
               checked={primary}
               onCheckedChange={setPrimary}
             />
-          </div>
+          </SwitchRow>
         </div>
 
         <DialogFooter>

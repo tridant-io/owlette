@@ -2,9 +2,9 @@
 /**
  * @jest-environment jsdom
  *
- * admin panel → swoop's sites table: a row per site with its swoop switch, and
- * the column admin panel → sites shows beside it: the site's owner for a
- * superadmin, the caller's role for anyone else. the page hands it only the
+ * admin panel → swoop's sites table: a row per site, led by its swoop switch, then
+ * the site and the column admin panel → sites shows beside it: the site's owner
+ * for a superadmin, the caller's role for anyone else. the page hands it only the
  * sites whose switch the caller may change, and the filter's query; it narrows
  * to the matches, marks them, and counts what it shows. the switch is a stub;
  * SiteSwitches.test.tsx covers it.
@@ -73,17 +73,29 @@ function rowFor(siteId: string): HTMLElement {
 }
 
 describe('the columns', () => {
-  it('heads them site, your role and swoop for anyone but a superadmin', () => {
+  it('heads them swoop, site and your role for anyone but a superadmin', () => {
     renderTable();
 
-    expect(screen.getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['site', 'your role', 'swoop']);
+    expect(screen.getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['swoop', 'site', 'your role']);
   });
 
-  it('heads the middle one owner for a superadmin', () => {
+  it('heads the last one owner for a superadmin', () => {
     mockAuth = { isSuperadmin: true, adminOf: [], ownerOf: [] };
     renderTable();
 
-    expect(screen.getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['site', 'owner', 'swoop']);
+    expect(screen.getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['swoop', 'site', 'owner']);
+  });
+
+  // owner, 2026-11-28: a switch sits right beside what it names, never at the far side of its panel
+  it('leads each row with its switch, right before the site name', () => {
+    renderTable();
+
+    for (const { id, name } of SITES) {
+      const row = rowFor(id);
+      const cells = within(row).getAllByRole('cell');
+      expect(cells[0]).toContainElement(within(row).getByTestId('swoop-switch'));
+      expect(cells[1]).toHaveTextContent(name);
+    }
   });
 });
 
@@ -92,7 +104,7 @@ describe('the rows', () => {
     renderTable();
 
     expect(rowSites()).toEqual(['site-a', 'site-b', 'site-c']);
-    expect(within(rowFor('site-a')).getAllByRole('cell')[0]).toHaveTextContent('Alpha');
+    expect(within(rowFor('site-a')).getAllByRole('cell')[1]).toHaveTextContent('Alpha');
   });
 
   it("reads the caller's role on each row, and asks for no one's email", () => {

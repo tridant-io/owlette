@@ -5,8 +5,8 @@ import Link from 'next/link';
 import { X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
+import { SwitchRow } from '@/components/ui/switch-row';
 import { toast } from '@/lib/toast';
 import { useActivityEmailSettings } from '@/hooks/useActivityEmailSettings';
 import { MAX_RECIPIENTS, normaliseRecipients } from '@/lib/activity/emailRecipients';
@@ -47,22 +47,18 @@ export function ActivityEmailSettings() {
 
   return (
     <div className="space-y-3 rounded-lg border border-border bg-card p-3 sm:p-4">
-      <div className="flex items-center gap-2 sm:gap-4">
+      <SwitchRow
+        id="activity-emails"
+        label="activity findings"
+        description="emails when a detection rule flags activity: high findings at once, the rest in a daily digest"
+      >
         <Switch
           id="activity-emails"
           checked={settings.enabled}
           onCheckedChange={(enabled) => void persist({ enabled, recipients: settings.recipients })}
           disabled={saving}
         />
-        <div className="min-w-0 space-y-0.5">
-          <Label htmlFor="activity-emails" className="text-foreground">
-            activity findings
-          </Label>
-          <p className="text-xs text-muted-foreground">
-            emails when a detection rule flags activity: high findings at once, the rest in a daily digest
-          </p>
-        </div>
-      </div>
+      </SwitchRow>
 
       <div className="space-y-2">
         {settings.recipients.length > 0 ? (

@@ -65,6 +65,18 @@ describe('the switches', () => {
     expect(keepAwakeSwitch()).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByText('machines on this site never sleep, blank or lock')).toBeInTheDocument();
   });
+
+  // owner, 2026-11-28: the switch sat at the far right of the panel, away from what it names
+  it('puts keep screens awake right beside its label, the switch first', () => {
+    renderSwitches();
+
+    const label = screen.getByText('keep screens awake', { selector: 'label' });
+    const row = keepAwakeSwitch().parentElement!;
+    expect(label).toHaveAttribute('for', 'keep-awake-site-a');
+    expect(row).toContainElement(label);
+    expect(row.firstElementChild).toBe(keepAwakeSwitch());
+    expect(row).not.toHaveClass('justify-between');
+  });
 });
 
 describe('what each switch writes', () => {

@@ -2,8 +2,8 @@
 
 import { useState } from 'react';
 import ConfirmDialog from '@/components/ConfirmDialog';
-import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
+import { SwitchRow } from '@/components/ui/switch-row';
 import { useHootApprovalSetting } from '@/hooks/useHootApprovalSetting';
 import { toast } from '@/lib/toast';
 
@@ -46,16 +46,11 @@ export function HootApprovalSwitch({ siteId }: { siteId: string }) {
 
   return (
     <>
-      <div className="flex items-center justify-between gap-4">
-        <div className="min-w-0 space-y-0.5">
-          <Label htmlFor={id} className="text-foreground">
-            require approval for privileged tools
-          </Label>
-          <p className="text-xs text-muted-foreground">
-            hoot stops before a reboot, a shutdown or reading a file, and waits for an approve or deny in the chat.
-            shell commands, scripts and changes to what a machine launches always ask. on unless you turn it off.
-          </p>
-        </div>
+      <SwitchRow
+        id={id}
+        label="require approval for privileged tools"
+        description="hoot stops before a reboot, a shutdown or reading a file, and waits for an approve or deny in the chat. shell commands, scripts and changes to what a machine launches always ask. on unless you turn it off."
+      >
         <Switch
           id={id}
           checked={requireApproval}
@@ -65,7 +60,7 @@ export function HootApprovalSwitch({ siteId }: { siteId: string }) {
           }}
           disabled={busy}
         />
-      </div>
+      </SwitchRow>
 
       <ConfirmDialog
         open={confirmOpen}
