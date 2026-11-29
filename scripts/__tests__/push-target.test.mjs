@@ -1,14 +1,10 @@
 // run with `npm run test:scripts`; ci: .github/workflows/claude-hooks.yml
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, unlinkSync, rmdirSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import {
-  COMMIT_OR_PUSH, landsInProject, mergedPrRef, mergeRepo, namedBranch, nativePath, pushRemote, repoSlug, runDirs, segments,
+  COMMIT_OR_PUSH, mergedPrRef, mergeRepo, namedBranch, nativePath, pushRemote, repoSlug, runDirs, segments,
 } from '../../.claude/hooks/lib/push-target.mjs';
-import { sessionEdits } from '../../.claude/hooks/lib/edit-log.mjs';
 
 const gated = (command) => segments(command).some((s) => COMMIT_OR_PUSH.test(s));
 
@@ -50,6 +46,12 @@ test('the commit gate sees every way a commit or push is written', () => {
     'bash -c "git commit -m x"',
     'git -c core.hooksPath=x commit -m x',
     'git --no-pager -C ../wt push origin dev',
+    'for w in a b; do git -C "../$w" push origin x; done',
+    'if git commit -m x; then echo ok; fi',
+    "# don't forget\ngit push origin dev",
+    'bash -lc "git push origin dev"',
+    'command git push origin dev',
+    'git --git-dir .git commit -m x',
   ]) assert.ok(gated(c), c);
   for (const c of ['echo git commit', 'git log --grep commit']) assert.ok(!gated(c), c);
 });
@@ -103,48 +105,3 @@ test('remotes compare by owner/repo, whatever the url form', () => {
   assert.equal(repoSlug('https://github.com/tridant-io/skills'), 'tridant-io/skills');
 });
 
-test('a commit lands in the project only when its repo is the project', () => {
-  // two real repos with different origins; kept between runs so nothing is ever deleted
-  const root = join(tmpdir(), 'owlette-push-target-test');
-  const repo = (name, url) => {
-    const dir = join(root, name);
-    if (!existsSync(join(dir, '.git'))) {
-      mkdirSync(dir, { recursive: true });
-      execFileSync('git', ['init', '-q', dir]);
-      execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', url]);
-    }
-    return dir;
-  };
-  const project = repo('owlette', 'https://github.com/tridant-io/owlette.git');
-  const other = repo('skills', 'https://github.com/tridant-io/skills.git');
-  const saved = process.env.CLAUDE_PROJECT_DIR;
-  process.env.CLAUDE_PROJECT_DIR = project;
-  try {
-    const lands = (command) => landsInProject({ tool_input: { command }, cwd: project }, COMMIT_OR_PUSH);
-    assert.equal(lands('git commit -m x'), true);
-    assert.equal(lands(`cd "${other}" && git commit -m x`), false);
-    assert.equal(lands(`git -C "${other}" commit -m x && git push`), true);
-    assert.equal(lands(`cd "${other}" && git commit -m x && cd "${project}" && git push`), true);
-    assert.equal(lands('git status'), false);
-  } finally {
-    if (saved === undefined) delete process.env.CLAUDE_PROJECT_DIR;
-    else process.env.CLAUDE_PROJECT_DIR = saved;
-  }
-});
-
-test('the commit gate reads only its own session\'s edits', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'edit-log-'));
-  const file = join(dir, 'session-edits.json');
-  writeFileSync(file, JSON.stringify([
-    { path: 'web/a.tsx', session: 'other' },
-    { path: 'agent/src/b.py', session: 'mine' },
-    { path: 'agent/src/b.py', session: 'mine' },
-  ]));
-  try {
-    assert.deepEqual(sessionEdits('mine', file), ['agent/src/b.py']);
-    assert.deepEqual(sessionEdits('nobody', file), []);
-  } finally {
-    unlinkSync(file);
-    rmdirSync(dir);
-  }
-});

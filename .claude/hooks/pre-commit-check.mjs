@@ -1,19 +1,31 @@
 /**
- * PreToolUse hook — pre-commit build check.
+ * PreToolUse hook (Bash, PowerShell): the commit gate.
  *
- * On a git commit/push in this repo, reads this session's entries in
- * session-edits.json and runs tsc + jest for web/ changes and py_compile +
- * pytest for agent/ changes. Blocks on any error. Commits in other repos, and
- * other sessions' edits, are not this session's to gate.
+ * On a `git commit` or `git push` that lands in this project, from any
+ * worktree, it works out from git what the commit or push will carry (the
+ * would-be tree, built in a temporary index, or the pushed commits against
+ * their remote branch or their merge-base with origin/dev) and runs only the
+ * checks those files need: tsc, jest on the related tests, py_compile and the
+ * related agent tests on a commit, the whole agent suite on a push. They run
+ * on TEC-B4A through ~/tools/owlette-b4a (jest at four workers); when b4a is
+ * busy for a minute, unreachable or not set up, they run here, capped. A tree
+ * that passed is cached in the repo's git dir, so pushing it again is free.
+ * On b4a, a failure the base commit has too is reported apart and does not
+ * block; a local run cannot compare, so it blocks.
+ *
+ * The whole jest suite (unless jest's config, setup or dependencies change)
+ * and the e2e suite are not this hook's: CI runs them, and /preflight before
+ * a web push. lib/commit-gate.mjs has the flow.
+ *
+ * Once a call is known to commit or push, it does not pass unchecked: an error
+ * in the gate itself, or a call it cannot predict (a folder named by a shell
+ * variable, a `git mv` before the commit), blocks it and says why.
  */
 
-import { join, dirname } from 'path'
-import { fileURLToPath } from 'url'
-import { execSync } from 'child_process'
-import { agentPython, AGENT_VENV_SETUP_HINT } from './lib/agent-python.mjs'
-import { sessionEdits } from './lib/edit-log.mjs'
-import { deny } from './lib/hook-output.mjs'
-import { COMMIT_OR_PUSH, landsInProject } from './lib/push-target.mjs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { addContext, deny } from './lib/hook-output.mjs'
+import { COMMIT_OR_PUSH, segments } from './lib/push-target.mjs'
 
 const PROJECT_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
@@ -22,136 +34,32 @@ for await (const chunk of process.stdin) {
   input += chunk
 }
 
+let data
+let gated = false
 try {
-  const data = JSON.parse(input)
-
-  // No output on a pass: an "allow" here would skip the permission prompt for
-  // every Bash call in the repo, which is what the old `approve` did.
-  if (!landsInProject(data, COMMIT_OR_PUSH)) process.exit(0)
-
-  const editedFiles = sessionEdits(data.session_id)
-  if (editedFiles.length === 0) process.exit(0)
-
-  const hasWeb = editedFiles.some(f => /[/\\]web[/\\]/.test(f))
-  // The Python agent dir only — web/app/api/agent/* is TypeScript, not Python.
-  const hasAgent = editedFiles.some(f => /[/\\]agent[/\\]/.test(f) && !/[/\\]web[/\\]/.test(f))
-
-  if (!hasWeb && !hasAgent) process.exit(0)
-
-  const errors = []
-  const python = hasAgent ? agentPython(PROJECT_ROOT) : null
-  if (hasAgent && !python) errors.push(AGENT_VENV_SETUP_HINT)
-
-  if (hasWeb) {
-    try {
-      execSync('npx tsc --noEmit', {
-        cwd: join(PROJECT_ROOT, 'web'),
-        timeout: 60000,
-        stdio: 'pipe'
-      })
-    } catch (err) {
-      const output = (err.stdout?.toString() || '') + (err.stderr?.toString() || '')
-      const tsErrors = output.split('\n').filter(l => /\.tsx?\(\d+,\d+\): error TS/.test(l))
-      errors.push(`Web: ${tsErrors.length || 'unknown'} TypeScript error(s)`)
-      tsErrors.slice(0, 5).forEach(e => errors.push(`  ${e.trim()}`))
-      if (tsErrors.length > 5) errors.push(`  ... and ${tsErrors.length - 5} more`)
-    }
-  }
-
-  if (python) {
-    const pyFiles = editedFiles
-      .filter(f => /[/\\]agent[/\\]/.test(f) && f.endsWith('.py'))
-
-    for (const file of pyFiles) {
-      try {
-        execSync(`"${python}" -m py_compile "${file}"`, {
-          cwd: PROJECT_ROOT,
-          timeout: 10000,
-          stdio: 'pipe'
-        })
-      } catch (err) {
-        const msg = err.stderr?.toString().trim()
-        errors.push(`Agent: syntax error in ${file.split(/[/\\]/).pop()}`)
-        if (msg) errors.push(`  ${msg}`)
-      }
-    }
-  }
-
-  if (hasWeb) {
-    try {
-      // 300s: the suite outgrew 90s during the billing sprint (~2900 tests,
-      // 100-140s warm). An execSync timeout kill surfaces as a bare "Jest tests
-      // failed" with no summary, which reads like a red suite when it isn't.
-      execSync('npx jest --bail --forceExit', {
-        cwd: join(PROJECT_ROOT, 'web'),
-        timeout: 300000,
-        stdio: 'pipe'
-      })
-    } catch (err) {
-      const output = (err.stdout?.toString() || '') + (err.stderr?.toString() || '')
-      const lines = output.split('\n')
-      const summary = lines.find(l => /Tests:\s+/.test(l))
-      const failSuites = lines.filter(l => /^FAIL\s/.test(l))
-      errors.push(`Web: ${summary?.trim() || 'Jest tests failed'}`)
-      failSuites.slice(0, 5).forEach(s => errors.push(`  ${s.trim()}`))
-      if (failSuites.length > 5) errors.push(`  ... and ${failSuites.length - 5} more`)
-    }
-  }
-
-  if (python) {
-    // Captured on both paths: a green run's stdout still carries the skip
-    // summary, and that is the only place the module-skip check below can read.
-    let output = ''
-    try {
-      output = execSync(`"${python}" -m pytest agent/tests/ -x -q --tb=line`, {
-        cwd: PROJECT_ROOT,
-        // 300s, not 60s: tests/lifecycle (added 2026-09-05, process-identity
-        // Wave 0) spawns real processes and takes ~60s by itself, so the whole
-        // suite runs ~75s. At 60s execSync killed pytest mid-run and the gate
-        // reported a bare "pytest failed" with no summary on every agent
-        // commit. The budget is headroom, not a target — a hung suite still
-        // dies here rather than wedging the commit forever.
-        timeout: 300000,
-        stdio: 'pipe'
-      }).toString()
-    } catch (err) {
-      output = (err.stdout?.toString() || '') + (err.stderr?.toString() || '')
-      const lines = output.split('\n')
-      const summary = lines.find(l => /\d+ (failed|passed|error)/.test(l))
-      const failTests = lines.filter(l => /^FAILED\s/.test(l))
-      errors.push(`Agent: ${summary?.trim() || 'pytest failed'}`)
-      failTests.slice(0, 5).forEach(t => errors.push(`  ${t.trim()}`))
-      if (failTests.length > 5) errors.push(`  ... and ${failTests.length - 5} more`)
-    }
-
-    // A test module whose imports blow up skips itself with
-    // pytest.skip(..., allow_module_level=True), so the suite still exits 0 and
-    // a broken source file passes the gate silently. agent/pytest.ini's `-ra`
-    // prints those SKIPPED lines on every run, so match the import-shaped
-    // reasons ("... not importable: ...", "... import failed: ...") and block.
-    // The suite's six deliberate platform skips (posix-only, win32gui) carry
-    // none of those words and keep passing silently.
-    const importSkips = output
-      .split('\n')
-      .map(l => l.trim())
-      .filter(l => /^SKIPPED \[\d+\]/.test(l) && /not importable|import failed/i.test(l))
-    if (importSkips.length > 0) {
-      errors.push(`Agent: ${importSkips.length} test module(s) skipped on a failed import`)
-      importSkips.slice(0, 5).forEach(s => errors.push(`  ${s}`))
-      if (importSkips.length > 5) errors.push(`  ... and ${importSkips.length - 5} more`)
-    }
-  }
-
-  if (errors.length > 0) {
-    const reason = [
-      'BUILD CHECK FAILED — fix errors before committing:',
-      ...errors
-    ].join('\n')
-    deny(reason)
-  }
-
+  data = JSON.parse(input)
+  const shell = data.tool_name === 'PowerShell' ? 'powershell' : 'bash'
+  // most calls stop here, before any git process starts
+  gated = segments(data.tool_input?.command || '', shell).some((s) => COMMIT_OR_PUSH.test(s))
 } catch {
-  // Fail open: no output leaves the call to the normal permission flow.
+  gated = false
+}
+
+if (gated) {
+  try {
+    const { gate } = await import('./lib/commit-gate.mjs')
+    const result = await gate(data, { projectRoot: PROJECT_ROOT })
+    // no output on a pass with nothing to say: an "allow" here would skip the
+    // permission prompt for every matching call in the repo
+    if (result.deny) deny(result.deny)
+    else if (result.note) addContext('PreToolUse', result.note)
+  } catch (err) {
+    deny([
+      'COMMIT GATE ERROR: the gate itself failed, so nothing was checked and the call is blocked.',
+      String(err?.stack || err),
+      'If the gate is wrong, say so to the owner; a person can still commit from a terminal outside Claude Code.',
+    ].join('\n'))
+  }
 }
 
 process.exit(0)
