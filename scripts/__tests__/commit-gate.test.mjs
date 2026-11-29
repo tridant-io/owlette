@@ -467,7 +467,7 @@ test('with neither b4a nor what a local run needs, the gate blocks and says what
   }
 });
 
-test('a private branch never goes to b4a', async () => {
+test('a release or private branch runs on b4a like any other', async () => {
   const { dir, put } = repo();
   sh(dir, 'switch', '-q', '-c', 'release/9.9.9');
   put('web/node_modules/jest/bin/jest.js', '');
@@ -476,12 +476,13 @@ test('a private branch never goes to b4a', async () => {
   const saved = process.env.CLAUDE_PROJECT_DIR;
   process.env.CLAUDE_PROJECT_DIR = dir;
   try {
+    const green = new Map([['tsc', { rc: 0, text: '', secs: 1 }], ['jest', { rc: 0, text: '', secs: 1 }]]);
     const r = await gate({ tool_name: 'Bash', tool_input: { command: 'git commit -m x' }, cwd: dir }, {
       available: () => true,
-      b4a: async () => assert.fail('a private branch went to b4a'),
-      local: async () => ({ ran: true, steps: new Map([['tsc', { rc: 0, text: '', secs: 1 }], ['jest', { rc: 0, text: '', secs: 1 }]]) }),
+      b4a: async () => ({ ran: true, steps: green, secs: 3 }),
+      local: async () => assert.fail('a release branch was kept off b4a'),
     });
-    assert.match(r.note, /kept off b4a: branch release\/9\.9\.9 is private/);
+    assert.match(r.note, /\(release\/9\.9\.9\)[\s\S]*ran on TEC-B4A/);
   } finally {
     if (saved === undefined) delete process.env.CLAUDE_PROJECT_DIR;
     else process.env.CLAUDE_PROJECT_DIR = saved;

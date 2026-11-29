@@ -7,7 +7,7 @@
 
 import { describe, isEmpty, judge, planChecks, rangeRecord, recordPass, steps as toSteps, subtractPassed, treeFacts } from './gate-checks.mjs'
 import { LOCK_WAIT_S, localGaps, loadPasses, runLocally, runnerAvailable, runOnB4a, savePass, worktreeDrift } from './gate-run.mjs'
-import { gateTargets, gitRead, mustStayLocal, tryGit } from './gate-scope.mjs'
+import { gateTargets, gitRead, tryGit } from './gate-scope.mjs'
 import { projectOf } from './push-target.mjs'
 
 // the hook's settings.json timeout is 900 s; everything here finishes, or is
@@ -50,9 +50,7 @@ export async function gate(data, { projectRoot, now = Date.now, b4a = runOnB4a, 
     // what stops a local run, known before b4a is asked: with no fallback, b4a gets the whole wait
     const pushedElsewhere = !t.kinds.includes('commit') && tryGit(t.top, ['rev-parse', 'HEAD^{tree}']) !== t.tree
     const noLocal = pushedElsewhere ? `the pushed commit is not checked out in ${t.top}` : localGaps(t.top, steps, projectRoot)
-    const stayLocal = process.env.OWLETTE_GATE_LOCAL === '1' ? 'OWLETTE_GATE_LOCAL=1' : mustStayLocal(t)
-    if (stayLocal) notes.push(`kept off b4a: ${stayLocal}`)
-    else if (!available()) notes.push('not on b4a: the owlette-b4a runner is not installed on this machine')
+    if (!available()) notes.push('not on b4a: the owlette-b4a runner is not installed on this machine')
     else {
       // with a local fallback, two minutes stay in hand for it; without one, b4a may wait out most of the budget
       const left = (deadline - now()) / 1000

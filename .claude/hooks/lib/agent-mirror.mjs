@@ -6,7 +6,10 @@
 
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { PRIVATE_BRANCH, tryGit } from './gate-scope.mjs'
+import { tryGit } from './gate-scope.mjs'
+
+// release and private work, which the installed agent never runs
+const PRIVATE_BRANCH = /^(?:release|local|private)\/|security/i
 
 const version = (path) => {
   try {

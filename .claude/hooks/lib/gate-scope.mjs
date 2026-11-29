@@ -114,8 +114,6 @@ export function parsePushArgs(args) {
   return o
 }
 
-/** branches whose work stays on this machine: release, local and private work is checked here, not on b4a */
-export const PRIVATE_BRANCH = /^(?:release|local|private)\/|security/i
 
 /**
  * Every commit and push in a Bash or PowerShell call that lands in `project`,
@@ -362,12 +360,4 @@ function mergeSameTree(targets) {
     same.files.push(...t.files.filter((f) => !seen.has(f.path)))
   }
   return out.filter((t) => t.files.length)
-}
-
-/** a worktree may keep the gate local: a private branch name, or the marker file in its git dir */
-export function mustStayLocal(target) {
-  if (target.branch && PRIVATE_BRANCH.test(target.branch)) return `branch ${target.branch} is private`
-  const marker = tryGit(target.top, ['rev-parse', '--git-path', 'owlette-gate-local'])
-  if (marker && existsSync(resolve(target.top, marker))) return 'this worktree has an owlette-gate-local marker'
-  return null
 }
