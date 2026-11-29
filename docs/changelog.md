@@ -21,6 +21,8 @@ All notable changes to owlette are documented here. The format is based on [Keep
 - a Mac's desktop app that macOS suspended and never resumed is restarted after two minutes. [more](https://owlette.app/docs/agent#on-macos)
 - deleting your account no longer unpairs the machines you paired on sites you don't own. [more](https://owlette.app/docs/dashboard/account-settings#danger-zone)
 - admin → alerts no longer goes blank while a site's rules load, which also lost an address being typed into activity emails.
+- a wrong email or password says so, and a two-factor lockout says to wait, instead of "an error occurred".
+- a sign-up the verification check refuses no longer leaves an account you can neither use nor register again; it says why.
 
 ## [4.2.8] - 2026-11-28
 
