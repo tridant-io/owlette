@@ -90,6 +90,8 @@ test('a firestore that stops answering a loaded page puts a strip under its head
   const header = (await page.locator('header').first().boundingBox())!;
   expect((await strip.boundingBox())!.y).toBeGreaterThanOrEqual(header.y + header.height - 1);
   await expect(switcher).toBeVisible();
+  // the page's cascade fades a row in as it is added
+  await expect(strip).toHaveCSS('opacity', '1');
   await shootBothThemesAndSizes(page, testInfo, 'dashboard-strip');
 
   await page.unroute(isFirestore);
