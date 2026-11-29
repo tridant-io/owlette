@@ -83,7 +83,7 @@ export function usePasskeys(userId: string | undefined) {
   }, [refreshPasskeys]);
 
   const registerPasskey = useCallback(async (friendlyName?: string) => {
-    if (!userId) throw new Error('Not authenticated');
+    if (!userId) throw new Error('not authenticated');
 
     const optionsRes = await fetch('/api/passkeys/register/options', {
       method: 'POST',
@@ -94,7 +94,7 @@ export function usePasskeys(userId: string | undefined) {
     if (!optionsRes.ok) {
       // Gated: an account with an existing factor must clear a challenge before
       // adding another. Callers key off `code` to offer a step-up.
-      throw await passkeyApiError(optionsRes, 'Failed to get registration options');
+      throw await passkeyApiError(optionsRes, 'failed to get registration options');
     }
 
     const options = await optionsRes.json();
@@ -112,14 +112,14 @@ export function usePasskeys(userId: string | undefined) {
     });
 
     if (!verifyRes.ok) {
-      throw await passkeyApiError(verifyRes, 'Failed to verify registration');
+      throw await passkeyApiError(verifyRes, 'failed to verify registration');
     }
 
     await refreshPasskeys();
   }, [userId, refreshPasskeys]);
 
   const deletePasskey = useCallback(async (credentialId: string) => {
-    if (!userId) throw new Error('Not authenticated');
+    if (!userId) throw new Error('not authenticated');
 
     const res = await fetch(
       `/api/passkeys/${encodeURIComponent(credentialId)}?userId=${encodeURIComponent(userId)}`,
@@ -127,14 +127,14 @@ export function usePasskeys(userId: string | undefined) {
     );
 
     if (!res.ok) {
-      throw await passkeyApiError(res, 'Failed to delete passkey');
+      throw await passkeyApiError(res, 'failed to delete passkey');
     }
 
     await refreshPasskeys();
   }, [userId, refreshPasskeys]);
 
   const renamePasskey = useCallback(async (credentialId: string, name: string) => {
-    if (!userId) throw new Error('Not authenticated');
+    if (!userId) throw new Error('not authenticated');
 
     const res = await fetch(`/api/passkeys/${encodeURIComponent(credentialId)}`, {
       method: 'PATCH',
@@ -143,7 +143,7 @@ export function usePasskeys(userId: string | undefined) {
     });
 
     if (!res.ok) {
-      throw await passkeyApiError(res, 'Failed to rename passkey');
+      throw await passkeyApiError(res, 'failed to rename passkey');
     }
 
     setPasskeys((prev) =>
