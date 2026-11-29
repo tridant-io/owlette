@@ -62,4 +62,24 @@ test.describe('mobile superadmin shells', () => {
     await expectFullyWithinViewport(page, lock.getByRole('link', { name: 'add yourself' }), 'add yourself');
     await assertNoHorizontalOverflow(page);
   });
+
+  // as the sites list's row: the name and the switch, then the owner on a line of its own
+  test("swoop's sites table puts the owner under the name and fits a phone", async ({ page }) => {
+    await page.goto('/admin/swoop');
+    const swoopSwitch = page.getByRole('switch', { name: 'swoop on Site C (Owned)', exact: true });
+    const row = page.getByRole('row').filter({ has: swoopSwitch });
+    const owner = row.getByText(TEST_USERS.owner.email, { exact: true });
+    await expect(owner).toBeVisible({ timeout: 15_000 });
+
+    // the name's cell holds the member lock's hint too: the owner starts below all of it
+    const nameCell = row.getByRole('cell').first();
+    await expect(nameCell).toContainText('Site C (Owned)');
+    const nameBox = await nameCell.boundingBox();
+    const ownerBox = await owner.boundingBox();
+    expect(ownerBox!.y).toBeGreaterThanOrEqual(nameBox!.y + nameBox!.height);
+    await expectFullyWithinViewport(page, swoopSwitch, 'the swoop switch');
+    await expectFullyWithinViewport(page, owner, "the owner's email");
+    await expectFullyWithinViewport(page, page.getByRole('textbox', { name: 'filter sites' }), 'the site filter');
+    await assertNoHorizontalOverflow(page);
+  });
 });

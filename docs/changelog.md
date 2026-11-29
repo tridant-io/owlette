@@ -11,6 +11,10 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+### added
+
+- **admin** → **swoop** shows each site's owner and filters its sites, as **admin** → **sites** does.
+
 ### changed
 
 - **admin panel → sites** and `GET /api/sites` list every site you are a member of, with its machines.
