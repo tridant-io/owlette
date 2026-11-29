@@ -182,7 +182,7 @@ function LoginForm() {
    * cancel, or the run settling happens first.
    */
   const conditionalRun = useRef<symbol | null>(null);
-  const { signIn, signInWithGoogle, sessionUnanswered } = useAuth();
+  const { signIn, signInWithGoogle, sessionRetrying } = useAuth();
   const inApp = useInAppBrowser();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -228,11 +228,11 @@ function LoginForm() {
   // Mirrors the proxy rule, which a client-side history pop never reaches. Reads the param directly
   // rather than `redirectUrl`: effects flush in declaration order, so the guard would fire against
   // the '/dashboard' default before setRedirectUrl landed and strand ?redirect=%2Froost visitors.
-  // Held while the session request goes unanswered: with no cookie yet the proxy would only send
-  // the page back here, reloading it, so it waits for the auth context's retry to land.
+  // Held while the session request goes unanswered or fails: with no cookie yet the proxy would
+  // only send the page back here, reloading it, so it waits for the auth context's retry to land.
   useRedirectIfAuthenticated({
     target: safeNextPath(searchParams.get('redirect'), '/dashboard'),
-    skip: authInFlight.current || sessionUnanswered,
+    skip: authInFlight.current || sessionRetrying,
   });
 
   const handleEmailLogin = async (e: React.FormEvent) => {
@@ -562,7 +562,7 @@ function LoginForm() {
         )
       }
     >
-      {sessionUnanswered && (
+      {sessionRetrying && (
         <InlineNotice data-testid="login-server-retrying">
           <p className="text-sm leading-snug text-foreground">{SERVER_RETRYING_MESSAGE}</p>
         </InlineNotice>
