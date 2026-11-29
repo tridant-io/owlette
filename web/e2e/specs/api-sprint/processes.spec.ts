@@ -4,7 +4,7 @@
  * `machine=*:write` api key, plus the 409 duplicate_process_name path.
  */
 import crypto from 'crypto';
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { mintApiKey, revokeApiKey, authHeaders, type MintedApiKey } from '../../helpers/apiKey';
 import { getAdminDb } from '../../helpers/emulator';
 import { seedMachine, seedMemberRow, releaseFixtureSite } from '../../helpers/seed';

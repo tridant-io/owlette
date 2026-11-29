@@ -246,14 +246,17 @@ class StreamerProcess:
 class FakeStreamerBackend:
     """swoop_spawn stand-in that really launches fake_streamer.py.
 
-    Only the three calls the manager makes are replaced; the refusal reasons,
-    exit codes and error class it also reads off the module stay real.
+    Only the four calls the manager makes are replaced; the refusal reasons,
+    exit codes and error class it also reads off the module stay real. The
+    host-event post must be among them: every session end queues one, and the
+    real one sends it to the production api.
     """
 
     def __init__(self):
         self.procs = []
         self.sids = []
         self.bundles = 0
+        self.host_events = []
 
     def __getattr__(self, name):
         return getattr(swoop_spawn, name)
@@ -275,6 +278,10 @@ class FakeStreamerBackend:
         proc = StreamerProcess(popen)
         self.procs.append(proc)
         return proc
+
+    def post_host_events(self, events, site_id, machine_id, auth_manager):
+        self.host_events.extend(events)
+        return True
 
 
 class RecordingManager:
@@ -420,6 +427,9 @@ def test_a_ring_spawns_the_streamer_and_a_service_stop_kills_it(wired):
     assert wait_for(lambda: not proc.is_running()), 'the streamer outlived the service'
     assert svc._swoop_shutdown.is_set()
     assert wait_for(lambda: svc.swoop_doorbell.state == sd.STATE_STOPPED)
+    assert wait_for(lambda: backend.host_events), 'the session end was never audited'
+    assert backend.host_events == [
+        {'type': 'session_ended', 'sid': 'sid-1', 'reason': 'service_stop'}]
 
 
 def test_a_ring_and_a_stop_never_touch_connection_manager(wired):

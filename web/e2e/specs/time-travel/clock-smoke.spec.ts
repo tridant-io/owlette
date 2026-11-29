@@ -8,7 +8,7 @@
  * only — the app-level case is the reboot-countdown spec.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 
 // Unauthenticated: a clock-primitive test needs no app.
 test.use({ storageState: { cookies: [], origins: [] } });

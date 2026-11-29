@@ -10,7 +10,7 @@ import {
   sessionClearedMfaChallenge,
 } from '@/lib/mfaEnrollmentGate.server';
 import { deriveMfaEnrolled, readMfaFactors } from '@/lib/mfaFactors.server';
-import { sessionRevoked, tokensRevokedAt } from '@/lib/sessionCutoff.server';
+import { accountCutoffs, sessionRevoked, tokensRevokedAt } from '@/lib/sessionCutoff.server';
 import { resolveSiteAccess, standingOf } from '@/lib/sitePolicy.server';
 import { type Actor, type Capability, hasCapability, isMemberRole, MEMBERS_ONLY_CHANGE, siteStanding } from '@/lib/capabilities';
 import {
@@ -134,13 +134,16 @@ async function readAccount(uid: string): Promise<FirebaseFirestore.DocumentData 
   return snap.exists ? snap.data() : undefined;
 }
 
-/** Refuses a cookie minted before the account's `sessionsValidAfter` or its Firebase revocation. */
+/**
+ * Refuses a cookie that was signed out, or minted before the account's `sessionsValidAfter` or
+ * its Firebase revocation.
+ */
 export function assertSessionCurrent(
-  session: { issuedAt?: number; expiresAt?: number },
+  session: { issuedAt?: number; expiresAt?: number; sessionId?: string },
   account: FirebaseFirestore.DocumentData | undefined,
   revokedAt: number | null,
 ): void {
-  if (sessionRevoked(session, account?.sessionsValidAfter, revokedAt)) {
+  if (sessionRevoked(session, accountCutoffs(account, revokedAt))) {
     throw new ApiAuthError(401, 'Unauthorized: Session revoked', { code: 'session_revoked' });
   }
 }

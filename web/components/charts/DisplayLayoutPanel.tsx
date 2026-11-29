@@ -34,7 +34,7 @@ import {
   type MonitorInfo,
 } from '@/hooks/useDisplayState';
 import { useDisplayActions } from '@/hooks/useDisplayActions';
-import { useCommandResult } from '@/hooks/useCommandResult';
+import { useCommandOutcome } from '@/hooks/useCommandResult';
 import {
   useAckBanner,
   startAckCountdown,
@@ -213,6 +213,26 @@ function hasOverlappingMonitors(monitors: MonitorInfo[]): boolean {
     }
   }
   return false;
+}
+
+/**
+ * how long the apply self-test waits for an answer. the agent polls for
+ * commands every 2–5s and its user-session helper gives up after 20s
+ * (`_APPLY_HELPER_TIMEOUT`), so a slow real failure lands inside ~27s.
+ */
+const TEST_APPLY_TIMEOUT_MS = 45_000;
+
+/**
+ * a failed self-test's error without the agent's `Error: <code>: ` lead
+ * (`_display_error_result`). the helper's codes arrive by value
+ * (`validate_rejected`), the service's own by enum name
+ * (`DisplayErrorCode.IPC_FAILURE`), since python 3.11 formats a str enum that way.
+ */
+function selfTestErrorMessage(error: string): string {
+  return error.replace(
+    /^Error:\s*(?:(?:DisplayErrorCode\.[A-Z_]+|[a-z]+(?:_[a-z]+)*):\s+)?/,
+    '',
+  );
 }
 
 export function DisplayLayoutPanel({
@@ -614,13 +634,14 @@ export function DisplayLayoutPanel({
     }
   };
 
-  // Apply self-test: dispatch `test_display_apply` and read its result off the
+  // apply self-test: dispatch `test_display_apply` and read its outcome off the
   // completed-command doc, through a subscription scoped to that command id.
-  // Hidden once remote apply is enabled, so a command that never lands needs no
-  // timeout — closing the panel discards pending state. Clearing the id both
-  // dismisses the banner and drops the listener.
+  // the commands route refuses a machine already marked offline, but one that
+  // drops off after the dispatch never answers, so the spinner gives up after
+  // TEST_APPLY_TIMEOUT_MS. the listener stays open: a late outcome replaces the
+  // timeout line. clearing the id both dismisses the banner and drops the listener.
   const [testApply, setTestApply] = useState<
-    { machineId: string; cmdId: string } | null
+    { machineId: string; cmdId: string; timedOut: boolean } | null
   >(null);
   const [testApplyDispatching, setTestApplyDispatching] = useState(false);
   // Stamped with the machine it was dispatched for: switching the panel to
@@ -628,16 +649,36 @@ export function DisplayLayoutPanel({
   // waiting on a doc this command can never land in.
   const testApplyCmdId =
     testApply?.machineId === machineId ? testApply.cmdId : null;
-  const testApplyResult = useCommandResult(siteId, machineId, testApplyCmdId);
+  const testApplyOutcome = useCommandOutcome(siteId, machineId, testApplyCmdId);
+  const testApplyTimedOut = testApplyCmdId !== null && testApply?.timedOut === true;
   const testApplyInFlight =
-    testApplyDispatching || (testApplyCmdId !== null && testApplyResult === null);
+    testApplyDispatching ||
+    (testApplyCmdId !== null && testApplyOutcome === null && !testApplyTimedOut);
+  const testApplyBanner: { text: string; failed: boolean } | null =
+    testApplyOutcome?.status === 'completed'
+      ? { text: testApplyOutcome.result, failed: false }
+      : testApplyOutcome?.status === 'failed'
+        ? { text: `self-test failed: ${selfTestErrorMessage(testApplyOutcome.error)}`, failed: true }
+        : testApplyTimedOut
+          ? { text: 'self-test timed out — the machine may be offline', failed: true }
+          : null;
+
+  useEffect(() => {
+    if (!testApplyInFlight || testApplyCmdId === null) return;
+    const timer = setTimeout(() => {
+      setTestApply((current) =>
+        current?.cmdId === testApplyCmdId ? { ...current, timedOut: true } : current,
+      );
+    }, TEST_APPLY_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [testApplyInFlight, testApplyCmdId]);
 
   const handleTestApply = async () => {
     setTestApply(null);
     setTestApplyDispatching(true);
     try {
       const cmdId = await actions.testDisplayApply();
-      setTestApply({ machineId, cmdId });
+      setTestApply({ machineId, cmdId, timedOut: false });
       setTestApplyDispatching(false);
     } catch (e) {
       console.error('Failed to dispatch test_display_apply', e);
@@ -1452,28 +1493,49 @@ export function DisplayLayoutPanel({
         <div
           className={cn(
             'grid transition-[grid-template-rows,opacity,margin] duration-300 ease-out',
-            testApplyResult !== null
+            testApplyBanner !== null
               ? 'mt-3 grid-rows-[1fr] opacity-100'
               : 'mt-0 grid-rows-[0fr] opacity-0',
           )}
         >
           <div className="overflow-hidden">
-            {testApplyResult !== null && (
+            {/* a failure reads like the breaker banner above, and wraps so the
+                agent's error is never cut off on a phone */}
+            {testApplyBanner !== null && (
               <div
-                key={testApplyResult}
-                className="flex items-center justify-between gap-3 rounded-md border border-warning-border bg-warning-surface px-3 py-2 text-sm"
-                role="status"
-                aria-live="polite"
+                key={testApplyBanner.text}
+                className={cn(
+                  'flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm',
+                  testApplyBanner.failed
+                    ? 'border-destructive/40 bg-destructive/10'
+                    : 'border-warning-border bg-warning-surface',
+                )}
+                role={testApplyBanner.failed ? 'alert' : 'status'}
+                aria-live={testApplyBanner.failed ? undefined : 'polite'}
                 data-testid="display-test-apply-result"
               >
-                <span className="text-warning truncate">
-                  {testApplyResult}
-                </span>
+                <div className="flex items-center gap-2 min-w-0">
+                  {testApplyBanner.failed && (
+                    <AlertTriangle className="h-4 w-4 text-destructive shrink-0" />
+                  )}
+                  <span
+                    className={cn(
+                      'min-w-0 break-words',
+                      testApplyBanner.failed ? 'text-destructive' : 'text-warning',
+                    )}
+                  >
+                    {testApplyBanner.text}
+                  </span>
+                </div>
                 <Button
-                  variant="ghost"
+                  variant={testApplyBanner.failed ? 'ghost-destructive' : 'ghost'}
                   size="sm"
                   onClick={() => setTestApply(null)}
-                  className="h-7 w-7 p-0 shrink-0 text-warning hover:bg-warning-surface hover:text-warning"
+                  className={cn(
+                    'h-7 w-7 p-0 shrink-0',
+                    !testApplyBanner.failed &&
+                      'text-warning hover:bg-warning-surface hover:text-warning',
+                  )}
                   aria-label="dismiss"
                 >
                   <X className="h-3 w-3" />

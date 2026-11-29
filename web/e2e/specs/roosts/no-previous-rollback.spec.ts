@@ -6,7 +6,7 @@
  * /api/roosts/{id}/rollback route yet, so no server-side assertion here.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { getAdminDb } from '../../helpers/emulator';
 import { seedRoostWithVersionHistory } from '../../helpers/seed';

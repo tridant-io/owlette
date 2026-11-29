@@ -8,7 +8,7 @@
  * Admin role because the store/restore buttons are isSiteAdmin-gated (B3.1).
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { getAdminDb } from '../../helpers/emulator';
 import { seedMachine } from '../../helpers/seed';

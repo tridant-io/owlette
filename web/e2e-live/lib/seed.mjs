@@ -9,13 +9,15 @@
  * teardown()  Removes everything a run creates and prints a count per path. Never
  *             deletes the site or the three persistent users.
  *
- * `sites/smoke-live.owner` is held at smoke-siteadmin for one reason: alert delivery.
- * getSiteAlertRecipients (web/lib/adminUtils.server.ts) still finds a site's users only
- * through the legacy `owner` field and `users/{uid}.sites[]`, and a site with none counts
- * as orphaned, so every alert for it goes to ADMIN_EMAIL. With the owner set, the site has
- * an alertable user whose alert preferences are all off, and the empty recipient set is an
- * opt-out. The field grants nothing: access is the member row (web/lib/sitePolicy.server.ts,
- * firestore.rules), and the members page lists rows only.
+ * `sites/smoke-live.owner` is held absent: a site with no payer is outside plan enforcement
+ * (`no_payer`, resolveSitePlan in web/lib/plan.server.ts), so hoot answers on dev, where
+ * plans are enforced. With an owner the site reads as its owner's plan in tridant id, and
+ * smoke-siteadmin's trial ending on 2026-11-26 turned hoot off (402 plan_required). The
+ * field grants no access (the member row does: web/lib/sitePolicy.server.ts,
+ * firestore.rules), and alerts no longer need it: getSiteAlertAudience
+ * (web/lib/adminUtils.server.ts) reads the member rows too, so the site keeps alertable
+ * users with every preference off, and its empty recipient set is an opt-out rather than
+ * an orphan site's ADMIN_EMAIL fallback.
  *
  * Deliberately never written:
  *   - `users/{uid}.sites[]` — legacy membership that no longer grants access; the member
@@ -189,8 +191,8 @@ function enforcedUserFields({ email, displayName }) {
     requiresMfaSetup: false,
     mfaFactors: { totp: false, passkeys: 0 },
     // Every alert preference off: the full set the unsubscribe link clears
-    // (ALERT_PREFERENCES, web/app/api/unsubscribe/route.ts). getSiteAlertRecipients reads them
-    // for smoke-live through sites/smoke-live.owner; see the module comment.
+    // (ALERT_PREFERENCES, web/app/api/unsubscribe/route.ts). getSiteAlertAudience reads them
+    // for smoke-live through its member rows; see the module comment.
     preferences: {
       healthAlerts: false,
       processAlerts: false,
@@ -334,12 +336,14 @@ async function ensureSite(ctx) {
   const actions = [];
   const siteRef = ctx.db.collection('sites').doc(SITE_ID);
   const site = await siteRef.get();
-  // owner: alert delivery only (module comment).
-  const enforced = { name: SITE_NAME, timezone: SITE_TIMEZONE, owner: PERSISTENT_USERS.siteadmin.uid };
+  const enforced = { name: SITE_NAME, timezone: SITE_TIMEZONE };
   if (!site.exists) {
     await act(ctx, actions, `${siteRef.path}: create`, () => siteRef.create({ ...enforced, createdAt: new Date() }));
   } else {
-    const drift = collectDrift(site.data(), enforced);
+    const data = site.data();
+    const drift = collectDrift(data, enforced);
+    // no payer, so no plan to enforce (module comment).
+    if ('owner' in data) drift.owner = FieldValue.delete();
     if (Object.keys(drift).length > 0) {
       await act(ctx, actions, `${siteRef.path}: update ${describeDrift(drift)}`, () => siteRef.update(drift));
     }

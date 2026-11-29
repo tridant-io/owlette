@@ -8,7 +8,7 @@
  * The landing page is public, so this spec runs without storage state.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 
 test.use({ storageState: { cookies: [], origins: [] } });
 

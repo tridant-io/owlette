@@ -1,6 +1,8 @@
 /**
  * PostToolUse hook — mirrors an edited agent/src/*.py into
  * C:\ProgramData\Owlette\agent\src, clears its .pyc, and restarts OwletteService.
+ * Only from a worktree at the installed agent's version and off the release
+ * and private branches (lib/agent-mirror.mjs).
  *
  * Since 3.0.0 the local UI is the Tauri desktop app, so every mirrored file is
  * service-side; the service relaunches the tray itself after the restart.
@@ -31,6 +33,14 @@ try {
 
   if (!existsSync(PROD_SRC)) {
     process.stderr.write(`[deploy-agent] ${PROD_SRC} not found, skipping\n`)
+    process.exit(0)
+  }
+
+  // loaded only for an agent/src edit, so every other Edit and Write stays as cheap as before
+  const { mirrorSkip } = await import('./lib/agent-mirror.mjs')
+  const skip = mirrorSkip(filePath, `${PROG_DATA}\\Owlette\\agent\\VERSION`)
+  if (skip) {
+    process.stderr.write(`[deploy-agent] not mirrored: ${skip}\n`)
     process.exit(0)
   }
 

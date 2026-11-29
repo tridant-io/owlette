@@ -13,9 +13,16 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ### fixed
 
+- the **Low Disk** alert preset fires on a nearly full disk, not an empty one; edit older ones to `>` 90. [more](https://owlette.app/docs/dashboard/admin/email-alerts#threshold-alert-rules)
 - a display layout's **test** result reads in lowercase, as the rest of the dashboard does.
+- a display layout's **test** shows why it failed, and stops spinning after 45 seconds when the machine never answers.
 - a machine card's open displays no longer say "no display data reported" and then jump as the page loads.
 - menus, side navs and pickers across the dashboard, the admin panel and the docs sweep on rollover like its buttons.
+- a Mac's desktop app that macOS suspended and never resumed is restarted after two minutes. [more](https://owlette.app/docs/agent#on-macos)
+- deleting your account no longer unpairs the machines you paired on sites you don't own. [more](https://owlette.app/docs/dashboard/account-settings#danger-zone)
+- admin → alerts no longer goes blank while a site's rules load, which also lost an address being typed into activity emails.
+- **add machine** says a silent-install code pairs one machine: generate one per machine. [more](https://owlette.app/docs/agent/installation#method-2-silent-install-with-add)
+- pairing many machines from one network no longer stops on a rate limit partway through. [more](https://owlette.app/docs/api/rate-limits)
 
 ## [4.2.8] - 2026-11-28
 

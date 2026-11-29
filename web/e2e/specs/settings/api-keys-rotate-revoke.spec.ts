@@ -12,7 +12,7 @@
  * No data plane — pure firestore round-trips through the next.js routes.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import crypto from 'crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { roleState } from '../../helpers/roles';
@@ -112,7 +112,7 @@ test.afterEach(async () => {
   await cleanupApiKeys(ADMIN_UID);
 });
 
-function rowByName(page: import('@playwright/test').Page, name: string) {
+function rowByName(page: import('../../helpers/test').Page, name: string) {
   return page
     .locator('div.rounded-md.border')
     .filter({ has: page.locator('p.font-medium', { hasText: name }) })
@@ -133,7 +133,7 @@ async function revealedPrefix(row: ReturnType<typeof rowByName>): Promise<string
  * item is located on `page`, never inside the row.
  */
 async function chooseRowAction(
-  page: import('@playwright/test').Page,
+  page: import('../../helpers/test').Page,
   row: ReturnType<typeof rowByName>,
   item: RegExp,
 ) {

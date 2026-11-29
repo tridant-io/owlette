@@ -4,7 +4,7 @@
  * cannot_remove_owner. Platform-scoped user endpoints live in `users.spec.ts`.
  */
 import crypto from 'crypto';
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { mintApiKey, revokeApiKey, authHeaders, type MintedApiKey } from '../../helpers/apiKey';
 import { getAdminDb } from '../../helpers/emulator';
 import { seedMemberRow, releaseFixtureSite } from '../../helpers/seed';
