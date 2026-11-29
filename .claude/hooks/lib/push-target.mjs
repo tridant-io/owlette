@@ -1,43 +1,147 @@
 /**
- * Where a Bash call's git work landed, for the hooks that care which repo it
- * hit. pre-commit-check gates only commits and pushes that land in this
- * project (landsInProject); the post-push hooks react only to a push or
- * `gh pr merge` that reached this project's dev/main (pushTarget).
+ * Where a Bash or PowerShell call's git work landed, for the hooks that care
+ * which repo it hit. pre-commit-check gates only commits and pushes that land
+ * in this project (gitCalls, projectOf); the post-push hooks react only to a
+ * push or `gh pr merge` that reached this project's dev/main (pushTarget).
  */
 
 import { execSync } from 'child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { resolve } from 'node:path'
+import { isAbsolute, resolve } from 'node:path'
 
 const BRANCHES = ['dev', 'main']
 
+// what may stand before the command: a subshell or group, a loop or if body,
+// env / VAR=value, command / exec, sh -c " (or -lc), powershell's &
+const LEAD = `^\\s*[({&!]*\\s*(?:(?:do|then|else|if|while|until|time|command|exec|nohup)\\s+)*(?:env\\s+)?(?:\\w+=(?:"[^"]*"|'[^']*'|\\S*)\\s+)*(?:(?:ba)?sh\\s+-\\w*c\\s+["']?)?`
 const PATH_ARG = `(?:"[^"]+"|'[^']+'|\\S+)`
-// what may stand before the command: a subshell or group, env / VAR=value, sh -c "
-const LEAD = `^\\s*[({]*\\s*(?:env\\s+)?(?:\\w+=\\S*\\s+)*(?:(?:ba)?sh\\s+-c\\s+["']?)?`
-// git's global options sit between `git` and the subcommand: -C dir, -c k=v, --no-pager
-const OPTS = `(?:(?:-C|-c)\\s+${PATH_ARG}\\s+|--[\\w-]+(?:=\\S+)?\\s+)*`
-const git = (sub) => new RegExp(`${LEAD}git\\s+${OPTS}${sub}\\b`)
+// git's global options sit between `git` and the subcommand: -C dir, -c k=v, --git-dir dir, --no-pager
+const OPTS = `(?:(?:-C|-c|--git-dir|--work-tree|--namespace)\\s+${PATH_ARG}\\s+|--[\\w-]+(?:=\\S+)?\\s+)*`
+const git = (sub) => new RegExp(`${LEAD}git(?:\\.exe)?\\s+${OPTS}${sub}\\b`)
 const PUSH = git('push')
 export const COMMIT_OR_PUSH = git('(?:commit|push)')
 const MERGE = new RegExp(`${LEAD}gh\\s+pr\\s+merge\\b`)
-// -C counts only among the global options; after the subcommand it is commit's reuse-message flag
-const GIT_DIR = new RegExp(`${LEAD}git\\s+(?:(?:-c\\s+\\S+|--[\\w-]+(?:=\\S+)?)\\s+)*-C\\s+(${PATH_ARG})`)
-const CD = new RegExp(`^\\s*[({]*\\s*(?:cd|pushd)\\s+(${PATH_ARG})\\s*$`)
 const REPO_FLAG = /(?:\s-R|\s--repo)[\s=]+(?:[\w.-]+\/)?([\w.-]+\/[\w.-]+)(?=\s|$)/
 const PR_URL = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/\d+/
 
-// heredoc bodies are data written to a file, not commands
+// heredoc bodies and powershell here-strings are data written to a file, not commands
 const withoutHeredocs = (command) =>
-  command.replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2\s*(?=\n|$)/g, '')
+  command
+    .replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2\s*(?=\n|$)/g, '')
+    .replace(/@(['"])\r?\n[\s\S]*?\r?\n\1@/g, "''")
 
-/** one shell command per segment; a segment counts only when it starts with the command */
-export const segments = (command) => withoutHeredocs(command).split(/&&|\|\||[;|\n]/)
+/**
+ * one shell command per segment, split at the && || ; | & and newlines that sit
+ * outside quotes, and in powershell at its { } blocks; a `sh -c "..."` body is
+ * split the same way, a line continuation joins its lines, and a # comment is
+ * dropped (its apostrophes open no quote). a segment counts only when it
+ * starts with the command.
+ */
+export function segments(command, shell = 'bash') {
+  const esc = escapeChar(shell)
+  const s = withoutHeredocs(command).replace(/\r\n/g, '\n')
+  const out = []
+  let cur = ''
+  let quote = null
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]
+    if (quote) {
+      cur += c
+      if (c === quote) quote = null
+      else if (c === esc && quote === '"' && i + 1 < s.length) cur += s[++i]
+    } else if (c === "'" || c === '"') {
+      quote = c
+      cur += c
+    } else if (c === esc && s[i + 1] === '\n') {
+      cur += ' '
+      i++
+    } else if (c === esc && i + 1 < s.length) {
+      cur += c + s[++i]
+    } else if (shell === 'powershell' && (c === '{' || c === '}') && !/[$@]$/.test(cur)) {
+      out.push(cur)
+      cur = ''
+    } else if (c === '#' && /(?:^|\s)$/.test(cur)) {
+      while (i + 1 < s.length && s[i + 1] !== '\n') i++
+    } else if (c === '&' && (s[i - 1] === '>' || s[i - 1] === '<' || s[i + 1] === '>')) {
+      // 2>&1, >&2, &>file are redirections, not separators
+      cur += c
+    } else if ('\n;|&'.includes(c)) {
+      out.push(cur)
+      cur = ''
+      if ((c === '&' || c === '|') && s[i + 1] === c) i++
+    } else {
+      cur += c
+    }
+  }
+  out.push(cur)
+  return out.flatMap((seg) => {
+    const body = shBody(words(seg, shell))
+    return body === null ? [seg] : segments(body, shell)
+  })
+}
+
 const segment = (command, re) => segments(command).find((s) => re.test(s)) ?? null
 
-const unquote = (p) => p.replace(/^(["'])(.*)\1$/, '$2')
-// a closing quote, paren or brace can trail the last argument: (git push origin dev)
-const bare = (a) => a.replace(/["')}]+$/, '')
+const escapeChar = (shell) => (shell === 'powershell' ? '`' : '\\')
+
+/**
+ * the words of one segment, quotes removed. bash reads a backslash as an
+ * escape; powershell reads it as a path separator and escapes with a backtick.
+ * unquoted ( ) are dropped, so `(git push origin dev)` reads as the push.
+ */
+export function words(seg, shell = 'bash') {
+  const esc = escapeChar(shell)
+  const out = []
+  let cur = null
+  let quote = null
+  const add = (c) => { cur = (cur ?? '') + c }
+  for (let i = 0; i < seg.length; i++) {
+    const c = seg[i]
+    if (quote === "'") {
+      if (c === "'") quote = null
+      else add(c)
+    } else if (c === esc && seg[i + 1] === '\n') {
+      // a line continuation, in or out of double quotes
+      i++
+    } else if (quote === '"') {
+      if (c === '"') quote = null
+      else if (c === esc && i + 1 < seg.length && (shell === 'powershell' || '"\\$`'.includes(seg[i + 1]))) add(seg[++i])
+      else add(c)
+    } else if (c === "'" || c === '"') {
+      quote = c
+      add('')
+    } else if (c === esc && i + 1 < seg.length) {
+      add(seg[++i])
+    } else if (/\s/.test(c) || c === '(' || c === ')') {
+      if (cur !== null) out.push(cur)
+      cur = null
+    } else {
+      add(c)
+    }
+  }
+  if (cur !== null) out.push(cur)
+  return out
+}
+
+const LEAD_WORDS = new Set(['{', '}', '&', '!', 'env', 'do', 'then', 'else', 'if', 'while', 'until', 'time', 'command', 'exec', 'nohup'])
+
+/** the words with what may stand before the command removed: { } & ! env VAR=value command, a loop or if body */
+const leadless = (w) => {
+  let i = 0
+  while (i < w.length && (LEAD_WORDS.has(w[i]) || /^\w+=/.test(w[i]))) i++
+  return w.slice(i)
+}
+
+/** a word the shell would expand ($VAR, $(...), a backtick), so its value is not in the text */
+export const expands = (word) => /[$`]/.test(word)
+const cmdWords = (text, shell) => leadless(words(text, shell))
+
+/** the body of `sh -c "..."` / `bash -lc '...'`, or null */
+function shBody(w) {
+  const c = leadless(w)
+  return /^(?:ba)?sh$/.test(c[0] ?? '') && /^-\w*c$/.test(c[1] ?? '') && c[2] !== undefined ? c[2] : null
+}
 
 /** git bash writes /c/Users/...; node on windows resolves c:/Users/... */
 export function nativePath(p) {
@@ -45,23 +149,82 @@ export function nativePath(p) {
   return process.platform === 'win32' ? home.replace(/^\/([a-z])(?=\/|$)/i, '$1:') : home
 }
 
-/** the folder each segment matching `re` ran in: the cwd, moved by `cd`/`pushd` before it, or its own `git -C` */
-export function runDirs(command, cwd, re, exists = existsSync) {
+const CD = /^(?:cd|pushd|chdir|set-location|push-location|sl)$/i
+// git global options that take the next word as their value
+const GIT_VALUE_OPTS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--exec-path'])
+
+/** a segment that only sets shell variables (`W=/x`, powershell's `$w = 'x'`): [name, value] pairs, or null */
+function assignments(w, shell) {
+  if (shell === 'powershell') return w.length === 3 && /^\$\w+$/.test(w[0]) && w[1] === '=' ? [[w[0].slice(1).toLowerCase(), w[2]]] : null
+  return w.length && w.every((a) => /^\w+=/.test(a)) ? w.map((a) => [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)]) : null
+}
+
+/** $NAME and ${NAME} replaced by what the call itself set them to; anything else is left to expand */
+const substitute = (word, vars, shell) =>
+  word.replace(/\$\{(\w+)\}|\$(\w+)/g, (m, a, b) => vars.get(shell === 'powershell' ? (a ?? b).toLowerCase() : a ?? b) ?? m)
+
+/**
+ * each segment with the folder it ran in: the cwd, moved by a cd/pushd (or
+ * Set-Location) before it. the reported cwd can already be past an in-project
+ * cd, so a cd target that does not exist from there leaves the folder alone.
+ * A variable the call set to a literal earlier is read as that value; a cd to
+ * any other variable makes the folder unknown (null) until a literal absolute cd.
+ */
+function walk(command, cwd, shell, exists) {
   let dir = cwd
-  const dirs = []
-  for (const s of segments(command)) {
-    if (re.test(s)) {
-      const c = s.match(GIT_DIR)
-      dirs.push(c ? resolve(dir, nativePath(unquote(c[1]))) : dir)
+  const out = []
+  const vars = new Map()
+  for (const text of segments(command, shell)) {
+    const all = words(text, shell)
+    const set = assignments(all, shell)
+    if (set) {
+      for (const [name, value] of set) vars.set(name, substitute(value, vars, shell))
       continue
     }
-    const cd = s.match(CD)
-    if (!cd) continue
-    // the reported cwd can already be past an in-project cd; then the target isn't there twice
-    const next = resolve(dir, nativePath(unquote(cd[1])))
-    if (exists(next)) dir = next
+    const w = leadless(all).map((a) => substitute(a, vars, shell))
+    out.push({ text, words: w, dir })
+    if (!CD.test(w[0] ?? '')) continue
+    const target = w.slice(1).find((a) => !a.startsWith('-') && a !== '/d')
+    if (!target) continue
+    const next = moveTo(dir, target)
+    if (next === null || exists(next)) dir = next
   }
-  return dirs
+  return out
+}
+
+/** `to` from `dir`; null when a variable names it, or it is relative to a folder already unknown */
+function moveTo(dir, to) {
+  if (expands(to)) return null
+  const p = nativePath(to)
+  return isAbsolute(p) ? resolve(p) : dir === null ? null : resolve(dir, p)
+}
+
+/** a git segment's subcommand, its arguments and the folder its -C options name */
+function gitCall(w, dir) {
+  if (!/^git(?:\.exe)?$/i.test(w[0] ?? '')) return null
+  let i = 1
+  while (i < w.length && w[i].startsWith('-')) {
+    if (w[i] === '-C' && i + 1 < w.length) dir = moveTo(dir, w[++i])
+    else if (GIT_VALUE_OPTS.has(w[i])) i++
+    i++
+  }
+  return i < w.length ? { sub: w[i], args: w.slice(i + 1), dir } : null
+}
+
+/** every git call in the command, in order, with the folder it ran in */
+export function gitCalls(command, cwd, { shell = 'bash', exists = existsSync } = {}) {
+  return walk(command, cwd, shell, exists).flatMap(({ words: w, dir }) => {
+    const call = gitCall(w, dir)
+    return call ? [call] : []
+  })
+}
+
+/** the folder each segment matching `re` ran in: the cwd, moved by `cd`/`pushd` before it, or its own `git -C` */
+export function runDirs(command, cwd, re, exists = existsSync) {
+  return walk(command, cwd, 'bash', exists)
+    .filter(({ text }) => re.test(text))
+    .map(({ words: w, dir }) => (gitCall(w, dir) ?? { dir }).dir)
+    .filter((d) => d !== null)
 }
 
 /** owner/repo from a git remote url, lowercased */
@@ -81,8 +244,10 @@ export function mergedPrRef(command) {
   return args.match(/\/pull\/(\d+)/)?.[1] ?? args.match(/(?:^|\s)#?(\d+)(?=\s|$)/)?.[1] ?? ''
 }
 
-const pushArgs = (command) =>
-  segment(command, PUSH)?.replace(PUSH, '').trim().split(/\s+/).map(bare).filter(Boolean) ?? null
+const pushArgs = (command) => {
+  const s = segment(command, PUSH)
+  return s === null ? null : gitCall(cmdWords(s, 'bash'), '.')?.args ?? []
+}
 
 /** the remote a push names (`git push mba dev` is not origin), or null when it names none */
 export function pushRemote(command) {
@@ -100,7 +265,7 @@ export const namedBranch = (command) =>
 const run = (cmd, cwd) =>
   execSync(cmd, { cwd, encoding: 'utf-8', timeout: 8000, stdio: ['pipe', 'pipe', 'pipe'] }).trim()
 
-const slugAt = (dir) => {
+export const slugAt = (dir) => {
   try {
     return repoSlug(run('git remote get-url origin', dir))
   } catch {
@@ -108,16 +273,8 @@ const slugAt = (dir) => {
   }
 }
 
-const projectOf = (data) => slugAt(process.env.CLAUDE_PROJECT_DIR || data.cwd || process.cwd())
-
-/** true when any segment matching `re` ran in this project's repo (any worktree of it) */
-export function landsInProject(data, re) {
-  const command = data.tool_input?.command || ''
-  // most Bash calls stop here, before any git process starts
-  if (!segments(command).some((s) => re.test(s))) return false
-  const project = projectOf(data)
-  return Boolean(project) && runDirs(command, data.cwd || process.cwd(), re).some((d) => slugAt(d) === project)
-}
+/** owner/repo of the project this session works on */
+export const projectOf = (data) => slugAt(process.env.CLAUDE_PROJECT_DIR || data.cwd || process.cwd())
 
 /** @returns {{ branch: string, sha: string, files: string[], known: boolean } | null} */
 export function pushTarget(data) {

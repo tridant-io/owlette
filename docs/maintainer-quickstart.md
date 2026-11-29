@@ -38,7 +38,7 @@ cd desktop && npm ci
 cd ../functions && npm ci
 ```
 
-The agent venv is what everything Python runs on: the Claude Code pre-commit hook (`.claude/hooks/pre-commit-check.mjs`) runs `py_compile` and pytest with `agent/.venv`'s interpreter and blocks the commit if the venv is missing, and the committed [.vscode/settings.json](../.vscode/settings.json) points VS Code's Python extension at it. Do not rely on a bare `python` — Windows puts the machine PATH ahead of the user PATH, so an older system Python can shadow 3.11.
+The agent venv is what everything Python runs on here: the Claude Code commit gate (`.claude/hooks/pre-commit-check.mjs`) runs its agent checks on TEC-B4A, but when B4A is busy or unreachable it runs `py_compile` and pytest with `agent/.venv`'s interpreter and blocks the commit if the venv is missing, and the committed [.vscode/settings.json](../.vscode/settings.json) points VS Code's Python extension at it. Do not rely on a bare `python` — Windows puts the machine PATH ahead of the user PATH, so an older system Python can shadow 3.11.
 
 ## step 2: local env files
 
