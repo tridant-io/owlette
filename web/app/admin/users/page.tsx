@@ -613,7 +613,7 @@ export default function UserManagementPage() {
                                 <Button
                                   variant="ghost"
                                   aria-label={`options for ${user.email}`}
-                                  className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground! hover:bg-accent! cursor-pointer"
+                                  className="h-8 w-8 p-0 text-muted-foreground"
                                 >
                                   <MoreVertical className="h-4 w-4" />
                                 </Button>

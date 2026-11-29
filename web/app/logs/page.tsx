@@ -984,9 +984,9 @@ export default function LogsPage() {
               <Button
                 onClick={() => setShowClearDialog(true)}
                 disabled={isClearing || logs.length === 0}
-                variant="outline"
+                variant="outline-destructive"
                 data-testid="logs-clear"
-                className="gap-2 border-danger/60 text-danger hover:bg-danger-surface hover:text-danger transition-colors cursor-pointer"
+                className="gap-2 border-danger/60"
               >
                 <Trash2 className="w-4 h-4" />
                 {isClearing ? 'clearing...' : 'clear logs'}

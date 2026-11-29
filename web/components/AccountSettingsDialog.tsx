@@ -649,7 +649,7 @@ export function AccountSettingsDialog({ open, onOpenChange, initialSection }: Ac
                           variant="outline"
                           onClick={handleAddCcEmail}
                           disabled={loading || !newCcEmail.trim()}
-                          className="border-border text-foreground hover:bg-secondary"
+                          className="border-border text-foreground"
                         >
                           <Plus className="h-3.5 w-3.5" />
                         </IconButton>
@@ -832,7 +832,7 @@ export function AccountSettingsDialog({ open, onOpenChange, initialSection }: Ac
                           <Button
                             type="button"
                             size="sm"
-                            variant="outline"
+                            variant="outline-destructive"
                             onClick={async () => {
                               setLlmSaving(true);
                               try {
@@ -847,7 +847,7 @@ export function AccountSettingsDialog({ open, onOpenChange, initialSection }: Ac
                               setLlmSaving(false);
                             }}
                             disabled={llmSaving}
-                            className="cursor-pointer border-border text-destructive hover:bg-muted h-8"
+                            className="border-border h-8"
                           >
                             remove key
                           </Button>
@@ -937,9 +937,9 @@ export function AccountSettingsDialog({ open, onOpenChange, initialSection }: Ac
                       <CollapsibleTrigger asChild>
                         <Button
                           type="button"
-                          variant="outline"
+                          variant="outline-accent"
                           size="sm"
-                          className="h-8 cursor-pointer border-border text-accent-cyan hover:text-accent-cyan hover:bg-muted"
+                          className="h-8 border-border"
                           disabled={loading}
                         >
                           {showPasswordSection ? 'cancel' : 'update password'}

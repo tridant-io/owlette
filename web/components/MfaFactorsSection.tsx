@@ -144,9 +144,9 @@ export function MfaFactorsSection({ userId, onNavigateAway }: MfaFactorsSectionP
           <p className="text-sm text-danger">{error}</p>
           <Button
             type="button"
-            variant="outline"
+            variant="outline-accent"
             size="sm"
-            className="h-8 shrink-0 cursor-pointer border-border text-accent-cyan hover:bg-muted hover:text-accent-cyan"
+            className="h-8 shrink-0 border-border"
             onClick={() => refresh()}
           >
             retry
@@ -188,9 +188,9 @@ export function MfaFactorsSection({ userId, onNavigateAway }: MfaFactorsSectionP
                 {canStepUpInline && (
                   <Button
                     type="button"
-                    variant="outline"
+                    variant="outline-accent"
                     size="sm"
-                    className="h-8 cursor-pointer border-border text-accent-cyan hover:bg-muted hover:text-accent-cyan"
+                    className="h-8 border-border"
                     onClick={handleStepUp}
                     disabled={steppingUp}
                   >
@@ -201,10 +201,10 @@ export function MfaFactorsSection({ userId, onNavigateAway }: MfaFactorsSectionP
                 {codeInstead && (
                   <Button
                     type="button"
-                    variant="outline"
+                    variant="outline-accent"
                     size="sm"
                     asChild
-                    className="h-8 cursor-pointer border-border text-accent-cyan hover:bg-muted hover:text-accent-cyan"
+                    className="h-8 border-border"
                   >
                     <Link href="/verify-2fa?redirect=/dashboard" onClick={onNavigateAway}>
                       {choices.authenticatorCode ? 'use a code instead' : 'use a backup code instead'}
@@ -235,9 +235,9 @@ export function MfaFactorsSection({ userId, onNavigateAway }: MfaFactorsSectionP
             {totp.enrolled ? (
               <Button
                 type="button"
-                variant="outline"
+                variant="outline-destructive"
                 size="sm"
-                className="h-8 shrink-0 cursor-pointer border-border text-destructive hover:bg-muted"
+                className="h-8 shrink-0 border-border"
                 onClick={() => setRemoveOpen(true)}
               >
                 remove
@@ -245,10 +245,10 @@ export function MfaFactorsSection({ userId, onNavigateAway }: MfaFactorsSectionP
             ) : (
               <Button
                 type="button"
-                variant="outline"
+                variant="outline-accent"
                 size="sm"
                 asChild
-                className="h-8 shrink-0 cursor-pointer border-border text-accent-cyan hover:bg-muted hover:text-accent-cyan"
+                className="h-8 shrink-0 border-border"
               >
                 <Link href={totpSetupHref} onClick={onNavigateAway}>
                   set up

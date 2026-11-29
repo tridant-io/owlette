@@ -182,7 +182,7 @@ export default function SwoopPage() {
               variant="outline"
               onClick={() => void fetchSessions()}
               disabled={sitesLoading || loading}
-              className="border-border text-foreground hover:bg-accent! hover:text-foreground!"
+              className="border-border text-foreground"
             >
               <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
             </IconButton>

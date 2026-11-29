@@ -37,6 +37,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 - **add machine** says a silent-install code pairs one machine: generate one per machine. [more](https://owlette.app/docs/agent/installation#method-2-silent-install-with-add)
 - pairing many machines from one network no longer stops on a rate limit partway through. [more](https://owlette.app/docs/api/rate-limits)
 - a setting's switch, such as **keep screens awake**, sits right beside its label, not at the far side of the panel.
+- buttons drop the flat fill they drew under the rollover sweep, and red, cyan and warm buttons keep their colour on rollover by night.
 
 ## [4.2.8] - 2026-11-28
 

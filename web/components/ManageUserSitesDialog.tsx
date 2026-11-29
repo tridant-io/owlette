@@ -354,10 +354,10 @@ export function ManageUserSitesDialog({
                         </div>
                         <Button
                           size="sm"
-                          variant="ghost"
+                          variant="ghost-accent"
                           onClick={() => handleAssignSite(site.id)}
                           disabled={assigningTo === site.id}
-                          className="border border-accent-cyan/50 text-accent-cyan hover:bg-accent-cyan/15 hover:text-accent-cyan cursor-pointer"
+                          className="border border-accent-cyan/50"
                         >
                           {assigningTo === site.id ? (
                             <>

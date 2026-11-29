@@ -1193,14 +1193,14 @@ input[type="week"] {
  * variants (ghost) work unmodified.
  *
  * --btn-hover is a translucent light SCRIM, not a named colour, and that is
- * deliberate. ~110 Button call sites across the app carry bespoke
- * `hover:bg-*` (red-700 destructives, amber, gray, cyan tints) that encode
- * real semantics. A palette-specific sweep would fight every one of them — a
- * cyan wash dragging across a red delete button. A scrim instead LIGHTENS
- * whatever is underneath, so it composes with any resting colour: cyan
- * brightens, red brightens, ghost picks up a faint wash. Those call sites
- * keep cross-fading their base colour while the scrim adds the directional
- * pass on top, so no per-instance edits are needed.
+ * deliberate. Buttons rest on many fills (primary cyan, red destructives,
+ * amber warnings, cyan tints), and a palette-specific sweep would fight every
+ * one of them — a cyan wash dragging across a red delete button. A scrim
+ * instead LIGHTENS whatever is underneath, so it composes with any resting
+ * colour: cyan brightens, red brightens, ghost picks up a faint wash. So the
+ * scrim is the whole hover: a call site sets its resting fill, never a
+ * `hover:bg-*` under the sweep (a source guard holds that), and a tinted label
+ * is a button.tsx variant.
  *
  * Built from --foreground (near-white) rather than a literal, per the
  * no-hardcoded-colours rule. A variant may still override --btn-hover for a

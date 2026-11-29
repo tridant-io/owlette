@@ -325,7 +325,7 @@ export default function InstallerVersionsPage() {
                 label="clean up"
                 onClick={() => setCleanupDialogOpen(true)}
                 variant="outline"
-                className="border-border bg-background text-foreground hover:bg-muted! hover:text-foreground!"
+                className="border-border bg-background text-foreground"
                 disabled={versions.length < 2}
               />
               <CompactButton icon={Plus} label="upload new version" onClick={() => setUploadDialogOpen(true)} />

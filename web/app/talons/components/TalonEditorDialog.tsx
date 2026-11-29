@@ -838,14 +838,14 @@ function TalonEditorForm({ siteId, machines, talon, isSiteAdmin, onClose }: Talo
                   </Button>
                   <Button
                     type="button"
-                    variant="outline"
+                    variant="outline-destructive"
                     size="icon"
                     data-testid="talon-template-delete"
                     onClick={() => setConfirmDeleteTemplate(true)}
                     disabled={busy || templateBusy}
                     aria-label="delete template"
                     title="delete template"
-                    className="shrink-0 cursor-pointer border-border text-danger hover:bg-danger-surface hover:text-danger"
+                    className="shrink-0 border-border"
                   >
                     <Trash2 className="h-4 w-4" />
                   </Button>

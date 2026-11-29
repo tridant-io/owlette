@@ -415,7 +415,7 @@ export function ScreenshotDialog({
                     size="sm"
                     onClick={handleCapture}
                     disabled={isCapturing || !isOnline}
-                    className="bg-secondary border-border hover:bg-accent ml-1"
+                    className="bg-secondary border-border ml-1"
                   >
                     <Camera className="h-4 w-4 mr-2" />
                     capture
@@ -522,7 +522,7 @@ export function ScreenshotDialog({
                   size="sm"
                   onClick={handleCapture}
                   disabled={isCapturing || !isOnline}
-                  className="w-full bg-secondary border-border hover:bg-accent"
+                  className="w-full bg-secondary border-border"
                 >
                   {isCapturing ? (
                     <Loader2 className="h-4 w-4 mr-2 animate-spin" />

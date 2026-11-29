@@ -155,9 +155,9 @@ export function UpdateOwletteButton({ siteId, machines, compact }: UpdateOwlette
     <>
       <Button
         onClick={handleOpenDialog}
-        variant="outline"
+        variant="outline-warm"
         aria-label={compact ? `${label}${latestVersion ? ` to v${latestVersion}` : ''}` : undefined}
-        className="border-accent-warm text-accent-warm hover:bg-accent-warm/10 hover:text-accent-warm-hover cursor-pointer"
+        className="border-accent-warm"
       >
         <RefreshCw className={cn('h-4 w-4', compact ? 'sm:mr-2' : 'mr-2', inProgressCount > 0 && 'animate-spin')} />
         <span className={wide}>{label}</span>
@@ -287,7 +287,7 @@ export function UpdateOwletteButton({ siteId, machines, compact }: UpdateOwlette
                               type="button"
                               variant="ghost"
                               size="sm"
-                              className="h-8 px-2 text-xs hover:bg-accent"
+                              className="h-8 px-2 text-xs"
                               onClick={(e) => {
                                 e.preventDefault();
                                 e.stopPropagation();
@@ -313,7 +313,7 @@ export function UpdateOwletteButton({ siteId, machines, compact }: UpdateOwlette
                               type="button"
                               variant="ghost"
                               size="sm"
-                              className="h-8 px-2 text-xs hover:bg-accent"
+                              className="h-8 px-2 text-xs"
                               onClick={(e) => {
                                 e.preventDefault();
                                 e.stopPropagation();
