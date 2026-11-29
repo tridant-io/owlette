@@ -1,6 +1,7 @@
 /**
  * Account — deleting your own account (`DELETE /api/users/me`): the site it owns alone, its
  * agent tokens, and the hoot share links it made, whose public page answers 404 afterwards.
+ * When the delete is refused, the dialog says why and names the site.
  *
  * A site the person owns alone goes whole, through the site delete: its members, webhooks,
  * settings and `config/{siteId}` as well as its machines, and its fleet sessions outside it.
@@ -18,11 +19,12 @@
  */
 
 import crypto from 'crypto';
-import { test, expect, type APIRequestContext } from '../../helpers/test';
+import { test, expect, type APIRequestContext, type Page } from '../../helpers/test';
 import { FieldValue } from 'firebase-admin/firestore';
 import { AUTH_EMULATOR_URL, getAdminAuth, getAdminDb } from '../../helpers/emulator';
 import { dedicatedUser, seedChatShare, seedDedicatedUser } from '../../helpers/coverageSeed';
-import { seedSite } from '../../helpers/seed';
+import { seedSite, type TestUser } from '../../helpers/seed';
+import { ACCOUNT_DELETE_MOVING, ACCOUNT_DELETE_SHARED } from '@/lib/accountDeletion';
 
 test.use({ storageState: { cookies: [], origins: [] } });
 
@@ -30,6 +32,60 @@ const RUN = Date.now().toString();
 const MEMBER_SITE = `e2e-selfdelete-member-${RUN}`;
 const OWN_SITE = `e2e-selfdelete-own-${RUN}`;
 const MACHINE_ID = 'e2e-selfdelete-machine';
+
+/** a machine switching into the site, as the move's credential fetch leaves it. */
+async function seedSwitchingMove(targetSiteId: string, requestedBy: string) {
+  const requestedAt = Date.now();
+  const move = getAdminDb().doc(`machine_moves/e2e-selfdelete-source:${MACHINE_ID}`);
+  await move.set({
+    moveId: `e2e-selfdelete-source:${MACHINE_ID}`,
+    sourceSiteId: 'e2e-selfdelete-source',
+    targetSiteId,
+    machineId: MACHINE_ID,
+    status: 'switching',
+    requestedBy,
+    requestedAt,
+    expiresAt: requestedAt + 7 * 86_400_000,
+  });
+  return move;
+}
+
+/**
+ * sign in, ask for the delete from account settings, and expect the toast to say why it
+ * was refused. then shoot it at desktop and phone width, light and dark.
+ */
+async function expectRefusalInTheDialog(page: Page, user: TestUser, why: string, shot: string) {
+  await page.goto('/login');
+  await page.getByLabel(/email/i).fill(user.email);
+  await page.getByLabel(/password/i).first().fill(user.password);
+  await page.getByRole('button', { name: /sign in with email/i }).click();
+  await page.waitForURL(/\/dashboard/, { timeout: 15_000 });
+  await page.getByTestId('user-menu-trigger').click();
+  await page.getByRole('menuitem', { name: /account settings/i }).click();
+  await page.getByRole('button', { name: /^danger zone$/i }).first().click();
+  await page.getByRole('button', { name: 'delete account', exact: true }).click();
+  await page.locator('#deletePassword').fill(user.password);
+  await page.getByRole('button', { name: 'delete my account' }).click();
+
+  const toast = page.locator('[data-sonner-toast]').filter({ hasText: why });
+  await expect(toast).toBeVisible();
+  await expect(toast).toContainText('could not delete your account');
+  // the dialog stays open to try again
+  await expect(page.getByRole('button', { name: 'delete my account' })).toBeEnabled();
+
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 812 });
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme });
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.classList.contains('dark')))
+        .toBe(colorScheme === 'dark');
+      // a hovered toast holds still
+      await toast.hover();
+      await page.screenshot({ path: test.info().outputPath(`${shot}-${width}-${colorScheme}.png`) });
+    }
+  }
+}
 
 /** a token doc in the shape pairing writes, named by the hash of the token an agent holds. */
 async function seedAgentToken(siteId: string, createdBy: string): Promise<{ token: string; hash: string }> {
@@ -118,19 +174,7 @@ test('deleting your account removes the site you own alone and keeps the one you
     `sites/${MEMBER_SITE}/members/e2e-selfdelete-owner`,
     ...(await seedSiteRecords(MEMBER_SITE)),
   ];
-  // a machine switching into the site, as the move's credential fetch leaves it
-  const move = db.doc(`machine_moves/e2e-selfdelete-source:${MACHINE_ID}`);
-  const requestedAt = Date.now();
-  await move.set({
-    moveId: `e2e-selfdelete-source:${MACHINE_ID}`,
-    sourceSiteId: 'e2e-selfdelete-source',
-    targetSiteId: OWN_SITE,
-    machineId: MACHINE_ID,
-    status: 'switching',
-    requestedBy: user.uid,
-    requestedAt,
-    expiresAt: requestedAt + 7 * 86_400_000,
-  });
+  const move = await seedSwitchingMove(OWN_SITE, user.uid);
 
   try {
     const all = [...ownPaths, ...memberPaths, `users/${user.uid}`];
@@ -193,6 +237,56 @@ test('deleting your account takes down the share links you made', async ({ reque
   } finally {
     await Promise.allSettled([
       db.collection('chat_shares').doc(token).delete(),
+      db.recursiveDelete(db.collection('users').doc(user.uid)),
+      getAdminAuth().deleteUser(user.uid),
+    ]);
+  }
+});
+
+test('a refused delete names the sites whose ownership has to move first', async ({ page }) => {
+  const db = getAdminDb();
+  const site = `e2e-selfdelete-shared-${RUN}`;
+  const owner = dedicatedUser('member', `selfdelete-shared-${RUN}`);
+  owner.sites = [site];
+  owner.siteRoles = { [site]: 'owner' };
+  const member = dedicatedUser('member', `selfdelete-sharedmember-${RUN}`);
+  member.sites = [site];
+  member.siteRoles = { [site]: 'member' };
+  await seedSite({ id: site, name: 'e2e shared venue', owner: owner.uid });
+  await seedDedicatedUser(owner);
+  await seedDedicatedUser(member);
+
+  try {
+    await expectRefusalInTheDialog(page, owner, ACCOUNT_DELETE_SHARED(['e2e shared venue']), 'account-delete-shared');
+    expect(await existing([`users/${owner.uid}`, `sites/${site}`]), 'after the refusal').toHaveLength(2);
+  } finally {
+    await Promise.allSettled([
+      db.recursiveDelete(db.collection('sites').doc(site)),
+      db.recursiveDelete(db.collection('users').doc(owner.uid)),
+      db.recursiveDelete(db.collection('users').doc(member.uid)),
+      getAdminAuth().deleteUser(owner.uid),
+      getAdminAuth().deleteUser(member.uid),
+    ]);
+  }
+});
+
+test('a refused delete names the site a machine is moving into, and how to end the move', async ({ page }) => {
+  const db = getAdminDb();
+  const site = `e2e-selfdelete-moving-${RUN}`;
+  const user = dedicatedUser('member', `selfdelete-moving-${RUN}`);
+  user.sites = [site];
+  user.siteRoles = { [site]: 'owner' };
+  await seedSite({ id: site, name: 'e2e moving venue', owner: user.uid });
+  await seedDedicatedUser(user);
+  const move = await seedSwitchingMove(site, user.uid);
+
+  try {
+    await expectRefusalInTheDialog(page, user, ACCOUNT_DELETE_MOVING('into', 'e2e moving venue'), 'account-delete-moving');
+    expect(await existing([`users/${user.uid}`, `sites/${site}`]), 'after the refusal').toHaveLength(2);
+  } finally {
+    await Promise.allSettled([
+      move.delete(),
+      db.recursiveDelete(db.collection('sites').doc(site)),
       db.recursiveDelete(db.collection('users').doc(user.uid)),
       getAdminAuth().deleteUser(user.uid),
     ]);

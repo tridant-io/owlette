@@ -10089,7 +10089,7 @@ paths:
                     description: Every path on a dry run; the first 200 on a live run.
         '401': { $ref: '#/components/responses/Problem401' }
         '403': { $ref: '#/components/responses/Problem403' }
-        '409': { description: 'The caller owns a site with other members (`code: needs_successor`, `ownedSharedSites`); transfer ownership first. Or a machine is switching into or out of a site the caller owns alone (`code: move_switching`, `siteId`); the account is kept; try again once it has moved.' }
+        '409': { description: 'The caller owns a site with other members (`code: needs_successor`, `ownedSharedSites`; `detail` names them); transfer ownership first. Or a machine is switching into or out of a site the caller owns alone (`code: move_switching`, `siteId`); the account is kept; try again once it has moved.' }
         '500': { $ref: '#/components/responses/Problem500' }
 
   /api/sites/{siteId}/machines/{machineId}/processes:

@@ -46,8 +46,8 @@ import {
 import { securityConfig } from '@/lib/securityConfig.server';
 import { generateCorrelationId } from '@/lib/auditLog.server';
 import { deleteOwnAccount } from '@/lib/actions/deleteOwnAccount.server';
+import { ACCOUNT_DELETE_MOVING, ACCOUNT_DELETE_SHARED } from '@/lib/accountDeletion';
 import logger from '@/lib/logger';
-import { ACCOUNT_DELETE_MOVING } from '@/lib/machineMove';
 
 interface ActorRecord {
   actor: UserActor;
@@ -274,8 +274,7 @@ export async function DELETE(request: NextRequest) {
       type: ProblemType.Conflict,
       title: 'cannot delete: account owns shared sites',
       status: 409,
-      detail:
-        'you own one or more sites with other members; transfer ownership to another admin before deleting your account',
+      detail: ACCOUNT_DELETE_SHARED(result.ownedSharedSiteNames),
       instance: request.nextUrl.pathname,
       code: 'needs_successor',
       ownedSharedSites: result.ownedSharedSites,
@@ -307,7 +306,7 @@ export async function DELETE(request: NextRequest) {
       type: ProblemType.Conflict,
       title: 'cannot delete: a machine is moving sites',
       status: 409,
-      detail: ACCOUNT_DELETE_MOVING(result.direction, result.siteId),
+      detail: ACCOUNT_DELETE_MOVING(result.direction, result.siteName),
       instance: request.nextUrl.pathname,
       code: 'move_switching',
       siteId: result.siteId,

@@ -745,6 +745,7 @@ describe('deleteOwnAccount — sites it owns alone', () => {
       userId,
       operationId: 'op_moving',
       siteId: 'site-own',
+      siteName: 'site-own',
       direction: 'into',
     });
     expect([...OWN_PATHS, ...MEMBER_PATHS, `users/${userId}`].filter((p) => !fake.exists(p))).toEqual([]);
@@ -1307,6 +1308,8 @@ describe('deleteOwnAccount — edge cases', () => {
     expect(result.kind).toBe('needs_successor');
     if (result.kind !== 'needs_successor') throw new Error('expected needs_successor');
     expect(result.ownedSharedSites).toEqual(['site-shared']);
+    // the dialog names each site by its name
+    expect(result.ownedSharedSiteNames).toEqual(['shared']);
 
     // No deletes happened.
     expect(fake.deleteCalls).toEqual([]);

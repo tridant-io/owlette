@@ -123,6 +123,6 @@ your personal scoped API keys — the same manager as `/settings/api-keys`, with
 
 **delete account** removes your account after you re-enter your password: every site you own alone, deleted the way [delete site](/docs/dashboard/admin/sites#danger-zone) deletes it (its machines and their history and screenshots, deployments, roosts, talons, webhooks, settings and members); your hoot conversations and the share links you made from them; and your account data. you are signed out. it cannot be undone. sites you only belong to stay as they are, and the machines you paired on them stay paired.
 
-while a machine is moving into or out of a site you own alone, the deletion is refused with `move_switching` and your account is kept: try again once it has arrived.
+while a machine is moving into or out of a site you own alone, the deletion is refused with `move_switching` and your account is kept. the dialog names the site: try again once the machine has arrived, or end a move that never arrives by removing the machine from the site it is leaving.
 
-if you **own a site that has other members**, the deletion is refused with `needs_successor` — transfer ownership to another admin first. this is a hard stop, not a warning: an owned shared site cannot be left without an owner.
+if you **own a site that has other members**, the deletion is refused with `needs_successor` and the dialog names each such site — [transfer its ownership](/docs/dashboard/admin/member-management#transferring-ownership) first. this is a hard stop, not a warning: an owned shared site cannot be left without an owner.

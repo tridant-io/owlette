@@ -1272,7 +1272,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         headers: { 'idempotency-key': `account-delete-${userId}` },
       });
       if (!response.ok) {
-        throw new Error(await readApiError(response, 'Failed to delete account data'));
+        const message = await readApiError(response, 'Failed to delete account data');
+        // a 409 is a refusal the server words for the person: it says why and names the site
+        throw Object.assign(new Error(message), { refused: response.status === 409 });
       }
 
       // No client-side auth.deleteUser(): deleteOwnAccount.server.ts already
@@ -1294,6 +1296,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         toast.error('Deletion Failed', {
           description: 'Please sign out and sign in again before deleting your account.',
         });
+      } else if ((error as { refused?: boolean } | null)?.refused) {
+        toast.error('could not delete your account', { description: (error as Error).message });
       } else {
         const friendlyMessage = handleError(error);
         toast.error('Deletion Failed', {

@@ -83,6 +83,8 @@ export type DeleteOwnAccountResult =
       userId: string;
       operationId: string;
       ownedSharedSites: string[];
+      /** What each of `ownedSharedSites` is called (its name, else its id), in the same order. */
+      ownedSharedSiteNames: string[];
     }
   | {
       kind: 'move_switching';
@@ -90,6 +92,8 @@ export type DeleteOwnAccountResult =
       operationId: string;
       /** A sole-owner site a machine is switching into or out of; `deleteSite` refuses it. */
       siteId: string;
+      /** What it is called: its name, else its id. */
+      siteName: string;
       direction: 'into' | 'out of';
     }
   | {
@@ -513,7 +517,7 @@ async function revokeAndDeleteAuthUser(ctx: CascadeContext): Promise<boolean> {
 /**
  * Classify each siteId in `users/{uid}.sites[]` as sole_owner / member / missing.
  * Also returns `ownedSharedSites` (owner AND other members exist) so the caller can
- * refuse with `needs_successor`.
+ * refuse with `needs_successor`, and what each owned site is called, for a refusal's copy.
  */
 async function classifySites(
   ctx: CascadeContext,
@@ -521,9 +525,11 @@ async function classifySites(
 ): Promise<{
   classification: SiteClassification[];
   ownedSharedSites: string[];
+  ownedSiteNames: Map<string, string>;
 }> {
   const classification: SiteClassification[] = [];
   const ownedSharedSites: string[] = [];
+  const ownedSiteNames = new Map<string, string>();
 
   for (const siteId of siteIds) {
     const siteRef = ctx.db.collection('sites').doc(siteId);
@@ -538,6 +544,7 @@ async function classifySites(
       classification.push({ siteId, kind: 'member', ownerUid: owner });
       continue;
     }
+    ownedSiteNames.set(siteId, typeof data.name === 'string' && data.name.trim() ? data.name.trim() : siteId);
     // Owner case: one page of `users where sites array-contains siteId` suffices — we only
     // need to know whether ANY other member exists, not enumerate them.
     const otherMembers = await ctx.db
@@ -555,7 +562,7 @@ async function classifySites(
     }
   }
 
-  return { classification, ownedSharedSites };
+  return { classification, ownedSharedSites, ownedSiteNames };
 }
 
 export async function deleteOwnAccount(
@@ -692,13 +699,15 @@ export async function deleteOwnAccount(
   const sites = [...new Set([...userSites, ...unfinishedSites])];
 
   // 2. Classify sites; refuse on owned-shared
-  const { classification, ownedSharedSites } = await classifySites(ctx, sites);
+  const { classification, ownedSharedSites, ownedSiteNames } = await classifySites(ctx, sites);
+  const siteName = (siteId: string) => ownedSiteNames.get(siteId) ?? siteId;
   if (ownedSharedSites.length > 0) {
     return {
       kind: 'needs_successor',
       userId: input.userId,
       operationId: input.operationId,
       ownedSharedSites,
+      ownedSharedSiteNames: ownedSharedSites.map(siteName),
     };
   }
 
@@ -708,7 +717,8 @@ export async function deleteOwnAccount(
     if (entry.kind !== 'sole_owner') continue;
     const switching = await switchingMoveForSite(db, entry.siteId);
     if (switching) {
-      return moveSwitching(input, entry.siteId, switching.targetSiteId === entry.siteId ? 'into' : 'out of');
+      const direction = switching.targetSiteId === entry.siteId ? 'into' : 'out of';
+      return moveSwitching(input, entry.siteId, siteName(entry.siteId), direction);
     }
   }
 
@@ -777,7 +787,9 @@ export async function deleteOwnAccount(
       );
       // a move that began switching since step 2a. a site another delete took first is
       // gone all the same
-      if (deleted.kind === 'move_switching') return moveSwitching(input, entry.siteId, deleted.direction);
+      if (deleted.kind === 'move_switching') {
+        return moveSwitching(input, entry.siteId, siteName(entry.siteId), deleted.direction);
+      }
     }
     deletedPaths.push(`config/${entry.siteId}`);
     deletedPaths.push(`site_ids/${entry.siteId}`);
@@ -891,9 +903,10 @@ export async function deleteOwnAccount(
 function moveSwitching(
   input: DeleteOwnAccountInput,
   siteId: string,
+  siteName: string,
   direction: 'into' | 'out of',
 ): DeleteOwnAccountResult {
-  return { kind: 'move_switching', userId: input.userId, operationId: input.operationId, siteId, direction };
+  return { kind: 'move_switching', userId: input.userId, operationId: input.operationId, siteId, siteName, direction };
 }
 
 function numberOr0(v: unknown): number {
