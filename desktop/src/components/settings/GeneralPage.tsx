@@ -1,5 +1,6 @@
 import { Monitor, Moon, Sun, type LucideIcon } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
+import { SwitchRow } from '@/components/SwitchRow'
 import { Switch } from '@/components/ui/switch'
 import { appearanceTheme, setAppearanceTheme } from '@/lib/ipc'
 import { cn } from '@/lib/utils'
@@ -76,17 +77,18 @@ export function GeneralPage({
         </div>
       </SettingsRow>
       {startOnLogin !== null && (
-        <SettingsRow
+        <SwitchRow
+          id="settings-start-on-login"
           label="start on login"
           hint="the tray menu has the same switch."
-          htmlFor="settings-start-on-login"
+          className="py-3"
         >
           <Switch
             id="settings-start-on-login"
             checked={startOnLogin}
             onCheckedChange={onStartOnLoginChange}
           />
-        </SettingsRow>
+        </SwitchRow>
       )}
     </div>
   )

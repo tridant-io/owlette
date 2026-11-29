@@ -46,4 +46,12 @@ describe('GeneralPage', () => {
 
     expect(onChange).toHaveBeenCalledWith(false)
   })
+
+  it("puts start on login's switch first, right before its label", () => {
+    render(<GeneralPage startOnLogin={true} onStartOnLoginChange={vi.fn()} />)
+
+    const toggle = screen.getByRole('switch', { name: 'start on login' })
+    expect(toggle.parentElement?.firstElementChild).toBe(toggle)
+    expect(toggle.nextElementSibling?.contains(screen.getByText('start on login', { selector: 'label' }))).toBe(true)
+  })
 })

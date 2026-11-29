@@ -321,7 +321,8 @@ desktop/
 │  ├─ assets/fonts/      # self-hosted Geist / Geist Mono (variable woff2)
 │  ├─ components/        # the process list and detail, schedule editor, join/leave site, drop confirm,
 │  │                     #   missing path, restart countdown, permission banner (macOS), submit issue,
-│  │                     #   settings, status footer
+│  │                     #   settings, status footer; SwitchRow puts a switch before its label, as
+│  │                     #   web's does (settings' SettingsRow is for every other control)
 │  ├─ components/ui/     # 14 shadcn primitives, copied from web/ (see "Design system")
 │  ├─ hooks/             # config, app states, file watch, service health, file drop, launch flags
 │  ├─ lib/ipc.ts         # typed wrappers for every host command + event
@@ -657,6 +658,12 @@ re-running `npx shadcn add`:
   `icon-lg` sizes.
 - `input.tsx`: `aria-invalid:ring-[3px]` unconditionally, not only when focused.
 - `sonner.tsx`: owlette toast palette and lucide icon set.
+
+A dialog whose first control is a button, a switch, a select or a nav row opens
+focused on itself: `onOpenAutoFocus={focusDialogItself}` (`lib/dialogFocus.ts`) plus
+`outline-none` on its `DialogContent`. Radix would focus that control, and the
+webview draws keyboard focus for it even when a click opened the dialog. A dialog
+that opens on a text field keeps radix's default, or `autoFocus` on the field.
 
 ### globals.css
 

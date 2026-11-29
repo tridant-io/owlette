@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { firstTabStop } from '@/test/focus'
 
 const runAgent = vi.fn()
 vi.mock('@/lib/agentCli', () => ({ runAgent: (...args: unknown[]) => runAgent(...args) }))
@@ -41,6 +42,51 @@ describe('RestartCountdown', () => {
     expect(clock()).toBe('1:59')
     advance(59)
     expect(clock()).toBe('1:00')
+  })
+
+  it('puts the pause switch first, right before its label', () => {
+    render(<RestartCountdown open onClose={vi.fn()} />)
+
+    const toggle = screen.getByRole('switch', { name: 'pause the countdown' })
+    expect(toggle.parentElement?.firstElementChild).toBe(toggle)
+    expect(toggle.nextElementSibling?.contains(screen.getByText('pause the countdown'))).toBe(true)
+  })
+
+  it('opens focused on itself: not on the pause switch, and never on restart now', () => {
+    render(<RestartCountdown open onClose={vi.fn()} />)
+
+    const dialog = screen.getByTestId('restart-countdown')
+    expect(document.activeElement).toBe(dialog)
+    fireEvent.keyDown(dialog, { key: 'Enter' })
+    expect(runAgent).not.toHaveBeenCalled()
+    expect(firstTabStop(dialog)).toBe(screen.getByRole('switch', { name: 'pause the countdown' }))
+  })
+
+  it('spaces the description, the clock, its status and the pause row by one gap alone', () => {
+    render(<RestartCountdown open onClose={vi.fn()} />)
+
+    // each line's box runs cap height to baseline, so the dialog's gap is the space
+    // the eye sees; a line box's own leading made the gaps uneven
+    const lines = [
+      screen.getByText(/owlette could not keep it running/),
+      screen.getByTestId('restart-remaining'),
+      screen.getByText('restarting automatically'),
+    ]
+    for (const line of lines) {
+      expect(line.className).toMatch(/\[text-box:trim-(both|end)_cap_alphabetic\]/)
+      expect(line.className).not.toMatch(/(^|\s)-?[mp][tby]?-/)
+    }
+  })
+
+  it('gives those four one 20px gap, leaving the buttons row where it was', () => {
+    render(<RestartCountdown open onClose={vi.fn()} />)
+
+    const column = screen.getByTestId('restart-remaining').parentElement!
+    expect(column.className).toMatch(/(^|\s)gap-5(\s|$)/)
+    expect(column.contains(screen.getByText(/owlette could not keep it running/))).toBe(true)
+    expect(column.contains(screen.getByText('restarting automatically'))).toBe(true)
+    expect(column.contains(screen.getByRole('switch', { name: 'pause the countdown' }))).toBe(true)
+    expect(column.contains(screen.getByRole('button', { name: 'restart now' }))).toBe(false)
   })
 
   it('holds the clock while paused and resumes it afterwards', () => {

@@ -42,6 +42,8 @@ All notable changes to owlette are documented here. The format is based on [Keep
 - a wrong email or password says so, and a two-factor lockout says to wait, instead of "an error occurred".
 - a sign-up the verification check refuses no longer leaves an account you can neither use nor register again; it says why.
 - **update owlette** is on the dashboard above the machines list for a site's owners and admins, not only on the deploy page, and its messages read in lowercase. [more](https://owlette.app/docs/agent/self-update#from-the-dashboard)
+- a desktop app switch, such as **start on login**, sits right beside its label, not across the window.
+- desktop app dialogs open without a focus outline, and the restart countdown's clock is evenly spaced.
 
 ## [4.2.8] - 2026-11-28
 

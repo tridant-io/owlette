@@ -9,6 +9,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import type { MissingPathWarning } from '@/hooks/useMissingPath'
+import { focusDialogItself } from '@/lib/dialogFocus'
 import { launchCopy } from '@/lib/launchCopy'
 import type { PathField } from '@/lib/missingPath'
 
@@ -80,7 +81,12 @@ export function MissingPathDialog({ missing, processName, onClose, onBrowse }: M
 
   return (
     <Dialog open={missing !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-md" showCloseButton={false} data-testid="missing-path">
+      <DialogContent
+        className="outline-none sm:max-w-md"
+        showCloseButton={false}
+        onOpenAutoFocus={focusDialogItself}
+        data-testid="missing-path"
+      >
         <DialogHeader>
           <DialogTitle className="leading-snug">{copy?.title}</DialogTitle>
           <DialogDescription>your entry stays as you typed it, but {copy?.detail}</DialogDescription>
