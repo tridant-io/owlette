@@ -281,7 +281,9 @@ function FilterPicker({
       <ToolbarLabel id={labelId} htmlFor={id}>
         {label}
       </ToolbarLabel>
-      <div className="relative min-w-0 flex-1 md:w-52 md:flex-none">
+      {/* the date range's width: with the labels beside them, wider pickers push it onto a
+          second row at a 1280px window */}
+      <div className="relative min-w-0 flex-1 md:w-44 md:flex-none">
         <Popover modal open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
             <button

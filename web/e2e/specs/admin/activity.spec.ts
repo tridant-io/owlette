@@ -439,6 +439,11 @@ test.describe('the page, as a superadmin', () => {
     await page.goto('/admin/activity');
     await expectLabelledPicker(page, 'user');
     const site = await expectLabelledPicker(page, 'site');
+    // at the project's 1280px window the labels still leave the date range on the pickers' row
+    const t = (await pickerButton(page, 'site').boundingBox())!;
+    const d = (await page.getByRole('combobox', { name: 'date range' }).boundingBox())!;
+    expect(d.x).toBeGreaterThan(t.x + t.width);
+    expect(Math.abs(d.y + d.height / 2 - (t.y + t.height / 2))).toBeLessThan(2);
 
     await site.click();
     await expect(pickerList(page, 'site')).toBeVisible();
