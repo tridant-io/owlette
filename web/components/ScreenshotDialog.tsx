@@ -212,16 +212,16 @@ export function ScreenshotDialog({
       );
       if (!res.ok) {
         const data = await res.json();
-        throw new Error(data.error || 'Failed to delete');
+        throw new Error(data.error || 'failed to delete');
       }
       // If we were viewing the deleted screenshot, go back to latest
       if (selectedHistorical?.id === screenshotId) {
         setSelectedHistorical(null);
       }
-      toast.success('Screenshot deleted');
+      toast.success('screenshot deleted');
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
-      toast.error('Failed to delete screenshot', { description: message });
+      toast.error('failed to delete screenshot', { description: message });
     } finally {
       setDeletingId(null);
     }
@@ -236,15 +236,15 @@ export function ScreenshotDialog({
       );
       if (!res.ok) {
         const data = await res.json();
-        throw new Error(data.error || 'Failed to clear');
+        throw new Error(data.error || 'failed to clear');
       }
       const data = await res.json();
       setSelectedHistorical(null);
       setScreenshot(undefined);
-      toast.success(`Cleared ${data.deleted} screenshot${data.deleted === 1 ? '' : 's'}`);
+      toast.success(`cleared ${data.deleted} screenshot${data.deleted === 1 ? '' : 's'}`);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
-      toast.error('Failed to clear history', { description: message });
+      toast.error('failed to clear history', { description: message });
     } finally {
       setClearingAll(false);
     }

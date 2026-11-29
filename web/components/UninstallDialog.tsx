@@ -107,7 +107,7 @@ export default function UninstallDialog({
         setAvailableSoftware(softwareList);
       } catch (error: unknown) {
         console.error('Failed to fetch software:', error);
-        toast.error('Failed to fetch installed software');
+        toast.error('failed to fetch installed software');
       } finally {
         setLoading(false);
       }
@@ -182,18 +182,18 @@ export default function UninstallDialog({
 
   const handleUninstall = async () => {
     if (selectedMachines.size === 0) {
-      toast.error('Please select at least one machine');
+      toast.error('select at least one machine');
       return;
     }
 
     if (!selectedSoftware) {
-      toast.error('Please select software to uninstall');
+      toast.error('select software to uninstall');
       return;
     }
 
     const software = availableSoftware.find(s => `${s.name}_${s.version}` === selectedSoftware);
     if (!software) {
-      toast.error('Selected software not found');
+      toast.error('selected software not found');
       return;
     }
 
@@ -220,7 +220,7 @@ export default function UninstallDialog({
       await onCreateUninstall(software.name, Array.from(selectedMachines), deploymentId);
 
       console.log('Uninstall created successfully');
-      toast.success(`Uninstall initiated for ${software.name} on ${machineCount} machine${machineCount > 1 ? 's' : ''}`);
+      toast.success(`uninstall initiated for ${software.name} on ${machineCount} machine${machineCount > 1 ? 's' : ''}`);
 
       onOpenChange(false);
       setSelectedMachines(new Set());
@@ -231,7 +231,7 @@ export default function UninstallDialog({
     } catch (error: unknown) {
       console.error('Uninstall error:', error);
       const message = error instanceof Error ? error.message : String(error);
-      toast.error(message || 'Failed to create uninstall task');
+      toast.error(message || 'failed to create uninstall task');
       setConfirmDialogOpen(true); // Reopen confirm dialog so user can try again
     } finally {
       setUninstalling(false);

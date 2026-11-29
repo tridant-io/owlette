@@ -53,6 +53,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 - a request your browser can't send says the server can't be reached, not "failed to fetch".
 - a site's billing section says how linking tridant ended, as the plan page does.
 - sign-in, sign-out and account messages read in lowercase.
+- the dashboard's toasts read in lowercase, as the rest of the dashboard does.
 
 ## [4.2.8] - 2026-11-28
 

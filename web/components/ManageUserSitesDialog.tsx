@@ -90,15 +90,15 @@ export function ManageUserSitesDialog({
 
     try {
       await onAssignSite(userId, siteId);
-      toast.success('Site Assigned', {
+      toast.success('site assigned', {
         description: `${userEmail} now has access to this site.`,
       });
     } catch (err: unknown) {
       // Revert optimistic update on error
       setLocalUserSites(prev => prev.filter(id => id !== siteId));
       const message = err instanceof Error ? err.message : String(err);
-      toast.error('Assignment Failed', {
-        description: message || 'Failed to assign site to user.',
+      toast.error('assignment failed', {
+        description: message || 'failed to assign site to user.',
       });
     } finally {
       setAssigningTo(null);
@@ -123,8 +123,8 @@ export function ManageUserSitesDialog({
       setPendingRemoval({ siteId, siteName, talons: authored.talons });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
-      toast.error('Removal Failed', {
-        description: message || 'Failed to check this user’s talons.',
+      toast.error('removal failed', {
+        description: message || 'failed to check this user’s talons.',
       });
     } finally {
       setRemovingFrom(null);
@@ -138,15 +138,15 @@ export function ManageUserSitesDialog({
 
     try {
       await onRemoveSite(userId, siteId);
-      toast.success('Site Removed', {
+      toast.success('site removed', {
         description: `${userEmail} no longer has access to this site.`,
       });
     } catch (err: unknown) {
       // Revert optimistic update on error
       setLocalUserSites(prev => [...prev, siteId]);
       const message = err instanceof Error ? err.message : String(err);
-      toast.error('Removal Failed', {
-        description: message || 'Failed to remove site from user.',
+      toast.error('removal failed', {
+        description: message || 'failed to remove site from user.',
       });
     } finally {
       setRemovingFrom(null);
@@ -167,15 +167,15 @@ export function ManageUserSitesDialog({
       setRemovingFrom(siteId);
       try {
         const { reassignedTalonIds } = await reassignSiteTalons(siteId, userId, successorUid);
-        toast.success('Talons Reassigned', {
+        toast.success('talons reassigned', {
           description: `${reassignedTalonIds.length} talon${
             reassignedTalonIds.length === 1 ? '' : 's'
           } moved to a new owner.`,
         });
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
-        toast.error('Reassignment Failed', {
-          description: message || 'Site access was left unchanged.',
+        toast.error('reassignment failed', {
+          description: message || 'site access was left unchanged.',
         });
         setRemovingFrom(null);
         return;

@@ -72,7 +72,7 @@ async function apiJson<T>(url: string, init: RequestInit): Promise<T> {
   const text = await res.text();
   const body = text ? JSON.parse(text) : null;
   if (!res.ok) {
-    throw new Error(body?.detail || body?.title || `Request failed with ${res.status}`);
+    throw new Error(body?.detail || body?.title || `request failed with ${res.status}`);
   }
   return body as T;
 }
@@ -549,7 +549,7 @@ export default function AddWebhookDialog({ siteId, open, onOpenChange }: AddWebh
       onOpenChange(false);
       toast.success('webhook created');
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : 'Failed to create webhook';
+      const message = error instanceof Error ? error.message : 'failed to create webhook';
       toast.error(message);
     } finally {
       setSaving(false);

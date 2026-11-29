@@ -118,7 +118,7 @@ async function apiJson<T>(
   if (!res.ok) {
     throw new ApiRequestError(
       res.status,
-      body?.detail || body?.title || `Request failed with ${res.status}`,
+      body?.detail || body?.title || `request failed with ${res.status}`,
       body?.code,
     );
   }

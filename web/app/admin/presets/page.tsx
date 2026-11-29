@@ -59,15 +59,15 @@ export default function SystemPresetsPage() {
 
     try {
       await deletePreset(presetToDelete.id);
-      toast.success('Preset Deleted', {
+      toast.success('preset deleted', {
         description: `"${presetToDelete.name}" has been deleted.`,
       });
       setDeleteDialogOpen(false);
       setPresetToDelete(null);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
-      toast.error('Delete Failed', {
-        description: message || 'Failed to delete preset.',
+      toast.error('delete failed', {
+        description: message || 'failed to delete preset.',
       });
     } finally {
       setDeleting(false);

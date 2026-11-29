@@ -67,8 +67,8 @@ export default function UploadInstallerDialog({
 
   const pickFile = useCallback((candidate: File | undefined) => {
     if (!candidate || !platformFromExtension(candidate.name)) {
-      toast.error('Invalid File', {
-        description: 'Please select a .exe, .pkg or .deb installer',
+      toast.error('invalid file', {
+        description: 'select a .exe, .pkg or .deb installer',
       });
       return;
     }
@@ -94,22 +94,22 @@ export default function UploadInstallerDialog({
   const handleUpload = async () => {
     // Validation
     if (!file || !platform) {
-      toast.error('No File Selected', {
-        description: 'Please select an installer file',
+      toast.error('no file selected', {
+        description: 'select an installer file',
       });
       return;
     }
 
     if (!version.trim()) {
-      toast.error('Version Required', {
-        description: 'Please enter a version number',
+      toast.error('version required', {
+        description: 'enter a version number',
       });
       return;
     }
 
     if (!isValidVersion(version)) {
-      toast.error('Invalid Version Format', {
-        description: 'Version must be in format X.Y.Z (e.g., 2.0.0)',
+      toast.error('invalid version format', {
+        description: 'version must be in format X.Y.Z (e.g., 2.0.0)',
       });
       return;
     }
@@ -126,16 +126,16 @@ export default function UploadInstallerDialog({
         setUploadProgress
       );
 
-      toast.success('Upload Successful!', {
-        description: `Version ${version} (${PLATFORM_LABEL[platform]}) has been uploaded${setAsLatest ? ' and set as latest' : ''}.`,
+      toast.success('upload successful!', {
+        description: `version ${version} (${PLATFORM_LABEL[platform]}) has been uploaded${setAsLatest ? ' and set as latest' : ''}.`,
       });
 
       resetForm();
       onOpenChange(false);
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
-      toast.error('Upload Failed', {
-        description: message || 'Failed to upload installer',
+      toast.error('upload failed', {
+        description: message || 'failed to upload installer',
       });
     } finally {
       setUploading(false);
