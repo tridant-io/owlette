@@ -2467,11 +2467,10 @@ class FirebaseClient:
             self.logger.debug(f"Could not roll the config cache back: {e}")
 
     def _save_cached_config(self, config: Dict):
-        """Save config to disk cache."""
+        """Save config to disk cache, atomically, so a stop mid-save leaves the last whole file."""
         try:
             os.makedirs(os.path.dirname(self.config_cache_path), exist_ok=True)
-            with open(self.config_cache_path, 'w') as f:
-                json.dump(config, f, indent=2)
+            shared_utils.write_json_to_file(config, self.config_cache_path)
             self.logger.debug("Config cached to disk")
         except Exception as e:
             self.logger.error(f"Failed to save cached config: {e}")
