@@ -9,7 +9,7 @@
  *      on the machine status doc: the agent's own 60s countdown.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { getAdminDb } from '../../helpers/emulator';
 import { seedMachine } from '../../helpers/seed';

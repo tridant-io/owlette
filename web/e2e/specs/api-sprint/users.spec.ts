@@ -5,7 +5,7 @@
  * and 409 orphan_sites paths. Site membership lives in `site-members.spec.ts`.
  */
 import crypto from 'crypto';
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { mintApiKey, revokeApiKey, authHeaders, type MintedApiKey } from '../../helpers/apiKey';
 import { getAdminDb } from '../../helpers/emulator';
 

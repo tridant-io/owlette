@@ -13,7 +13,7 @@
  * And a sign-up the bot check refuses at bootstrap leaves no account behind.
  */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '../../helpers/test';
 import { AUTH_EMULATOR_URL, EMULATOR_PROJECT_ID, getAdminAuth, getAdminDb } from '../../helpers/emulator';
 
 // Fresh context — no storageState, so the browser starts unauthenticated.

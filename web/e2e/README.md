@@ -66,6 +66,7 @@ web/e2e/
 ├── global-setup.ts        — emulator reset + seed + storageState capture
 ├── global-teardown.ts     — cleanup
 ├── helpers/               — among them:
+│   ├── test.ts            — the suite's `test`: Playwright's, plus the fixture that releases the listens a closed context left in the emulator
 │   ├── emulator.ts        — Admin SDK init, emulator URLs, resetEmulators()
 │   ├── roles.ts           — roleState() helper (storageState per role)
 │   ├── seed.ts            — seedUser(), seedSite(), seedMachine(), seedRoost(), seedBaseline(), TEST_USERS
@@ -75,6 +76,7 @@ web/e2e/
 ├── fixtures/              — gitignored; captured per-run by global-setup
 ├── specs/                 — COVERAGE.md maps each surface to its specs
 │   ├── smoke.spec.ts
+│   ├── emulator-listens.spec.ts — a closed context leaves no listen targets in the emulator
 │   ├── a11y/              — serious/critical axe smoke per route, keyboard paths
 │   ├── access-control/    — route guards, page header, machine card, display panel, user management
 │   ├── account/           — profile, passkeys, preferences, password, theme, hoot model
@@ -107,6 +109,24 @@ web/e2e/
 ```
 
 ## Spec conventions
+
+### Imports
+
+Specs import `test`, `expect` and Playwright's types from `helpers/test`, never from
+`@playwright/test` (eslint enforces it under `specs/`):
+
+```ts
+import { test, expect, type Page } from '../../helpers/test';
+```
+
+Its worker fixture follows every context of the worker's browser, the `page` fixture's and
+any a spec opens on it (not a browser a spec launches itself, nor global-setup's). The
+Firestore emulator never ends a browser's listen stream (its WebChannel handler only logs the
+close), so every page a run closed kept its listens and every later write was checked against
+all of them: by the end of a full run the emulator held 24,000 targets and a member-row write
+took seconds. Once a context closes, the fixture sends `removeTarget` for each target its
+pages left open, on the channel they used. `specs/emulator-listens.spec.ts` fails if that
+stops working.
 
 ### Role setup
 

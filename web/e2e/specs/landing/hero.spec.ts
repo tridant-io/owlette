@@ -3,7 +3,7 @@
  * accidental edit fails CI instead of shipping. Public page, so no storage state.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { HERO_HEADLINE, HERO_SUBHEADLINE } from '../../helpers/landing';
 
 test.use({ storageState: { cookies: [], origins: [] } });

@@ -8,7 +8,7 @@
  * the same thing, so the page never tells whether the address has an account.
  */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '../../helpers/test';
 import { dedicatedUser, seedDedicatedUser } from '../../helpers/coverageSeed';
 
 // unauthenticated: /login redirects a signed-in visitor away
