@@ -78,6 +78,9 @@ def client(rest_client, tmp_path):
 
     fc.db = rest_client
     fc.connection_manager._state = ConnectionState.CONNECTED
+    # a failed read reports the error, which starts a real reconnect on its own
+    # thread: it probes public resolvers and the api host and outlives the test.
+    fc.connection_manager._trigger_reconnect = lambda reason: None
     return fc
 
 

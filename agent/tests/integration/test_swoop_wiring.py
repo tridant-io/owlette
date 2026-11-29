@@ -246,14 +246,17 @@ class StreamerProcess:
 class FakeStreamerBackend:
     """swoop_spawn stand-in that really launches fake_streamer.py.
 
-    Only the three calls the manager makes are replaced; the refusal reasons,
-    exit codes and error class it also reads off the module stay real.
+    Only the four calls the manager makes are replaced; the refusal reasons,
+    exit codes and error class it also reads off the module stay real. The
+    host-event post must be among them: every session end queues one, and the
+    real one sends it to the production api.
     """
 
     def __init__(self):
         self.procs = []
         self.sids = []
         self.bundles = 0
+        self.host_events = []
 
     def __getattr__(self, name):
         return getattr(swoop_spawn, name)
@@ -275,6 +278,10 @@ class FakeStreamerBackend:
         proc = StreamerProcess(popen)
         self.procs.append(proc)
         return proc
+
+    def post_host_events(self, events, site_id, machine_id, auth_manager):
+        self.host_events.extend(events)
+        return True
 
 
 class RecordingManager:
