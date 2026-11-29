@@ -188,16 +188,25 @@ def _fetch_credentials(auth: Any, move_id: str):
     return answer, None
 
 
-def _reason(response: Any) -> str:
-    """': <the server's reason>' from a refusal's body, or ''."""
+def _body(response: Any) -> dict:
+    """A refusal's JSON body, or {} when it has none."""
     try:
         body = response.json()
     except ValueError:
-        return ''
-    if not isinstance(body, dict):
-        return ''
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+def _reason(response: Any) -> str:
+    """': <the server's reason>' from a refusal's body, or ''."""
+    body = _body(response)
     reason = body.get('error') or body.get('code')
     return f": {reason}" if isinstance(reason, str) and reason else ''
+
+
+def _code(response: Any) -> Any:
+    """The `code` a refusal's body names, or None."""
+    return _body(response).get('code')
 
 
 def _headers(auth: Any) -> dict:
@@ -296,8 +305,11 @@ def _confirm(client: Any) -> None:
         logger.warning(f"site move {move_id}: could not confirm, asking again on the next connect: {e}")
         return
 
-    # 404 is a confirm whose answer was lost, a cancel, or a removal: done either way
-    if response.status_code not in (200, 404):
+    # move_not_found is a confirm whose answer was lost, a cancel, or a
+    # removal: done either way. any other 404 is not the route answering
+    done = response.status_code == 200 or (
+        response.status_code == 404 and _code(response) == 'move_not_found')
+    if not done:
         logger.warning(
             f"site move {move_id}: the confirm was refused (HTTP {response.status_code}"
             f"{_reason(response)}); asking again on the next connect")

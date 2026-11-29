@@ -483,10 +483,31 @@ def test_a_confirm_the_server_has_no_move_for_counts_as_done(calls):
     # a lost 200, a cancel, or a removal
     client = _switched_client(calls)
 
-    with patch('site_move_commands.requests.post', return_value=_response(404)):
+    with patch('site_move_commands.requests.post',
+               return_value=_response(404, {'code': 'move_not_found'})):
         confirm_if_switched(client)
 
     assert client.auth_manager.storage.get_move() is None
+
+
+def _page_not_found():
+    """A 404 from something in front of the route: an html page."""
+    response = _response(404)
+    response.json.side_effect = ValueError('not json')
+    return response
+
+
+@pytest.mark.parametrize('response', [
+    _response(404), _response(404, {'code': 'not_found'}), _page_not_found(),
+])
+def test_any_other_404_keeps_the_move_for_the_next_connect(calls, response):
+    client = _switched_client(calls)
+
+    with patch('site_move_commands.requests.post', return_value=response):
+        confirm_if_switched(client)
+
+    assert client.auth_manager.storage.get_move() == SWITCHED
+    assert 'clear_move' not in calls
 
 
 @pytest.mark.parametrize('status', [400, 401, 403, 409, 500])
