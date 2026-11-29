@@ -8,7 +8,7 @@
  * coverage. Uses a dedicated roost + machine, removed in `afterAll`.
  */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '../../helpers/test';
 import { getAdminDb } from '../../helpers/emulator';
 import { assertNoHorizontalOverflow } from '../../helpers/mobile';
 import { roleState } from '../../helpers/roles';

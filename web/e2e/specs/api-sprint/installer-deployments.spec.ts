@@ -8,7 +8,7 @@
  * past the per-site target cap, and idempotency replay of the cached body.
  */
 import crypto from 'crypto';
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { mintApiKey, revokeApiKey, authHeaders, type MintedApiKey } from '../../helpers/apiKey';
 import { getAdminDb } from '../../helpers/emulator';
 import { seedMachine, seedMemberRow } from '../../helpers/seed';

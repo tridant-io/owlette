@@ -13,7 +13,7 @@
  */
 
 import crypto from 'crypto';
-import { test, expect, type APIRequestContext } from '@playwright/test';
+import { test, expect, type APIRequestContext } from '../../helpers/test';
 import { FieldValue } from 'firebase-admin/firestore';
 import { AUTH_EMULATOR_URL, getAdminAuth, getAdminDb } from '../../helpers/emulator';
 import { dedicatedUser, seedDedicatedUser } from '../../helpers/coverageSeed';

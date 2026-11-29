@@ -11,7 +11,7 @@
  * surfaces uniformly.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { seedMachine } from '../../helpers/seed';
 

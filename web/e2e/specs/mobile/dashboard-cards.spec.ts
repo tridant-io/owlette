@@ -14,7 +14,7 @@
  * around every test; every machine and config doc seeded here is removed after.
  */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '../../helpers/test';
 import { Timestamp } from 'firebase-admin/firestore';
 import { getAdminDb } from '../../helpers/emulator';
 import { assertNoHorizontalOverflow } from '../../helpers/mobile';

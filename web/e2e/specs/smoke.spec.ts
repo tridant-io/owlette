@@ -5,7 +5,7 @@
  * /login or /setup-2fa. Deeper assertions belong in the per-surface specs.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../helpers/test';
 import { roleState } from '../helpers/roles';
 
 test.describe('smoke — member', () => {

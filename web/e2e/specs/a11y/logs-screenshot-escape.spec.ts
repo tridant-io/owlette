@@ -4,7 +4,7 @@
  * find the close button, and focus was left behind on the page underneath.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { seedLogEvents } from '../../helpers/coverageSeed';
 import { revokeMembership, seedMemberRow, TEST_USERS } from '../../helpers/seed';

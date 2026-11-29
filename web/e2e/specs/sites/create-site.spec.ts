@@ -12,7 +12,7 @@
  * shows the error, and keeps create site disabled.
  */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { getAdminDb } from '../../helpers/emulator';
 import { releaseFixtureSite, seedSite } from '../../helpers/seed';
