@@ -32,11 +32,36 @@ const withoutHeredocs = (command) =>
     .replace(/@(['"])\r?\n[\s\S]*?\r?\n\1@/g, "''")
 
 /**
+ * where the command substitution that starts at s[i] ends: $(...) in either
+ * shell, or a bash `...`; -1 when none starts there. what is inside is the
+ * substitution's own command, never a separator or a word break of this one.
+ */
+function substitutionEnd(s, i, shell) {
+  if (s[i] === '$' && s[i + 1] === '(') {
+    let depth = 0
+    let quote = null
+    for (let j = i + 1; j < s.length; j++) {
+      const c = s[j]
+      if (quote) { if (c === quote) quote = null; continue }
+      if (c === "'" || c === '"') quote = c
+      else if (c === '(') depth++
+      else if (c === ')' && --depth === 0) return j
+    }
+    return s.length - 1
+  }
+  if (shell === 'bash' && s[i] === '`') {
+    const j = s.indexOf('`', i + 1)
+    return j < 0 ? s.length - 1 : j
+  }
+  return -1
+}
+
+/**
  * one shell command per segment, split at the && || ; | & and newlines that sit
- * outside quotes, and in powershell at its { } blocks; a `sh -c "..."` body is
- * split the same way, a line continuation joins its lines, and a # comment is
- * dropped (its apostrophes open no quote). a segment counts only when it
- * starts with the command.
+ * outside quotes and command substitutions, and in powershell at its { }
+ * blocks; a `sh -c "..."` body is split the same way, a line continuation
+ * joins its lines, and a # comment is dropped (its apostrophes open no quote).
+ * a segment counts only when it starts with the command.
  */
 export function segments(command, shell = 'bash') {
   const esc = escapeChar(shell)
@@ -46,7 +71,11 @@ export function segments(command, shell = 'bash') {
   let quote = null
   for (let i = 0; i < s.length; i++) {
     const c = s[i]
-    if (quote) {
+    const sub = quote === "'" ? -1 : substitutionEnd(s, i, shell)
+    if (sub >= 0) {
+      cur += s.slice(i, sub + 1)
+      i = sub
+    } else if (quote) {
       cur += c
       if (c === quote) quote = null
       else if (c === esc && quote === '"' && i + 1 < s.length) cur += s[++i]
@@ -88,19 +117,42 @@ const escapeChar = (shell) => (shell === 'powershell' ? '`' : '\\')
 /**
  * the words of one segment, quotes removed. bash reads a backslash as an
  * escape; powershell reads it as a path separator and escapes with a backtick.
- * unquoted ( ) are dropped, so `(git push origin dev)` reads as the push.
+ * unquoted ( ) are dropped, so `(git push origin dev)` reads as the push. a
+ * redirection (2>&1, >file, > file, 2>/dev/null, &>log, <in, <<<"s", powershell's
+ * 2>$null and *> log) is the shell's, so it and its target are no word at all.
+ * a command substitution stays one word, as written.
  */
 export function words(seg, shell = 'bash') {
   const esc = escapeChar(shell)
   const out = []
   let cur = null
   let quote = null
+  // the word now being read is a redirection's target
+  let target = false
   const add = (c) => { cur = (cur ?? '') + c }
+  const end = () => {
+    if (cur !== null && !target) out.push(cur)
+    if (cur !== null) target = false
+    cur = null
+  }
   for (let i = 0; i < seg.length; i++) {
     const c = seg[i]
-    if (quote === "'") {
+    const sub = quote === "'" ? -1 : substitutionEnd(seg, i, shell)
+    if (sub >= 0) {
+      add(seg.slice(i, sub + 1))
+      i = sub
+    } else if (quote === "'") {
       if (c === "'") quote = null
       else add(c)
+    } else if (quote === null && (c === '>' || c === '<')) {
+      // a digit, & (bash) or * (powershell) right before it names the stream, and goes with it
+      const fd = cur !== null && (/^\d+$/.test(cur) || cur === '&' || (shell === 'powershell' && cur === '*'))
+      if (fd) cur = null
+      end()
+      while (/[<>|&]/.test(seg[i + 1] ?? '')) i++
+      // >&2 and 2>&1 name a stream, not a file
+      if (seg[i] === '&' && /[\d-]/.test(seg[i + 1] ?? '')) while (/[\d-]/.test(seg[i + 1] ?? '')) i++
+      else target = true
     } else if (c === esc && seg[i + 1] === '\n') {
       // a line continuation, in or out of double quotes
       i++
@@ -114,13 +166,12 @@ export function words(seg, shell = 'bash') {
     } else if (c === esc && i + 1 < seg.length) {
       add(seg[++i])
     } else if (/\s/.test(c) || c === '(' || c === ')') {
-      if (cur !== null) out.push(cur)
-      cur = null
+      end()
     } else {
       add(c)
     }
   }
-  if (cur !== null) out.push(cur)
+  end()
   return out
 }
 
