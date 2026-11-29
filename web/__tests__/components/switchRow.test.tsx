@@ -47,6 +47,12 @@ describe('SwitchRow', () => {
     expect(toggle).toHaveAttribute('aria-checked', 'false');
   });
 
+  it('keeps the line under the label 6px clear of it, as the desktop app does', () => {
+    render(<Row description="machines on this site never sleep" />);
+    const label = screen.getByText('keep screens awake', { selector: 'label' });
+    expect(label.parentElement).toHaveClass('space-y-1.5');
+  });
+
   it('leaves the line out when there is none', () => {
     render(<Row />);
     const label = screen.getByText('keep screens awake', { selector: 'label' });
