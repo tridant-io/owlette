@@ -306,7 +306,7 @@ hoot could not start a reply: `503` when the pinned machine is offline or no mac
 | <span id="move_pending" />`move_pending` | 409 | the machine is already moving to another site: cancel that move first, or wait while it is switching. asking again for the same site answers `200` with the move |
 | <span id="machine_busy" />`machine_busy` | 409 | an install, uninstall, update or roost sync is queued for the machine, or a deployment naming it is running. try again when it finishes |
 | <span id="agent_too_old" />`agent_too_old` | 409 | the machine's agent can't follow a move: it is older than 4.2.3, or doesn't report `capabilities.siteMove`. update it first, or leave the site and join the other one at the machine |
-| <span id="move_switching" />`move_switching` | 409 | cancelling a move the machine is already carrying out: it has fetched the new site's tokens. remove the machine from the old site to end the move. [deleting a site](/docs/dashboard/admin/sites#danger-zone) answers the same, and deletes nothing, while a machine is switching into or out of it: try again once it has arrived |
+| <span id="move_switching" />`move_switching` | 409 | cancelling a move the machine is already carrying out: it has fetched the new site's tokens. remove the machine from the old site to end the move. [deleting a site](/docs/dashboard/admin/sites#danger-zone) answers the same, and deletes nothing, while a machine is switching into or out of it: try again once it has arrived. [deleting your account](/docs/dashboard/account-settings#danger-zone) answers it too, naming the site in `siteId`, when you own that site alone |
 
 ---
 

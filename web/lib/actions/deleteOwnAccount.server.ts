@@ -2,47 +2,53 @@
  * Server-side cascade for `DELETE /api/users/me` (security-boundary-migration wave 3.10
  * + CRIT-A6). Replaces the old client-side writeBatch in AuthContext.deleteAccount.
  *
- * Site handling: sole-owner sites are hard-deleted with their agent tokens, their
- * machines/deployments/logs and their machines' screenshots;
- * member-only sites are left intact; owned-but-shared sites refuse with `needs_successor`
+ * Site handling: sole-owner sites go through `deleteSite`, the delete the site settings page
+ * runs, so each goes whole: its billing stopped and its tridant id record removed (ADR 0018),
+ * its agent tokens, fleet sessions and calls (ADR 0017), config/{siteId}, the site doc with
+ * every subcollection (members, webhooks and their secrets, talons, roosts, settings,
+ * machines, deployments, logs), its screenshots, and a platform audit row naming the person.
+ * The site route's SITE_DELETE check resolves through ownership, the same condition the
+ * classifier below decides sole_owner by.
+ * Member-only sites are left intact; owned-but-shared sites refuse with `needs_successor`
  * — ownership must be transferred first (mirrors the admin cascade's `orphan_sites` guard).
- * Each deleted site's billing is stopped first and the site removed from tridant id, as
- * `deleteSite` does, and once the user doc is gone the account is unlinked from its tridant
- * organization, as the admin cascade does (ADR 0018).
+ * A sole-owner site a machine is switching into or out of refuses with `move_switching`, as
+ * `deleteSite` does. Once the user doc is gone the account is unlinked from its tridant
+ * organization, as the admin cascade does.
  *
  * Also drained so a self-deleted user leaves no residue: users/{uid}/{passkeys,
  * trustedDevices,verified_networks,api_keys}, top-level api_keys lookups, mfa_pending/{uid},
- * chats by userId, and Storage users/{uid}/*.
+ * chats by userId, the hoot share links they made (chat_shares by createdBy), and Storage
+ * users/{uid}/*.
  * The Firebase Auth user is revoked + deleted server-side afterwards; the client's own
  * post-response deleteUser() raced that and should be dropped.
  *
  * Capability USER_SELF_DELETE; the route shim enforces self-only deletion.
- * Everything chunks at BATCH_SIZE (100), under Firestore's 500-write batch ceiling.
+ * The cascade's own drains chunk at BATCH_SIZE (100), under Firestore's 500-write batch
+ * ceiling.
  * Idempotent via users/{userId}/account_deletion/operation: a repeat call replays a
  * completed outcome, or resumes a partial run (already-deleted docs simply don't show up
- * in the next scan), so the cascade is eventually consistent.
+ * in the next scan, and a site is found by its owner as well as by sites[]), so the
+ * cascade is eventually consistent.
  * `dryRun` runs the same scans + classification and reports counts without mutating.
  */
 
 import { FieldValue, type CollectionReference, type Firestore } from 'firebase-admin/firestore';
 import type { Auth } from 'firebase-admin/auth';
 import type { Storage } from 'firebase-admin/storage';
+import { deleteSite } from '@/lib/actions/deleteSite.server';
 import { ALERT_DIGESTS, DIGEST_EVENTS } from '@/lib/alerts/digest.server';
+import type { AuditActor } from '@/lib/auditLog.server';
 import { getAdminAuth, getAdminDb, getAdminStorage } from '@/lib/firebase-admin';
+import { CHAT_SHARES_COLLECTION } from '@/lib/hoot/shareStore.server';
 import logger from '@/lib/logger';
-import { cancelMovesForSite } from '@/lib/machineMoves.server';
-import { deleteScreenshotsBestEffort } from '@/lib/screenshotStorage.server';
-import { stopBillingBeforeDelete } from '@/lib/siteBilling.server';
-import { removeTridantSite } from '@/lib/tridantSiteRemoval.server';
+import { switchingMoveForSite } from '@/lib/machineMoves.server';
 import { unlinkTridantAccount } from '@/lib/userDeleteCascade.server';
 
 /** Hard cap per Firestore batch — well under the 500-write limit. */
 export const BATCH_SIZE = 100;
 
-/** Subcollections under each owned site that the cascade drains. */
+/** Subcollections under each owned site that the cascade counts; `deleteSite` takes them all. */
 const SITE_SUBCOLLECTIONS = ['machines', 'deployments', 'logs'] as const;
-
-type SiteSubcollection = (typeof SITE_SUBCOLLECTIONS)[number];
 
 export interface DeleteOwnAccountInput {
   /** The user deleting themselves. The route shim asserts this matches the session uid. */
@@ -51,6 +57,10 @@ export interface DeleteOwnAccountInput {
   dryRun?: boolean;
   /** Stable join key for the progress doc + audit row. */
   operationId: string;
+  /** The person, for the platform audit row `deleteSite` writes for each site. Pass it. */
+  actor?: AuditActor;
+  /** The request's correlation id, so those rows join the self-delete's own. */
+  correlationId?: string;
   /** Test seam — production omits. */
   db?: Firestore;
   /** Test seam — production omits. */
@@ -73,6 +83,18 @@ export type DeleteOwnAccountResult =
       userId: string;
       operationId: string;
       ownedSharedSites: string[];
+      /** What each of `ownedSharedSites` is called (its name, else its id), in the same order. */
+      ownedSharedSiteNames: string[];
+    }
+  | {
+      kind: 'move_switching';
+      userId: string;
+      operationId: string;
+      /** A sole-owner site a machine is switching into or out of; `deleteSite` refuses it. */
+      siteId: string;
+      /** What it is called: its name, else its id. */
+      siteName: string;
+      direction: 'into' | 'out of';
     }
   | {
       kind: 'ok';
@@ -83,7 +105,7 @@ export type DeleteOwnAccountResult =
       /** True when an earlier completed run was replayed (no work this call). */
       alreadyCompleted: boolean;
       dryRun: boolean;
-      /** Sites the cascade visited (sourced from users/{userId}.sites[]). */
+      /** Sites the cascade visited: users/{userId}.sites[] and the sites the person owns. */
       sites: string[];
       /** Per-site classification — sole_owner / member / missing. */
       siteClassification: SiteClassification[];
@@ -105,6 +127,7 @@ export type DeleteOwnAccountResult =
         agentRefreshTokens: number;
         chats: number;
         chatMessages: number;
+        chatShares: number;
         storageObjects: number;
       };
       /** Whether the Firebase Auth user record was revoked + deleted (live runs only). */
@@ -151,57 +174,31 @@ function emptyDeletedCounts() {
     agentRefreshTokens: 0,
     chats: 0,
     chatMessages: 0,
+    chatShares: 0,
     storageObjects: 0,
   };
 }
 
-/** Drain a subcollection in chunks of BATCH_SIZE. Returns docs visited (= deleted live). */
-async function drainSiteSubcollection(
-  db: Firestore,
-  siteId: string,
-  sub: SiteSubcollection,
-  dryRun: boolean,
-  deletedPaths: string[],
-): Promise<number> {
-  const colRef = db.collection('sites').doc(siteId).collection(sub);
+/**
+ * Page through a query by document name in chunks of BATCH_SIZE, adding each path to
+ * `paths`. Read-only: it counts what `deleteSite` takes, which reports no counts. Returns
+ * docs seen.
+ */
+async function scanQuery(query: FirebaseFirestore.Query, paths: string[]): Promise<number> {
   let total = 0;
-
-  if (dryRun) {
-    let lastDoc: FirebaseFirestore.QueryDocumentSnapshot | null = null;
-    for (;;) {
-      let query = colRef.orderBy('__name__').limit(BATCH_SIZE);
-      if (lastDoc) query = query.startAfter(lastDoc);
-
-      const snap = await query.get();
-      if (snap.empty) break;
-
-      for (const doc of snap.docs) {
-        deletedPaths.push(`sites/${siteId}/${sub}/${doc.id}`);
-      }
-      total += snap.size;
-
-      if (snap.size < BATCH_SIZE) break;
-      lastDoc = snap.docs[snap.docs.length - 1] ?? null;
-      if (!lastDoc) break;
-    }
-    return total;
-  }
-
+  let lastDoc: FirebaseFirestore.QueryDocumentSnapshot | null = null;
   for (;;) {
-    const snap = await colRef.limit(BATCH_SIZE).get();
-    if (snap.empty) break;
+    let page = query.orderBy('__name__').limit(BATCH_SIZE);
+    if (lastDoc) page = page.startAfter(lastDoc);
 
-    const batch = db.batch();
-    for (const doc of snap.docs) {
-      batch.delete(doc.ref);
-      deletedPaths.push(`sites/${siteId}/${sub}/${doc.id}`);
-    }
-    await batch.commit();
-
+    const snap = await page.get();
+    for (const doc of snap.docs) paths.push(doc.ref.path);
     total += snap.size;
-    if (snap.size < BATCH_SIZE) break;
-  }
 
+    if (snap.size < BATCH_SIZE) break;
+    lastDoc = snap.docs[snap.docs.length - 1] ?? null;
+    if (!lastDoc) break;
+  }
   return total;
 }
 
@@ -329,9 +326,9 @@ async function drainApiKeys(
 }
 
 /**
- * Delete docs matching a query on a top-level collection (agent_refresh_tokens by
- * `siteId`, chats by `userId`). Firestore does not cascade subcollections, so callers
- * pass `drainSubcollection='messages'` for chats. Returns docs deleted (or counted).
+ * Delete docs matching a query on a top-level collection (chats by `userId`, chat_shares
+ * by `createdBy`). Firestore does not cascade subcollections, so callers pass
+ * `drainSubcollection='messages'` for chats. Returns docs deleted (or counted).
  */
 async function drainQueryWhereEquals(
   ctx: CascadeContext,
@@ -518,9 +515,10 @@ async function revokeAndDeleteAuthUser(ctx: CascadeContext): Promise<boolean> {
 }
 
 /**
- * Classify each siteId in `users/{uid}.sites[]` as sole_owner / member / missing.
+ * Classify each siteId (`users/{uid}.sites[]` and the sites the person owns) as sole_owner /
+ * member / missing.
  * Also returns `ownedSharedSites` (owner AND other members exist) so the caller can
- * refuse with `needs_successor`.
+ * refuse with `needs_successor`, and what each owned site is called, for a refusal's copy.
  */
 async function classifySites(
   ctx: CascadeContext,
@@ -528,9 +526,11 @@ async function classifySites(
 ): Promise<{
   classification: SiteClassification[];
   ownedSharedSites: string[];
+  ownedSiteNames: Map<string, string>;
 }> {
   const classification: SiteClassification[] = [];
   const ownedSharedSites: string[] = [];
+  const ownedSiteNames = new Map<string, string>();
 
   for (const siteId of siteIds) {
     const siteRef = ctx.db.collection('sites').doc(siteId);
@@ -545,6 +545,7 @@ async function classifySites(
       classification.push({ siteId, kind: 'member', ownerUid: owner });
       continue;
     }
+    ownedSiteNames.set(siteId, typeof data.name === 'string' && data.name.trim() ? data.name.trim() : siteId);
     // Owner case: one page of `users where sites array-contains siteId` suffices — we only
     // need to know whether ANY other member exists, not enumerate them.
     const otherMembers = await ctx.db
@@ -562,7 +563,7 @@ async function classifySites(
     }
   }
 
-  return { classification, ownedSharedSites };
+  return { classification, ownedSharedSites, ownedSiteNames };
 }
 
 export async function deleteOwnAccount(
@@ -655,6 +656,7 @@ export async function deleteOwnAccount(
             agentRefreshTokens: numberOr0(counts.agentRefreshTokens),
             chats: numberOr0(counts.chats),
             chatMessages: numberOr0(counts.chatMessages),
+            chatShares: numberOr0(counts.chatShares),
             storageObjects: numberOr0(counts.storageObjects),
           },
           authRevoked: Boolean(data.authRevoked),
@@ -686,21 +688,39 @@ export async function deleteOwnAccount(
     };
   }
   const userData = userSnap.data() ?? {};
-  const sites = Array.isArray(userData.sites)
+  const userSites = Array.isArray(userData.sites)
     ? (userData.sites as unknown[]).filter(
         (s): s is string => typeof s === 'string',
       )
     : [];
+  // the sites the person owns join sites[], found as the admin cascade finds them: sites[]
+  // can miss one, and deleteSite takes a site off its members' sites[] before the site's
+  // tree goes, so a retry after a failure there finds it only by its owner
+  const owned = await db.collection('sites').where('owner', '==', input.userId).get();
+  const sites = [...new Set([...userSites, ...owned.docs.map((doc) => doc.id)])];
 
   // 2. Classify sites; refuse on owned-shared
-  const { classification, ownedSharedSites } = await classifySites(ctx, sites);
+  const { classification, ownedSharedSites, ownedSiteNames } = await classifySites(ctx, sites);
+  const siteName = (siteId: string) => ownedSiteNames.get(siteId) ?? siteId;
   if (ownedSharedSites.length > 0) {
     return {
       kind: 'needs_successor',
       userId: input.userId,
       operationId: input.operationId,
       ownedSharedSites,
+      ownedSharedSiteNames: ownedSharedSites.map(siteName),
     };
+  }
+
+  // 2a. deleteSite refuses a site a machine is switching into or out of: its agent holds
+  // only the target's tokens by then. asked of every site first, so a refusal deletes nothing
+  for (const entry of classification) {
+    if (entry.kind !== 'sole_owner') continue;
+    const switching = await switchingMoveForSite(db, entry.siteId);
+    if (switching) {
+      const direction = switching.targetSiteId === entry.siteId ? 'into' : 'out of';
+      return moveSwitching(input, entry.siteId, siteName(entry.siteId), direction);
+    }
   }
 
   // 3. Stamp the progress doc in-flight (live runs only)
@@ -733,9 +753,8 @@ export async function deleteOwnAccount(
     }
   }
 
-  // 4. Per-site cascade: sole-owner sites drain agent tokens, machines/deployments/logs +
-  // the site doc; member sites stay (step 6 deletes the user doc anyway) but are counted
-  // for the audit.
+  // 4. Per-site cascade: sole-owner sites are counted, then go through deleteSite; member
+  // sites stay (step 6 deletes the user doc anyway) but are counted for the audit.
   const totals: SiteScanCounts = emptyCounts();
   let sitesDeleted = 0;
   let memberSitesRemoved = 0;
@@ -747,46 +766,33 @@ export async function deleteOwnAccount(
       memberSitesRemoved += 1;
       continue;
     }
-    const siteRef = db.collection('sites').doc(entry.siteId);
-    // before anything of the site is destroyed, as deleteSite does. best effort.
-    if (!dryRun) await stopBillingBeforeDelete(entry.siteId, (await siteRef.get()).data());
-    if (!dryRun) await removeTridantSite(entry.siteId);
-    // a pending move into the site could otherwise mint it a token after it is gone
-    if (!dryRun) await cancelMovesForSite(db, entry.siteId);
+    for (const sub of SITE_SUBCOLLECTIONS) {
+      totals[sub] += await scanQuery(db.collection('sites').doc(entry.siteId).collection(sub), deletedPaths);
+    }
     // by site, never by who paired the machine: a token the person made on a site they
     // don't own belongs to that site, and an agent refused a refresh unpairs
-    const tokens = await drainQueryWhereEquals(ctx, 'agent_refresh_tokens', 'siteId', entry.siteId);
-    agentRefreshTokens += tokens.deleted;
-    for (const sub of SITE_SUBCOLLECTIONS) {
-      const n = await drainSiteSubcollection(
-        db,
-        entry.siteId,
-        sub,
-        dryRun,
-        deletedPaths,
-      );
-      totals[sub] += n;
-    }
+    agentRefreshTokens += await scanQuery(
+      db.collection('agent_refresh_tokens').where('siteId', '==', entry.siteId),
+      deletedPaths,
+    );
     if (!dryRun) {
-      // Tombstone the id BEFORE freeing it — the same guarantee `deleteSite`
-      // makes (see deleteSite.server.ts), for the same reason. Site ids are
-      // caller-supplied slugs, deletion does not clear OTHER users' `sites[]`
-      // entries, and `POST /api/sites` is open to any authenticated user — so an
-      // untombstoned slug can be re-registered by anyone, and the previous
-      // site's members come with it as a cross-tenant grant nobody performed.
-      // This path deleted the site document without a tombstone, which made
-      // self-delete the one way to free a slug unsafely. Written first: a
-      // tombstone with no delete is harmless, a delete with no tombstone is the
-      // bug. Timestamp only — the document is client-readable for the
-      // id-availability check and must carry nothing else.
-      await db.collection('site_ids').doc(entry.siteId).set({
-        deletedAt: FieldValue.serverTimestamp(),
-      });
-      await siteRef.delete();
-      // last: the drain took only the machine documents, so their screenshot records
-      // are still listed, and the images live in Storage. a failure keeps nothing
-      await deleteScreenshotsBestEffort(entry.siteId, null, 'deleteOwnAccount', db);
+      const deleted = await deleteSite(
+        {
+          auditActor: `user:${input.userId}`,
+          endpoint: '/api/users/me',
+          method: 'DELETE',
+          actor: input.actor,
+          correlationId: input.correlationId,
+        },
+        { siteId: entry.siteId, db },
+      );
+      // a move that began switching since step 2a. a site another delete took first is
+      // gone all the same
+      if (deleted.kind === 'move_switching') {
+        return moveSwitching(input, entry.siteId, siteName(entry.siteId), deleted.direction);
+      }
     }
+    deletedPaths.push(`config/${entry.siteId}`);
     deletedPaths.push(`site_ids/${entry.siteId}`);
     deletedPaths.push(`sites/${entry.siteId}`);
     sitesDeleted += 1;
@@ -805,6 +811,9 @@ export async function deleteOwnAccount(
   const chats = await drainQueryWhereEquals(ctx, 'chats', 'userId', ctx.userId, {
     drainSubcollection: 'messages',
   });
+  // a share holds its own copy of the conversation, so it goes with the chats. the public
+  // page answers a missing link as it does a revoked one
+  const chatShares = await drainQueryWhereEquals(ctx, CHAT_SHARES_COLLECTION, 'createdBy', ctx.userId);
   const storageObjects = await drainUserStorage(ctx);
 
   // 6. Delete the user doc
@@ -840,6 +849,7 @@ export async function deleteOwnAccount(
     agentRefreshTokens,
     chats: chats.deleted,
     chatMessages: chats.subDeleted,
+    chatShares: chatShares.deleted,
     storageObjects,
   };
 
@@ -889,6 +899,15 @@ export async function deleteOwnAccount(
     authRevoked,
     deletedPaths,
   };
+}
+
+function moveSwitching(
+  input: DeleteOwnAccountInput,
+  siteId: string,
+  siteName: string,
+  direction: 'into' | 'out of',
+): DeleteOwnAccountResult {
+  return { kind: 'move_switching', userId: input.userId, operationId: input.operationId, siteId, siteName, direction };
 }
 
 function numberOr0(v: unknown): number {
