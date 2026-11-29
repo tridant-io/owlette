@@ -181,4 +181,16 @@ describe('ScheduleEditor — the outside-window banner is frozen and flag-indepe
 
     expect(screen.getByText(OUTSIDE_WINDOW_BANNER, { exact: true })).toBeInTheDocument();
   });
+
+  // sites stored a timezone the api never checked, and that data stays: the
+  // window is then read on the browser's clock, as the timestamps do.
+  it('reads the window on the browser clock when the site timezone is not a real zone', () => {
+    renderEditor({
+      siteTimezone: 'Mars/Base',
+      currentLaunchMode: 'scheduled',
+      schedules: alwaysOutsideWindow(),
+    });
+
+    expect(screen.getByText(OUTSIDE_WINDOW_BANNER, { exact: true })).toBeInTheDocument();
+  });
 });

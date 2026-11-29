@@ -1,4 +1,5 @@
 import type { PublicProcessConfig, ScheduleBlock } from '@/lib/processConfig.server';
+import { MAX_PATH_VALUE_CHARS } from '@/lib/pathCheck';
 
 export const VALID_PROCESS_LAUNCH_MODES = ['off', 'always', 'scheduled'] as const;
 export type ProcessLaunchMode = (typeof VALID_PROCESS_LAUNCH_MODES)[number];
@@ -65,6 +66,23 @@ const STRING_FIELDS = [
   'time_to_init',
   'relaunch_attempts',
 ] as const;
+
+type StringField = (typeof STRING_FIELDS)[number];
+
+// every process on a machine lives in one config document, which tops out at
+// 1 MiB, so one oversized value would leave the machine's config unwritable. the
+// paths take what the path check takes; the arguments field holds a command line.
+export const PROCESS_FIELD_MAX_LENGTH: Record<StringField, number> = {
+  name: 200,
+  exe_path: MAX_PATH_VALUE_CHARS,
+  file_path: 4096,
+  cwd: MAX_PATH_VALUE_CHARS,
+  priority: 64,
+  visibility: 64,
+  time_delay: 64,
+  time_to_init: 64,
+  relaunch_attempts: 64,
+};
 
 const CREATE_ALLOWED_FIELDS = new Set<string>([
   ...STRING_FIELDS,
@@ -146,9 +164,27 @@ function assertAllowedFields(
   return { ok: true, value: undefined };
 }
 
+// an edit passes the stored process, and a value equal to the stored one passes at
+// any length: the agent writes the config document too, so a process may already
+// hold a longer value, and the edit form sends every field back with the one that
+// changed.
+export function checkProcessFieldLengths(
+  fields: Partial<Record<StringField, unknown>>,
+  stored: Partial<Record<StringField, unknown>> = {},
+): ProcessPayloadValidationResult<undefined> {
+  for (const field of STRING_FIELDS) {
+    const value = fields[field];
+    const max = PROCESS_FIELD_MAX_LENGTH[field];
+    if (typeof value === 'string' && value.length > max && value !== stored[field]) {
+      return validationError('invalid_field', `\`${field}\` must be ${max} characters or fewer.`);
+    }
+  }
+  return { ok: true, value: undefined };
+}
+
 function readString(
   body: Record<string, unknown>,
-  key: (typeof STRING_FIELDS)[number],
+  key: StringField,
   options: { required?: boolean; nonEmpty?: boolean } = {},
 ): ProcessPayloadValidationResult<string | undefined> {
   const value = body[key];
@@ -331,6 +367,9 @@ export function validateCreateProcessFields(
     }
     value.schedulePresetId = body.schedulePresetId;
   }
+
+  const lengths = checkProcessFieldLengths(value);
+  if (!lengths.ok) return lengths;
 
   return { ok: true, value };
 }

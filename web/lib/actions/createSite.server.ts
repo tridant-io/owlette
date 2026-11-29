@@ -22,6 +22,7 @@ import { addOwnerToBatch } from '@/lib/membership.server';
 import { siteCreation, tridantConfigured } from '@/lib/plan.server';
 import type { AccountPlanSiteCreation } from '@/lib/planResponse';
 import { registerSite } from '@/lib/planTrial.server';
+import { INVALID_TIMEZONE_REASON, siteTimezone } from '@/lib/timeUtils';
 
 const NAME_MAX_LENGTH = 200;
 
@@ -58,6 +59,7 @@ export interface CreateSiteContext {
 export type CreateSiteResult =
   | { kind: 'invalid_site_id'; reason: string }
   | { kind: 'invalid_name'; reason: string }
+  | { kind: 'invalid_timezone'; reason: string }
   | { kind: 'already_exists' }
   | { kind: 'id_retired' }
   | { kind: 'plan_limit'; siteCreation: Exclude<AccountPlanSiteCreation, { state: 'open' }> }
@@ -100,8 +102,11 @@ export async function createSite(
 
   const timezone =
     typeof input.timezone === 'string' && input.timezone.length > 0
-      ? input.timezone
+      ? siteTimezone(input.timezone)
       : 'UTC';
+  if (timezone === null) {
+    return { kind: 'invalid_timezone', reason: INVALID_TIMEZONE_REASON };
+  }
 
   // Write the flag only when the caller stated one. Stamping `false` on every
   // new site would spend its "never asked" state at creation and permanently
