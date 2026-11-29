@@ -14,6 +14,7 @@ jest.mock('@/lib/apiAuth.server', () => ({
 
 jest.mock('@/lib/rateLimit', () => ({
   authRateLimit: { kind: 'auth' },
+  forgotPasswordRateLimit: { kind: 'forgotPassword' },
   tokenExchangeRateLimit: { kind: 'tokenExchange' },
   tokenRefreshRateLimit: { kind: 'tokenRefresh' },
   userRateLimit: { kind: 'user' },

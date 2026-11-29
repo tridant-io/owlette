@@ -11,7 +11,7 @@
  *      the stored one when SMOKE_LLM_REPLACE_KEY=1.
  *
  * Auth rate limit: POST /api/auth/session, every passkey route and POST /api/settings/llm-key
- * draw on one bucket of 10 a minute per public IP (web/lib/rateLimit.ts). A login here spends one
+ * draw on one bucket of 120 a minute per public IP (web/lib/rateLimit.ts). A login here spends one
  * token, the AuthContext listener's session POST; the conditional passkey ceremony /login starts
  * on mount would spend a second, so it is switched off. A first-time LLM key spends one more.
  *

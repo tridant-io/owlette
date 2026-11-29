@@ -194,7 +194,7 @@ async function handleBootstrap(request: NextRequest): Promise<NextResponse> {
 }
 
 /**
- * Per-IP signup limit (10/hr prod, 100/hr dev). Caps creation of the Firestore
+ * Per-IP signup limit (50/hr prod, 100/hr dev). Caps creation of the Firestore
  * `users/{uid}` doc only — the upstream Firebase Auth account is App Check /
  * blocking functions' problem. Honors `E2E_DISABLE_RATE_LIMIT`.
  */

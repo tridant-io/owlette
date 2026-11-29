@@ -38,7 +38,7 @@ sessions are [iron-session](https://github.com/vvo/iron-session) cookies: sealed
 | **flags** | `HttpOnly`, `SameSite=Lax`, path `/`, and `Secure` in production |
 | **lifetime** | `POST /api/auth/session` takes `durationDays`, 1 to 30 (default 7), for the session's own expiry, but the cookie's max age is fixed at 7 days, so a longer session still ends with the cookie |
 
-`POST /api/auth/session` is limited to 10 requests a minute per IP. `GET` reports the session's state and `DELETE` signs out.
+`POST /api/auth/session` is limited to 120 requests a minute per IP. `GET` reports the session's state and `DELETE` signs out.
 
 ### ending sessions
 

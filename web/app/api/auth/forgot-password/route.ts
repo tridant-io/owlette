@@ -93,7 +93,7 @@ export const POST = withRateLimit(
     }
   },
   {
-    strategy: 'auth',
+    strategy: 'forgotPassword',
     identifier: 'ip',
   },
 );

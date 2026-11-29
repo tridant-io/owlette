@@ -87,8 +87,9 @@ routes wrapped in the rate-limit wrapper count against one of these buckets:
 |---|---:|---|---|
 | `api` | 300/hour | the API key ID when an `owk_` key resolves, otherwise the client IP | `/api/keys`, `POST /api/sites`, process config and control, display layout, reboot schedules |
 | `user` | 60/hour | the signed-in user, otherwise the client IP | dashboard-side hoot routes, CLI device-code approval |
-| `auth` | 10/minute | client IP | sign-in, MFA, passkey, and LLM-key settings steps |
-| `signup` | 10/hour (100 in development) | client IP | account creation |
+| `auth` | 120/minute | client IP | sign-in, MFA, passkey, and LLM-key settings steps |
+| `forgotPassword` | 10/minute | client IP | password reset emails |
+| `signup` | 50/hour (100 in development) | client IP | account creation |
 | `pairingMint` | 200/hour | client IP | a machine's pairing phrase, from the installer or "generate code" |
 | `pairingAuthorize` | 300/hour | the signed-in user, otherwise the client IP | authorizing a pairing phrase, its lookup included |
 | `tokenExchange` | 60/hour (200 in development) | client IP | CLI login and the app's sign-in handoff |
