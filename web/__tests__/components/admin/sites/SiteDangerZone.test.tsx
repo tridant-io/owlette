@@ -9,6 +9,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SiteDangerZone } from '@/components/admin/sites/SiteDangerZone';
+import { SECTION_TITLE_CLASS } from '@/components/admin/Panel';
 import { toast } from '@/lib/toast';
 
 jest.mock('@/lib/toast', () => ({
@@ -46,6 +47,15 @@ describe('SiteDangerZone', () => {
       "its machines lose their agent tokens and stop reporting until someone pairs them to another site. the site ID elm-gate is retired and can't be used again.",
     );
     expect(document.body).not.toHaveTextContent(/may remain/i);
+  });
+
+  it('sets its title above the delete it holds', () => {
+    renderZone();
+
+    const zone = screen.getByRole('region', { name: 'danger zone' });
+    expect(within(zone).getByRole('heading', { level: 2, name: 'danger zone' })).toHaveClass(SECTION_TITLE_CLASS);
+    expect(within(zone).getByText('delete this site')).toHaveClass('text-sm');
+    expect(within(zone).getAllByRole('heading')).toHaveLength(1);
   });
 
   it('calls onDelete, then toasts, then calls onDeleted, and holds the dialog while the delete runs', async () => {
