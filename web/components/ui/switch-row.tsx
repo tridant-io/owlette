@@ -23,8 +23,9 @@ function SwitchRow({ id, label, description, className, children }: SwitchRowPro
     <div className={cn("flex items-start gap-2 sm:gap-4", className)}>
       {children}
       {/* top-aligned, so a long line under the label never drags the switch off the
-          label's line; pt-0.5 centres the label on the taller switch */}
-      <div className="min-w-0 space-y-0.5 pt-0.5">
+          label's line; pt-0.5 centres the label on the taller switch. space-y-1.5 keeps
+          the line under the label clear of it, as the desktop app's row does */}
+      <div className="min-w-0 space-y-1.5 pt-0.5">
         <Label htmlFor={id} className="text-foreground wrap-anywhere">
           {label}
         </Label>
