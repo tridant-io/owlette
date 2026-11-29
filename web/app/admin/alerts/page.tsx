@@ -508,11 +508,14 @@ export default function AlertsPage() {
                 key={rule.id}
                 className="flex items-center gap-2 p-3 sm:gap-4 sm:p-4 rounded-lg border border-border bg-card"
               >
+                {/* on the name's line, as SwitchRow puts a switch on its label's; the
+                    buttons stay centred at the far end */}
                 <Switch
                   checked={rule.enabled}
                   onCheckedChange={() => handleToggleEnabled(rule.id)}
                   disabled={saving}
                   aria-label={`enable ${rule.name}`}
+                  className="self-start mt-0.5"
                 />
                 <div
                   className={`flex-1 min-w-0 ${memberLocked ? '' : 'cursor-pointer'}`}

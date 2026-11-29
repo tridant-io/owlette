@@ -1147,9 +1147,6 @@ export function DisplayLayoutPanel({
                   tabIndex={autoRestoreDisabled ? 0 : -1}
                   className="flex items-center gap-2"
                 >
-                  <span className="text-xs text-muted-foreground">
-                    auto-restore
-                  </span>
                   <Switch
                     checked={autoRestoreOn}
                     onCheckedChange={handleAutoRestoreToggle}
@@ -1157,6 +1154,9 @@ export function DisplayLayoutPanel({
                     data-testid="display-auto-restore-toggle"
                     aria-label="auto-restore"
                   />
+                  <span className="text-xs text-muted-foreground">
+                    auto-restore
+                  </span>
                 </span>
               </TooltipTrigger>
               <TooltipContent>{autoRestoreDisabledReason}</TooltipContent>
