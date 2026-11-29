@@ -485,21 +485,19 @@ class FirebaseClient:
         is what notices: a machine doc that is gone is a removal.
 
         Held back when the read fails, when the token store names another site
-        or none, and while a move onto this site waits for its confirm: the
-        new site's doc appears only then. An unreadable store reads as holding
-        no move, so that holds back too. The next refused write asks again, so
-        holding back costs seconds, while a wrong unpair costs a visit to the
-        machine.
+        or none, as one it could not read does, and while a move onto this
+        site waits for its confirm: the new site's doc appears only then. The
+        next refused write asks again, so holding back costs seconds, while a
+        wrong unpair costs a visit to the machine.
         """
         if not _refused_by_the_rules(error) or self.db is None:
             return False
         try:
-            storage = self.auth_manager.storage
-            if storage.get_site_id() != self.site_id:
-                return False
-            move = storage.get_move()
+            stored_site, move = self.auth_manager.storage.get_site_and_move()
         except Exception as e:
             self.logger.debug(f"Removal check: could not read the token store: {e}")
+            return False
+        if stored_site != self.site_id:
             return False
         if move and move.get('phase') == 'switched' and move.get('target') == self.site_id:
             self.logger.debug("Removal check: a move onto this site waits for its confirm")

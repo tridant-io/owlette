@@ -320,6 +320,20 @@ class TestCredentialsAndMove:
 
         assert storage.get_move() == self._MOVE
 
+    def test_the_site_and_the_move_come_from_one_read(self, storage):
+        with _writer(writer=_sid(_CONSOLE)):
+            assert self._save(storage, move=self._MOVE) is True
+
+        with patch.object(storage, '_load_data', wraps=storage._load_data) as load:
+            assert storage.get_site_and_move() == ('site-b', self._MOVE)
+        assert load.call_count == 1
+
+    def test_a_store_it_could_not_read_names_no_site(self, storage):
+        # read as no move alone, it would pass for a move already confirmed
+        storage.token_file.write_bytes(b'unreadable')
+
+        assert storage.get_site_and_move() == (None, None)
+
 
 class TestTokenFileSpec:
     def test_a_user_writer_grants_itself_modify(self, storage):

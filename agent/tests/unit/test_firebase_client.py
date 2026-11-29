@@ -1255,8 +1255,7 @@ class TestRemovalSeenOnARefusedWrite:
     def storage(self, mock_auth_manager):
         """A token store holding this site's credentials and no move."""
         storage = MagicMock()
-        storage.get_site_id.return_value = 'test-site'
-        storage.get_move.return_value = None
+        storage.get_site_and_move.return_value = ('test-site', None)
         mock_auth_manager.storage = storage
         return storage
 
@@ -1373,10 +1372,10 @@ class TestRemovalSeenOnARefusedWrite:
         # the new site's machine doc appears only at the move's confirm, so
         # its writes are refused for the 15-30s before it
         client, report, left = client
-        storage.get_move.return_value = {
+        storage.get_site_and_move.return_value = ('test-site', {
             'moveId': 'site-a:TEST-MACHINE', 'phase': 'switched',
             'source': 'site-a', 'target': 'test-site',
-        }
+        })
 
         client._on_connected()
 
@@ -1387,10 +1386,10 @@ class TestRemovalSeenOnARefusedWrite:
     def test_a_move_to_another_site_does_not_hold_the_removal_back(self, client, storage):
         # a move left behind by a later pairing to this site
         client, report, left = client
-        storage.get_move.return_value = {
+        storage.get_site_and_move.return_value = ('test-site', {
             'moveId': 'test-site:TEST-MACHINE', 'phase': 'switched',
             'source': 'test-site', 'target': 'site-b',
-        }
+        })
 
         client._on_connected()
 
@@ -1403,16 +1402,33 @@ class TestRemovalSeenOnARefusedWrite:
         # another site: a client left on the site a move just left. none: a
         # store that could not be read, which reads as holding no move too
         client, report, left = client
-        storage.get_site_id.return_value = stored_site
+        storage.get_site_and_move.return_value = (stored_site, None)
 
         client._on_connected()
 
         left.assert_not_called()
         assert not self._read_machine_doc(mock_rest_client)
 
+    def test_a_store_read_that_fails_during_a_move_is_not_a_removal(self, client, mock_auth_manager):
+        # a scanner holding the store open just after the move wrote it fails
+        # a read, which reads as empty: as a second read it hid the move
+        import secure_storage
+        client, report, left = client
+        move = {'moveId': 'site-a:TEST-MACHINE', 'phase': 'switched',
+                'source': 'site-a', 'target': 'test-site'}
+        reads = iter([{'site_id': 'test-site', 'move': move}])
+        store = secure_storage.SecureStorage.__new__(secure_storage.SecureStorage)
+        store._load_data = lambda: next(reads, {})
+        mock_auth_manager.storage = store
+
+        client._on_connected()
+
+        left.assert_not_called()
+        assert client._removed is False
+
     def test_a_store_that_raises_holds_the_removal_back(self, client, storage):
         client, report, left = client
-        storage.get_move.side_effect = OSError('held open')
+        storage.get_site_and_move.side_effect = OSError('held open')
 
         client._on_connected()
 

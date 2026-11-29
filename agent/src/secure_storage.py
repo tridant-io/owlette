@@ -676,6 +676,13 @@ class SecureStorage:
         move = self._load_data().get('move')
         return move if isinstance(move, dict) else None
 
+    def get_site_and_move(self) -> tuple:
+        """(site ID, site move) from one read of the store, so a read that
+        fails can't pass for a store holding no move: it reads (None, None)."""
+        data = self._load_data()
+        move = data.get('move')
+        return data.get('site_id'), move if isinstance(move, dict) else None
+
     def clear_move(self) -> bool:
         """
         Forget the site move, keeping the credentials.
