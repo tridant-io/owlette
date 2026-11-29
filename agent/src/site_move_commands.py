@@ -228,11 +228,13 @@ def _point_config_at(target: str) -> None:
 def confirm_on_connect(client: Any) -> None:
     """Confirm a switched move each time this client connects.
 
-    Called after the client's start(), which writes its presence and first
-    metrics, so the new site has the machine before the old one loses it. The
-    client connects in its constructor, before any listener exists, so the
-    state it has already reached counts as a connect. A confirm that fails is
-    asked again on the next connect.
+    Called after the client's start(). The server makes the machine's doc on
+    the new site at this confirm, as it removes the old site's copy, so until
+    then the new site refuses the client's writes, start()'s presence and
+    first metrics among them; each refusal reconnects, and each connect asks
+    again. The client connects in its constructor, before any listener exists,
+    so the state it has already reached counts as a connect. A confirm that
+    fails is asked again on the next connect.
     """
     manager = client.connection_manager
 
