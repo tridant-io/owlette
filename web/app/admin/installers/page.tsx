@@ -177,8 +177,8 @@ export default function InstallerVersionsPage() {
 
   const handleSetAsLatest = (version: string) => {
     if (latestVersion?.version === version) {
-      toast.info('Already Latest', {
-        description: 'This version is already set as latest.',
+      toast.info('already latest', {
+        description: 'this version is already set as latest.',
       });
       return;
     }
@@ -193,13 +193,13 @@ export default function InstallerVersionsPage() {
 
     try {
       await setAsLatest(versionToSetLatest);
-      toast.success('Latest Version Updated', {
-        description: `Version ${versionToSetLatest} is now the latest.`,
+      toast.success('latest version updated', {
+        description: `version ${versionToSetLatest} is now the latest.`,
       });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
-      toast.error('Update Failed', {
-        description: message || 'Failed to update latest version.',
+      toast.error('update failed', {
+        description: message || 'failed to update latest version.',
       });
     } finally {
       setSettingLatest(null);
@@ -231,8 +231,8 @@ export default function InstallerVersionsPage() {
 
   const handleDelete = (version: string) => {
     if (latestVersion?.version === version) {
-      toast.error('Cannot Delete', {
-        description: 'Cannot delete the current latest version. Set a different version as latest first.',
+      toast.error('cannot delete', {
+        description: 'cannot delete the current latest version. set a different version as latest first.',
       });
       return;
     }
@@ -247,13 +247,13 @@ export default function InstallerVersionsPage() {
 
     try {
       await deleteVersion(versionToDelete);
-      toast.success('Version Deleted', {
-        description: `Version ${versionToDelete} has been deleted.`,
+      toast.success('version deleted', {
+        description: `version ${versionToDelete} has been deleted.`,
       });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
-      toast.error('Delete Failed', {
-        description: message || 'Failed to delete version.',
+      toast.error('delete failed', {
+        description: message || 'failed to delete version.',
       });
     } finally {
       setDeletingVersion(null);
@@ -282,14 +282,14 @@ export default function InstallerVersionsPage() {
     setCleaningUp(true);
     try {
       const count = await cleanupVersions(cleanupCandidates);
-      toast.success('Cleanup Complete', {
-        description: `Deleted ${count} old installer${count !== 1 ? 's' : ''}.`,
+      toast.success('cleanup complete', {
+        description: `deleted ${count} old installer${count !== 1 ? 's' : ''}.`,
       });
       setCleanupDialogOpen(false);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
-      toast.error('Cleanup Failed', {
-        description: message || 'Failed to clean up versions.',
+      toast.error('cleanup failed', {
+        description: message || 'failed to clean up versions.',
       });
     } finally {
       setCleaningUp(false);
@@ -301,12 +301,12 @@ export default function InstallerVersionsPage() {
   const copyDownloadLink = async (downloadUrl: string, version: string) => {
     try {
       await navigator.clipboard.writeText(downloadUrl);
-      toast.success('Link Copied', {
-        description: `Download link for version ${version} copied to clipboard.`,
+      toast.success('link copied', {
+        description: `download link for version ${version} copied to clipboard.`,
       });
     } catch {
-      toast.error('Copy Failed', {
-        description: 'Failed to copy link to clipboard.',
+      toast.error('copy failed', {
+        description: 'failed to copy link to clipboard.',
       });
     }
   };

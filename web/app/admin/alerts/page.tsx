@@ -208,7 +208,7 @@ export default function AlertsPage() {
       } catch (err: unknown) {
         if (cancelled) return;
         console.error('Failed to fetch alert rules:', err);
-        toast.error('Failed to load alert rules');
+        toast.error('failed to load alert rules');
         // as before, a failed read shows the site with no rules
         setLoaded({ siteId, rules: [] });
       }
@@ -232,13 +232,13 @@ export default function AlertsPage() {
       });
       if (!response.ok) {
         const body = await response.json().catch(() => ({}));
-        throw new Error(typeof body.detail === 'string' ? body.detail : 'Failed to save alert rules');
+        throw new Error(typeof body.detail === 'string' ? body.detail : 'failed to save alert rules');
       }
       setLoaded((prev) => (prev.siteId === siteId ? { siteId, rules: updatedRules } : prev));
       return true;
     } catch (err: unknown) {
       console.error('Failed to save alert rules:', err);
-      toast.error(err instanceof Error ? err.message : 'Failed to save alert rules');
+      toast.error(err instanceof Error ? err.message : 'failed to save alert rules');
       return false;
     } finally {
       setSaving(false);
@@ -278,17 +278,17 @@ export default function AlertsPage() {
 
   const handleSaveRule = async () => {
     if (!formName.trim()) {
-      toast.error('Rule name is required');
+      toast.error('rule name is required');
       return;
     }
     const numValue = parseFloat(formValue);
     if (isNaN(numValue)) {
-      toast.error('Threshold value must be a number');
+      toast.error('threshold value must be a number');
       return;
     }
     const cooldown = parseInt(formCooldown, 10);
     if (isNaN(cooldown) || cooldown < 1) {
-      toast.error('Cooldown must be at least 1 minute');
+      toast.error('cooldown must be at least 1 minute');
       return;
     }
 
@@ -296,7 +296,7 @@ export default function AlertsPage() {
     if (formEmail) channels.push('email');
     if (formWebhook) channels.push('webhook');
     if (channels.length === 0) {
-      toast.error('Select at least one notification channel');
+      toast.error('select at least one notification channel');
       return;
     }
 
@@ -321,7 +321,7 @@ export default function AlertsPage() {
 
     if (!(await saveRules(updatedRules))) return;
     setDialogOpen(false);
-    toast.success(editingRule ? 'Rule updated' : 'Rule created');
+    toast.success(editingRule ? 'rule updated' : 'rule created');
   };
 
   const handleToggleEnabled = async (ruleId: string) => {
@@ -337,17 +337,17 @@ export default function AlertsPage() {
     const saved = await saveRules(updatedRules);
     setDeleteDialogOpen(false);
     setRuleToDelete(null);
-    if (saved) toast.success('Rule deleted');
+    if (saved) toast.success('rule deleted');
   };
 
   const handleAddPreset = async (preset: Omit<AlertRule, 'id'>) => {
     if (rules.some((r) => r.name === preset.name)) {
-      toast.error(`A rule named "${preset.name}" already exists`);
+      toast.error(`a rule named "${preset.name}" already exists`);
       return;
     }
     const rule: AlertRule = { ...preset, id: generateId() };
     const updatedRules = [...rules, rule];
-    if (await saveRules(updatedRules)) toast.success(`Preset "${preset.name}" added`);
+    if (await saveRules(updatedRules)) toast.success(`preset "${preset.name}" added`);
   };
 
   return (

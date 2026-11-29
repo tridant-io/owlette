@@ -53,12 +53,12 @@ export default function SchedulePresetDialog({
 
   const handleSave = async () => {
     if (!name.trim()) {
-      toast.error('Please enter a preset name');
+      toast.error('enter a preset name');
       return;
     }
     const validBlocks = blocks.filter(b => b.days.length > 0 && b.ranges.length > 0);
     if (validBlocks.length === 0) {
-      toast.error('Please configure at least one schedule block with days and time ranges');
+      toast.error('configure at least one schedule block with days and time ranges');
       return;
     }
 
@@ -76,7 +76,7 @@ export default function SchedulePresetDialog({
           ...descriptionPatch,
           blocks: validBlocks,
         });
-        toast.success(`Preset "${name.trim()}" updated`);
+        toast.success(`preset "${name.trim()}" updated`);
       } else {
         await createPreset({
           name: name.trim(),
@@ -86,13 +86,13 @@ export default function SchedulePresetDialog({
           order: 99,
           createdBy: userId,
         });
-        toast.success(`Preset "${name.trim()}" created`);
+        toast.success(`preset "${name.trim()}" created`);
       }
       onOpenChange(false);
     } catch (error: unknown) {
       console.error('Failed to save schedule preset:', error);
       const message = error instanceof Error ? error.message : String(error);
-      toast.error(message || 'Failed to save preset');
+      toast.error(message || 'failed to save preset');
     } finally {
       setSaving(false);
     }

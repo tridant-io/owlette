@@ -106,13 +106,13 @@ export default function SystemPresetDialog({
       setTimeoutSeconds(1200);
       setOrder(10);
 
-      toast.success('Auto-filled', {
+      toast.success('auto-filled', {
         description: `TouchDesigner ${latest.version} ready to save.`,
       });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
-      toast.error('Failed to fetch TD version', {
-        description: message || 'Could not reach derivative.ca',
+      toast.error('failed to fetch TD version', {
+        description: message || 'could not reach derivative.ca',
       });
     } finally {
       setFetchingTd(false);
@@ -121,37 +121,37 @@ export default function SystemPresetDialog({
 
   const handleSave = async () => {
     if (!name.trim()) {
-      toast.error('Name required', { description: 'Please enter a preset name.' });
+      toast.error('name required', { description: 'enter a preset name.' });
       return;
     }
     if (!softwareName.trim()) {
-      toast.error('Software name required', { description: 'Please enter a software name.' });
+      toast.error('software name required', { description: 'enter a software name.' });
       return;
     }
     if (!category.trim()) {
-      toast.error('Category required', { description: 'Please select a category.' });
+      toast.error('category required', { description: 'select a category.' });
       return;
     }
     if (!installerName.trim()) {
-      toast.error('Installer name required', { description: 'Please enter an installer filename.' });
+      toast.error('installer name required', { description: 'enter an installer filename.' });
       return;
     }
     if (!silentFlags.trim()) {
-      toast.error('Silent flags required', { description: 'Please enter installation flags.' });
+      toast.error('silent flags required', { description: 'enter installation flags.' });
       return;
     }
     if (!installerUrl.trim()) {
-      toast.error('Installer URL required', {
-        description: 'Please enter a direct download URL for the installer.',
+      toast.error('installer URL required', {
+        description: 'enter a direct download URL for the installer.',
       });
       return;
     }
     if (checksum.checksumStatus === 'computing') {
-      toast.error('Still computing checksum — one moment');
+      toast.error('still computing checksum — one moment');
       return;
     }
     if (!checksum.checksumReady) {
-      toast.error('Checksum required', {
+      toast.error('checksum required', {
         description: 'agents refuse installs without a sha256 checksum. wait for auto-compute or enter one manually.',
       });
       return;
@@ -181,7 +181,7 @@ export default function SystemPresetDialog({
       if (isEditMode && preset) {
         await updatePreset(preset.id, baseData);
 
-        toast.success('Preset Updated', {
+        toast.success('preset updated', {
           description: `"${name}" has been updated successfully.`,
         });
       } else {
@@ -190,7 +190,7 @@ export default function SystemPresetDialog({
           createdBy: user?.uid || 'unknown',
         });
 
-        toast.success('Preset Created', {
+        toast.success('preset created', {
           description: `"${name}" has been created successfully.`,
         });
       }
@@ -198,8 +198,8 @@ export default function SystemPresetDialog({
       onOpenChange(false);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
-      toast.error(isEditMode ? 'Update Failed' : 'Create Failed', {
-        description: message || 'An error occurred while saving the preset.',
+      toast.error(isEditMode ? 'update failed' : 'create failed', {
+        description: message || 'an error occurred while saving the preset.',
       });
     } finally {
       setSaving(false);

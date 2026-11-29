@@ -85,7 +85,7 @@ export default function TokensPage() {
       if (seq !== fetchSeqRef.current) return; // superseded by a newer fetch
 
       if (!response.ok) {
-        throw new Error(data.error || 'Failed to fetch tokens');
+        throw new Error(data.error || 'failed to fetch tokens');
       }
 
       setTokens(data.tokens);
@@ -93,7 +93,7 @@ export default function TokensPage() {
     } catch (error: unknown) {
       if (seq !== fetchSeqRef.current) return; // don't surface a stale error
       const message = error instanceof Error ? error.message : String(error);
-      toast.error('Failed to load tokens', {
+      toast.error('failed to load tokens', {
         description: message,
       });
     } finally {
@@ -152,17 +152,17 @@ export default function TokensPage() {
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(data.error || 'Failed to revoke token');
+        throw new Error(data.error || 'failed to revoke token');
       }
 
-      toast.success('Token revoked', {
-        description: `Token for ${tokenToRevoke.machineId} has been revoked.`,
+      toast.success('token revoked', {
+        description: `token for ${tokenToRevoke.machineId} has been revoked.`,
       });
 
       fetchTokens();
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
-      toast.error('Failed to revoke token', {
+      toast.error('failed to revoke token', {
         description: message,
       });
     } finally {
@@ -186,17 +186,17 @@ export default function TokensPage() {
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(data.error || 'Failed to revoke tokens');
+        throw new Error(data.error || 'failed to revoke tokens');
       }
 
-      toast.success('All tokens revoked', {
+      toast.success('all tokens revoked', {
         description: `${data.revokedCount} token(s) have been revoked.`,
       });
 
       fetchTokens();
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
-      toast.error('Failed to revoke tokens', {
+      toast.error('failed to revoke tokens', {
         description: message,
       });
     } finally {
@@ -219,7 +219,7 @@ export default function TokensPage() {
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(data.error || 'Failed to prune tokens');
+        throw new Error(data.error || 'failed to prune tokens');
       }
 
       toast.success('dead tokens pruned', {
@@ -229,7 +229,7 @@ export default function TokensPage() {
       fetchTokens();
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
-      toast.error('Failed to prune tokens', {
+      toast.error('failed to prune tokens', {
         description: message,
       });
     } finally {

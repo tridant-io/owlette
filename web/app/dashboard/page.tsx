@@ -161,7 +161,7 @@ export default function DashboardPage() {
       order: 99,
       createdBy: user.uid,
     });
-    toast.success(`Preset "${name}" saved`);
+    toast.success(`preset "${name}" saved`);
   };
 
   const [processDialogOpen, setProcessDialogOpen] = useState(false);
@@ -465,10 +465,10 @@ export default function DashboardPage() {
     setKillTarget(null);
     try {
       await killProcess(machineId, processId, processName);
-      toast.success(`Kill command sent for "${processName}"`);
+      toast.success(`kill command sent for "${processName}"`);
     } catch (error: unknown) {
       console.error('confirmKillProcess error:', error);
-      const msg = error instanceof Error ? error.message : 'Failed to kill process';
+      const msg = error instanceof Error ? error.message : 'failed to kill process';
       toast.error(msg);
     }
   };
@@ -496,7 +496,7 @@ export default function DashboardPage() {
       const text = await res.text();
       const body = text ? JSON.parse(text) : null;
       if (!res.ok) {
-        throw new Error(body?.detail || body?.title || `Request failed with ${res.status}`);
+        throw new Error(body?.detail || body?.title || `request failed with ${res.status}`);
       }
       toast.success(`restart queued for "${processName}"`);
       setRestartConfirmOpen(false);
@@ -530,7 +530,7 @@ export default function DashboardPage() {
       toast.success(successMessage ?? `launch mode set to ${modeLabels[mode]} for "${processName}"`);
     } catch (error: unknown) {
       console.error('handleSetLaunchMode error:', error);
-      const msg = error instanceof Error ? error.message : 'Failed to set launch mode';
+      const msg = error instanceof Error ? error.message : 'failed to set launch mode';
       toast.error(msg);
     }
   };
@@ -637,10 +637,10 @@ export default function DashboardPage() {
       let savedProcessId = editingProcessId;
       if (processDialogMode === 'create') {
         savedProcessId = await createProcess(editingMachineId, editProcessForm);
-        toast.success(`Process "${editProcessForm.name}" created successfully!`);
+        toast.success(`process "${editProcessForm.name}" created successfully!`);
       } else {
         await updateProcess(editingMachineId, editingProcessId, editProcessForm);
-        toast.success(`Process "${editProcessForm.name}" updated successfully!`);
+        toast.success(`process "${editProcessForm.name}" updated successfully!`);
       }
       setProcessDialogOpen(false);
       pathCheck.check(
@@ -652,7 +652,7 @@ export default function DashboardPage() {
         ),
       );
     } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : `Failed to ${processDialogMode} process`;
+      const msg = error instanceof Error ? error.message : `failed to ${processDialogMode} process`;
       toast.error(msg);
     }
   };
@@ -701,11 +701,11 @@ export default function DashboardPage() {
   const handleDeleteProcess = async () => {
     try {
       await deleteProcess(editingMachineId, editingProcessId);
-      toast.success(`Process "${editProcessForm.name}" deleted successfully!`);
+      toast.success(`process "${editProcessForm.name}" deleted successfully!`);
       setProcessDialogOpen(false);
       setDeleteConfirmOpen(false);
     } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : 'Failed to delete process';
+      const msg = error instanceof Error ? error.message : 'failed to delete process';
       toast.error(msg);
     }
   };
@@ -720,11 +720,11 @@ export default function DashboardPage() {
 
     try {
       await removeMachineFromSite(machineToRemove.id);
-      toast.success(`Machine "${machineToRemove.name}" removed from site successfully!`);
+      toast.success(`machine "${machineToRemove.name}" removed from site successfully!`);
       setRemoveMachineDialogOpen(false);
       setMachineToRemove(null);
     } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : 'Failed to remove machine';
+      const msg = error instanceof Error ? error.message : 'failed to remove machine';
       toast.error(msg);
     }
   };

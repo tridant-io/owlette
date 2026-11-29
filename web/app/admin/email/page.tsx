@@ -87,19 +87,19 @@ export default function EmailPage() {
 
       if (response.ok && data.success) {
         const templateLabel = EMAIL_TEMPLATES.find(t => t.id === selectedTemplate)?.label || selectedTemplate;
-        toast.success('Test email sent successfully!', {
+        toast.success('test email sent successfully!', {
           description: `"${templateLabel}" sent to ${data.to}`,
         });
         setLastResult({ success: true, ...data });
       } else {
-        toast.error('Failed to send test email', {
-          description: data.error || 'Unknown error',
+        toast.error('failed to send test email', {
+          description: data.error || 'unknown error',
         });
         setLastResult({ success: false, error: data.error, details: data.details });
       }
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      toast.error('Failed to send test email', { description: errorMessage });
+      const errorMessage = error instanceof Error ? error.message : 'unknown error';
+      toast.error('failed to send test email', { description: errorMessage });
       setLastResult({ success: false, error: 'Request failed', details: errorMessage });
     } finally {
       setIsSending(false);

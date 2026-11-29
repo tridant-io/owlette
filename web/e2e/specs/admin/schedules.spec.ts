@@ -136,7 +136,7 @@ test('deleting a custom preset removes the Firestore doc', async ({ page }) => {
 
   await confirmDialog.getByRole('button', { name: /^delete$/i }).click();
 
-  await expect(page.getByText(new RegExp(`Preset "${presetName}" deleted`, 'i'))).toBeVisible();
+  await expect(page.getByText(new RegExp(`preset "${presetName}" deleted`, 'i'))).toBeVisible();
 
   const db = getAdminDb();
   const snap = await db

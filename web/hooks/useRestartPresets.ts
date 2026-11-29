@@ -134,7 +134,7 @@ export function useRestartPresets(siteId: string | null): UseRestartPresetsRetur
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(preset),
     });
-    if (!response.ok) throw new Error(await readApiError(response, 'Failed to create restart preset'));
+    if (!response.ok) throw new Error(await readApiError(response, 'failed to create restart preset'));
 
     const body = await response.json();
     return body.presetId;
@@ -151,7 +151,7 @@ export function useRestartPresets(siteId: string | null): UseRestartPresetsRetur
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(updates),
     });
-    if (!response.ok) throw new Error(await readApiError(response, 'Failed to update restart preset'));
+    if (!response.ok) throw new Error(await readApiError(response, 'failed to update restart preset'));
   }, [siteId]);
 
   const deletePreset = useCallback(async (id: string): Promise<void> => {
@@ -160,7 +160,7 @@ export function useRestartPresets(siteId: string | null): UseRestartPresetsRetur
     const response = await fetch(`/api/sites/${encodeURIComponent(siteId)}/presets/reboot/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
-    if (!response.ok) throw new Error(await readApiError(response, 'Failed to delete restart preset'));
+    if (!response.ok) throw new Error(await readApiError(response, 'failed to delete restart preset'));
   }, [siteId]);
 
   return {

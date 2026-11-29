@@ -24,7 +24,7 @@ export function useMachineOperations(siteId: string) {
     }
 
     if (!machineId) {
-      throw new Error('Machine ID is required');
+      throw new Error('machine ID is required');
     }
 
     setRemoving(true);
@@ -49,7 +49,7 @@ export function useMachineOperations(siteId: string) {
         },
       );
       if (!response.ok) {
-        throw new Error(await readApiError(response, 'Failed to remove machine'));
+        throw new Error(await readApiError(response, 'failed to remove machine'));
       }
 
       console.log(`Successfully removed machine ${machineId} from site ${siteId}`);

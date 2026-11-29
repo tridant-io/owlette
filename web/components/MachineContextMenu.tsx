@@ -247,8 +247,8 @@ export function MachineContextMenu({
       ? userPreferences.mutedMachines.filter(id => id !== machineId)
       : [...userPreferences.mutedMachines, machineId];
     await updateUserPreferences({ mutedMachines }, { silent: true });
-    toast.success(isMuted ? `Alerts unmuted for ${machineName}` : `Alerts muted for ${machineName}`, {
-      description: isMuted ? 'You will receive alerts for this machine again.' : 'You will no longer receive email alerts for this machine.',
+    toast.success(isMuted ? `alerts unmuted for ${machineName}` : `alerts muted for ${machineName}`, {
+      description: isMuted ? 'you will receive alerts for this machine again.' : 'you will no longer receive email alerts for this machine.',
     });
   };
 
@@ -267,26 +267,26 @@ export function MachineContextMenu({
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(data.error || 'Failed to revoke token');
+        throw new Error(data.error || 'failed to revoke token');
       }
 
       const revokedCount = data.revokedCount ?? 0;
       if (scope === 'all') {
-        toast.success(`Tokens revoked for ${machineName}`, {
+        toast.success(`tokens revoked for ${machineName}`, {
           description: `revoked ${revokedCount} token(s) for this hostname. the affected agents are leaving the site and must be paired again to reconnect.`,
         });
       } else if (revokedCount > 0) {
-        toast.success(`Token revoked for ${machineName}`, {
+        toast.success(`token revoked for ${machineName}`, {
           description: 'revoked the most recently used token for this hostname; that agent is leaving the site and must be paired again to reconnect.',
         });
       } else {
-        toast.info(`No live token for ${machineName}`, {
+        toast.info(`no live token for ${machineName}`, {
           description: 'this hostname has no live token — nothing was revoked.',
         });
       }
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
-      toast.error('Failed to revoke token', {
+      toast.error('failed to revoke token', {
         description: message,
       });
     } finally {
@@ -311,10 +311,10 @@ export function MachineContextMenu({
     setIsSendingCommand(true);
     try {
       await onCancelRestart();
-      toast.success(`Cancel sent to ${machineName}`);
+      toast.success(`cancel sent to ${machineName}`);
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
-      toast.error('Failed to send cancel command', { description: message });
+      toast.error('failed to send cancel command', { description: message });
     } finally {
       setIsSendingCommand(false);
     }

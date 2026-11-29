@@ -124,7 +124,7 @@ test('revoking a single token removes the Firestore doc', async ({ page }) => {
   await confirmDialog.getByRole('button', { name: /^revoke token$/i }).click();
 
   // Success toast + zapped row disappears.
-  await expect(page.getByText('Token revoked', { exact: true })).toBeVisible();
+  await expect(page.getByText('token revoked', { exact: true })).toBeVisible();
   await expect(page.getByRole('row', { name: /machine-zap/ })).toHaveCount(0);
   // The kept row is still there.
   await expect(page.getByRole('row', { name: /machine-keep/ })).toBeVisible();
@@ -154,7 +154,7 @@ test('revoking all tokens clears every doc for the site', async ({ page }) => {
   // The confirm button's text varies with count: "revoke all 3 tokens".
   await confirmDialog.getByRole('button', { name: /^revoke all 3 tokens$/i }).click();
 
-  await expect(page.getByText('All tokens revoked', { exact: true })).toBeVisible();
+  await expect(page.getByText('all tokens revoked', { exact: true })).toBeVisible();
   // Empty state returns.
   await expect(page.getByText('no active tokens for this site')).toBeVisible();
 

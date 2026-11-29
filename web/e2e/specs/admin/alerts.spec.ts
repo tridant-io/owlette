@@ -123,7 +123,7 @@ test('creating a rule adds it to the Firestore rules array', async ({ page }) =>
 
   await dialog.getByRole('button', { name: /^create$/i }).click();
 
-  await expect(page.getByText('Rule created', { exact: true })).toBeVisible();
+  await expect(page.getByText('rule created', { exact: true })).toBeVisible();
 
   const row = page.locator('div.rounded-lg.border').filter({ hasText: ruleName });
   await expect(row).toBeVisible();
@@ -147,7 +147,7 @@ test('adding a preset from the dropdown writes the template rule to Firestore', 
   // Menu items read "GPU Overheating (gpu temp > 85)".
   await page.getByRole('menuitem', { name: /^GPU Overheating/ }).click();
 
-  await expect(page.getByText('Preset "GPU Overheating" added', { exact: true })).toBeVisible();
+  await expect(page.getByText('preset "GPU Overheating" added', { exact: true })).toBeVisible();
 
   const rules = await getAlertRules();
   const gpu = rules.find((r) => r.name === 'GPU Overheating');
@@ -192,7 +192,7 @@ test('deleting a rule removes it from the Firestore rules array', async ({ page 
   await expect(confirm).toContainText(SEEDED_RULE.name);
   await confirm.getByRole('button', { name: /^delete$/i }).click();
 
-  await expect(page.getByText('Rule deleted', { exact: true })).toBeVisible();
+  await expect(page.getByText('rule deleted', { exact: true })).toBeVisible();
 
   const rules = await getAlertRules();
   expect(rules.find((r) => r.id === SEEDED_RULE.id)).toBeUndefined();
