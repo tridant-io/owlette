@@ -15,7 +15,8 @@
  * Auth: only this machine's own agent ID-token; a member or api key gets 403,
  * so a capture on record always came from the machine.
  * Idempotent apart from the history append: a repeated call records the same
- * image twice. The agent does not retry it.
+ * image twice. The agent does not retry it. A machine the site does not have
+ * answers 404 and nothing is written, the object's metadata included.
  * Not separately rate limited: every call needs a storagePath minted by an already-counted
  * /screenshots/upload-url request, so billing both legs would halve the machine's screenshot
  * budget.
@@ -26,13 +27,14 @@ import { FieldValue } from 'firebase-admin/firestore';
 import {
   problemForbidden,
   problemFromError,
+  problemMachineNotFound,
   problemNotFound,
   problemValidation,
 } from '@/lib/apiErrors';
 import { requireMachineAuthAndScope } from '../../../../../../_shared';
 import { getAdminDb, getAdminStorage } from '@/lib/firebase-admin';
 import { sanitizeForLog } from '@/lib/logSanitize';
-import { screenshotImageUrl } from '@/lib/screenshotStorage.server';
+import { recordMachineScreenshot, screenshotImageUrl } from '@/lib/screenshotStorage.server';
 import { resolveAgentPrincipal } from '@/lib/sitePolicy.server';
 
 interface RouteParams {
@@ -172,6 +174,11 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       contentType = body.contentType;
     }
 
+    // before the object's metadata is touched; the record itself re-reads the machine
+    const db = getAdminDb();
+    const machine = await db.collection('sites').doc(siteId).collection('machines').doc(machineId).get();
+    if (!machine.exists) return problemMachineNotFound();
+
     const storage = getAdminStorage();
     const bucket = storage.bucket(resolveBucketName());
     const file = bucket.file(body.storagePath);
@@ -212,33 +219,14 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
 
     const url = screenshotImageUrl(siteId, machineId, body.storagePath);
 
-    const db = getAdminDb();
-    const machineRef = db
-      .collection('sites')
-      .doc(siteId)
-      .collection('machines')
-      .doc(machineId);
-
-    await machineRef.set(
-      {
-        lastScreenshot: {
-          url,
-          path: body.storagePath,
-          timestamp: FieldValue.serverTimestamp(),
-          sizeKB,
-        },
-      },
-      { merge: true },
+    // the latest, and the history feed for the screenshot-dialog sidebar
+    const recorded = await recordMachineScreenshot(
+      siteId,
+      machineId,
+      { url, path: body.storagePath, timestamp: FieldValue.serverTimestamp(), sizeKB },
+      { url, path: body.storagePath, timestamp: FieldValue.serverTimestamp(), sizeKB, monitor },
     );
-
-    // History feed for the screenshot-dialog sidebar.
-    await machineRef.collection('screenshots').add({
-      url,
-      path: body.storagePath,
-      timestamp: FieldValue.serverTimestamp(),
-      sizeKB,
-      monitor,
-    });
+    if (!recorded) return problemMachineNotFound();
 
     console.log(
       `[screenshots/finalize] ${sanitizeForLog(machineId)} (${sizeKB}KB, monitor=${sanitizeForLog(monitor)}) → ${sanitizeForLog(body.storagePath)}`,

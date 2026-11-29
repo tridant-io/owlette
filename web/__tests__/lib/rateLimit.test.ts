@@ -1,8 +1,17 @@
 /** @jest-environment node */
 
-import { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import type { Ratelimit } from '@upstash/ratelimit';
-import { getClientIp, checkRateLimit, getRateLimitHeaders, peekRateLimit } from '@/lib/rateLimit';
+import {
+  getClientIp,
+  checkRateLimit,
+  getRateLimitHeaders,
+  peekRateLimit,
+  type RateLimiter,
+} from '@/lib/rateLimit';
+
+jest.mock('@upstash/redis', () => ({ Redis: class {} }));
+jest.mock('@upstash/ratelimit', () => jest.requireActual('../api/helpers/fakeUpstash'));
 
 describe('getClientIp', () => {
   it('prefers CF-Connecting-IP (Cloudflare-set, unspoofable) over X-Forwarded-For', () => {
@@ -136,9 +145,14 @@ describe('getClientIp', () => {
   });
 });
 
+/** a limiter of 15 a minute, counted in memory unless it is given an upstash instance. */
+function limiter(upstash: unknown = null): RateLimiter {
+  return { prefix: 'test', tokens: 15, windowMs: 60_000, upstash: upstash as Ratelimit | null };
+}
+
 describe('checkRateLimit', () => {
-  it('returns success when ratelimiter is null (in-memory allows first request)', async () => {
-    const result = await checkRateLimit(null, 'null-first-request');
+  it('returns success without redis (in-memory allows first request)', async () => {
+    const result = await checkRateLimit(limiter(),'null-first-request');
     expect(result.success).toBe(true);
     expect(result.limit).toBe(15);
     expect(result.remaining).toBe(14);
@@ -148,10 +162,10 @@ describe('checkRateLimit', () => {
   it('returns failure after exceeding in-memory limit (15/min)', async () => {
     const id = 'exceed-limit-test';
     for (let i = 0; i < 15; i++) {
-      const r = await checkRateLimit(null, id);
+      const r = await checkRateLimit(limiter(),id);
       expect(r.success).toBe(true);
     }
-    const denied = await checkRateLimit(null, id);
+    const denied = await checkRateLimit(limiter(),id);
     expect(denied.success).toBe(false);
     expect(denied.limit).toBe(15);
     expect(denied.remaining).toBe(0);
@@ -167,7 +181,7 @@ describe('checkRateLimit', () => {
         reset: Date.now() + 60000,
       }),
     };
-    const result = await checkRateLimit(mockLimiter as unknown as Ratelimit, 'redis-success');
+    const result = await checkRateLimit(limiter(mockLimiter),'redis-success');
     expect(result.success).toBe(true);
     expect(result.limit).toBe(10);
     expect(result.remaining).toBe(9);
@@ -185,7 +199,7 @@ describe('checkRateLimit', () => {
         reset: resetTime,
       }),
     };
-    const result = await checkRateLimit(mockLimiter as unknown as Ratelimit, 'redis-denied');
+    const result = await checkRateLimit(limiter(mockLimiter),'redis-denied');
     expect(result.success).toBe(false);
     expect(result.retryAfter).toBeGreaterThan(0);
     expect(result.remaining).toBe(0);
@@ -195,7 +209,7 @@ describe('checkRateLimit', () => {
     const mockLimiter = {
       limit: jest.fn().mockRejectedValue(new Error('Redis connection failed')),
     };
-    const result = await checkRateLimit(mockLimiter as unknown as Ratelimit, 'redis-error-fallback');
+    const result = await checkRateLimit(limiter(mockLimiter),'redis-error-fallback');
     expect(result.success).toBe(true);
   });
 });
@@ -203,10 +217,10 @@ describe('checkRateLimit', () => {
 describe('peekRateLimit', () => {
   it('spends nothing in memory, and refuses once checkRateLimit has spent the budget', async () => {
     const id = 'peek-in-memory';
-    for (let i = 0; i < 20; i++) expect((await peekRateLimit(null, id)).success).toBe(true);
-    for (let i = 0; i < 15; i++) await checkRateLimit(null, id);
+    for (let i = 0; i < 20; i++) expect((await peekRateLimit(limiter(),id)).success).toBe(true);
+    for (let i = 0; i < 15; i++) await checkRateLimit(limiter(),id);
 
-    const denied = await peekRateLimit(null, id);
+    const denied = await peekRateLimit(limiter(),id);
     expect(denied.success).toBe(false);
     expect(denied.remaining).toBe(0);
     expect(denied.retryAfter).toBeGreaterThan(0);
@@ -217,7 +231,7 @@ describe('peekRateLimit', () => {
       limit: jest.fn(),
       getRemaining: jest.fn().mockResolvedValue({ remaining: 3, reset: Date.now() + 60000, limit: 10 }),
     };
-    const result = await peekRateLimit(mockLimiter as unknown as Ratelimit, 'peek-redis');
+    const result = await peekRateLimit(limiter(mockLimiter),'peek-redis');
     expect(result.success).toBe(true);
     expect(mockLimiter.limit).not.toHaveBeenCalled();
   });
@@ -226,7 +240,7 @@ describe('peekRateLimit', () => {
     const mockLimiter = {
       getRemaining: jest.fn().mockResolvedValue({ remaining: 0, reset: Date.now() + 30000, limit: 10 }),
     };
-    const result = await peekRateLimit(mockLimiter as unknown as Ratelimit, 'peek-redis-spent');
+    const result = await peekRateLimit(limiter(mockLimiter),'peek-redis-spent');
     expect(result.success).toBe(false);
     expect(result.limit).toBe(10);
     expect(result.retryAfter).toBeGreaterThan(0);
@@ -236,8 +250,139 @@ describe('peekRateLimit', () => {
     const mockLimiter = {
       getRemaining: jest.fn().mockRejectedValue(new Error('Redis connection failed')),
     };
-    const result = await peekRateLimit(mockLimiter as unknown as Ratelimit, 'peek-redis-error');
+    const result = await peekRateLimit(limiter(mockLimiter),'peek-redis-error');
     expect(result.success).toBe(true);
+  });
+});
+
+describe('each limiter keeps its own count', () => {
+  const ADDRESS = '203.0.113.20';
+  const ok = async () => NextResponse.json({ ok: true });
+  const fromAddress = () =>
+    new NextRequest('http://localhost/api/test', { headers: { 'x-forwarded-for': ADDRESS } });
+
+  /** fresh copies of lib/rateLimit and the wrapper, with redis (faked in memory) configured or not. */
+  function load(withRedis: boolean) {
+    process.env.UPSTASH_REDIS_REST_URL = withRedis ? 'https://redis.test' : '';
+    process.env.UPSTASH_REDIS_REST_TOKEN = withRedis ? 'redis-token' : '';
+    let lib!: typeof import('@/lib/rateLimit');
+    let withRateLimit!: typeof import('@/lib/withRateLimit').withRateLimit;
+    let upstash!: typeof import('../api/helpers/fakeUpstash');
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      lib = require('@/lib/rateLimit');
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      ({ withRateLimit } = require('@/lib/withRateLimit'));
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      upstash = require('@upstash/ratelimit');
+    });
+    // jest keeps one copy of the fake across these registries
+    upstash.Ratelimit.spent.splice(0);
+    return { lib, withRateLimit, upstash };
+  }
+
+  beforeEach(() => {
+    jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    process.env.UPSTASH_REDIS_REST_URL = '';
+    process.env.UPSTASH_REDIS_REST_TOKEN = '';
+  });
+
+  describe('without redis', () => {
+    it('keeps a wrapped route within its own budget beside another route on the same address', async () => {
+      const { withRateLimit } = load(false);
+      const apiRoute = withRateLimit(ok, { strategy: 'api', identifier: 'ip' });
+      const authRoute = withRateLimit(ok, { strategy: 'auth', identifier: 'ip' });
+
+      for (let i = 0; i < 15; i++) expect((await apiRoute(fromAddress())).status).toBe(200);
+
+      expect((await authRoute(fromAddress())).status).toBe(200);
+    });
+
+    it('holds each limiter to its own limit for one identifier', async () => {
+      const { lib } = load(false);
+
+      const resets = [];
+      for (let i = 0; i < 11; i++) resets.push(await lib.checkRateLimit(lib.forgotPasswordRateLimit, ADDRESS));
+      expect(resets.filter((r) => r.success)).toHaveLength(10);
+      expect(resets[10]).toMatchObject({ success: false, limit: 10, remaining: 0 });
+      expect(resets[10].retryAfter).toBeGreaterThan(0);
+      expect(resets[10].retryAfter).toBeLessThanOrEqual(60);
+
+      const api = [];
+      for (let i = 0; i < 20; i++) api.push(await lib.checkRateLimit(lib.apiRateLimit, ADDRESS));
+      expect(api.every((r) => r.success)).toBe(true);
+      expect(api[19]).toMatchObject({ limit: 300, remaining: 280 });
+    });
+
+    describe('holding at most 10,000 counts', () => {
+      const CAP = 10_000;
+      let now = 1_800_000_000_000;
+
+      beforeEach(() => {
+        jest.spyOn(Date, 'now').mockImplementation(() => now);
+      });
+
+      it('drops the oldest count to make room, and keeps the rest', async () => {
+        const { lib } = load(false);
+        // one a key an hour, so a key that is still counted refuses its second request
+        const spend = async (key: string) => (await lib.checkRateLimit(lib.displayAlertRateLimit, key)).success;
+        for (let i = 0; i < CAP; i++) await spend(`key-${i}`);
+
+        expect(await spend(`key-${CAP}`)).toBe(true);
+
+        expect(await spend('key-0')).toBe(true);
+        expect(await spend('key-2')).toBe(false);
+        expect(await spend(`key-${CAP - 1}`)).toBe(false);
+      });
+
+      it('drops counts whose window has passed before any that are still counting', async () => {
+        const { lib } = load(false);
+        // the oldest half counts for an hour, the newest for 30 s
+        for (let i = 0; i < CAP / 2; i++) await lib.checkRateLimit(lib.displayAlertRateLimit, `long-${i}`);
+        for (let i = 0; i < CAP / 2; i++) await lib.checkRateLimit(lib.swoopStallReportRateLimit, `short-${i}`);
+        now += 31_000;
+
+        for (let i = 0; i < CAP / 2; i++) {
+          expect((await lib.checkRateLimit(lib.displayAlertRateLimit, `new-${i}`)).success).toBe(true);
+        }
+
+        expect((await lib.checkRateLimit(lib.displayAlertRateLimit, 'long-0')).success).toBe(false);
+      });
+    });
+
+    it('peeks at the limiter it is given', async () => {
+      const { lib } = load(false);
+      for (let i = 0; i < 10; i++) await lib.checkRateLimit(lib.forgotPasswordRateLimit, ADDRESS);
+
+      expect((await lib.peekRateLimit(lib.forgotPasswordRateLimit, ADDRESS)).success).toBe(false);
+      expect((await lib.peekRateLimit(lib.apiRateLimit, ADDRESS)).success).toBe(true);
+    });
+  });
+
+  it('falls back to the limiter\'s own budget when redis fails', async () => {
+    const { lib, upstash } = load(true);
+    jest.spyOn(upstash.Ratelimit.prototype, 'limit').mockRejectedValue(new Error('redis unreachable'));
+
+    const resets = [];
+    for (let i = 0; i < 11; i++) resets.push(await lib.checkRateLimit(lib.forgotPasswordRateLimit, ADDRESS));
+
+    expect(resets.filter((r) => r.success)).toHaveLength(10);
+    expect((await lib.checkRateLimit(lib.apiRateLimit, ADDRESS)).success).toBe(true);
+  });
+
+  it('sends redis each limiter\'s own prefix and the caller\'s identifier', async () => {
+    const { withRateLimit, upstash } = load(true);
+
+    await withRateLimit(ok, { strategy: 'api', identifier: 'ip' })(fromAddress());
+    await withRateLimit(ok, { strategy: 'auth', identifier: 'ip' })(fromAddress());
+
+    expect(upstash.Ratelimit.spent).toEqual([`api-ops:${ADDRESS}`, `auth:${ADDRESS}`]);
   });
 });
 

@@ -7891,7 +7891,10 @@ paths:
         '401': { $ref: '#/components/responses/Problem401' }
         '403': { $ref: '#/components/responses/Problem403' }
         '404':
-          description: Site not found or no access, or no object at `storagePath` (the upload never completed).
+          description: |
+            Site not found or no access, a machine the site does not have
+            (`machine_not_found`, and nothing is written), or no object at
+            `storagePath` (the upload never completed).
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/ProblemDetails' }
@@ -8130,9 +8133,9 @@ paths:
       summary: toggle Hoot tool dispatch for a machine
       description: |
         Toggles the machine's `cortexEnabled` flag; when false, hoot tool calls
-        (chat and autonomous) are refused for the machine. An unknown machine
-        currently answers 500, not 404. Error bodies on this route are
-        `{ type: "about:blank", title, status, code, detail }` without
+        (chat and autonomous) are refused for the machine. A machine the site
+        does not have answers 404 `machine_not_found`. 4xx bodies on this route
+        are `{ type: "about:blank", title, status, code, detail }` without
         `requestId`/`docsUrl`.
 
         ### Authentication and scopes
@@ -8443,6 +8446,7 @@ paths:
                     properties:
                       machineId: { type: string }
                       commandId: { type: string, nullable: true, description: The relayed `dismiss_reboot_pending`, or null when the machine could not be commanded. }
+        '400': { $ref: '#/components/responses/Problem400' }
         '401': { $ref: '#/components/responses/Problem401' }
         '403': { $ref: '#/components/responses/Problem403' }
         '404': { $ref: '#/components/responses/Problem404' }
@@ -9426,6 +9430,7 @@ paths:
                       sessionPassedCeremony:
                         type: boolean
                         description: This sign-in itself passed a second factor, so it can read a window at all.
+        '400': { $ref: '#/components/responses/Problem400' }
         '401': { $ref: '#/components/responses/Problem401' }
         '403':
           description: |
@@ -10035,7 +10040,9 @@ paths:
       tags: [Users]
       summary: delete the authenticated user's own account
       description: |
-        Self-delete cascade for the current user. Requires a session or
+        Self-delete cascade for the current user. Each site the caller owns
+        alone is deleted as `DELETE /api/sites/{siteId}` deletes it; sites they
+        only belong to are kept. Requires a session or
         Firebase ID token and rejects API keys (`401`). `?dryRun=1` (or
         `true`/`yes`) scans and reports without deleting. Resumable: progress is
         keyed by `Idempotency-Key` when sent, else by a fixed per-user id, so a
@@ -10085,7 +10092,7 @@ paths:
                   deletedCounts:
                     type: object
                     additionalProperties: { type: integer }
-                    description: Per-path document counts (machines, deployments, logs, sites, users, memberSitesRemoved, passkeys, trustedDevices, verifiedNetworks, apiKeys, apiKeyLookups, mfaPending, alertDigests, agentRefreshTokens, chats, chatMessages, storageObjects).
+                    description: Per-path document counts (machines, deployments, logs, sites, users, memberSitesRemoved, passkeys, trustedDevices, verifiedNetworks, apiKeys, apiKeyLookups, mfaPending, alertDigests, agentRefreshTokens, chats, chatMessages, chatShares, storageObjects).
                   authRevoked: { type: boolean }
                   deletedPaths:
                     type: array
@@ -10093,7 +10100,7 @@ paths:
                     description: Every path on a dry run; the first 200 on a live run.
         '401': { $ref: '#/components/responses/Problem401' }
         '403': { $ref: '#/components/responses/Problem403' }
-        '409': { description: 'The caller owns a site with other members (`code: needs_successor`, `ownedSharedSites`); transfer ownership first.' }
+        '409': { description: 'The caller owns a site with other members (`code: needs_successor`, `ownedSharedSites`; `detail` names them); transfer ownership first. Or a machine is switching into or out of a site the caller owns alone (`code: move_switching`, `siteId`); the account is kept; try again once it has moved.' }
         '500': { $ref: '#/components/responses/Problem500' }
 
   /api/sites/{siteId}/machines/{machineId}/processes:
@@ -10329,6 +10336,7 @@ paths:
                     properties:
                       processId: { type: string }
                       alreadyDeleted: { type: boolean }
+        '400': { $ref: '#/components/responses/Problem400' }
         '401': { $ref: '#/components/responses/Problem401' }
         '403': { $ref: '#/components/responses/Problem403' }
         '429': { $ref: '#/components/responses/Problem429' }
@@ -11962,7 +11970,12 @@ components:
       required: true
       schema:
         type: string
-      description: Machine id (path param on `/api/sites/{siteId}/machines/{machineId}`).
+      description: |
+        Machine id (path param on `/api/sites/{siteId}/machines/{machineId}`).
+        An id that cannot be a document id (a slash, `.` or `..`, the reserved
+        `__name__` form, over 1,500 bytes) answers 400 with `errors.machineId`.
+        The command status, process read, screenshot and issue-log routes also
+        need 1-128 letters, digits, underscores, hyphens or dots.
 
     VersionRefPath:
       name: versionRef

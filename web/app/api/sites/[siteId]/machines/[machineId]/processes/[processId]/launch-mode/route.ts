@@ -8,6 +8,7 @@
  * 'scheduled') and optional `schedulePresetId`.
  */
 import { NextResponse } from 'next/server';
+import { problemFromError } from '@/lib/apiErrors';
 import { withRateLimit } from '@/lib/withRateLimit';
 import { resolveAuth } from '@/lib/apiAuth.server';
 import { authorizedSiteHandler } from '@/lib/authorizedHandler.server';
@@ -104,12 +105,7 @@ const wrapped = authorizedSiteHandler<{
         error.message,
       );
     }
-    console.error('sites/machines/processes/launch-mode:', error);
-    return problem(
-      500,
-      'internal_error',
-      error instanceof Error ? error.message : 'Internal server error',
-    );
+    return problemFromError(error, 'sites/[siteId]/machines/[machineId]/processes/[processId]/launch-mode:PATCH');
   }
 });
 

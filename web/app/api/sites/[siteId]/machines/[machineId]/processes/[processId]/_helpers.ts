@@ -8,7 +8,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { ApiAuthError } from '@/lib/apiAuth.server';
-import { problemPlanRequired } from '@/lib/apiErrors';
+import { problemFromError, problemPlanRequired } from '@/lib/apiErrors';
 import { ProcessConfigError, readProcessList } from '@/lib/processConfig.server';
 import { withIdempotency } from '@/lib/idempotency';
 import { emitMutation } from '@/lib/auditLogClient';
@@ -166,8 +166,7 @@ export function errorResponse(error: unknown, ctx: string): NextResponse {
   if (error instanceof ProcessConfigError) {
     return problem(error.status, error.code || 'process_config_error', error.message);
   }
-  console.error(`${ctx}:`, error);
-  return problem(500, 'internal_error', error instanceof Error ? error.message : 'Internal server error');
+  return problemFromError(error, ctx);
 }
 
 function commandErrorResponse(error: ExecuteMachineCommandError): NextResponse {

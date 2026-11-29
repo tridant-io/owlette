@@ -17,7 +17,10 @@ const madePublic: string[] = [];
 const saved: string[] = [];
 const deleted: string[] = [];
 const signedReads: string[] = [];
+const metadataSet: string[] = [];
 let nextId = 0;
+/** runs while finalize reads the object's size, after its first look at the machine */
+let duringMetadataRead: (() => void) | null = null;
 
 const mockVerifyIdToken = jest.fn();
 const mockRequireMachineAuth = jest.fn();
@@ -25,8 +28,13 @@ const mockRequireMachineAuth = jest.fn();
 function fileRef(path: string) {
   return {
     exists: async () => [true],
-    setMetadata: async () => undefined,
-    getMetadata: async () => [{ size: '20480' }],
+    setMetadata: async () => {
+      metadataSet.push(path);
+    },
+    getMetadata: async () => {
+      duringMetadataRead?.();
+      return [{ size: '20480' }];
+    },
     makePublic: async () => {
       madePublic.push(path);
     },
@@ -51,7 +59,9 @@ function docRef(path: string) {
     set: async (data: Record<string, unknown>) => {
       docs.set(path, { ...(docs.get(path) ?? {}), ...data });
     },
+    // as firestore: an update needs the document to be there
     update: async (data: Record<string, unknown>) => {
+      if (!docs.has(path)) throw new Error(`5 NOT_FOUND: no entity to update: ${path}`);
       docs.set(path, { ...(docs.get(path) ?? {}), ...data });
     },
     delete: async () => {
@@ -73,7 +83,7 @@ function collectionRef(path: string) {
     return { size: snaps.length, empty: snaps.length === 0, docs: snaps };
   };
   return {
-    doc: (id: string) => docRef(`${path}/${id}`),
+    doc: (id?: string) => docRef(`${path}/${id ?? `auto-${String(nextId++).padStart(4, '0')}`}`),
     add: async (data: Record<string, unknown>) => {
       const ref = docRef(`${path}/auto-${String(nextId++).padStart(4, '0')}`);
       await ref.set(data);
@@ -93,9 +103,23 @@ function collectionRef(path: string) {
   };
 }
 
+type DocRef = ReturnType<typeof docRef>;
+
+/** reads as they stand, writes applied after the function returns, as firestore commits */
+async function runTransaction<T>(fn: (tx: unknown) => Promise<T>): Promise<T> {
+  const writes: Array<() => Promise<void>> = [];
+  const result = await fn({
+    get: (ref: DocRef) => ref.get(),
+    update: (ref: DocRef, data: Record<string, unknown>) => writes.push(() => ref.update(data)),
+    create: (ref: DocRef, data: Record<string, unknown>) => writes.push(() => ref.set(data)),
+  });
+  for (const write of writes) await write();
+  return result;
+}
+
 jest.mock('@/lib/firebase-admin', () => ({
   getAdminAuth: () => ({ verifyIdToken: (...args: unknown[]) => mockVerifyIdToken(...args) }),
-  getAdminDb: () => ({ collection: (name: string) => collectionRef(name) }),
+  getAdminDb: () => ({ collection: (name: string) => collectionRef(name), runTransaction }),
   getAdminStorage: () => ({
     bucket: (name: string) => ({ name, file: (path: string) => fileRef(path) }),
   }),
@@ -159,7 +183,9 @@ beforeEach(() => {
   saved.length = 0;
   deleted.length = 0;
   signedReads.length = 0;
+  metadataSet.length = 0;
   nextId = 0;
+  duringMetadataRead = null;
   mockVerifyIdToken.mockReset();
   mockRequireMachineAuth.mockReset();
   mockRequireMachineAuth.mockResolvedValue({
@@ -172,6 +198,12 @@ beforeEach(() => {
   });
   process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET = BUCKET;
 });
+
+const MACHINE_RECORD = { name: 'kiosk 1', online: true };
+
+function seedMachine(): void {
+  docs.set(MACHINE_DOC, { ...MACHINE_RECORD });
+}
 
 /** a full history: older records by path and, on an older record, by storage url */
 function seedHistory(count: number): void {
@@ -189,6 +221,7 @@ describe('POST .../screenshots/finalize', () => {
 
   it('records the capture by storage path and leaves the object private', async () => {
     mockVerifyIdToken.mockResolvedValue(AGENT_CLAIMS);
+    seedMachine();
 
     const res = await finalize(PATH);
 
@@ -220,12 +253,37 @@ describe('POST .../screenshots/finalize', () => {
 
   it('keeps every earlier capture, however many there are', async () => {
     mockVerifyIdToken.mockResolvedValue(AGENT_CLAIMS);
+    seedMachine();
     seedHistory(25);
 
     expect((await finalize(PATH)).status).toBe(200);
 
     expect(deleted).toEqual([]);
     expect(historyDocs()).toHaveLength(26);
+  });
+
+  it('answers 404 for a machine the site does not have, and writes nothing', async () => {
+    mockVerifyIdToken.mockResolvedValue(AGENT_CLAIMS);
+
+    const res = await finalize(PATH);
+
+    expect(res.status).toBe(404);
+    expect(res.headers.get('content-type')).toMatch(/^application\/problem\+json/);
+    expect((await res.json()).code).toBe('machine_not_found');
+    expect(docs.size).toBe(0);
+    expect(metadataSet).toEqual([]);
+  });
+
+  it('writes no record when the machine is removed while the capture is checked', async () => {
+    mockVerifyIdToken.mockResolvedValue(AGENT_CLAIMS);
+    seedMachine();
+    duringMetadataRead = () => docs.delete(MACHINE_DOC);
+
+    const res = await finalize(PATH);
+
+    expect(res.status).toBe(404);
+    expect(docs.has(MACHINE_DOC)).toBe(false);
+    expect(historyDocs()).toEqual([]);
   });
 });
 
@@ -294,6 +352,7 @@ describe('GET .../screenshots/image', () => {
 describe('POST /api/agent/screenshot (agents before the signed-url upload)', () => {
   it('stores the capture privately and records it by storage path', async () => {
     mockVerifyIdToken.mockResolvedValue(AGENT_CLAIMS);
+    seedMachine();
 
     const res = await legacyPOST(
       createMockRequest('http://localhost/api/agent/screenshot', {
@@ -318,6 +377,7 @@ describe('POST /api/agent/screenshot (agents before the signed-url upload)', () 
 
   it('keeps every earlier capture, however many there are', async () => {
     mockVerifyIdToken.mockResolvedValue(AGENT_CLAIMS);
+    seedMachine();
     seedHistory(25);
 
     const res = await legacyPOST(
@@ -331,6 +391,22 @@ describe('POST /api/agent/screenshot (agents before the signed-url upload)', () 
     expect(res.status).toBe(200);
     expect(deleted).toEqual([]);
     expect(historyDocs()).toHaveLength(26);
+  });
+
+  it('answers 404 for a machine the site does not have, and stores nothing', async () => {
+    mockVerifyIdToken.mockResolvedValue(AGENT_CLAIMS);
+
+    const res = await legacyPOST(
+      createMockRequest('http://localhost/api/agent/screenshot', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer agent-token' },
+        body: { siteId: SITE, machineId: MACHINE, screenshot: 'aGVsbG8=' },
+      }),
+    );
+
+    expect(res.status).toBe(404);
+    expect(saved).toEqual([]);
+    expect(docs.size).toBe(0);
   });
 });
 

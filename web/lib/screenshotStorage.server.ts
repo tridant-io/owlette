@@ -153,6 +153,28 @@ export function screenshotImageUrl(siteId: string, machineId: string, storagePat
   return `/api/sites/${encodeURIComponent(siteId)}/machines/${encodeURIComponent(machineId)}/screenshots/image?path=${encodeURIComponent(storagePath)}`;
 }
 
+/**
+ * Record a capture on its machine: `lastScreenshot` and one history entry, in
+ * one transaction that reads the machine first. False, with nothing written,
+ * when the site does not have the machine.
+ */
+export async function recordMachineScreenshot(
+  siteId: string,
+  machineId: string,
+  lastScreenshot: Record<string, unknown>,
+  historyEntry: Record<string, unknown>,
+): Promise<boolean> {
+  const db = getAdminDb();
+  const machineRef = db.collection('sites').doc(siteId).collection('machines').doc(machineId);
+  const historyRef = machineRef.collection('screenshots').doc();
+  return db.runTransaction(async (tx) => {
+    if (!(await tx.get(machineRef)).exists) return false;
+    tx.update(machineRef, { lastScreenshot });
+    tx.create(historyRef, historyEntry);
+    return true;
+  });
+}
+
 /** The object behind a screenshot record: its `path`, or the one in an older record's storage url. */
 export function screenshotRecordPath(
   record: { path?: unknown; url?: unknown } | undefined,

@@ -65,5 +65,5 @@ export const POST = withRateLimit(
       return apiError(error, 'agent/swoop/doorbell-token');
     }
   },
-  { strategy: 'api', identifier: 'ip' },
+  { strategy: 'agent', identifier: 'machine' },
 );

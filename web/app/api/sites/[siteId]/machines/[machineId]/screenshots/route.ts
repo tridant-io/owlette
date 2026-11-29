@@ -3,6 +3,7 @@ import { authorizedSiteHandler } from '@/lib/authorizedHandler.server';
 import { Capability } from '@/lib/capabilities';
 import { getAdminDb, getAdminStorage } from '@/lib/firebase-admin';
 import { apiError } from '@/lib/apiErrorResponse';
+import { problemMachineNotFound } from '@/lib/apiErrors';
 import { deleteMachineScreenshots, screenshotRecordPath } from '@/lib/screenshotStorage.server';
 
 type RouteParams = {
@@ -35,14 +36,14 @@ export const DELETE = authorizedSiteHandler<RouteParams>({
     }
 
     const db = getAdminDb();
+    const machineRef = db.collection('sites').doc(siteId).collection('machines').doc(machineId);
+    if (!(await machineRef.get()).exists) return problemMachineNotFound();
+
     const storage = getAdminStorage();
     const bucketName = process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET;
     const bucket = bucketName ? storage.bucket(bucketName) : null;
 
-    const screenshotsCol = db
-      .collection('sites').doc(siteId)
-      .collection('machines').doc(machineId)
-      .collection('screenshots');
+    const screenshotsCol = machineRef.collection('screenshots');
 
     if (screenshotId) {
       const docRef = screenshotsCol.doc(screenshotId);
@@ -68,7 +69,7 @@ export const DELETE = authorizedSiteHandler<RouteParams>({
     // the count the dashboard's toast reads, from an aggregate rather than the records
     const deleted = (await screenshotsCol.count().get()).data().count;
     await deleteMachineScreenshots(siteId, machineId, db);
-    await db.collection('sites').doc(siteId).collection('machines').doc(machineId).update({ lastScreenshot: null });
+    await machineRef.update({ lastScreenshot: null });
 
     return NextResponse.json({ success: true, deleted });
   } catch (error: unknown) {

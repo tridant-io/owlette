@@ -17,7 +17,7 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { emitMutation } from '@/lib/auditLogClient';
 import logger from '@/lib/logger';
-import { ActionInputError, type ActionContext } from './createProcess.server';
+import { ActionInputError, assertMachineExists, type ActionContext } from './createProcess.server';
 
 export interface DisplayMonitorInput {
   /** Shape matches `MonitorInfo` in `useDisplayState`. Only checked here as a
@@ -88,6 +88,8 @@ export async function setDisplayLayout(
   ctx: ActionContext,
   input: SetDisplayLayoutInput,
 ): Promise<SetDisplayLayoutResult> {
+  await assertMachineExists(ctx.siteId, input.machineId);
+
   const db = getAdminDb();
   const configRef = db
     .collection('config')

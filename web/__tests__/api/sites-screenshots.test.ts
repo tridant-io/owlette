@@ -136,6 +136,25 @@ beforeEach(() => {
 });
 
 describe('DELETE /api/sites/{siteId}/machines/{machineId}/screenshots', () => {
+  beforeEach(() => {
+    store.set('sites/site-a/machines/m1', { name: 'kiosk 1' });
+  });
+
+  it('answers 404 for a machine the site does not have, and deletes nothing', async () => {
+    store.delete('sites/site-a/machines/m1');
+    mockDeleteMachineScreenshots.mockClear();
+
+    const res = await DELETE(
+      new NextRequest('http://localhost/api/sites/site-a/machines/m1/screenshots', { method: 'DELETE' }),
+      { params: Promise.resolve({ siteId: 'site-a', machineId: 'm1' }) },
+    );
+
+    expect(res.status).toBe(404);
+    expect((await res.json()).code).toBe('machine_not_found');
+    expect(mockDeleteMachineScreenshots).not.toHaveBeenCalled();
+    expect(store.has('sites/site-a/machines/m1')).toBe(false);
+  });
+
   it('deletes a single screenshot document and storage object', async () => {
     store.set('sites/site-a/machines/m1/screenshots/shot-1', {
       url: 'https://storage.googleapis.com/bucket.example/screenshots/site-a/m1/shot-1.jpg?x=1',
@@ -201,6 +220,21 @@ describe('POST /api/sites/{siteId}/machines/{machineId}/screenshots/upload-url',
       }),
       { params: Promise.resolve({ siteId: 'site-1', machineId }) },
     );
+
+  beforeEach(() => {
+    store.set('sites/site-1/machines/machine-a', { name: 'kiosk a' });
+    store.set('sites/site-1/machines/machine-b', { name: 'kiosk b' });
+  });
+
+  it('answers 404 for a machine the site does not have, and signs nothing', async () => {
+    const res = await mint('machine-gone');
+
+    expect(res.status).toBe(404);
+    expect(res.headers.get('content-type')).toMatch(/^application\/problem\+json/);
+    const body = await res.json();
+    expect(body.code).toBe('machine_not_found');
+    expect(body.data).toBeUndefined();
+  });
 
   it('gives two machines behind one ip independent budgets, keyed on the machine', async () => {
     expect((await mint('machine-a')).status).toBe(200);

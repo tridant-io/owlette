@@ -218,7 +218,7 @@ export const POST = withRateLimit(
       }
 
       // Per-process limit, separate from the IP-based limiter.
-      if (isProcessEvent && processAlertRateLimit) {
+      if (isProcessEvent) {
         const processRateLimitKey = `process_alert:${machineId}:${resolvedProcessName}`;
         const processRateResult = await checkRateLimit(processAlertRateLimit, processRateLimitKey);
         if (!processRateResult.success) {
@@ -258,21 +258,18 @@ export const POST = withRateLimit(
             : '';
 
         // Per-(machineId, eventType) rate limit — drift gets 4h, others 1h.
-        const displayLimiter = getDisplayAlertRateLimit(resolvedEventType);
-        if (displayLimiter) {
-          const rateLimitKey = `display_alert:${machineId}:${resolvedEventType}`;
-          const rateResult = await checkRateLimit(displayLimiter, rateLimitKey);
-          if (!rateResult.success) {
-            console.warn(
-              `[agent/alert] Display alert rate limited: ${rateLimitKey}`,
-            );
-            return NextResponse.json({
-              success: true,
-              emailSent: false,
-              webhookFired: false,
-              reason: 'Display alert rate limited',
-            });
-          }
+        const rateLimitKey = `display_alert:${machineId}:${resolvedEventType}`;
+        const rateResult = await checkRateLimit(getDisplayAlertRateLimit(resolvedEventType), rateLimitKey);
+        if (!rateResult.success) {
+          console.warn(
+            `[agent/alert] Display alert rate limited: ${rateLimitKey}`,
+          );
+          return NextResponse.json({
+            success: true,
+            emailSent: false,
+            webhookFired: false,
+            reason: 'Display alert rate limited',
+          });
         }
 
         // Critical-path sends inline; everything else queues to the digest cron.

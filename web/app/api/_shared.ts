@@ -12,6 +12,7 @@ import {
   problemUnauthorized,
   mfaChallengeProblem,
   problemForbidden,
+  problemInvalidMachineId,
   problemMembersOnly,
   problemNotFound,
   problemScopeInsufficient,
@@ -37,7 +38,13 @@ import {
   siteStanding,
   type UserActor,
 } from '@/lib/capabilities';
-import { MACHINE_ID_RE, scopeCovers } from '@/lib/machineAccess';
+import {
+  isMachineDocumentId,
+  MACHINE_DOCUMENT_ID_RULE,
+  MACHINE_ID_RE,
+  MACHINE_ID_RULE,
+  scopeCovers,
+} from '@/lib/machineAccess';
 import { checkRoostVersion } from '@/lib/versionHeader';
 import { getAdminAuth, getAdminDb } from '@/lib/firebase-admin';
 import {
@@ -625,7 +632,8 @@ export async function requireSiteAuthAndScope(
  * `requireSiteAuthAndScope` for a route that serves one machine and keeps its
  * published `site=` api-key scope (machine detail, machine deployments, swoop
  * step-up). a scoped member reaches only the machines in their machine scope;
- * any other id answers as a machine that is not there.
+ * any other id answers as a machine that is not there. an id firestore cannot
+ * hold is refused first, as `requireMachineAuthAndScope` refuses its own.
  */
 export async function requireSiteMachineAuthAndScope(
   req: NextRequest,
@@ -633,6 +641,9 @@ export async function requireSiteMachineAuthAndScope(
   machineId: string,
   permission: ApiKeyPermission,
 ): Promise<ScopedAuthResult> {
+  if (!isMachineDocumentId(machineId)) {
+    return { ok: false, response: problemInvalidMachineId(MACHINE_DOCUMENT_ID_RULE) };
+  }
   const result = await requireSiteAuthAndScope(req, siteId, permission, { machineScope: 'admit' });
   if (!result.ok) return result;
   if (!scopeCovers(result.machineIds, machineId)) {
@@ -676,14 +687,7 @@ export async function requireMachineAuthAndScope(
       }),
     };
   }
-  if (!MACHINE_ID_RE.test(machineId)) {
-    return {
-      ok: false,
-      response: problemValidation('invalid machineId format', {
-        machineId: ['must be 1-128 chars: letters, digits, underscore, hyphen, dot; not . or ..'],
-      }),
-    };
-  }
+  if (!MACHINE_ID_RE.test(machineId)) return { ok: false, response: problemInvalidMachineId(MACHINE_ID_RULE) };
 
   // Agent short-circuit: an agent ID token carries role + site_id + machine_id
   // claims, but assertSiteAccessOrProblem resolves through `resolveSiteAccess`,

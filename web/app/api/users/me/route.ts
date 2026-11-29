@@ -46,6 +46,7 @@ import {
 import { securityConfig } from '@/lib/securityConfig.server';
 import { generateCorrelationId } from '@/lib/auditLog.server';
 import { deleteOwnAccount } from '@/lib/actions/deleteOwnAccount.server';
+import { ACCOUNT_DELETE_MOVING, ACCOUNT_DELETE_SHARED } from '@/lib/accountDeletion';
 import logger from '@/lib/logger';
 
 interface ActorRecord {
@@ -223,6 +224,8 @@ export async function DELETE(request: NextRequest) {
       userId,
       dryRun,
       operationId,
+      actor,
+      correlationId,
     });
   } catch (err) {
     void writeSelfDeleteAudit(
@@ -271,11 +274,42 @@ export async function DELETE(request: NextRequest) {
       type: ProblemType.Conflict,
       title: 'cannot delete: account owns shared sites',
       status: 409,
-      detail:
-        'you own one or more sites with other members; transfer ownership to another admin before deleting your account',
+      detail: ACCOUNT_DELETE_SHARED(result.ownedSharedSiteNames),
       instance: request.nextUrl.pathname,
       code: 'needs_successor',
       ownedSharedSites: result.ownedSharedSites,
+    });
+  }
+
+  // 4b. A machine is switching into or out of a site the account owns alone, which the
+  //     site delete refuses. The account is kept; audited as a deny like 4a.
+  if (result.kind === 'move_switching') {
+    void writeSelfDeleteAudit(
+      {
+        correlationId,
+        actor: { type: 'user', userId, role },
+        capability: Capability.USER_SELF_DELETE,
+        target: { kind: 'user', id: userId },
+        outcome: 'deny',
+        denyReason: 'move_switching',
+        metadata: {
+          route: request.nextUrl.pathname,
+          method: 'DELETE',
+          siteId: result.siteId,
+          operationId,
+        },
+        enforcementBypassed,
+      },
+      false,
+    );
+    return problem({
+      type: ProblemType.Conflict,
+      title: 'cannot delete: a machine is moving sites',
+      status: 409,
+      detail: ACCOUNT_DELETE_MOVING(result.direction, result.siteName),
+      instance: request.nextUrl.pathname,
+      code: 'move_switching',
+      siteId: result.siteId,
     });
   }
 

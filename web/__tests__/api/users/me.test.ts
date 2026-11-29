@@ -195,6 +195,8 @@ describe('DELETE /api/users/me', () => {
       userId: 'user-1',
       dryRun: true,
       operationId: operationIdFor('user-1', 'idem-1'),
+      actor: expect.objectContaining({ type: 'user', userId: 'user-1', role: 'member' }),
+      correlationId: 'corr_self_delete',
     });
     expect(auditWrites).toHaveLength(1);
     expect(auditWrites[0]).toMatchObject({
@@ -244,7 +246,48 @@ describe('DELETE /api/users/me', () => {
       userId: 'user-1',
       dryRun: false,
       operationId: operationIdFor('user-1'),
+      actor: expect.objectContaining({ type: 'user', userId: 'user-1', role: 'member' }),
+      correlationId: 'corr_self_delete',
     });
+  });
+
+  it('answers 409 needs_successor, naming the sites by name, when the account owns sites with other members', async () => {
+    mockDeleteOwnAccount.mockResolvedValueOnce({
+      kind: 'needs_successor',
+      userId: 'user-1',
+      operationId: operationIdFor('user-1'),
+      ownedSharedSites: ['site-a', 'site-b'],
+      ownedSharedSiteNames: ['Venue East', 'Lobby'],
+    });
+
+    const res = await DELETE(request());
+    const body = await res.json();
+
+    expect(res.status).toBe(409);
+    expect(body).toMatchObject({ code: 'needs_successor', ownedSharedSites: ['site-a', 'site-b'] });
+    expect(body.detail).toBe('you own Venue East and Lobby, which have other members. transfer their ownership first.');
+  });
+
+  it('answers 409 move_switching, naming the site, when a machine is moving into a site the account owns alone', async () => {
+    mockDeleteOwnAccount.mockResolvedValueOnce({
+      kind: 'move_switching',
+      userId: 'user-1',
+      operationId: operationIdFor('user-1'),
+      siteId: 'site-a',
+      siteName: 'Venue East',
+      direction: 'into',
+    });
+
+    const res = await DELETE(request());
+    const body = await res.json();
+
+    expect(res.status).toBe(409);
+    expect(body).toMatchObject({ code: 'move_switching', siteId: 'site-a' });
+    expect(body.detail).toBe(
+      'a machine is moving into Venue East right now. try again once it has arrived, or end the move by removing the machine from the site it is leaving.',
+    );
+    expect(auditWrites).toHaveLength(1);
+    expect(auditWrites[0]).toMatchObject({ outcome: 'deny', denyReason: 'move_switching' });
   });
 
   it('rejects api keys before the cascade runs', async () => {
