@@ -9,6 +9,7 @@ import { Plus, Minus, Trash2, ChevronUp, ChevronDown, Save, Pencil, X } from 'lu
 import type { ScheduleBlock } from '@/hooks/useFirestore';
 import type { SchedulePreset } from '@/hooks/useSchedulePresets';
 import { BLOCK_COLORS, BUILT_IN_PRESETS, ensureBlockColors } from '@/lib/scheduleDefaults';
+import { SCHEDULE_LIMITS } from '@/lib/processPayloadValidation';
 import { useAuth } from '@/contexts/AuthContext';
 import { toast } from '@/lib/toast';
 import DayPillSelector from '@/components/DayPillSelector';
@@ -290,6 +291,7 @@ export function ScheduleBlocksEditor({ blocks, onChange, compact, maxHeight }: S
               <input
                 type="text"
                 aria-label="block name"
+                maxLength={SCHEDULE_LIMITS.blockName}
                 value={block.name || ''}
                 onChange={(e) => updateBlockName(blockIndex, e.target.value)}
                 placeholder={`block ${blockIndex + 1}`}
@@ -353,7 +355,7 @@ export function ScheduleBlocksEditor({ blocks, onChange, compact, maxHeight }: S
                       </IconButton>
                     )}
                     {/* Add time range button on the last row */}
-                    {rangeIndex === block.ranges.length - 1 && (
+                    {rangeIndex === block.ranges.length - 1 && block.ranges.length < SCHEDULE_LIMITS.ranges && (
                       <IconButton
                         label="add time range"
                         variant="ghost"
@@ -377,15 +379,18 @@ export function ScheduleBlocksEditor({ blocks, onChange, compact, maxHeight }: S
         );
       })}
 
-      <Button
-        variant="outline"
-        size="sm"
-        onClick={addBlock}
-        className="w-full border-dashed border-border text-muted-foreground hover:text-foreground cursor-pointer"
-      >
-        <Plus className="h-3 w-3 mr-1" />
-        add schedule block
-      </Button>
+      {/* hidden at the cap, as the remove buttons are with one left */}
+      {blocks.length < SCHEDULE_LIMITS.blocks && (
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={addBlock}
+          className="w-full border-dashed border-border text-muted-foreground hover:text-foreground cursor-pointer"
+        >
+          <Plus className="h-3 w-3 mr-1" />
+          add schedule block
+        </Button>
+      )}
     </div>
   );
 }

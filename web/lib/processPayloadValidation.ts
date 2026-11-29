@@ -68,11 +68,13 @@ const STRING_FIELDS = [
 ] as const;
 
 type StringField = (typeof STRING_FIELDS)[number];
+type CappedField = StringField | 'schedulePresetId';
 
 // every process on a machine lives in one config document, which tops out at
 // 1 MiB, so one oversized value would leave the machine's config unwritable. the
-// paths take what the path check takes; the arguments field holds a command line.
-export const PROCESS_FIELD_MAX_LENGTH: Record<StringField, number> = {
+// paths take what the path check takes; the arguments field holds a command line;
+// a preset id is one the preset routes take.
+export const PROCESS_FIELD_MAX_LENGTH: Record<CappedField, number> = {
   name: 200,
   exe_path: MAX_PATH_VALUE_CHARS,
   file_path: 4096,
@@ -82,7 +84,14 @@ export const PROCESS_FIELD_MAX_LENGTH: Record<StringField, number> = {
   time_delay: 64,
   time_to_init: 64,
   relaunch_attempts: 64,
+  schedulePresetId: 128,
 };
+
+// the same document holds every schedule, twice where the schedule route mirrors
+// it: at these caps 50 processes with every field and schedule full come to about
+// 0.7 MiB of ascii.
+export const MAX_PROCESSES_PER_MACHINE = 50;
+export const SCHEDULE_LIMITS = { blocks: 10, ranges: 10, blockName: 64 } as const;
 
 const CREATE_ALLOWED_FIELDS = new Set<string>([
   ...STRING_FIELDS,
@@ -168,18 +177,62 @@ function assertAllowedFields(
 // any length: the agent writes the config document too, so a process may already
 // hold a longer value, and the edit form sends every field back with the one that
 // changed.
-export function checkProcessFieldLengths(
-  fields: Partial<Record<StringField, unknown>>,
-  stored: Partial<Record<StringField, unknown>> = {},
+function checkProcessFieldLengths(
+  fields: Partial<Record<CappedField, unknown>>,
+  stored: Partial<Record<CappedField, unknown>>,
 ): ProcessPayloadValidationResult<undefined> {
-  for (const field of STRING_FIELDS) {
+  for (const [field, max] of Object.entries(PROCESS_FIELD_MAX_LENGTH) as [CappedField, number][]) {
     const value = fields[field];
-    const max = PROCESS_FIELD_MAX_LENGTH[field];
     if (typeof value === 'string' && value.length > max && value !== stored[field]) {
       return validationError('invalid_field', `\`${field}\` must be ${max} characters or fewer.`);
     }
   }
   return { ok: true, value: undefined };
+}
+
+// a schedule equal to the stored one passes at any size, as a text field does: the
+// agent writes schedules too (the desktop app, a set_launch_mode command). both go
+// through validateScheduleBlocks, so equal means equal as stored.
+export function checkScheduleSize(
+  blocks: ScheduleBlock[] | null | undefined,
+  stored: unknown,
+  fieldName = 'schedules',
+): ProcessPayloadValidationResult<undefined> {
+  if (!blocks) return { ok: true, value: undefined };
+  const storedBlocks = stored == null ? null : validateScheduleBlocks(stored);
+  if (storedBlocks?.ok && JSON.stringify(storedBlocks.value) === JSON.stringify(blocks)) {
+    return { ok: true, value: undefined };
+  }
+  if (blocks.length > SCHEDULE_LIMITS.blocks) {
+    return validationError('invalid_field', `\`${fieldName}\` may hold at most ${SCHEDULE_LIMITS.blocks} blocks.`);
+  }
+  for (const [index, block] of blocks.entries()) {
+    if (block.ranges.length > SCHEDULE_LIMITS.ranges) {
+      return validationError(
+        'invalid_field',
+        `\`${fieldName}[${index}].ranges\` may hold at most ${SCHEDULE_LIMITS.ranges} ranges.`,
+      );
+    }
+    if (block.name !== undefined && block.name.length > SCHEDULE_LIMITS.blockName) {
+      return validationError(
+        'invalid_field',
+        `\`${fieldName}[${index}].name\` must be ${SCHEDULE_LIMITS.blockName} characters or fewer.`,
+      );
+    }
+  }
+  return { ok: true, value: undefined };
+}
+
+/** the caps a process write is held to, against the process as stored (nothing, for a new one). */
+export function checkProcessCaps(
+  fields: Partial<Pick<PublicProcessConfig, CappedField | 'schedules' | 'schedule'>>,
+  stored: Partial<PublicProcessConfig> = {},
+): ProcessPayloadValidationResult<undefined> {
+  const lengths = checkProcessFieldLengths(fields, stored);
+  if (!lengths.ok) return lengths;
+  const schedules = checkScheduleSize(fields.schedules, stored.schedules);
+  if (!schedules.ok) return schedules;
+  return checkScheduleSize(fields.schedule?.blocks, stored.schedule?.blocks, 'schedule.blocks');
 }
 
 function readString(
@@ -266,7 +319,8 @@ export function validateScheduleBlocks(
       ranges.push({ start, stop });
     }
 
-    const cleanBlock: ScheduleBlock = { days, ranges };
+    // a day written two ways reads as one day
+    const cleanBlock: ScheduleBlock = { days: [...new Set(days)], ranges };
     if (block.name !== undefined) {
       if (typeof block.name !== 'string') {
         return validationError('invalid_field', `Field \`${fieldName}[${blockIndex}].name\` must be a string.`);
@@ -368,8 +422,8 @@ export function validateCreateProcessFields(
     value.schedulePresetId = body.schedulePresetId;
   }
 
-  const lengths = checkProcessFieldLengths(value);
-  if (!lengths.ok) return lengths;
+  const caps = checkProcessCaps(value);
+  if (!caps.ok) return caps;
 
   return { ok: true, value };
 }

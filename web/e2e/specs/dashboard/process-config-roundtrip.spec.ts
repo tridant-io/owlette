@@ -412,6 +412,54 @@ test('the edit dialog stops at each text limit and keeps a longer value the mach
   expect(alpha.file_path).toBe(longArgs);
 });
 
+// a machine's schedules live in its one config document, so the editor stops where
+// the api does: no block past 10, no range past 10 in a block, a name at 64 characters.
+test('the schedule editor stops at 10 blocks, 10 ranges and a 64-character block name', async ({
+  page,
+}, testInfo) => {
+  const range = { start: '09:00', stop: '17:00' };
+  const fullSchedule = Array.from({ length: 10 }, (_, i) => ({
+    days: ['mon'],
+    ranges: i === 0 ? Array.from({ length: 10 }, () => range) : [range],
+    colorIndex: i,
+  }));
+  await seedMachineWithProcesses(SITE_ID, MACHINE_ID, [
+    { ...SEEDED_PROCESSES[0], launch_mode: 'scheduled', schedules: fullSchedule },
+    SEEDED_PROCESSES[1],
+  ]);
+  if (testInfo.project.name === 'mobile-chromium') await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/dashboard');
+  const dialog = await openEditDialog(page, ALPHA_NAME);
+  const section = dialog.getByTestId('process-dialog-schedule-section');
+  await expect(section).toBeVisible();
+
+  const names = section.getByRole('textbox', { name: 'block name' });
+  await expect(names).toHaveCount(10);
+  await expect(section.getByRole('button', { name: /add schedule block/i })).toHaveCount(0);
+  // the first block is full, each of the other nine still takes a range
+  await expect(section.getByRole('button', { name: 'add time range' })).toHaveCount(9);
+
+  await names.first().pressSequentially('n'.repeat(70));
+  await expect(names.first()).toHaveValue('n'.repeat(64));
+
+  await names.last().scrollIntoViewIfNeeded();
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.classList.contains('dark')))
+      .toBe(colorScheme === 'dark');
+    await page.screenshot({ path: testInfo.outputPath(`schedule-limits-${colorScheme}.png`) });
+  }
+
+  await dialog.getByRole('button', { name: /^save changes$/i }).click();
+  await expect(dialog).toBeHidden();
+
+  const alpha = configProcessById(await readConfigProcesses(SITE_ID, MACHINE_ID), ALPHA_ID);
+  expect(alpha.schedules).toHaveLength(10);
+  expect(alpha.schedules?.[0]).toMatchObject({ name: 'n'.repeat(64) });
+  expect(alpha.schedules?.[0]?.ranges).toHaveLength(10);
+});
+
 test('a save that violates client-side validation never reaches the config doc', async ({
   page,
 }) => {

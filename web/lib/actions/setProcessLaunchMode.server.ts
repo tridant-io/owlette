@@ -16,7 +16,7 @@ import {
 } from '@/lib/processConfig.server';
 import { emitMutation } from '@/lib/auditLogClient';
 import logger from '@/lib/logger';
-import { validateScheduleBlocks } from '@/lib/processPayloadValidation';
+import { checkProcessCaps, validateScheduleBlocks } from '@/lib/processPayloadValidation';
 import { ActionInputError, type ActionContext } from './createProcess.server';
 
 export const VALID_LAUNCH_MODES = ['off', 'always', 'scheduled'] as const;
@@ -69,6 +69,9 @@ export async function setProcessLaunchMode(
     }
     schedules = checked.value ?? schedules;
   }
+  if (schedulePresetId != null && typeof schedulePresetId !== 'string') {
+    throw new ActionInputError(400, 'invalid_field', 'Field `schedulePresetId` must be a string or null.');
+  }
   if (mode === 'scheduled' && (!Array.isArray(schedules) || schedules.length === 0)) {
     throw new ActionInputError(
       400,
@@ -84,6 +87,10 @@ export async function setProcessLaunchMode(
       throw new ProcessConfigError(404, `Process ${processId} not found`, 'process_not_found');
     }
     const updated = [...processes];
+    const caps = checkProcessCaps({ schedules, schedulePresetId }, updated[idx]);
+    if (!caps.ok) {
+      throw new ActionInputError(caps.error.status, caps.error.code, caps.error.detail);
+    }
     const merged: PublicProcessConfig = {
       ...updated[idx],
       launch_mode: mode,

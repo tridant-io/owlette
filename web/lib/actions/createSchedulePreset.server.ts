@@ -10,6 +10,7 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { emitMutation } from '@/lib/auditLogClient';
 import type { SiteHandlerContext } from '@/lib/authorizedHandler.server';
+import { SCHEDULE_LIMITS } from '@/lib/processPayloadValidation';
 import { siteAuditActor } from './auditActor.server';
 
 /** Time range within a day. Mirrors web/hooks/useFirestore.ts:TimeRange. */
@@ -68,6 +69,10 @@ export function validateSchedulePresetInput(
     if (!Array.isArray(input.blocks)) {
       throw new SchedulePresetValidationError('blocks', 'blocks must be an array');
     }
+    // its blocks are copied onto processes, so they take a process schedule's caps
+    if (input.blocks.length > SCHEDULE_LIMITS.blocks) {
+      throw new SchedulePresetValidationError('blocks', `blocks may hold at most ${SCHEDULE_LIMITS.blocks} blocks`);
+    }
     for (let i = 0; i < input.blocks.length; i++) {
       const block = input.blocks[i] as ScheduleBlockInput | undefined;
       if (!block || typeof block !== 'object') {
@@ -79,8 +84,17 @@ export function validateSchedulePresetInput(
           'days must be a non-empty array of mon/tue/wed/thu/fri/sat/sun',
         );
       }
+      if (block.days.length > VALID_DAYS.size) {
+        throw new SchedulePresetValidationError(`blocks[${i}].days`, 'days may name each day once');
+      }
       if (!Array.isArray(block.ranges)) {
         throw new SchedulePresetValidationError(`blocks[${i}].ranges`, 'ranges must be an array');
+      }
+      if (block.ranges.length > SCHEDULE_LIMITS.ranges) {
+        throw new SchedulePresetValidationError(
+          `blocks[${i}].ranges`,
+          `ranges may hold at most ${SCHEDULE_LIMITS.ranges} ranges`,
+        );
       }
       for (let r = 0; r < block.ranges.length; r++) {
         const range = block.ranges[r];
@@ -96,6 +110,12 @@ export function validateSchedulePresetInput(
       }
       if (block.name !== undefined && typeof block.name !== 'string') {
         throw new SchedulePresetValidationError(`blocks[${i}].name`, 'name must be a string when provided');
+      }
+      if (block.name !== undefined && block.name.length > SCHEDULE_LIMITS.blockName) {
+        throw new SchedulePresetValidationError(
+          `blocks[${i}].name`,
+          `name must be ${SCHEDULE_LIMITS.blockName} characters or fewer`,
+        );
       }
       if (block.colorIndex !== undefined && (typeof block.colorIndex !== 'number' || !Number.isFinite(block.colorIndex))) {
         throw new SchedulePresetValidationError(`blocks[${i}].colorIndex`, 'colorIndex must be a finite number');

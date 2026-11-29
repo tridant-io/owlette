@@ -252,6 +252,10 @@ function urlDetail() {
   return `${urlList()}/${PID}`;
 }
 
+// a schedule past the caps: 11 blocks, where a machine holds at most 10
+const OVERSIZE_SCHEDULE = Array.from({ length: 11 }, () => ({ days: ['mon'], ranges: [{ start: '09:00', stop: '17:00' }] }));
+const OVERSIZE_DETAIL = '`schedules` may hold at most 10 blocks.';
+
 function makeProcRow(overrides: Record<string, unknown> = {}) {
   return {
     id: PID,
@@ -407,6 +411,20 @@ describe('POST /api/sites/{siteId}/machines/{machineId}/processes', () => {
       ctx()
     );
     expect(lastIdempotencyOptions()).toEqual({ requireKey: true });
+  });
+
+  it("refuses a process past the machine's 50, writing nothing", async () => {
+    const full = Array.from({ length: 50 }, (_, i) => makeProcRow({ id: `p${i}`, processId: `p${i}`, name: `proc ${i}` }));
+    mockWithProcessLock.mockImplementationOnce(async (_s, _m, fn) => fn(full).result);
+    const res = await POST_CREATE(
+      jsonReq(urlList(), 'POST', { name: 'New', exe_path: 'C:/x.exe' }, { 'idempotency-key': 'key-cap' }),
+      ctx()
+    );
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.code).toBe('too_many_processes');
+    expect(body.detail).toBe('a machine holds at most 50 processes.');
+    expect(mockEmitMutation).not.toHaveBeenCalled();
   });
 
   it('returns 400 when name is missing', async () => {
@@ -745,6 +763,32 @@ describe('PATCH /api/sites/{siteId}/machines/{machineId}/processes/{processId}',
     expect(saved[0]).toMatchObject({ name: 'Renamed', file_path: longArgs });
   });
 
+  it('refuses a schedule past its caps, naming the field and the limit', async () => {
+    const res = await PATCH_UPDATE(jsonReq(urlDetail(), 'PATCH', { schedules: OVERSIZE_SCHEDULE }), ctx());
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.code).toBe('invalid_field');
+    expect(body.detail).toBe(OVERSIZE_DETAIL);
+  });
+
+  // the agent writes schedules too (the desktop app, a set_launch_mode command),
+  // and the edit form sends them back with the field that changed
+  it('keeps a stored schedule past its caps when an edit sends it back unchanged', async () => {
+    let saved: MockProcRow[] = [];
+    mockWithProcessLock.mockImplementationOnce(async (_s, _m, fn) => {
+      saved = fn([makeProcRow({ schedules: OVERSIZE_SCHEDULE, schedulePresetId: 'p'.repeat(130) })]).processes;
+      return undefined;
+    });
+
+    const res = await PATCH_UPDATE(
+      jsonReq(urlDetail(), 'PATCH', { name: 'Renamed', schedules: OVERSIZE_SCHEDULE, schedulePresetId: 'p'.repeat(130) }),
+      ctx()
+    );
+
+    expect(res.status).toBe(200);
+    expect(saved[0]).toMatchObject({ name: 'Renamed', schedules: OVERSIZE_SCHEDULE });
+  });
+
   it('emits process_mutated with verb=update', async () => {
     await PATCH_UPDATE(jsonReq(urlDetail(), 'PATCH', { exe_path: 'C:/x.exe' }), ctx());
     expect(mockEmitMutation).toHaveBeenCalledWith(
@@ -990,6 +1034,21 @@ describe('PATCH /api/sites/{siteId}/machines/{machineId}/processes/{processId}/l
     expect(res.status).toBe(404);
   });
 
+  it.each([
+    ['a schedule past its caps', { mode: 'scheduled', schedules: OVERSIZE_SCHEDULE }, OVERSIZE_DETAIL],
+    ['a 129-character schedulePresetId', { mode: 'off', schedulePresetId: 'p'.repeat(129) }, '`schedulePresetId` must be 128 characters or fewer.'],
+    ['a schedulePresetId that is not a string', { mode: 'off', schedulePresetId: 42 }, 'Field `schedulePresetId` must be a string or null.'],
+  ])('returns 400 for %s', async (_label, payload, detail) => {
+    const res = await PATCH_LAUNCH_MODE(
+      jsonReq(`${urlDetail()}/launch-mode`, 'PATCH', payload, { 'idempotency-key': 'lm-cap' }),
+      ctx()
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.code).toBe('invalid_field');
+    expect(body.detail).toBe(detail);
+  });
+
   it('emits process_mutated with verb=set_launch_mode', async () => {
     await PATCH_LAUNCH_MODE(
       jsonReq(`${urlDetail()}/launch-mode`, 'PATCH', { mode: 'always' }, { 'idempotency-key': 'lm-6' }),
@@ -1050,6 +1109,17 @@ describe('POST /api/sites/{siteId}/machines/{machineId}/processes/{processId}/sc
       ctx()
     );
     expect(res.status).toBe(200);
+  });
+
+  it('returns 400 for blocks past the caps, naming the field and the limit', async () => {
+    const res = await POST_SCHEDULE(
+      jsonReq(`${urlDetail()}/schedule`, 'POST', { mode: 'scheduled', blocks: OVERSIZE_SCHEDULE }, { 'idempotency-key': 'sk-cap' }),
+      ctx()
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.code).toBe('invalid_field');
+    expect(body.detail).toBe('`blocks` may hold at most 10 blocks.');
   });
 
   it('returns 400 for invalid mode', async () => {

@@ -18,7 +18,7 @@ import {
   findProcessIndex,
   ProcessConfigError,
 } from '@/lib/processConfig.server';
-import { validateProcessScheduleBody } from '@/lib/processPayloadValidation';
+import { checkScheduleSize, validateProcessScheduleBody } from '@/lib/processPayloadValidation';
 import logger from '@/lib/logger';
 
 interface RouteParams {
@@ -76,6 +76,10 @@ const wrapped = authorizedSiteHandler<RouteParams>({
               );
             }
             const updated = [...processes];
+            const caps = checkScheduleSize(blocks, updated[idx].schedules, 'blocks');
+            if (!caps.ok) {
+              throw new ProcessConfigError(caps.error.status, caps.error.detail, caps.error.code);
+            }
             updated[idx] = {
               ...updated[idx],
               launch_mode: mode,

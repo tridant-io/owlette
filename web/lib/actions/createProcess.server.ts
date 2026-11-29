@@ -17,7 +17,7 @@ import { emitMutation } from '@/lib/auditLogClient';
 import { getAdminDb } from '@/lib/firebase-admin';
 import logger from '@/lib/logger';
 import type { Actor } from '@/lib/capabilities';
-import { validateCreateProcessFields } from '@/lib/processPayloadValidation';
+import { MAX_PROCESSES_PER_MACHINE, validateCreateProcessFields } from '@/lib/processPayloadValidation';
 
 export class ActionInputError extends Error {
   status: number;
@@ -87,6 +87,14 @@ export async function createProcess(
   const launchMode = processInput.launch_mode ?? 'off';
 
   await withProcessLock(ctx.siteId, machineId, (processes) => {
+    // a machine with more, from its agent, keeps them; it only takes no new one
+    if (processes.length >= MAX_PROCESSES_PER_MACHINE) {
+      throw new ActionInputError(
+        409,
+        'too_many_processes',
+        `a machine holds at most ${MAX_PROCESSES_PER_MACHINE} processes.`,
+      );
+    }
     const newProcess: PublicProcessConfig = {
       id: newProcessId,
       processId: newProcessId,
