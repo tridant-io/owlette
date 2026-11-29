@@ -50,7 +50,8 @@ async function shoot(page: Page, shot: string, show: () => Promise<void>, hide?:
       await expect
         .poll(() => page.evaluate(() => document.documentElement.classList.contains('dark')))
         .toBe(colorScheme === 'dark');
-      await page.screenshot({ path: test.info().outputPath(`${shot}-${width}-${colorScheme}.png`) });
+      // with the menus' and dialogs' entrance animations finished
+      await page.screenshot({ path: test.info().outputPath(`${shot}-${width}-${colorScheme}.png`), animations: 'disabled' });
     }
     await hide?.();
   }
@@ -79,7 +80,8 @@ test('an owner hands their site to its admin, and can then delete their account'
 
     // refused: the dialog says why, and links to the site's members
     await askToDeleteAccount(page, owner);
-    await expect(page.locator('[data-sonner-toast]').filter({ hasText: ACCOUNT_DELETE_SHARED([SITE_NAME]) })).toBeVisible();
+    const refusal = page.locator('[data-sonner-toast]').filter({ hasText: ACCOUNT_DELETE_SHARED([SITE_NAME]) });
+    await expect(refusal).toBeVisible();
     const toMembers = page.getByRole('dialog', { name: 'delete account' }).getByRole('link', { name: SITE_NAME });
     await expect(toMembers).toHaveAttribute('href', `/admin/sites/${SITE_ID}?section=members`);
     await shoot(page, 'delete-refused', async () => {
@@ -89,6 +91,9 @@ test('an owner hands their site to its admin, and can then delete their account'
     await toMembers.click();
     await page.waitForURL(`**/admin/sites/${SITE_ID}?section=members`);
     await expect(page.getByRole('dialog')).toHaveCount(0);
+    // the pointer off the toaster, whose hover holds a toast, so the refusal's toast leaves the shots below
+    await page.mouse.move(0, 0);
+    await expect(refusal).toBeHidden({ timeout: 20_000 });
 
     // the control: the heir's row menu
     await expect(roleBadge(memberRow(page, heir.email), 'admin')).toBeVisible();
@@ -100,6 +105,8 @@ test('an owner hands their site to its admin, and can then delete their account'
       async () => {
         await options.click();
         await expect(transferItem).toBeVisible();
+        // off the trigger, whose hover tooltip would cover the menu
+        await page.mouse.move(0, 0);
       },
       () => page.keyboard.press('Escape'),
     );
