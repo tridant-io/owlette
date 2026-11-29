@@ -13,7 +13,7 @@
  */
 
 import crypto from 'crypto';
-import { test, expect, devices, type Browser, type Page } from '@playwright/test';
+import { test, expect, devices, type Browser, type Page } from '../../helpers/test';
 import { authenticator } from 'otplib';
 import { E2E_BASE_URL, getAdminDb } from '../../helpers/emulator';
 import { dedicatedUser, seedDedicatedUser } from '../../helpers/coverageSeed';

@@ -21,7 +21,7 @@
  */
 
 import crypto from 'crypto';
-import { test, expect, devices, type Locator, type Page } from '@playwright/test';
+import { test, expect, devices, type Locator, type Page } from '../../helpers/test';
 import type { WriteBatch } from 'firebase-admin/firestore';
 import { authenticator } from 'otplib';
 import { getAdminAuth, getAdminDb } from '../../helpers/emulator';

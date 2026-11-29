@@ -7,7 +7,7 @@
  * was; its open button had no name at all.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 
 test.use(roleState('admin'));
