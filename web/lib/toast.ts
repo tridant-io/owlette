@@ -22,6 +22,7 @@
  */
 
 import { toast as sonnerToast, type ExternalToast, type ToastT } from 'sonner';
+import { networkErrorCopy } from '@/lib/errorHandler';
 
 type ToastKind = 'success' | 'error' | 'info' | 'warning';
 type ToastMessage = Parameters<(typeof sonnerToast)['error']>[0];
@@ -146,8 +147,13 @@ function ensureListeners() {
   });
 }
 
-function enqueue(kind: ToastKind, message: ToastMessage, opts: ExternalToast = {}) {
+function enqueue(kind: ToastKind, text: ToastMessage, opts: ExternalToast = {}) {
   ensureListeners();
+
+  // pages toast a caught err.message, so a fetch that never reached the server would show the
+  // browser's own words ("Failed to fetch"); every toast passes here, so this is the one place
+  const message = networkErrorCopy(text);
+  const description = networkErrorCopy(opts.description);
 
   // Burst dedupe: an identical notification already on screen would drain as a duplicate
   // full-duration toast. Non-string (JSX) messages are never deduped.
@@ -158,6 +164,7 @@ function enqueue(kind: ToastKind, message: ToastMessage, opts: ExternalToast = {
   const { duration, onAutoClose, onDismiss, ...rest } = opts;
   const id = sonnerToast[kind](message, {
     ...rest,
+    description,
     duration: Infinity, // the controller owns dismissal — see module comment
     onDismiss: handleSonnerDismiss,
   });

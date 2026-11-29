@@ -51,7 +51,10 @@ interface FakeDb {
   db: any;
 }
 
-function buildFakeDb(machineData: Record<string, unknown> | null = { online: true }): FakeDb {
+/** a machine doc as a running agent keeps it: the flag, and a fresh heartbeat */
+const live = () => ({ online: true, lastHeartbeat: Timestamp.now() });
+
+function buildFakeDb(machineData: Record<string, unknown> | null = live()): FakeDb {
   const setCalls: SetCall[] = [];
 
   function makeDocRef(docPath: string): unknown {
@@ -85,6 +88,7 @@ function buildFakeDb(machineData: Record<string, unknown> | null = { online: tru
 const SITE = 'site-alpha';
 const MACHINE = 'mach_test_1';
 const SID = 'swp_9f3a2b1c4d5e6f70';
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const USER_ACTOR: Actor = {
   type: 'user',
@@ -385,6 +389,33 @@ describe('requestSwoopSession — machine doc gating', () => {
     expect(mockedEmit).not.toHaveBeenCalled();
   });
 
+  // the dashboard's reading (lib/machineOnline.ts): an agent that died leaves the
+  // flag true, and an asleep machine cannot take a session
+  describe.each([
+    ['an agent that died with its flag stuck online', { online: true, lastHeartbeat: Timestamp.fromMillis(Date.now() - 18 * DAY_MS) }],
+    ['an asleep machine', { online: true, asleep: true, lastHeartbeat: Timestamp.now() }],
+  ])('on %s', (_label, machine) => {
+    it.each([
+      ['swoop_session_requested', { sid: SID }],
+      ['swoop_refresh', { sid: undefined }],
+    ] as const)('refuses %s with the offline 409', async (type, extra) => {
+      const fake = buildFakeDb(machine);
+      await expect(requestSwoopSession(inputFor({ type, ...extra }), { db: fake.db })).rejects.toMatchObject({
+        status: 409,
+        code: 'machine_offline',
+        detail: `machine ${MACHINE} is currently offline; ${type} cannot be queued until it reconnects`,
+      });
+      expect(fake.setCalls).toHaveLength(0);
+      expect(mockedEmit).not.toHaveBeenCalled();
+    });
+
+    it('still queues swoop_kill', async () => {
+      const fake = buildFakeDb(machine);
+      await requestSwoopSession(inputFor({ type: 'swoop_kill' }), { db: fake.db });
+      expect(writtenEntry(fake).type).toBe('swoop_kill');
+    });
+  });
+
   it('queues swoop_kill anyway when the machine is offline', async () => {
     const fake = buildFakeDb({ online: false });
     const result = await requestSwoopSession(inputFor({ type: 'swoop_kill' }), {
@@ -395,10 +426,13 @@ describe('requestSwoopSession — machine doc gating', () => {
     expect(writtenEntry(fake).type).toBe('swoop_kill');
   });
 
-  it('writes when machine.online is missing (legacy docs without the field)', async () => {
+  it('refuses a machine doc with no flag and no heartbeat, which the dashboard shows offline', async () => {
     const fake = buildFakeDb({});
-    await requestSwoopSession(inputFor(), { db: fake.db, now: () => 1 });
-    expect(fake.setCalls).toHaveLength(1);
+    await expect(requestSwoopSession(inputFor(), { db: fake.db })).rejects.toMatchObject({
+      status: 409,
+      code: 'machine_offline',
+    });
+    expect(fake.setCalls).toHaveLength(0);
   });
 });
 

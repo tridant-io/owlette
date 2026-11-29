@@ -38,8 +38,9 @@ jest.mock('@/hooks/useSitePlan', () => ({
 }));
 
 let mockAccount: AccountPlanResponse | undefined;
+const mockRefreshAccount = jest.fn();
 jest.mock('@/hooks/usePlan', () => ({
-  usePlan: () => ({ plan: mockAccount }),
+  usePlan: () => ({ plan: mockAccount, refresh: mockRefreshAccount }),
 }));
 
 let mockSiteMachines: { id: string }[] | null;
@@ -70,6 +71,7 @@ jest.mock('@/lib/toast', () => ({
 }));
 
 import { SiteBillingSection } from '@/components/admin/sites/SiteBillingSection';
+import { SECTION_TITLE_CLASS } from '@/components/admin/Panel';
 import { toast } from '@/lib/toast';
 
 const assign = jest.fn();
@@ -319,6 +321,16 @@ describe('a billed site', () => {
       '$30 per active machine per month, founders rate. pro bills at least 3 machines.',
     );
     expect(buttons()).toEqual(['switch plan', 'stop billing']);
+  });
+
+  it('sets its title above the facts it holds', () => {
+    show(PRO);
+
+    expect(within(panel()).getByRole('heading', { level: 2, name: 'billing' })).toHaveClass(SECTION_TITLE_CLASS);
+    for (const label of ['billing period', 'active machines this period', 'price']) {
+      expect(within(panel()).getByText(label)).toHaveClass('text-xs');
+    }
+    expect(within(panel()).getAllByRole('heading')).toHaveLength(1);
   });
 
   it('writes its dates the same way for a viewer west of UTC whose browser is in another language', () => {
@@ -823,5 +835,30 @@ describe('the return from checkout', () => {
 
     expect(screen.getByTestId('checkout-complete')).toBeInTheDocument();
     expect(screen.getByText('billing period')).toBeInTheDocument();
+  });
+});
+
+// the link itself, and each outcome's copy, are the plan page's tests: the two share LinkResult.
+describe('the return from linking a tridant account', () => {
+  it('confirms a finished link, re-reads both plans, and drops the result from the url', () => {
+    mockSearch = 'section=billing&link=done';
+    show();
+
+    expect(toast.success).toHaveBeenCalledWith('your tridant account is linked');
+    expect(mockRefreshAccount).toHaveBeenCalledTimes(1);
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
+    expect(mockReplace).toHaveBeenCalledWith('/admin/sites/site-a?section=billing', { scroll: false });
+    expect(within(panel()).queryByTestId(/^link-/)).toBeNull();
+  });
+
+  it('says a failed link in the section', () => {
+    mockSearch = 'section=billing&link=failed&code=access_denied';
+    show();
+
+    expect(within(panel()).getByTestId('link-failed')).toHaveTextContent(
+      'the tridant sign-in was cancelled, so nothing was linked.',
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(mockReplace).toHaveBeenCalledWith('/admin/sites/site-a?section=billing', { scroll: false });
   });
 });

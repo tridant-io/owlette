@@ -558,7 +558,7 @@ const MachineCard = memo(function MachineCard({
                   variant="ghost"
                   size="sm"
                   data-testid="reboot-pending-dismiss"
-                  className="h-7 px-2.5 text-xs text-muted-foreground hover:text-foreground hover:bg-accent cursor-pointer"
+                  className="h-7 px-2.5 text-xs text-muted-foreground"
                   onClick={async (e) => {
                     e.stopPropagation();
                     if (!onDismissRestartPending) return;
@@ -1249,11 +1249,11 @@ const MachineCard = memo(function MachineCard({
                                   <Tooltip>
                                     <TooltipTrigger asChild>
                                       <Button
-                                        variant="ghost"
+                                        variant="ghost-destructive"
                                         size="sm"
                                         onClick={() => onKillProcess(machineId, process.id, process.name)}
                                         aria-label={`kill ${process.name}`}
-                                        className="bg-card border border-border/50 text-danger hover:bg-danger-surface hover:text-danger disabled:cursor-not-allowed disabled:opacity-50 p-2"
+                                        className="bg-card border border-border/50 disabled:cursor-not-allowed disabled:opacity-50 p-2"
                                         disabled={process.status !== 'RUNNING' && process.status !== 'LAUNCHING' && process.status !== 'STALLED'}
                                       >
                                         <Square className="h-3 w-3" />
@@ -1276,10 +1276,10 @@ const MachineCard = memo(function MachineCard({
                 {canConfigure && (
                   <div className="flex justify-center pt-3">
                     <Button
-                      variant="ghost"
+                      variant="ghost-accent"
                       size="sm"
                       onClick={() => onCreateProcess(machineId)}
-                      className="bg-card border border-border/50 text-accent-cyan hover:bg-accent-cyan/15 hover:text-accent-cyan"
+                      className="bg-card border border-border/50"
                     >
                       <Plus className="h-3 w-3 mr-1" />
                       add process
@@ -1295,10 +1295,10 @@ const MachineCard = memo(function MachineCard({
       {!planLocked && canConfigure && (!machine.processes || machine.processes.length === 0) && (
         <div className="border-t border-border/50 flex justify-center p-3">
           <Button
-            variant="ghost"
+            variant="ghost-accent"
             size="sm"
             onClick={() => onCreateProcess(machineId)}
-            className="bg-card border border-border/50 text-accent-cyan hover:bg-accent-cyan/15 hover:text-accent-cyan"
+            className="bg-card border border-border/50"
           >
             <Plus className="h-3 w-3 mr-1" />
             add process

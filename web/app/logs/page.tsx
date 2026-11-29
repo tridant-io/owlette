@@ -11,6 +11,7 @@ import { Card } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { MultiSelect } from '@/components/ui/multi-select';
 import { PageHeader } from '@/components/PageHeader';
+import { LoadingWord } from '@/components/LoadingWord';
 import { collection, query, orderBy, limit, getDocs, where, startAfter, Query, DocumentData, Timestamp, onSnapshot } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { Button } from '@/components/ui/button';
@@ -824,7 +825,7 @@ export default function LogsPage() {
   if (loading || sitesLoading) {
     return (
       <div className="flex items-center justify-center min-h-screen">
-        <div className="text-muted-foreground">loading...</div>
+        <div className="text-muted-foreground"><LoadingWord /></div>
       </div>
     );
   }
@@ -984,9 +985,9 @@ export default function LogsPage() {
               <Button
                 onClick={() => setShowClearDialog(true)}
                 disabled={isClearing || logs.length === 0}
-                variant="outline"
+                variant="outline-destructive"
                 data-testid="logs-clear"
-                className="gap-2 border-danger/60 text-danger hover:bg-danger-surface hover:text-danger transition-colors cursor-pointer"
+                className="gap-2 border-danger/60"
               >
                 <Trash2 className="w-4 h-4" />
                 {isClearing ? 'clearing...' : 'clear logs'}

@@ -20,6 +20,7 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { emitMutation } from '@/lib/auditLogClient';
 import logger from '@/lib/logger';
+import { onlineMachineIds } from '@/lib/machineStatus.server';
 import {
   parseSwoopSettings,
   SWOOP_SETTINGS_DOC,
@@ -172,13 +173,7 @@ async function refreshOnlineMachines(
   db: ReturnType<typeof getAdminDb>,
   options: SetSwoopSettingsOptions,
 ): Promise<string[]> {
-  const online = await db
-    .collection('sites')
-    .doc(ctx.siteId)
-    .collection('machines')
-    .where('online', '==', true)
-    .get();
-  const machineIds = online.docs.map((d) => d.id);
+  const machineIds = await onlineMachineIds(db, ctx.siteId);
 
   const results = await Promise.allSettled(
     machineIds.map((machineId) =>

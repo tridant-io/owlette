@@ -12,7 +12,14 @@ import crypto from 'crypto';
 import { test, expect, type Locator, type Page } from '../../helpers/test';
 import { getAdminAuth, getAdminDb } from '../../helpers/emulator';
 import { CORE, FREE, clearPlanState, endTrial, signIn, siteEntitlements } from '../../helpers/plans';
-import { revokeMembership, seedMachine, seedSite, seedUser, type TestUser } from '../../helpers/seed';
+import {
+  heartbeatOnlineMachines,
+  revokeMembership,
+  seedMachine,
+  seedSite,
+  seedUser,
+  type TestUser,
+} from '../../helpers/seed';
 
 test.use({ storageState: { cookies: [], origins: [] } });
 
@@ -91,6 +98,8 @@ async function pendingTypes(): Promise<string[]> {
   const snap = await pendingDoc().get();
   return Object.values(snap.data() ?? {}).map((command) => (command as { type: string }).type);
 }
+
+test.beforeEach(() => heartbeatOnlineMachines(SITE_ID));
 
 test.beforeAll(async () => {
   // named to sort after the baseline sites, so even a leftover never displaces site-A as a superadmin's default.

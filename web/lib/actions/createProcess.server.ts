@@ -14,6 +14,7 @@ import {
   type PublicProcessConfig,
 } from '@/lib/processConfig.server';
 import { emitMutation } from '@/lib/auditLogClient';
+import { getAdminDb } from '@/lib/firebase-admin';
 import logger from '@/lib/logger';
 import type { Actor } from '@/lib/capabilities';
 import { validateCreateProcessFields } from '@/lib/processPayloadValidation';
@@ -25,6 +26,18 @@ export class ActionInputError extends Error {
     super(message);
     this.status = status;
     this.code = code;
+  }
+}
+
+/**
+ * 404 `machine_not_found` unless the site has the machine, for an action that
+ * writes for it: an `update` on a missing machine throws, and a merge `set`
+ * creates the document it was meant to change.
+ */
+export async function assertMachineExists(siteId: string, machineId: string): Promise<void> {
+  const snap = await getAdminDb().collection('sites').doc(siteId).collection('machines').doc(machineId).get();
+  if (!snap.exists) {
+    throw new ActionInputError(404, 'machine_not_found', `machine ${machineId} not found on site ${siteId}`);
   }
 }
 

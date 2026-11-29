@@ -4,6 +4,7 @@ import type { Actor } from '@/lib/capabilities';
 
 const mockSet = jest.fn().mockResolvedValue(undefined);
 const mockEmitMutation = jest.fn();
+let mockMachineExists = true;
 // the config doc as it stood before the write; capture reads it inside its transaction
 let mockConfigDoc: Record<string, unknown> | undefined;
 
@@ -12,7 +13,7 @@ jest.mock('@/lib/firebase-admin', () => ({
     collection: () => ({
       doc: () => ({
         collection: () => ({
-          doc: () => ({ set: mockSet }),
+          doc: () => ({ get: async () => ({ exists: mockMachineExists }), set: mockSet }),
         }),
       }),
     }),
@@ -48,6 +49,7 @@ const CTX: ActionContext = { siteId: SITE, actor: ACTOR, auditActor: 'user:uid' 
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockMachineExists = true;
   mockConfigDoc = undefined;
 });
 
@@ -266,5 +268,16 @@ describe('setDisplayLayout - set_remote_apply', () => {
         attributes: expect.objectContaining({ verb: 'set_remote_apply' }),
       }),
     );
+  });
+});
+
+describe('a machine the site does not have', () => {
+  it('is refused with 404 machine_not_found, and nothing is written', async () => {
+    mockMachineExists = false;
+    await expect(setDisplayLayout(CTX, { machineId: MACHINE, op: 'set_remote_apply', enabled: true })).rejects.toMatchObject({
+      status: 404,
+      code: 'machine_not_found',
+    });
+    expect(mockSet).not.toHaveBeenCalled();
   });
 });

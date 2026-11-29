@@ -6,6 +6,7 @@ import { Label } from '@/components/ui/label';
 import { MultiSelect } from '@/components/ui/multi-select';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import { SwitchRow } from '@/components/ui/switch-row';
 import { useFleetSettings } from '@/hooks/useFleetSettings';
 import { useFleetSettingsWrite } from '@/hooks/useFleetSettingsWrite';
 import { useSiteMachines } from '@/hooks/useSiteMachines';
@@ -139,13 +140,12 @@ export function FleetSendersEditor({ siteId }: { siteId: string }) {
                 data-testid={`fleet-sender-${machine.id}`}
                 className="rounded-lg border border-border p-3 space-y-3"
               >
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <Label htmlFor={toggleId} className="text-foreground wrap-anywhere">
-                      {machine.name}
-                    </Label>
-                    <p className="text-xs text-muted-foreground">{FLEET_COPY.senderToggle}</p>
-                  </div>
+                {/* the server grants a machine only while its row is on, so an off row claims nothing */}
+                <SwitchRow
+                  id={toggleId}
+                  label={machine.name}
+                  description={grant ? FLEET_COPY.senderToggle : undefined}
+                >
                   <Switch
                     id={toggleId}
                     checked={grant !== null}
@@ -157,7 +157,7 @@ export function FleetSendersEditor({ siteId }: { siteId: string }) {
                       change(machine.id, on ? { maxTier: 1 } : null);
                     }}
                   />
-                </div>
+                </SwitchRow>
                 {grant && (
                   <div className="space-y-3">
                     <div className="grid gap-3 sm:grid-cols-2">

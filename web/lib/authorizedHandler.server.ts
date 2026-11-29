@@ -56,6 +56,7 @@ import {
   problem,
   mfaChallengeProblem,
   problemForbidden,
+  problemInvalidMachineId,
   problemMembersOnly,
   problemNotFound,
   problemPlanRequired,
@@ -100,6 +101,7 @@ import {
 } from '@/lib/plan.server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import logger from '@/lib/logger';
+import { isMachineDocumentId, MACHINE_DOCUMENT_ID_RULE } from '@/lib/machineAccess';
 import { emitSecurityBoundaryMetric } from '@/lib/securityBoundaryMetrics.server';
 
 /** Source of `siteId`. `'body'` is deliberately absent — using it won't compile. */
@@ -606,6 +608,12 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
       }
       siteId = resolvedSiteId;
 
+      // an id firestore cannot hold, before anything reads the machine
+      const routeMachineId = await extractRouteParam(routeParamsPromise, 'machineId');
+      if (routeMachineId !== null && !isMachineDocumentId(routeMachineId)) {
+        return problemInvalidMachineId(MACHINE_DOCUMENT_ID_RULE);
+      }
+
       const targetId = options.targetIdParam
         ? (await extractRouteParam(routeParamsPromise, options.targetIdParam))
           ?? extractRouteParamFromPath(request, options.targetIdParam)
@@ -691,7 +699,6 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
       // machine scope is part of site access, like membership: the kill switch
       // never reaches it. it reads params.machineId itself, because
       // targetIdParam and apiKeyScope.idParam miss the process verbs and uninstall.
-      const routeMachineId = await extractRouteParam(routeParamsPromise, 'machineId');
       const machineScope = outcome.facts.machineIds;
       if (machineScope !== null) {
         if (routeMachineId !== null && !machineScope.includes(routeMachineId)) {

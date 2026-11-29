@@ -220,7 +220,7 @@ describe('POST /api/sites/{siteId}/machines/{machineId}/commands', () => {
   }
 
   it('202 happy path: reboot_machine writes pending entry + emits audit', async () => {
-    queueIdemAndMachine({ online: true });
+    queueIdemAndMachine({ online: true, lastHeartbeat: new Date() });
 
     const req = createMockRequest(
       `http://localhost/api/sites/${SITE}/machines/${MACHINE}/commands`,
@@ -265,7 +265,7 @@ describe('POST /api/sites/{siteId}/machines/{machineId}/commands', () => {
   });
 
   it('202 happy path: shutdown_machine accepts delay_seconds: 0', async () => {
-    queueIdemAndMachine({ online: true });
+    queueIdemAndMachine({ online: true, lastHeartbeat: new Date() });
     const req = createMockRequest(
       `http://localhost/api/sites/${SITE}/machines/${MACHINE}/commands`,
       {
@@ -300,7 +300,7 @@ describe('POST /api/sites/{siteId}/machines/{machineId}/commands', () => {
     it.each(['reboot_machine', 'shutdown_machine'])(
       '202 %s with an override writes it from the session actor, never from params',
       async (type) => {
-        queueIdemAndMachine({ online: true });
+        queueIdemAndMachine({ online: true, lastHeartbeat: new Date() });
         const res = await post(`idem-ah-${type}`, {
           type,
           params: { delay_seconds: 0, active_hours_override: { reason: '  show is over  ' } },
@@ -326,7 +326,7 @@ describe('POST /api/sites/{siteId}/machines/{machineId}/commands', () => {
       mockResolveAuth.mockResolvedValue(
         authedKey([{ resource: 'machine', id: MACHINE, permissions: ['write'] }]),
       );
-      queueIdemAndMachine({ online: true });
+      queueIdemAndMachine({ online: true, lastHeartbeat: new Date() });
       const res = await post('idem-ah-key', {
         type: 'reboot_machine',
         params: { active_hours_override: { reason: 'patch tuesday' } },
@@ -339,14 +339,14 @@ describe('POST /api/sites/{siteId}/machines/{machineId}/commands', () => {
     });
 
     it('202 without an override the command carries none', async () => {
-      queueIdemAndMachine({ online: true });
+      queueIdemAndMachine({ online: true, lastHeartbeat: new Date() });
       const res = await post('idem-ah-none', { type: 'reboot_machine', params: { active_hours_override: null } });
       expect(res.status).toBe(202);
       expect(lastMergedCommand()).not.toHaveProperty('activeHoursOverride');
     });
 
     it.each(['now', 'after_active_hours'])('202 reboot_machine forwards when: %s', async (when) => {
-      queueIdemAndMachine({ online: true, agent_version: '4.1.21', capabilities: { activeHoursGuard: 1 } });
+      queueIdemAndMachine({ online: true, lastHeartbeat: new Date(), agent_version: '4.1.21', capabilities: { activeHoursGuard: 1 } });
       const res = await post(`idem-ah-when-${when}`, { type: 'reboot_machine', params: { when } });
       expect(res.status).toBe(202);
       expect(lastMergedCommand().when).toBe(when);
@@ -354,9 +354,9 @@ describe('POST /api/sites/{siteId}/machines/{machineId}/commands', () => {
 
     it.each([
       // an older agent ignores `when` and would restart at once.
-      ['an older agent', 'old', { online: true, capabilities: { swoop: 1 } }],
+      ['an older agent', 'old', { online: true, lastHeartbeat: new Date(), capabilities: { swoop: 1 } }],
       // rolled back below 4.1.21, the old agent keeps the capability it never clears
-      ['a stale capability on 3.3.7', 'stale', { online: true, agent_version: '3.3.7', capabilities: { activeHoursGuard: 1 } }],
+      ['a stale capability on 3.3.7', 'stale', { online: true, lastHeartbeat: new Date(), agent_version: '3.3.7', capabilities: { activeHoursGuard: 1 } }],
     ])('409 held_restart_unsupported: a held restart to %s queues nothing', async (_label, key, machine) => {
       queueIdemAndMachine(machine);
       const res = await post(`idem-ah-held-${key}`, { type: 'reboot_machine', params: { when: 'after_active_hours' } });
@@ -372,7 +372,7 @@ describe('POST /api/sites/{siteId}/machines/{machineId}/commands', () => {
     });
 
     it('202 a restart now still goes to an agent without the guard', async () => {
-      queueIdemAndMachine({ online: true });
+      queueIdemAndMachine({ online: true, lastHeartbeat: new Date() });
       const res = await post('idem-ah-now-old', { type: 'reboot_machine', params: { when: 'now' } });
       expect(res.status).toBe(202);
     });
@@ -434,7 +434,7 @@ describe('POST /api/sites/{siteId}/machines/{machineId}/commands', () => {
   });
 
   it('202 happy path: capture_screenshot accepts monitor: "all"', async () => {
-    queueIdemAndMachine({ online: true });
+    queueIdemAndMachine({ online: true, lastHeartbeat: new Date() });
     const req = createMockRequest(
       `http://localhost/api/sites/${SITE}/machines/${MACHINE}/commands`,
       {
@@ -457,7 +457,7 @@ describe('POST /api/sites/{siteId}/machines/{machineId}/commands', () => {
   });
 
   it('202 happy path: capture_screenshot accepts numeric monitor index', async () => {
-    queueIdemAndMachine({ online: true });
+    queueIdemAndMachine({ online: true, lastHeartbeat: new Date() });
     const req = createMockRequest(
       `http://localhost/api/sites/${SITE}/machines/${MACHINE}/commands`,
       {
@@ -473,7 +473,7 @@ describe('POST /api/sites/{siteId}/machines/{machineId}/commands', () => {
   });
 
   it('202 happy path: cancel_mcp_tool forwards target_command_id', async () => {
-    queueIdemAndMachine({ online: true });
+    queueIdemAndMachine({ online: true, lastHeartbeat: new Date() });
     const req = createMockRequest(
       `http://localhost/api/sites/${SITE}/machines/${MACHINE}/commands`,
       {
@@ -591,7 +591,7 @@ describe('POST /api/sites/{siteId}/machines/{machineId}/commands', () => {
 
   it('202 — a superadmin who is not a member of the site still reboots, which shows nothing', async () => {
     mocks.memberDocs.clear();
-    queueIdemAndMachine({ online: true });
+    queueIdemAndMachine({ online: true, lastHeartbeat: new Date() });
     const req = createMockRequest(
       `http://localhost/api/sites/${SITE}/machines/${MACHINE}/commands`,
       {
@@ -626,7 +626,7 @@ describe('POST /api/sites/{siteId}/machines/{machineId}/commands', () => {
   });
 
   it('202 happy path: restart_process forwards process identifiers', async () => {
-    queueIdemAndMachine({ online: true });
+    queueIdemAndMachine({ online: true, lastHeartbeat: new Date() });
     const req = createMockRequest(
       `http://localhost/api/sites/${SITE}/machines/${MACHINE}/commands`,
       {
@@ -649,7 +649,7 @@ describe('POST /api/sites/{siteId}/machines/{machineId}/commands', () => {
   });
 
   it('202 happy path: stop_process forwards process identifiers', async () => {
-    queueIdemAndMachine({ online: true });
+    queueIdemAndMachine({ online: true, lastHeartbeat: new Date() });
     const req = createMockRequest(
       `http://localhost/api/sites/${SITE}/machines/${MACHINE}/commands`,
       {
@@ -672,7 +672,7 @@ describe('POST /api/sites/{siteId}/machines/{machineId}/commands', () => {
   });
 
   it('202 happy path: set_launch_mode forwards mode and schedules', async () => {
-    queueIdemAndMachine({ online: true });
+    queueIdemAndMachine({ online: true, lastHeartbeat: new Date() });
     const schedules = [{ days: ['mon'], ranges: [{ start: '09:00', stop: '17:00' }] }];
     const req = createMockRequest(
       `http://localhost/api/sites/${SITE}/machines/${MACHINE}/commands`,
@@ -702,7 +702,7 @@ describe('POST /api/sites/{siteId}/machines/{machineId}/commands', () => {
   });
 
   it('202 happy path: apply_display_topology forwards layout and applyId', async () => {
-    queueIdemAndMachine({ online: true });
+    queueIdemAndMachine({ online: true, lastHeartbeat: new Date() });
     const layout = { monitors: [{ id: 'primary', position: { x: 0, y: 0 } }] };
     const req = createMockRequest(
       `http://localhost/api/sites/${SITE}/machines/${MACHINE}/commands`,
@@ -746,7 +746,7 @@ describe('POST /api/sites/{siteId}/machines/{machineId}/commands', () => {
   });
 
   it('202 happy path: ack_display_topology forwards applyId', async () => {
-    queueIdemAndMachine({ online: true });
+    queueIdemAndMachine({ online: true, lastHeartbeat: new Date() });
     const req = createMockRequest(
       `http://localhost/api/sites/${SITE}/machines/${MACHINE}/commands`,
       {
@@ -790,7 +790,7 @@ describe('POST /api/sites/{siteId}/machines/{machineId}/commands', () => {
   it.each(['enumerate_display_modes', 'test_display_apply'] as const)(
     '202 happy path: %s queues without extra params',
     async (type) => {
-      queueIdemAndMachine({ online: true });
+      queueIdemAndMachine({ online: true, lastHeartbeat: new Date() });
       const req = createMockRequest(
         `http://localhost/api/sites/${SITE}/machines/${MACHINE}/commands`,
         {
@@ -810,7 +810,7 @@ describe('POST /api/sites/{siteId}/machines/{machineId}/commands', () => {
   );
 
   it('202 happy path: mcp_tool_call forwards tool envelope', async () => {
-    queueIdemAndMachine({ online: true });
+    queueIdemAndMachine({ online: true, lastHeartbeat: new Date() });
     const req = createMockRequest(
       `http://localhost/api/sites/${SITE}/machines/${MACHINE}/commands`,
       {
@@ -914,7 +914,7 @@ describe('POST /api/sites/{siteId}/machines/{machineId}/commands', () => {
     mockResolveAuth.mockResolvedValue(
       authedKey([{ resource: 'machine', id: MACHINE, permissions: ['write'] }]),
     );
-    queueIdemAndMachine({ online: true });
+    queueIdemAndMachine({ online: true, lastHeartbeat: new Date() });
     const req = createMockRequest(
       `http://localhost/api/sites/${SITE}/machines/${MACHINE}/commands`,
       {
@@ -991,7 +991,7 @@ describe('POST /api/sites/{siteId}/machines/{machineId}/commands', () => {
     seedMember(SITE, 'user-1', 'member');
     mocks.get.mockReset();
     mocks.get.mockResolvedValueOnce(docSnapshot('idem', null));
-    mocks.get.mockResolvedValueOnce(docSnapshot(MACHINE, { online: true }));
+    mocks.get.mockResolvedValueOnce(docSnapshot(MACHINE, { online: true, lastHeartbeat: new Date() }));
     mocks.get.mockImplementation(() => {
       throw new Error('unexpected extra firestore read on commands POST');
     });
@@ -1022,7 +1022,7 @@ describe('POST /api/sites/{siteId}/machines/{machineId}/commands', () => {
     seedMember(SITE, 'user-1', 'member');
     mocks.get.mockReset();
     mocks.get.mockResolvedValueOnce(docSnapshot('idem', null));
-    mocks.get.mockResolvedValueOnce(docSnapshot(MACHINE, { online: true }));
+    mocks.get.mockResolvedValueOnce(docSnapshot(MACHINE, { online: true, lastHeartbeat: new Date() }));
     mocks.get.mockImplementation(() => {
       throw new Error('unexpected extra firestore read on commands POST');
     });
@@ -1197,7 +1197,7 @@ describe('POST /api/sites/{siteId}/machines/{machineId}/commands', () => {
       mocks.get.mockReset();
       mocks.get
         .mockResolvedValueOnce(docSnapshot('idem', null))
-        .mockResolvedValueOnce(docSnapshot(MACHINE, { online: true }))
+        .mockResolvedValueOnce(docSnapshot(MACHINE, { online: true, lastHeartbeat: new Date() }))
         .mockResolvedValueOnce(docSnapshot('latest', published))
         .mockResolvedValueOnce(docSnapshot('4.1.7', published));
       asMemberOwner();
@@ -1223,7 +1223,7 @@ describe('POST /api/sites/{siteId}/machines/{machineId}/commands', () => {
       mocks.get.mockReset();
       mocks.get
         .mockResolvedValueOnce(docSnapshot('idem', null))
-        .mockResolvedValueOnce(docSnapshot(MACHINE, { online: true }))
+        .mockResolvedValueOnce(docSnapshot(MACHINE, { online: true, lastHeartbeat: new Date() }))
         .mockImplementation(() => Promise.resolve(docSnapshot('any', null)));
       asMemberOwner();
       const req = createMockRequest(
@@ -1575,6 +1575,11 @@ describe('GET /api/sites/{siteId}/machines/{machineId}/commands/{commandId}', ()
 
 /* POST .../screenshots/upload-url */
 describe('POST /api/sites/{siteId}/machines/{machineId}/screenshots/upload-url', () => {
+  // the route signs only for a machine the site has
+  beforeEach(() => {
+    mocks.get.mockImplementation(() => Promise.resolve(docSnapshot(MACHINE, { online: true })));
+  });
+
   it('200 issues signed write url with 5-min ttl + canonical path', async () => {
     const req = createMockRequest(
       `http://localhost/api/sites/${SITE}/machines/${MACHINE}/screenshots/upload-url`,

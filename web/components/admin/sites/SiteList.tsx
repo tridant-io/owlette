@@ -1,23 +1,23 @@
 'use client';
 
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Building2, Plus, Search, Settings, User, X } from 'lucide-react';
+import { Building2, Plus, Search, Settings } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useCurrentSite } from '@/hooks/useCurrentSite';
 import { createSite, type Site } from '@/hooks/useFirestore';
 import { useMachinesBySite } from '@/hooks/useMachinesBySite';
-import { useUserManagement } from '@/hooks/useUserManagement';
+import { useSiteOwnerEmail } from '@/hooks/useSiteOwnerEmail';
 import { siteSettingsPath } from '@/lib/siteSettingsPath';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
 import { CompactButton } from '@/components/admin/CompactButton';
 import { CreateSiteDialog } from '@/components/CreateSiteDialog';
-import { Input } from '@/components/ui/input';
 import { IconButton } from '@/components/ui/icon-button';
 import { CopySiteIdButton } from './CopySiteIdButton';
 import { highlightMatch } from './highlightMatch';
-import { accessLabel } from './MachineAccessField';
+import { SiteAccess, siteAccessHeading } from './SiteAccess';
+import { SiteFilter, siteMatches } from './SiteFilter';
 import { SiteMachinesCell, SiteMachinesSummary, type SiteMachinesState } from './SiteMachinesCell';
 
 function SkeletonRows() {
@@ -124,22 +124,11 @@ function SiteRow({
 /** admin panel → sites: the caller's sites (every site, for a superadmin), with a gear on each one they administer. */
 export function SiteList() {
   const router = useRouter();
-  const { user, isSuperadmin, isSiteAdmin, isSiteOwner, machineScope, siteRole } = useAuth();
+  const { isSuperadmin, isSiteAdmin } = useAuth();
   const { sites, sitesLoading, sitesError, currentSiteId } = useCurrentSite();
   const [filter, setFilter] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
-  const filterInputRef = useRef<HTMLInputElement>(null);
-
-  // the owner comes from the legacy `sites/{id}.owner` field: a member-row read for
-  // every row would cost more than the column is worth
-  const { users } = useUserManagement(isSuperadmin);
-  const ownerEmailByUid = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const u of users) {
-      if (u.uid && u.email) map.set(u.uid, u.email);
-    }
-    return map;
-  }, [users]);
+  const ownerEmail = useSiteOwnerEmail();
 
   const { machinesBySite, loading: machinesLoading, failed: machinesFailed } = useMachinesBySite(
     sites.map((s) => s.id),
@@ -158,50 +147,13 @@ export function SiteList() {
   const query = sites.length > 1 ? filter.trim() : '';
 
   const shownSites = useMemo(() => {
-    const q = query.toLowerCase();
-    const matched = !q
-      ? sites
-      : sites.filter((s) => {
-          const ownerEmail = isSuperadmin && s.owner ? ownerEmailByUid.get(s.owner) || s.owner : '';
-          return (
-            s.name.toLowerCase().includes(q) ||
-            s.id.toLowerCase().includes(q) ||
-            (s.timezone || 'UTC').toLowerCase().includes(q) ||
-            ownerEmail.toLowerCase().includes(q)
-          );
-        });
+    const matched = !query ? sites : sites.filter((s) => siteMatches(s, query, ownerEmail(s)));
     return [...matched].sort((a, b) => {
       if (a.id === currentSiteId) return -1;
       if (b.id === currentSiteId) return 1;
       return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
     });
-  }, [sites, query, isSuperadmin, ownerEmailByUid, currentSiteId]);
-
-  const accessFor = (site: Site): ReactNode => {
-    if (!isSuperadmin) {
-      // isSiteAdmin means the whole site, so a scoped admin would read "member": the row's own role says admin
-      const scope = machineScope(site.id);
-      if (scope !== null) return `${siteRole(site.id) ?? 'member'} · ${accessLabel(scope)}`;
-      return isSiteOwner(site.id) ? 'owner' : isSiteAdmin(site.id) ? 'admin' : 'member';
-    }
-    if (!site.owner) {
-      return (
-        <span className="text-muted-foreground/80" title="no owner recorded">
-          <span aria-hidden="true">—</span>
-          <span className="sr-only">no owner recorded</span>
-        </span>
-      );
-    }
-    if (site.owner === user?.uid) return 'you';
-    const email = ownerEmailByUid.get(site.owner) || site.owner;
-    return (
-      // full-strength amber by day: at 80% it misses aa on a light row
-      <span className="flex min-w-0 items-center gap-1 text-warning dark:text-warning/80" title={email}>
-        <User className="h-3 w-3 shrink-0" />
-        <span className="truncate">{highlightMatch(email, query)}</span>
-      </span>
-    );
-  };
+  }, [sites, query, ownerEmail, currentSiteId]);
 
   return (
     <div className="p-4 sm:p-6 md:p-8">
@@ -211,39 +163,7 @@ export function SiteList() {
           title="sites"
           description="the sites you belong to. a site's name or gear opens its settings."
           actions={<CompactButton icon={Plus} label="new site" onClick={() => setCreateOpen(true)} />}
-          toolbar={
-            // no autofocus: on a phone it would raise the keyboard
-            sites.length > 1 && (
-              <div className="relative min-w-0 flex-1 md:w-64 md:flex-none">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  ref={filterInputRef}
-                  value={filter}
-                  onChange={(e) => setFilter(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') setFilter('');
-                  }}
-                  placeholder="filter sites…"
-                  aria-label="filter sites"
-                  autoComplete="off"
-                  className="border-border bg-card pl-9 pr-8 text-foreground"
-                />
-                {filter && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFilter('');
-                      filterInputRef.current?.focus();
-                    }}
-                    aria-label="clear filter"
-                    className="absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-            )
-          }
+          toolbar={sites.length > 1 && <SiteFilter value={filter} onChange={setFilter} />}
         />
 
         {sitesError && (
@@ -288,7 +208,7 @@ export function SiteList() {
                   <span>id</span>
                   <span>timezone</span>
                   <span>machines</span>
-                  <span>{isSuperadmin ? 'owner' : 'your role'}</span>
+                  <span>{siteAccessHeading(isSuperadmin)}</span>
                 </div>
                 <ul aria-label="sites" className="divide-y divide-border">
                   {shownSites.map((site) => (
@@ -297,7 +217,7 @@ export function SiteList() {
                       site={site}
                       current={site.id === currentSiteId}
                       query={query}
-                      access={accessFor(site)}
+                      access={<SiteAccess site={site} ownerEmail={ownerEmail(site)} query={query} />}
                       machines={machinesFor(site.id)}
                       administered={isSiteAdmin(site.id)}
                     />

@@ -11,9 +11,10 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Files, FolderUp, Loader2, X } from 'lucide-react';
 import { sanitizeFilename } from '@/lib/sanitize';
+import { cn } from '@/lib/utils';
 import type { NamedBlob } from '@/lib/chunking';
 
 interface FolderDropzoneProps {
@@ -33,6 +34,9 @@ interface FolderDropzoneProps {
   /** Disable interaction (e.g. during upload). */
   disabled?: boolean;
 }
+
+// the browse controls' resting look, on the chromium Buttons and the label fallback alike
+const BROWSE = 'border-border bg-background/50 text-foreground';
 
 export function FolderDropzone({
   onFilesReady,
@@ -313,6 +317,15 @@ export function FolderDropzone({
     );
   }
 
+  // the fallback label wears the chromium Button's classes. it never matches
+  // :disabled, so it drops the pointer by hand: no sweep, as on a disabled Button
+  const browseLabel = cn(
+    buttonVariants({ variant: 'outline', size: 'sm' }),
+    BROWSE,
+    'select-none',
+    (disabled || enumerating) && 'pointer-events-none opacity-50',
+  );
+
   return (
     <div
       onDragOver={(e) => {
@@ -361,7 +374,7 @@ export function FolderDropzone({
               size="sm"
               onClick={handleFsaPick}
               disabled={disabled || enumerating}
-              className="border-border bg-background/50 text-foreground transition-colors cursor-pointer hover:bg-accent-cyan/10 hover:border-accent-cyan/40"
+              className={BROWSE}
             >
               {enumerating ? (
                 <>
@@ -381,7 +394,7 @@ export function FolderDropzone({
               size="sm"
               onClick={handleFsaFilesPick}
               disabled={disabled || enumerating}
-              className="border-border bg-background/50 text-foreground transition-colors cursor-pointer hover:bg-accent-cyan/10 hover:border-accent-cyan/40"
+              className={BROWSE}
             >
               <Files className="h-3.5 w-3.5 mr-1" />
               browse files
@@ -389,13 +402,7 @@ export function FolderDropzone({
           </>
         ) : (
           <>
-            <label
-              className={`inline-flex items-center justify-center gap-1 h-8 px-3 py-1.5 rounded-md text-sm font-medium border border-border bg-background/50 text-foreground transition-colors select-none ${
-                disabled || enumerating
-                  ? 'opacity-50 cursor-not-allowed'
-                  : 'cursor-pointer hover:bg-accent-cyan/10 hover:border-accent-cyan/40'
-              }`}
-            >
+            <label className={browseLabel}>
               {enumerating ? (
                 <>
                   <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
@@ -417,13 +424,7 @@ export function FolderDropzone({
                 onChange={handleFilePick}
               />
             </label>
-            <label
-              className={`inline-flex items-center justify-center gap-1 h-8 px-3 py-1.5 rounded-md text-sm font-medium border border-border bg-background/50 text-foreground transition-colors select-none ${
-                disabled || enumerating
-                  ? 'opacity-50 cursor-not-allowed'
-                  : 'cursor-pointer hover:bg-accent-cyan/10 hover:border-accent-cyan/40'
-              }`}
-            >
+            <label className={browseLabel}>
               <Files className="h-3.5 w-3.5 mr-1" />
               browse files
               <input

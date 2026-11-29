@@ -75,6 +75,6 @@ test('a sign-out the server could not record says so, and still signs this brows
   await page.getByRole('menuitem', { name: /sign out/i }).click();
 
   await expect(page.getByText('sign-out not confirmed')).toBeVisible();
-  await expect(page.getByText('Signed Out', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('signed out', { exact: true })).toHaveCount(0);
   await expect(page).toHaveURL(signedOutUrlPattern, { timeout: 10_000 });
 });

@@ -17,7 +17,7 @@ interface CopyButtonProps {
   tooltipLabel?: string;
   className?: string;
   size?: 'sm' | 'default' | 'lg' | 'icon';
-  variant?: 'outline' | 'default' | 'ghost' | 'secondary';
+  variant?: 'outline' | 'outline-accent' | 'default' | 'ghost' | 'secondary';
   /** ms the check icon sticks. */
   successDuration?: number;
 }

@@ -145,11 +145,13 @@ interface EntryRowProps {
 function EntryRow({ icon, name, disabled, onClick }: EntryRowProps) {
   return (
     <li>
+      {/* a row sweeps on hover and keyboard focus like a menu row. a disabled one
+          doesn't: .btn-sweep runs only on a row that isn't */}
       <button
         type="button"
         disabled={disabled}
         onClick={onClick}
-        className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-sm text-foreground hover:bg-muted/50 disabled:cursor-default disabled:opacity-60"
+        className="btn-sweep flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-sm text-foreground disabled:cursor-default disabled:opacity-60"
       >
         {icon}
         <span className="min-w-0 break-all">{name}</span>

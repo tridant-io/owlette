@@ -1073,7 +1073,10 @@ export function HootChatView({ initialChatId }: HootChatViewProps) {
                           </span>
                         </button>
                       </CollapsibleTrigger>
-                      <CollapsibleContent className="overflow-hidden data-[state=open]:animate-collapsible-down data-[state=closed]:animate-collapsible-up">
+                      {/* room above and below the group for its first and last rows' focus
+                          outlines, without moving them, as the header drawer's site list has.
+                          none at the sides: the scroll box clips them anyway */}
+                      <CollapsibleContent className="-my-1 overflow-hidden py-1 data-[state=open]:animate-collapsible-down data-[state=closed]:animate-collapsible-up">
                         {group.conversations.map((convo) => (
                           <ConversationItem
                             key={convo.id}
@@ -1592,14 +1595,14 @@ function ConversationItem({
           It carries the row's padding and its sweep, so hover and keyboard focus
           both sweep the row as a menu row does. The rename and delete chips sweep
           on their own, like the split items of the header's download menu. The
-          open conversation takes no sweep: it is already the brightest row. */}
+          open conversation takes no sweep: it is already the brightest row.
+          Keyboard focus adds only the app's quiet outline, as the header
+          drawer's rows do: no cyan ring (DESIGN.md, the quiet focus rule). */}
       <button
         type="button"
         onClick={onClick}
         aria-current={isActive ? 'true' : undefined}
-        className={`flex items-center gap-2 flex-1 min-w-0 px-3 py-2 text-left cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-accent-cyan focus-visible:ring-inset ${
-          isActive ? '' : 'btn-sweep'
-        }`}
+        className={`flex items-center gap-2 flex-1 min-w-0 px-3 py-2 text-left cursor-pointer ${isActive ? '' : 'btn-sweep'}`}
       >
         {conversation.source === 'autonomous' ? (
           <Zap className="h-3.5 w-3.5 text-accent-cyan flex-shrink-0" />

@@ -713,6 +713,38 @@ describe('PATCH /api/sites/{siteId}/machines/{machineId}/processes/{processId}',
     expect(res.status).toBe(403);
   });
 
+  it('refuses a value over its field limit, naming the field and the limit', async () => {
+    const res = await PATCH_UPDATE(
+      jsonReq(urlDetail(), 'PATCH', { file_path: 'a'.repeat(4097) }),
+      ctx()
+    );
+    expect(res.status).toBe(400);
+    expect(res.headers.get('content-type')).toContain('application/problem+json');
+    const body = await res.json();
+    expect(body.code).toBe('invalid_field');
+    expect(body.detail).toBe('`file_path` must be 4096 characters or fewer.');
+    expect(mockEmitMutation).not.toHaveBeenCalled();
+  });
+
+  // the agent writes the config document too, so a machine can already hold a longer
+  // value, and the edit form sends every field back with the one that changed.
+  it('keeps a stored value over its limit when an edit sends it back unchanged', async () => {
+    const longArgs = 'a'.repeat(5000);
+    let saved: MockProcRow[] = [];
+    mockWithProcessLock.mockImplementationOnce(async (_s, _m, fn) => {
+      saved = fn([makeProcRow({ file_path: longArgs })]).processes;
+      return undefined;
+    });
+
+    const res = await PATCH_UPDATE(
+      jsonReq(urlDetail(), 'PATCH', { name: 'Renamed', file_path: longArgs }),
+      ctx()
+    );
+
+    expect(res.status).toBe(200);
+    expect(saved[0]).toMatchObject({ name: 'Renamed', file_path: longArgs });
+  });
+
   it('emits process_mutated with verb=update', async () => {
     await PATCH_UPDATE(jsonReq(urlDetail(), 'PATCH', { exe_path: 'C:/x.exe' }), ctx());
     expect(mockEmitMutation).toHaveBeenCalledWith(

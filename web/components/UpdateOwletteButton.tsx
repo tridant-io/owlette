@@ -84,7 +84,7 @@ export function UpdateOwletteButton({ siteId, machines, compact }: UpdateOwlette
 
   const handleUpdate = async () => {
     if (selectedMachines.size === 0) {
-      toast.error('Please select at least one machine to update');
+      toast.error('select at least one machine to update');
       return;
     }
 
@@ -95,7 +95,7 @@ export function UpdateOwletteButton({ siteId, machines, compact }: UpdateOwlette
     const skipped = selectedMachines.size - targetMachines.length;
 
     if (targetMachines.length === 0) {
-      toast.error('Selected machines can no longer be updated', {
+      toast.error('the selected machines can no longer be updated', {
         description: 'they went offline or are already updating. bring them online and try again.',
       });
       return;
@@ -112,16 +112,16 @@ export function UpdateOwletteButton({ siteId, machines, compact }: UpdateOwlette
       ];
 
       if (sent === 0) {
-        toast.error('No updates sent', { description: skipNotes.join('. '), duration: 8000 });
+        toast.error('no updates sent', { description: skipNotes.join('. '), duration: 8000 });
         return;
       }
 
       toast.success(
-        `Update initiated for ${sent} machine(s)`,
+        `update sent to ${sent} machine(s)`,
         {
           description: skipNotes.length > 0
             ? `${skipNotes.join('. ')}. the rest will restart automatically after updating.`
-            : 'The owlette service will restart automatically after updating',
+            : 'the owlette service restarts automatically after updating',
           duration: skipNotes.length > 0 ? 8000 : 5000,
         }
       );
@@ -131,9 +131,9 @@ export function UpdateOwletteButton({ siteId, machines, compact }: UpdateOwlette
     } catch (error) {
       console.error('Failed to update machines:', error);
       toast.error(
-        'Failed to initiate update',
+        'the update could not be sent',
         {
-          description: error instanceof Error ? error.message : 'Unknown error occurred',
+          description: error instanceof Error ? error.message : 'unknown error',
           duration: 5000,
         }
       );
@@ -155,9 +155,9 @@ export function UpdateOwletteButton({ siteId, machines, compact }: UpdateOwlette
     <>
       <Button
         onClick={handleOpenDialog}
-        variant="outline"
+        variant="outline-warm"
         aria-label={compact ? `${label}${latestVersion ? ` to v${latestVersion}` : ''}` : undefined}
-        className="border-accent-warm text-accent-warm hover:bg-accent-warm/10 hover:text-accent-warm-hover cursor-pointer"
+        className="border-accent-warm"
       >
         <RefreshCw className={cn('h-4 w-4', compact ? 'sm:mr-2' : 'mr-2', inProgressCount > 0 && 'animate-spin')} />
         <span className={wide}>{label}</span>
@@ -287,13 +287,13 @@ export function UpdateOwletteButton({ siteId, machines, compact }: UpdateOwlette
                               type="button"
                               variant="ghost"
                               size="sm"
-                              className="h-8 px-2 text-xs hover:bg-accent"
+                              className="h-8 px-2 text-xs"
                               onClick={(e) => {
                                 e.preventDefault();
                                 e.stopPropagation();
                                 cancelUpdate(machine.machineId);
-                                toast.info('Update status cleared', {
-                                  description: `Cleared updating status for ${machine.machineId}`,
+                                toast.info('update status cleared', {
+                                  description: `cleared the updating status for ${machine.machineId}`,
                                   duration: 3000,
                                 });
                               }}
@@ -313,13 +313,13 @@ export function UpdateOwletteButton({ siteId, machines, compact }: UpdateOwlette
                               type="button"
                               variant="ghost"
                               size="sm"
-                              className="h-8 px-2 text-xs hover:bg-accent"
+                              className="h-8 px-2 text-xs"
                               onClick={(e) => {
                                 e.preventDefault();
                                 e.stopPropagation();
                                 cancelUpdate(machine.machineId);
-                                toast.info('Update status cleared — you can retry', {
-                                  description: `Cleared stale update status for ${machine.machineId}`,
+                                toast.info('update status cleared, you can retry', {
+                                  description: `cleared the stale update status for ${machine.machineId}`,
                                   duration: 3000,
                                 });
                               }}

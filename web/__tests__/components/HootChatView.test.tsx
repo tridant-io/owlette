@@ -709,6 +709,24 @@ describe('HootChatView conversation rows sweep', () => {
     noFlatFill(panel);
   });
 
+  // design.md's quiet focus rule: no full-strength or inset cyan ring. a row's keyboard focus
+  // is its sweep plus the app's quiet outline, as the header drawer's and screenshot history's are
+  it("keeps a row's keyboard focus quiet: the app's outline, no cyan or inset ring", () => {
+    renderView();
+
+    for (const name of [/^deployment triage/, /^the open one/]) {
+      const row = screen.getByRole('button', { name });
+      expect(row.className).not.toMatch(/(?:^|\s)(?:focus-visible:)?(?:ring-|outline-none)/);
+    }
+    // the open conversation still reads as the current one, focused or not
+    const open = screen.getByRole('button', { name: /^the open one/ });
+    expect(open).toHaveAttribute('aria-current', 'true');
+    const row = open.closest('[data-active-conversation]')!;
+    expect(row).toHaveClass('bg-accent');
+    // its group leaves room above and below, or it would clip the outline of its first and last rows
+    expect(row.parentElement).toHaveClass('-my-1', 'py-1', 'overflow-hidden');
+  });
+
   it('sweeps the confirm and cancel icons of a delete and a rename', async () => {
     const { user } = renderView();
     const panel = screen.getByTestId('hoot-conversation-panel');

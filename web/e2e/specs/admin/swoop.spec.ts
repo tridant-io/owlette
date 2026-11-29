@@ -1,7 +1,8 @@
 /**
  * Admin — swoop, one item under fleet: one page with a table of the sites the
- * caller may change, each with its swoop switch, which writes
- * `sites/{site}/settings/swoop` at once, and the live sessions under it.
+ * caller may change, each with its owner (a site admin's role) and its swoop
+ * switch, which writes `sites/{site}/settings/swoop` at once, the header's
+ * filter over them, and the live sessions under it.
  *
  * Session records are server-only (`sites/{site}/machines/{m}/swoop_sessions/{sid}`,
  * no rule reaches them), so the page reads them through
@@ -155,6 +156,30 @@ test.describe('as a superadmin', () => {
     await page.reload();
     await expect(page.getByRole('switch', { name: `swoop on ${SITE_NAME}`, exact: true })).toBeChecked();
   });
+
+  // the column and filter admin panel → sites has (`sites/site-list.spec.ts`)
+  test("each site's row names its owner, and the filter narrows the rows, says so, and escape clears it", async ({ page }) => {
+    // a superadmin's list is every site, and a full run holds more than the baseline's three
+    const { count: total } = (await getAdminDb().collection('sites').count().get()).data();
+    await gotoSwoopSessions(page);
+    const siteRows = page.getByRole('row').filter({ has: page.getByRole('switch', { name: /^swoop on / }) });
+    await expect(siteRows).toHaveCount(total);
+    await expect(page.getByRole('columnheader', { name: 'owner', exact: true })).toBeVisible();
+    await expect(siteRows.filter({ hasText: 'Site C (Owned)' })).toContainText(TEST_USERS.owner.email);
+
+    const filter = page.getByRole('textbox', { name: 'filter sites', exact: true });
+    await filter.fill(SUFFIX);
+    await expect(siteRows).toHaveCount(1);
+    await expect(siteRows.first()).toContainText(SITE_NAME);
+    await expect(page.getByText(`showing 1 of ${total} sites`, { exact: true })).toBeVisible();
+    // the sessions are not the filter's: the live one stays listed
+    await expect(page.getByRole('row', { name: new RegExp(MACHINE_ID) })).toBeVisible();
+
+    await filter.press('Escape');
+    await expect(filter).toHaveValue('');
+    await expect(siteRows).toHaveCount(total);
+    await expect(page.getByText(/^showing \d+ of \d+ sites$/)).toHaveCount(0);
+  });
 });
 
 test.describe('as a site admin of another site', () => {
@@ -176,5 +201,16 @@ test.describe('as a site admin of another site', () => {
     // the site the admin does run is listed
     await expect(page.getByRole('switch', { name: 'swoop on Site A (Assigned)', exact: true })).toBeVisible();
     await expect(page.getByRole('switch', { name: `swoop on ${SITE_NAME}`, exact: true })).toHaveCount(0);
+  });
+
+  test("the row reads the admin's role where a superadmin reads the owner", async ({ page }) => {
+    await gotoSwoopSessions(page);
+
+    await expect(page.getByRole('columnheader', { name: 'your role', exact: true })).toBeVisible();
+    const row = page.getByRole('row').filter({
+      has: page.getByRole('switch', { name: 'swoop on Site A (Assigned)', exact: true }),
+    });
+    // the switch, the site, then the role
+    await expect(row.getByRole('cell').nth(2)).toHaveText('admin');
   });
 });

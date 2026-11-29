@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/dialog'
 import { InlineNotice } from '@/components/ui/inline-notice'
 import { startAgentRun } from '@/lib/agentCli'
+import { focusDialogItself } from '@/lib/dialogFocus'
 import { logEvent, serviceStart, serviceStatus, serviceStop } from '@/lib/ipc'
 
 interface LeaveSiteDialogProps {
@@ -380,7 +381,12 @@ export function LeaveSiteDialog({
         if (!next && phase !== 'working') onClose()
       }}
     >
-      <DialogContent className="sm:max-w-md" showCloseButton={false} data-testid="leave-site-dialog">
+      <DialogContent
+        className="outline-none sm:max-w-md"
+        showCloseButton={false}
+        onOpenAutoFocus={focusDialogItself}
+        data-testid="leave-site-dialog"
+      >
         <DialogHeader>
           <DialogTitle>leave site</DialogTitle>
           <DialogDescription>

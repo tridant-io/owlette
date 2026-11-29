@@ -1,7 +1,7 @@
 /**
  * Session management API — HTTPOnly cookie sessions.
  * POST create (after Firebase auth) · DELETE sign out · GET status.
- * Rate limited to 10 requests/min per IP.
+ * Rate limited to 120 requests/min per IP.
  *
  * MFA (Wave 2): POST bakes `mfaRequired` / `mfaVerified` into the cookie from
  * `users/{uid}.mfaEnrolled`; GET exposes them as UX hints only — the proxy is the gate.

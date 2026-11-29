@@ -352,7 +352,16 @@ export function AccountSettingsDialog({ open, onOpenChange, initialSection }: Ac
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="border-border text-foreground sm:max-w-4xl p-0 gap-0 max-h-[90dvh]">
+      <DialogContent
+        className="border-border text-foreground sm:max-w-4xl p-0 gap-0 max-h-[90dvh] outline-none"
+        // radix would focus the first section row, and chromium draws that as keyboard
+        // focus even when a click opened the dialog: the dialog takes focus itself, so
+        // nothing shows, and tab still starts at the nav
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          if (e.currentTarget instanceof HTMLElement) e.currentTarget.focus({ preventScroll: true });
+        }}
+      >
         <DialogTitle className="sr-only">account settings</DialogTitle>
         {/* min-w-0: DialogContent is a grid, and its auto column grows to the widest
             child's min-content, which on a phone is the whole tab bar */}
@@ -649,7 +658,7 @@ export function AccountSettingsDialog({ open, onOpenChange, initialSection }: Ac
                           variant="outline"
                           onClick={handleAddCcEmail}
                           disabled={loading || !newCcEmail.trim()}
-                          className="border-border text-foreground hover:bg-secondary"
+                          className="border-border text-foreground"
                         >
                           <Plus className="h-3.5 w-3.5" />
                         </IconButton>
@@ -832,7 +841,7 @@ export function AccountSettingsDialog({ open, onOpenChange, initialSection }: Ac
                           <Button
                             type="button"
                             size="sm"
-                            variant="outline"
+                            variant="outline-destructive"
                             onClick={async () => {
                               setLlmSaving(true);
                               try {
@@ -847,7 +856,7 @@ export function AccountSettingsDialog({ open, onOpenChange, initialSection }: Ac
                               setLlmSaving(false);
                             }}
                             disabled={llmSaving}
-                            className="cursor-pointer border-border text-destructive hover:bg-muted h-8"
+                            className="border-border h-8"
                           >
                             remove key
                           </Button>
@@ -937,9 +946,9 @@ export function AccountSettingsDialog({ open, onOpenChange, initialSection }: Ac
                       <CollapsibleTrigger asChild>
                         <Button
                           type="button"
-                          variant="outline"
+                          variant="outline-accent"
                           size="sm"
-                          className="h-8 cursor-pointer border-border text-accent-cyan hover:text-accent-cyan hover:bg-muted"
+                          className="h-8 border-border"
                           disabled={loading}
                         >
                           {showPasswordSection ? 'cancel' : 'update password'}

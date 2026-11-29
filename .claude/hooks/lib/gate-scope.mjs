@@ -149,7 +149,7 @@ export function gateTargets({ command, cwd, shell = 'bash', project, exists = ex
       const shown = `git ${sub}${call.args.length ? ' ' + call.args.join(' ') : ''}`
       if (call.dir === null || !exists(call.dir)) {
         const where = call.dir === null
-          ? 'a folder a shell variable names, so the gate cannot tell which repo or tree it checks. Write the path literally (no $VAR, no loop variable).'
+          ? 'a folder a shell variable or $(...) names, so the gate cannot tell which repo or tree it checks. Write the path literally (no $VAR, no loop variable).'
           : `${call.dir}, which does not exist yet, so the gate cannot check it. Create it in a call before this one.`
         if (sub === 'commit' || sub === 'push') refusals.push(`\`${shown}\` runs in ${where}`)
         else unknown = shown
@@ -159,7 +159,7 @@ export function gateTargets({ command, cwd, shell = 'bash', project, exists = ex
       if (!repo?.inProject) continue
       const named = sub === 'push' ? parsePushArgs(call.args).refspecs : sub === 'commit' ? [...parseCommitArgs(call.args).paths, parseCommitArgs(call.args).pathspecFile ?? ''] : []
       const vars = named.filter(expands)
-      if (vars.length) { refusals.push(`${repo.top}: \`${shown}\` names ${vars.join(', ')} through a shell variable, which the gate cannot read. Write it literally.`); continue }
+      if (vars.length) { refusals.push(`${repo.top}: \`${shown}\` names ${vars.join(', ')} through a shell variable or $(...), which the gate cannot read. Write it literally.`); continue }
       if (sub === 'commit') {
         if (unknown) { refusals.push(refusal(repo, { shown: unknown }, 'commit')); continue }
         if (repo.blocker) { refusals.push(refusal(repo, repo.blocker, 'commit')); continue }

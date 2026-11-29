@@ -162,3 +162,39 @@ describe('sequential toast drain', () => {
     toaster.remove();
   });
 });
+
+// pages toast a caught err.message, and a fetch the browser never sent arrives in the
+// browser's own words: chrome and edge, firefox, safari
+describe('a request the browser could not send', () => {
+  const COPY = "can't reach the server. check your connection and try again.";
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    toast.dismiss();
+    fired.length = 0;
+  });
+
+  afterEach(() => {
+    toast.dismiss();
+    jest.useRealTimers();
+  });
+
+  it.each(['Failed to fetch', 'NetworkError when attempting to fetch resource.', 'Load failed'])(
+    "says the server can't be reached instead of %p",
+    (text) => {
+      toast.error(text);
+      expect(fired[0].message).toBe(COPY);
+    },
+  );
+
+  it("says it in a description too, under the page's own title", () => {
+    toast.error('delete failed', { description: 'Failed to fetch' });
+    expect(fired[0].message).toBe('delete failed');
+    expect(fired[0].opts.description).toBe(COPY);
+  });
+
+  it("leaves the app's own messages alone, even one that starts the same", () => {
+    toast.error('Failed to fetch installer versions');
+    expect(fired[0].message).toBe('Failed to fetch installer versions');
+  });
+});

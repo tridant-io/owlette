@@ -69,6 +69,7 @@ jest.mock('firebase/firestore', () => ({
 }));
 
 import Verify2FAPage from '@/app/verify-2fa/page';
+import { toast } from '@/lib/toast';
 
 const assign = jest.fn();
 
@@ -170,4 +171,25 @@ it('cancel leaves with a document load, not a client-side push', async () => {
   await waitFor(() => expect(assign).toHaveBeenCalledWith('/login'));
   expect(signOut).toHaveBeenCalled();
   expect(push).not.toHaveBeenCalled();
+});
+
+// a spent attempt budget is not a wrong code: "Rate limit exceeded / please check your
+// authenticator app" sent the person back to typing codes into the lockout.
+it('a locked-out code check stays on the challenge and says to wait, not to check the app', async () => {
+  global.fetch = jest.fn(async () => ({
+    ok: false,
+    status: 429,
+    json: async () => ({ title: 'rate limited', status: 429, error: 'Rate limit exceeded', code: 'mfa_attempts_exceeded' }),
+  })) as unknown as typeof fetch;
+
+  const user = await renderPage();
+  await user.type(screen.getByPlaceholderText('000000'), '123456');
+  await user.click(screen.getByRole('button', { name: /^verify$/i }));
+
+  await waitFor(() =>
+    expect(toast.error).toHaveBeenCalledWith('too many attempts', {
+      description: 'please wait a few minutes and try again.',
+    }),
+  );
+  expect(assign).not.toHaveBeenCalled();
 });

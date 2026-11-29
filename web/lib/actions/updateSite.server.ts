@@ -2,12 +2,12 @@
  * Server-side replacement for the client `updateDoc` in
  * `useFirestore.ts:updateSite`. Whitelisted fields only (`name`, `timezone`,
  * `timeFormat`, `schedulesFollowSiteTime`); an empty payload yields
- * `kind: 'no_changes'` so the route can 200 without writing. Validation matches
- * the legacy hook: non-empty name and the `timeFormat` union, timezone passed
- * through as given.
+ * `kind: 'no_changes'` so the route can 200 without writing. Validation: a
+ * non-empty name, the `timeFormat` union, and a timezone `siteTimezone` accepts,
+ * stored as it spells it, or blank, which is a site with no timezone.
  *
  * `schedulesFollowSiteTime: true` is refused unless the site ends the write with
- * a non-empty timezone — turning it on without one would hand every agent at the
+ * a valid timezone — turning it on without one would hand every agent at the
  * site a null timezone and silently leave schedules on machine-local clocks
  * while the dashboard claimed otherwise. `false` is always accepted: it is the
  * escape hatch, and a site that declines does not need a timezone at all.
@@ -20,6 +20,7 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { emitMutation } from '@/lib/auditLogClient';
 import { tridantConfigured } from '@/lib/plan.server';
 import { registerSite } from '@/lib/planTrial.server';
+import { INVALID_TIMEZONE_REASON, siteTimezone } from '@/lib/timeUtils';
 
 const NAME_MAX_LENGTH = 200;
 const ALLOWED_TIME_FORMATS = new Set<'12h' | '24h'>(['12h', '24h']);
@@ -83,7 +84,11 @@ export async function updateSite(
     if (typeof input.timezone !== 'string') {
       return { kind: 'invalid_timezone', reason: 'timezone must be a string' };
     }
-    updates.timezone = input.timezone;
+    const timezone = input.timezone === '' ? '' : siteTimezone(input.timezone);
+    if (timezone === null) {
+      return { kind: 'invalid_timezone', reason: INVALID_TIMEZONE_REASON };
+    }
+    updates.timezone = timezone;
   }
 
   if (input.timeFormat !== undefined) {
@@ -128,7 +133,7 @@ export async function updateSite(
         : typeof storedTimezone === 'string'
           ? storedTimezone
           : '';
-    if (resultingTimezone.trim().length === 0) {
+    if (siteTimezone(resultingTimezone) === null) {
       return {
         kind: 'invalid_schedule_tz_flag',
         reason:

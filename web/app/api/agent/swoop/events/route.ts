@@ -155,7 +155,7 @@ export const POST = withRateLimit(
       return apiError(error, 'agent/swoop/events');
     }
   },
-  { strategy: 'api', identifier: 'ip' },
+  { strategy: 'agent', identifier: 'machine' },
 );
 
 /** The events that move the session record, not just the audit trail. */

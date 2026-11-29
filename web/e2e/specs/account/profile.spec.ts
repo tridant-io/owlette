@@ -42,7 +42,7 @@ test('member can rename themselves via account settings → profile', async ({ p
 
   await page.getByRole('button', { name: /^save changes$/i }).click();
 
-  await expect(page.getByText('Profile Updated', { exact: true })).toBeVisible();
+  await expect(page.getByText('profile updated', { exact: true })).toBeVisible();
 
   const record = await getAdminAuth().getUser(MEMBER.uid);
   expect(record.displayName).toBe(expectedDisplayName);
@@ -62,9 +62,9 @@ test('clearing both name fields shows an error toast and skips the write', async
 
   await page.getByRole('button', { name: /^save changes$/i }).click();
 
-  // AuthContext toasts "Update Failed" twice here (inner validation + outer
+  // AuthContext toasts "update failed" twice here (inner validation + outer
   // catch), so assert on the first rather than tripping strict mode.
-  await expect(page.getByText('Update Failed', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('update failed', { exact: true }).first()).toBeVisible();
 
   const record = await getAdminAuth().getUser(MEMBER.uid);
   expect(record.displayName).toBe(MEMBER.displayName);

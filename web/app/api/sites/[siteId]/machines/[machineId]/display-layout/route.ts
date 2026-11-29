@@ -174,7 +174,8 @@ const deleteWrapped = authorizedSiteHandler<{ siteId: string; machineId: string 
   try {
     const { machineId } = await routeContext.params;
 
-    return withIdempotency(
+    // awaited, so a refusal from the action lands in the catch below
+    return await withIdempotency(
       request,
       {
         userId: ctx.auth.userId,

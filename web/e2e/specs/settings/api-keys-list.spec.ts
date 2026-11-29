@@ -3,7 +3,8 @@
  * custom ttl), the one-time reveal card, copy, dismiss, and the one-time
  * contract (the raw key never resurfaces in the row or after a reload). Also
  * the create dialog nested over account settings: escape and its overlay
- * close only the inner dialog.
+ * close only the inner dialog. A create the browser cannot send says the server
+ * can't be reached and keeps the form for another try.
  */
 
 import { test, expect } from '../../helpers/test';
@@ -205,4 +206,25 @@ test('create dialog nested over account settings traps focus and closes alone', 
   await page.mouse.click(4, 4);
   await expect(create).toBeHidden();
   await expect(sectionHeading).toBeVisible();
+});
+
+test("creating a key offline says the server can't be reached, and keeps the form", async ({ page, context }) => {
+  await page.goto('/settings/api-keys');
+  await expect(page.getByRole('heading', { name: 'api keys', exact: true })).toBeVisible({ timeout: 10_000 });
+  await page.getByRole('button', { name: /^create key$/i }).click();
+  const dialog = page.getByRole('dialog', { name: 'create api key' });
+  await dialog.getByLabel('name').fill(`e2e-offline-${Date.now()}`);
+
+  await context.setOffline(true);
+  try {
+    await dialog.getByRole('button', { name: /^create key$/i }).click();
+    // the browser's own "Failed to fetch" is not what the person reads
+    await expect(
+      page.locator('[data-sonner-toast]').filter({ hasText: "can't reach the server. check your connection and try again." }),
+    ).toBeVisible();
+    await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'Failed to fetch' })).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+  } finally {
+    await context.setOffline(false);
+  }
 });
