@@ -333,7 +333,7 @@ quiet and precise. the fill is flat at rest and wakes up with a directional swee
 - **Style:** a 30% input-navy fill, a 1px border, 4px radius, 36px tall.
 - **Focus:** the border goes cyan, with a 3px cyan ring at 50%.
 - **Error:** a destructive border plus a 3px destructive ring that stays visible after blur, so an invalid field can be found at a glance. native date and time pickers follow `color-scheme` per theme.
-- **Switches:** a setting's switch sits in a `SwitchRow` (`web/components/ui/switch-row.tsx`): the switch first, its label right beside it and an optional line under the label, never pushed to the far side of its panel (owner call on 2026-11-28). a table's switch column comes first, beside the name it is for (admin → swoop), and a list row's switch leads it (alert rules, webhooks). a compact toolbar toggle (show deleted accounts, auto-restore) keeps its short label just before the switch.
+- **Switches:** on web, a setting's switch sits in a `SwitchRow` (`web/components/ui/switch-row.tsx`): the switch first, its label right beside it and an optional line under the label, never pushed to the far side of its panel (owner call on 2026-11-28). a table's switch column comes first, beside the name it is for (admin → swoop), and a list row's switch leads it (alert rules, webhooks). a compact toolbar toggle (show deleted accounts, auto-restore) keeps its short label just before the switch.
 
 ### Navigation
 - **Header:** 56px, console-navy, bottom hairline. it holds the owlette eye mark plus the word "owlette", then `/`-separated breadcrumbs in muted steel. the site and page crumbs open frosted dropdowns. the active page shows in readout white with its lucide icon. under `md` the crumbs collapse into a drawer.
