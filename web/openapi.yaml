@@ -5009,7 +5009,7 @@ paths:
                     letter. Reserved: admin, api, auth, config, dashboard, deployments,
                     login, logout, register, settings, setup, sites, users.
                 name: { type: string, maxLength: 200 }
-                timezone: { type: string, nullable: true, example: Europe/Berlin, description: "IANA tz name. Defaults to `UTC` when omitted or empty. A name that is not a timezone is refused with 400." }
+                timezone: { type: string, nullable: true, example: Europe/Berlin, description: "IANA tz name. Defaults to `UTC` when omitted or empty. A name that is not a timezone, or an offset such as `+05:00`, is refused with 400; a valid one is stored as `Intl` spells it (`europe/berlin` as `Europe/Berlin`)." }
                 schedulesFollowSiteTime:
                   type: boolean
                   description: |
@@ -5108,14 +5108,14 @@ paths:
               type: object
               properties:
                 name: { type: string, maxLength: 200 }
-                timezone: { type: string, example: Europe/Berlin, description: "IANA tz name, or empty for a site with no timezone. A name that is not a timezone is refused with 400." }
+                timezone: { type: string, example: Europe/Berlin, description: "IANA tz name, or empty for a site with no timezone. A name that is not a timezone, or an offset such as `+05:00`, is refused with 400; a valid one is stored as `Intl` spells it (`europe/berlin` as `Europe/Berlin`)." }
                 timeFormat: { type: string, enum: [12h, 24h] }
                 schedulesFollowSiteTime:
                   type: boolean
                   description: |
                     Evaluate process schedules in the site's timezone instead of
                     each machine's own clock. `true` is rejected with 400 unless
-                    the site ends the request with a non-empty `timezone` — send
+                    the site ends the request with a valid `timezone` — send
                     both fields in one request to set the timezone and enable
                     site time together. `false` is always accepted.
       responses:

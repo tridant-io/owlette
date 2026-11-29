@@ -353,8 +353,22 @@ export const COMMON_TIMEZONES = [
   { value: 'Pacific/Auckland', label: 'Auckland (NZDT)' },
 ] as const;
 
-/** The API's refusal of a site timezone `isValidTimezone` rejects. */
+/** The API's refusal of a site timezone `siteTimezone` rejects. */
 export const INVALID_TIMEZONE_REASON = 'timezone must be an IANA zone name, such as Europe/Berlin';
+
+/**
+ * A site timezone as `Intl` spells it (`europe/berlin` → `Europe/Berlin`), or null
+ * for a name `Intl` rejects or one it reads as an offset (`+05:00`). The agent loads
+ * the site's zone with ZoneInfo, which is case-sensitive and knows no offsets.
+ */
+export function siteTimezone(timezone: string): string | null {
+  try {
+    const resolved = new Intl.DateTimeFormat('en-US', { timeZone: timezone }).resolvedOptions().timeZone;
+    return /^[+-]/.test(resolved) ? null : resolved;
+  } catch {
+    return null;
+  }
+}
 
 /** True if `timezone` is a valid IANA zone id. */
 export function isValidTimezone(timezone: string): boolean {

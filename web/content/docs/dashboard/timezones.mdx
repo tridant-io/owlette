@@ -14,7 +14,7 @@ keywords: ["time zone", "dst", "daylight saving", "local time", "utc", "site tim
 
 all three are stored as IANA identifiers (e.g. `America/New_York`, `Europe/Berlin`). there is no offset or abbreviation field — offsets are resolved from the IANA name, so DST transitions work.
 
-`POST /api/sites` and `PATCH /api/sites/{siteId}` refuse a site timezone that the server's `Intl.DateTimeFormat` does not know with a 400 validation error on `body.timezone`; an empty one on an update leaves the site with no timezone. a site that stored another name before this check keeps it until someone picks a timezone in its settings. until then the schedule editor's outside-window hint reads on your browser's clock, and an agent told to follow it keeps its own clock.
+`POST /api/sites` and `PATCH /api/sites/{siteId}` refuse a site timezone that the server's `Intl.DateTimeFormat` does not know, or an offset such as `+05:00`, with a 400 validation error on `body.timezone`, and store a valid one as `Intl` spells it (`europe/berlin` as `Europe/Berlin`), because the agent reads it case-sensitively; an empty one on an update leaves the site with no timezone. a site that stored another name before this check keeps it until someone picks a timezone in its settings. until then the schedule editor's outside-window hint reads on your browser's clock, and an agent told to follow it keeps its own clock.
 
 the last column is the part that catches people out: a display mode never moves a schedule. only the site's opt-in does, and only for process launch windows.
 
@@ -79,7 +79,7 @@ absent and `false` behave identically on the machines. they are stored different
 once the banner is answered, the dashboard has no control to change the choice: the site's settings edit its name and timezone, not this flag. change it with `PATCH /api/sites/{siteId}`.
 
 <Callout type="warning" title={"a site cannot follow site time without a timezone"}>
-turning the flag on is rejected unless the site ends the write with a non-empty `timezone`. set the timezone and the flag together in one edit — the dashboard banner does exactly that, and so should an API caller. turning it back off never needs a timezone.
+turning the flag on is rejected unless the site ends the write with a valid `timezone`. set the timezone and the flag together in one edit — the dashboard banner does exactly that, and so should an API caller. turning it back off never needs a timezone.
 </Callout>
 
 ### how the change reaches the machines

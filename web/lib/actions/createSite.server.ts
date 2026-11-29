@@ -22,7 +22,7 @@ import { addOwnerToBatch } from '@/lib/membership.server';
 import { siteCreation, tridantConfigured } from '@/lib/plan.server';
 import type { AccountPlanSiteCreation } from '@/lib/planResponse';
 import { registerSite } from '@/lib/planTrial.server';
-import { INVALID_TIMEZONE_REASON, isValidTimezone } from '@/lib/timeUtils';
+import { INVALID_TIMEZONE_REASON, siteTimezone } from '@/lib/timeUtils';
 
 const NAME_MAX_LENGTH = 200;
 
@@ -102,9 +102,9 @@ export async function createSite(
 
   const timezone =
     typeof input.timezone === 'string' && input.timezone.length > 0
-      ? input.timezone
+      ? siteTimezone(input.timezone)
       : 'UTC';
-  if (!isValidTimezone(timezone)) {
+  if (timezone === null) {
     return { kind: 'invalid_timezone', reason: INVALID_TIMEZONE_REASON };
   }
 
