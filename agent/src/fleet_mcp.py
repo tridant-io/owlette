@@ -425,7 +425,7 @@ class FleetClient:
             headers={
                 **(headers or {}),
                 'Authorization': f"Bearer {session['token']}",
-                'User-Agent': _user_agent(session['machineId']),
+                'User-Agent': shared_utils.agent_user_agent(session['machineId']),
             },
         )
 
@@ -522,11 +522,6 @@ def _host(url):
     except ValueError:
         host = None
     return host or 'an unknown host'
-
-
-def _user_agent(machine_id):
-    """The agent's User-Agent, as auth_manager sends it."""
-    return f'Owlette-Agent/{shared_utils.APP_VERSION} ({shared_utils.get_os_family_arch()[0]}; {machine_id})'
 
 
 def _text(text):

@@ -195,8 +195,7 @@ def _reason(response: Any) -> str:
 def _headers(auth: Any) -> dict:
     """the headers the token refresh sends."""
     return {
-        'User-Agent': (f'Owlette-Agent/{shared_utils.APP_VERSION} '
-                       f'({shared_utils.get_os_family_arch()[0]}; {auth.machine_id})'),
+        'User-Agent': shared_utils.agent_user_agent(auth.machine_id),
         'X-Owlette-Agent-Version': shared_utils.APP_VERSION,
         'Content-Type': 'application/json',
     }

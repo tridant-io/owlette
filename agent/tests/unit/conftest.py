@@ -11,6 +11,7 @@ only DACL) makes assembled tmp files unreadable by the non-elevated test
 runner, breaking ~15 unrelated assembler tests.
 """
 
+import http.client
 import os
 import shutil
 import subprocess
@@ -70,6 +71,28 @@ def private_executable(request, tmp_path):
         return target
 
     return make
+
+
+@pytest.fixture(params=['展示-01', 'कंप्यूटर-१', 'Müller-PC'])
+def non_ascii_machine_id(request):
+    """A machine id outside ascii: a cjk one, a devanagari one whose vowel
+    signs and virama are combining marks, and a latin-1 one. Ids are any
+    unicode letters, marks and digits, plus `_ . -`."""
+    return request.param
+
+
+@pytest.fixture
+def http_client_sends():
+    """Put headers on a request the way http.client does, which encodes each
+    value as latin-1 and raises UnicodeEncodeError for any other character.
+    Opens no connection."""
+    def send(headers):
+        connection = http.client.HTTPConnection('owlette.invalid')
+        connection.putrequest('POST', '/api')
+        for name, value in headers.items():
+            connection.putheader(name, value)
+
+    return send
 
 
 @pytest.fixture(autouse=True)

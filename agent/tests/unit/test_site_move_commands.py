@@ -14,6 +14,7 @@ import threading
 import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from urllib.parse import quote
 
 import pytest
 import requests
@@ -249,6 +250,21 @@ def test_the_request_carries_the_stored_credential_machine_and_move(calls, confi
     }
     assert post.call_args.kwargs['timeout'] > 0
     assert post.call_args.kwargs['headers']['User-Agent'].startswith('Owlette-Agent/')
+
+
+def test_the_request_sends_the_machine_id_percent_encoded(
+    calls, config, non_ascii_machine_id, http_client_sends,
+):
+    # http.client sends header values as latin-1: a raw `展示-01` never left
+    service = _service(FakeStorage(calls), calls)
+    service.firebase_client.auth_manager.machine_id = non_ascii_machine_id
+
+    with patch('site_move_commands.requests.post', return_value=_response(200, MOVED)) as post:
+        follow_move(service, MOVE_ID)
+
+    headers = post.call_args.kwargs['headers']
+    http_client_sends(headers)
+    assert headers['User-Agent'].endswith(f"; {quote(non_ascii_machine_id, safe='')})")
 
 
 def test_hoot_and_the_fleet_session_end_before_the_credentials_are_written(calls, config):
