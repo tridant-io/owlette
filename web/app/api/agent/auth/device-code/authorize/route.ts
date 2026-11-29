@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminAuth, getAdminDb } from '@/lib/firebase-admin';
 import { FieldValue } from 'firebase-admin/firestore';
-import { withRateLimit } from '@/lib/withRateLimit';
+import { getUserIdFromSession, withRateLimit } from '@/lib/withRateLimit';
 import { mintAgentIdToken, newRefreshToken } from '@/lib/agentCredentials.server';
 import { ApiAuthError, assertUserHasSiteCapability, requireSession } from '@/lib/apiAuth.server';
 import { Capability } from '@/lib/capabilities';
@@ -290,6 +290,7 @@ export const POST = withRateLimit(async (request: NextRequest) => {
     return apiError(error, 'agent/auth/device-code/authorize');
   }
 }, {
-  strategy: 'tokenExchange',
-  identifier: 'ip',
+  strategy: 'pairingAuthorize',
+  identifier: 'user',
+  getUserId: getUserIdFromSession,
 });

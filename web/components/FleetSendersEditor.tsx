@@ -144,7 +144,8 @@ export function FleetSendersEditor({ siteId }: { siteId: string }) {
                     <Label htmlFor={toggleId} className="text-foreground wrap-anywhere">
                       {machine.name}
                     </Label>
-                    <p className="text-xs text-muted-foreground">{FLEET_COPY.senderToggle}</p>
+                    {/* the server grants a machine only while its row is on, so an off row claims nothing */}
+                    {grant && <p className="text-xs text-muted-foreground">{FLEET_COPY.senderToggle}</p>}
                   </div>
                   <Switch
                     id={toggleId}

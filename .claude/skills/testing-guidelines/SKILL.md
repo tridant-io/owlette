@@ -28,7 +28,7 @@ agent/.venv/Scripts/python -m pytest agent/tests/
 cd web && npm run smoke:dev
 ```
 
-Before pushing web changes, run `/preflight`: security alerts, lint, typecheck, unit, rules and e2e, in the order CI runs them. The commit/push hook (`.claude/hooks/pre-commit-check.mjs`) runs `tsc --noEmit` + the whole jest suite for web edits, and `py_compile` + `pytest agent/tests/ -x` for agent edits.
+Before pushing web changes, run `/preflight`: security alerts, lint, typecheck, unit, rules and e2e, in the order CI runs them. The commit gate (`.claude/hooks/pre-commit-check.mjs`) checks what each commit or push carries, on TEC-B4A: `tsc --noEmit` plus jest on the related tests for web files, `py_compile` plus the agent tests that name a changed module for agent files, and the whole agent suite on a push. The whole jest suite is not its job; CI and `/preflight` run it. Run anything heavy yourself on B4A too: `~/tools/owlette-b4a/owlette-b4a.sh <worktree> jest|e2e|pytest ...` (its README has the modes and caps).
 
 ---
 

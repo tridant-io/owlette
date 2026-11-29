@@ -157,6 +157,19 @@ describe('resolveMfaOnSessionCreate', () => {
       expect(decide(NOW - 2_000)).toEqual({ mfaRequired: true, mfaVerified: false });
       expect(decide(NOW - 500).mfaVerified).toBe(true);
     });
+
+    it('rejects a prior session that was signed out, and keeps another of the account', () => {
+      const decide = (sessionId: string) =>
+        resolveMfaOnSessionCreate({
+          prev: { ...preservablePrev(), sessionId },
+          resolved: { ...REQUIRED, signedOutSessions: { 'signed-out': NOW + 60_000 } },
+          userId: USER,
+          now: NOW,
+          deviceTrusted: false,
+        });
+      expect(decide('signed-out')).toEqual({ mfaRequired: true, mfaVerified: false });
+      expect(decide('still-signed-in').mfaVerified).toBe(true);
+    });
   });
 
   describe('device-trust birth path (required, preserve inapplicable)', () => {

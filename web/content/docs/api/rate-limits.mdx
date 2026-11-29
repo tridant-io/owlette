@@ -89,12 +89,16 @@ routes wrapped in the rate-limit wrapper count against one of these buckets:
 | `user` | 60/hour | the signed-in user, otherwise the client IP | dashboard-side hoot routes, CLI device-code approval |
 | `auth` | 10/minute | client IP | sign-in, MFA, passkey, and LLM-key settings steps |
 | `signup` | 10/hour (100 in development) | client IP | account creation |
-| `tokenExchange` | 60/hour (200 in development) | client IP | agent and CLI pairing |
+| `pairingMint` | 200/hour | client IP | a machine's pairing phrase, from the installer or "generate code" |
+| `pairingAuthorize` | 300/hour | the signed-in user, otherwise the client IP | authorizing a pairing phrase, its lookup included |
+| `tokenExchange` | 60/hour (200 in development) | client IP | CLI login and the app's sign-in handoff |
 | `tokenRefresh` | 120/hour | client IP | agent token refresh |
 
 second-factor codes have their own ceiling of 10 attempts in 15 minutes per account, keyed to the account rather than an IP, and counted together at sign-in, `/api/mfa/disable`, backup-code regeneration and swoop's step-up. see [sign-in with 2FA](/docs/reference/authentication#sign-in-with-2fa).
 
 machine screenshot upload URLs have their own ceiling of 1,000 an hour per machine, keyed to the machine rather than an IP, because every machine behind a site's NAT shares one address.
+
+an installer waiting to pair polls `/api/agent/auth/device-code/poll` against a bucket of its own: 30 polls a minute per device code, keyed to the code rather than an IP, for the same reason. polls for a device code that does not exist are capped at 400 an hour per IP; once an address spends them, its device-code polls get `429` until the hour turns. polls by pairing phrase (`/ADD=`) stay keyed to the client IP, at 300 an hour, in a bucket no other route shares.
 
 if the shared limiter store is unreachable, these buckets fall back to a per-process limit of 15 requests a minute per identifier. that fallback is a guardrail local to one server, not a distributed quota.
 

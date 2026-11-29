@@ -75,12 +75,100 @@ export const mfaAttemptRateLimit = redis
     })
   : null;
 
-/** Token exchange / device code. 60/hr prod — bulk deploys share one IP. Dev 200/hr. */
+/** CLI device-code login and the app sign-in handoff: 60/hr per IP prod, 200/hr dev. */
 export const tokenExchangeRateLimit = redis
   ? new Ratelimit({
       redis,
       limiter: Ratelimit.slidingWindow(isDevEnv ? 200 : 60, '1 h'),
       prefix: 'token-exchange',
+      analytics: true,
+    })
+  : null;
+
+/**
+ * pairing phrase mints, per ip on a bucket of their own: a venue's installers mint from its
+ * one address, and so does "generate code" when the person commissioning sits there too. a
+ * 50-machine venue mints about 50 in its hour, plus phrases minted again after they lapse;
+ * 200 covers that and still bounds a minting loop. a 429 here stops the installer.
+ */
+export const PAIRING_MINT_RATE_LIMIT_PER_HOUR = 200;
+
+export const pairingMintRateLimit = redis
+  ? new Ratelimit({
+      redis,
+      limiter: Ratelimit.slidingWindow(PAIRING_MINT_RATE_LIMIT_PER_HOUR, '1 h'),
+      prefix: 'pairing-mint',
+      analytics: true,
+    })
+  : null;
+
+/**
+ * pairing polls by a device code that does not exist, per ip: a made-up code costs a query and
+ * finds nothing, so these are spent only on a 404 and read before the lookup (`peekRateLimit`).
+ * an installer stops at its first 404 (a poll after its code was used, or deleted on expiry), so
+ * a network's own installers miss at most once per code they minted; a code polls into the hour
+ * after its mint, hence twice the mint budget.
+ */
+export const DEVICE_CODE_POLL_MISS_RATE_LIMIT_PER_HOUR = 2 * PAIRING_MINT_RATE_LIMIT_PER_HOUR;
+
+export const deviceCodePollMissRateLimit = redis
+  ? new Ratelimit({
+      redis,
+      limiter: Ratelimit.fixedWindow(DEVICE_CODE_POLL_MISS_RATE_LIMIT_PER_HOUR, '1 h'),
+      prefix: 'device-code-poll-miss',
+      analytics: true,
+    })
+  : null;
+
+/**
+ * pairing phrase authorizations, per signed-in user (per ip before sign-in): /add spends a
+ * preview and an authorize on each machine, and a confirm on one already on the site;
+ * "generate code" spends one a phrase. 300 pairs a 50-machine venue in an hour, all three
+ * calls each, with room for phrases looked up again.
+ */
+export const PAIRING_AUTHORIZE_RATE_LIMIT_PER_HOUR = 300;
+
+export const pairingAuthorizeRateLimit = redis
+  ? new Ratelimit({
+      redis,
+      limiter: Ratelimit.slidingWindow(PAIRING_AUTHORIZE_RATE_LIMIT_PER_HOUR, '1 h'),
+      prefix: 'pairing-authorize',
+      analytics: true,
+    })
+  : null;
+
+/**
+ * pairing polls by device code, per code and never per ip: a venue's machines
+ * share its NAT address, and the fielded installer gives up on a 429. it polls
+ * every 5 s (12 a minute) for its code's 10 minutes, so 30 a minute clears that
+ * and still stops a loop that lost its sleep; the no-redis fallback's 15 a
+ * minute per key clears it too. the code is 64 random bytes, so a key per code
+ * opens no guessing.
+ */
+export const DEVICE_CODE_POLL_RATE_LIMIT_PER_MINUTE = 30;
+
+export const deviceCodePollRateLimit = redis
+  ? new Ratelimit({
+      redis,
+      limiter: Ratelimit.fixedWindow(DEVICE_CODE_POLL_RATE_LIMIT_PER_MINUTE, '1 m'),
+      prefix: 'device-code-poll',
+      analytics: true,
+    })
+  : null;
+
+/**
+ * pairing polls by phrase (`/ADD=`), per ip on a bucket of their own. a phrase
+ * is three guessable words that redeem agent credentials, so it keeps the per-ip
+ * cap; each machine of a batch has its own phrase, authorized before the install,
+ * so a batch spends about one poll per machine.
+ */
+export const PAIR_PHRASE_POLL_RATE_LIMIT_PER_HOUR = 300;
+
+export const pairPhrasePollRateLimit = redis
+  ? new Ratelimit({
+      redis,
+      limiter: Ratelimit.fixedWindow(PAIR_PHRASE_POLL_RATE_LIMIT_PER_HOUR, '1 h'),
+      prefix: 'pair-phrase-poll',
       analytics: true,
     })
   : null;
@@ -389,6 +477,22 @@ function checkInMemoryRateLimit(identifier: string): {
   };
 }
 
+/** the in-memory budget's verdict on `identifier`, spending none. */
+function peekInMemoryRateLimit(identifier: string): Awaited<ReturnType<typeof checkRateLimit>> {
+  const now = Date.now();
+  const entry = inMemoryStore.get(identifier);
+  if (!entry || now >= entry.resetAt || entry.count < IN_MEMORY_MAX_REQUESTS) {
+    return { success: true };
+  }
+  return {
+    success: false,
+    limit: IN_MEMORY_MAX_REQUESTS,
+    remaining: 0,
+    reset: entry.resetAt,
+    retryAfter: Math.max(1, Math.ceil((entry.resetAt - now) / 1000)),
+  };
+}
+
 // Evict expired entries — unbounded growth otherwise.
 const cleanupTimer = setInterval(() => {
   const now = Date.now();
@@ -437,6 +541,40 @@ export async function checkRateLimit(
     console.error('[RateLimit] Redis error, falling back to in-memory rate limit:', error);
     // Degrade to in-memory rather than fail open.
     return checkInMemoryRateLimit(identifier);
+  }
+}
+
+/**
+ * Whether `identifier` has budget left, spending none: for a limit spent only on some outcomes,
+ * read before the work and spent with `checkRateLimit` after it. Falls back to in-memory.
+ */
+export async function peekRateLimit(
+  ratelimiter: Ratelimit | null,
+  identifier: string
+): Promise<Awaited<ReturnType<typeof checkRateLimit>>> {
+  if (process.env.E2E_DISABLE_RATE_LIMIT === 'true') {
+    return { success: true };
+  }
+
+  if (!ratelimiter) {
+    return peekInMemoryRateLimit(identifier);
+  }
+
+  try {
+    const { remaining, reset, limit } = await ratelimiter.getRemaining(identifier);
+    if (remaining > 0) {
+      return { success: true };
+    }
+    return {
+      success: false,
+      limit,
+      remaining: 0,
+      reset,
+      retryAfter: Math.max(1, Math.ceil((reset - Date.now()) / 1000)),
+    };
+  } catch (error) {
+    console.error('[RateLimit] Redis error, falling back to in-memory rate limit:', error);
+    return peekInMemoryRateLimit(identifier);
   }
 }
 

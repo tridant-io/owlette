@@ -70,6 +70,7 @@ jest.mock('@/lib/toast', () => ({
 }));
 
 import { SiteBillingSection } from '@/components/admin/sites/SiteBillingSection';
+import { SECTION_TITLE_CLASS } from '@/components/admin/Panel';
 import { toast } from '@/lib/toast';
 
 const assign = jest.fn();
@@ -319,6 +320,16 @@ describe('a billed site', () => {
       '$30 per active machine per month, founders rate. pro bills at least 3 machines.',
     );
     expect(buttons()).toEqual(['switch plan', 'stop billing']);
+  });
+
+  it('sets its title above the facts it holds', () => {
+    show(PRO);
+
+    expect(within(panel()).getByRole('heading', { level: 2, name: 'billing' })).toHaveClass(SECTION_TITLE_CLASS);
+    for (const label of ['billing period', 'active machines this period', 'price']) {
+      expect(within(panel()).getByText(label)).toHaveClass('text-xs');
+    }
+    expect(within(panel()).getAllByRole('heading')).toHaveLength(1);
   });
 
   it('writes its dates the same way for a viewer west of UTC whose browser is in another language', () => {

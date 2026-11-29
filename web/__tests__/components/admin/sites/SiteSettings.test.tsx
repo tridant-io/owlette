@@ -16,6 +16,7 @@ import userEvent from '@testing-library/user-event';
 import type { Site } from '@/hooks/useFirestore';
 import type { SiteSection } from '@/lib/siteSettingsPath';
 import { SiteSettings } from '@/components/admin/sites/SiteSettings';
+import { SECTION_TITLE_CLASS } from '@/components/admin/Panel';
 import SiteSettingsPage from '@/app/admin/sites/[siteId]/page';
 
 let mockAuth: {
@@ -465,6 +466,16 @@ describe('sections', () => {
     expect(list).toHaveAttribute('data-site', 'site-a');
     expect(keepAwake.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getAllByRole('region')).toHaveLength(1);
+  });
+
+  // the switch is stubbed here; Panel's own test sets its title above a setting's label
+  it("gives the machines panel a section title under the site's name", () => {
+    renderSettings('site-a', 'machines');
+
+    expect(screen.getByRole('heading', { level: 1, name: 'Alpha' })).toHaveClass('text-2xl');
+    const panel = screen.getByRole('region', { name: 'machines' });
+    expect(within(panel).getByRole('heading', { level: 2, name: 'machines' })).toHaveClass(SECTION_TITLE_CLASS);
+    expect(within(panel).getAllByRole('heading')).toHaveLength(1);
   });
 
   describe('the sites a machine can move to', () => {

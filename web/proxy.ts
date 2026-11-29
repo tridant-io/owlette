@@ -26,6 +26,7 @@ const PROTECTED_PATHS = [
   // `/cortex` is absent on purpose: next.config.ts permanently redirects it to `/hoot`.
   '/hoot',
   '/talons',
+  '/logs',
   // /swoop/[siteId]/[machineId] drives a live remote session — keyboard and mouse on
   // someone's machine — so it never renders without a completed MFA challenge.
   '/swoop',
@@ -291,9 +292,13 @@ export async function proxy(request: NextRequest) {
 
 /** Routes this proxy runs on. */
 export const config = {
-  // All routes except static assets. /api/* is included so the proxy can stamp the
-  // x-security-version response header (lib/securityVersion.ts — UX, not safety).
+  // Every route but the build's static output and the files in public/: its two screenshot
+  // folders, and top-level images, which must skip the gate since /dashboard.png and /logs.png
+  // share a protected page's prefix. Only a top-level name counts, so a page path ending in .png
+  // (/hoot/x.png) still runs it. /api/* is included so the proxy can stamp the
+  // x-security-version response header (lib/securityVersion.ts — UX, not safety). `[.]`
+  // because Next drops a `\\.` escape when it compiles the pattern.
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|.*\\.png$|.*\\.jpg$|.*\\.jpeg$|.*\\.gif$|.*\\.svg$|.*\\.ico$).*)',
+    '/((?!_next/static|_next/image|docs-screens/|landing-screens/|[^/]+[.](?:png|jpg|jpeg|gif|svg|ico)$).*)',
   ],
 };

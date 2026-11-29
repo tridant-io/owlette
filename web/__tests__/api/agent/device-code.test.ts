@@ -2,7 +2,14 @@
 import { NextRequest } from 'next/server';
 
 jest.mock('@/lib/withRateLimit', () => ({
+  ...jest.requireActual('@/lib/withRateLimit'),
   withRateLimit: <H,>(handler: H): H => handler,
+}));
+
+// the poll limits inside its handler; device-code-poll-rate-limit.test.ts covers it
+jest.mock('@/lib/rateLimit', () => ({
+  ...jest.requireActual('@/lib/rateLimit'),
+  checkRateLimit: async () => ({ success: true }),
 }));
 
 jest.mock('@/lib/logger', () => ({
