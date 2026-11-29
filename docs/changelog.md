@@ -45,6 +45,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 - a desktop app switch, such as **start on login**, sits right beside its label, not across the window.
 - desktop app dialogs open without a focus outline, and the restart countdown's clock is evenly spaced.
 - on Windows 11 the desktop app's window edge takes the app's own line colour instead of Windows' grey.
+- hoot's conversation list shows keyboard focus quietly, as the rest of the dashboard does, with no bright cyan ring.
 
 ## [4.2.8] - 2026-11-28
 
