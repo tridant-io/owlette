@@ -27,7 +27,7 @@
  * ceiling.
  * Idempotent via users/{userId}/account_deletion/operation: a repeat call replays a
  * completed outcome, or resumes a partial run (already-deleted docs simply don't show up
- * in the next scan, and the sites an unfinished run recorded are visited again), so the
+ * in the next scan, and a site is found by its owner as well as by sites[]), so the
  * cascade is eventually consistent.
  * `dryRun` runs the same scans + classification and reports counts without mutating.
  */
@@ -105,7 +105,7 @@ export type DeleteOwnAccountResult =
       /** True when an earlier completed run was replayed (no work this call). */
       alreadyCompleted: boolean;
       dryRun: boolean;
-      /** Sites the cascade visited (sourced from users/{userId}.sites[]). */
+      /** Sites the cascade visited: users/{userId}.sites[] and the sites the person owns. */
       sites: string[];
       /** Per-site classification — sole_owner / member / missing. */
       siteClassification: SiteClassification[];
@@ -515,7 +515,8 @@ async function revokeAndDeleteAuthUser(ctx: CascadeContext): Promise<boolean> {
 }
 
 /**
- * Classify each siteId in `users/{uid}.sites[]` as sole_owner / member / missing.
+ * Classify each siteId (`users/{uid}.sites[]` and the sites the person owns) as sole_owner /
+ * member / missing.
  * Also returns `ownedSharedSites` (owner AND other members exist) so the caller can
  * refuse with `needs_successor`, and what each owned site is called, for a refusal's copy.
  */
@@ -615,18 +616,16 @@ export async function deleteOwnAccount(
   };
 
   // 0. Idempotency / replay check
-  let unfinishedSites: string[] = [];
   if (!dryRun) {
     const progressSnap = await progressRef.get().catch(() => null);
     if (progressSnap && progressSnap.exists) {
       const data = progressSnap.data() ?? {};
-      const recordedSites = Array.isArray(data.sites)
-        ? (data.sites as unknown[]).filter(
-            (s): s is string => typeof s === 'string',
-          )
-        : [];
-      if (!data.completedAt) unfinishedSites = recordedSites;
       if (data.completedAt && data.operationId === input.operationId) {
+        const recordedSites = Array.isArray(data.sites)
+          ? (data.sites as unknown[]).filter(
+              (s): s is string => typeof s === 'string',
+            )
+          : [];
         const counts = (data.deletedCounts as Record<string, unknown>) ?? {};
         return {
           kind: 'ok',
@@ -694,9 +693,11 @@ export async function deleteOwnAccount(
         (s): s is string => typeof s === 'string',
       )
     : [];
-  // deleteSite takes a site off its members' sites[] before the site's tree goes, so a
-  // retry after a failure there finds it only in the sites the unfinished run recorded
-  const sites = [...new Set([...userSites, ...unfinishedSites])];
+  // the sites the person owns join sites[], found as the admin cascade finds them: sites[]
+  // can miss one, and deleteSite takes a site off its members' sites[] before the site's
+  // tree goes, so a retry after a failure there finds it only by its owner
+  const owned = await db.collection('sites').where('owner', '==', input.userId).get();
+  const sites = [...new Set([...userSites, ...owned.docs.map((doc) => doc.id)])];
 
   // 2. Classify sites; refuse on owned-shared
   const { classification, ownedSharedSites, ownedSiteNames } = await classifySites(ctx, sites);

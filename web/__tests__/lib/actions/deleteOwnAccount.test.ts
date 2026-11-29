@@ -753,6 +753,31 @@ describe('deleteOwnAccount — sites it owns alone', () => {
     expect(mockStopBillingBeforeDelete).not.toHaveBeenCalled();
   });
 
+  it("deletes a site the person owns that their sites[] doesn't list", async () => {
+    const seedDocs = seedUser(userId, []);
+    seedDocs['sites/site-unlisted'] = { exists: true, data: { name: 'unlisted', owner: userId } };
+    const fake = buildFakeDb({ seedDocs, seedCollections: { 'sites/site-unlisted/machines': ['m1'] } });
+
+    const result = await deleteOwnAccount({ userId, operationId: 'op_unlisted', db: fake.db, auth: null, storage: null });
+
+    if (result.kind !== 'ok') throw new Error('expected ok result');
+    expect(result.siteClassification).toEqual([{ siteId: 'site-unlisted', kind: 'sole_owner' }]);
+    expect(fake.exists('sites/site-unlisted')).toBe(false);
+    expect(fake.exists('sites/site-unlisted/machines/m1')).toBe(false);
+  });
+
+  it("refuses for a site the person owns that their sites[] doesn't list, when others belong to it", async () => {
+    const seedDocs = seedUser(userId, []);
+    seedDocs['sites/site-unlisted'] = { exists: true, data: { name: 'unlisted', owner: userId } };
+    seedDocs['users/uid_bob'] = { exists: true, data: { sites: ['site-unlisted'] } };
+    const fake = buildFakeDb({ seedDocs });
+
+    const result = await deleteOwnAccount({ userId, operationId: 'op_unlisted_shared', db: fake.db, auth: null, storage: null });
+
+    expect(result).toMatchObject({ kind: 'needs_successor', ownedSharedSites: ['site-unlisted'], ownedSharedSiteNames: ['unlisted'] });
+    expect(fake.exists('sites/site-unlisted')).toBe(true);
+  });
+
   it('finishes a site whose delete failed partway when the deletion runs again', async () => {
     const fake = seedOwnAndMemberSites({ recursiveDeleteFailsOnce: 'sites/site-own' });
 
