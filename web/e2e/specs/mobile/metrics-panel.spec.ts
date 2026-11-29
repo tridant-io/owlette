@@ -13,7 +13,7 @@
  * no later spec inherits them.
  */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '../../helpers/test';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { getAdminDb } from '../../helpers/emulator';
 import { expectFullyWithinViewport } from '../../helpers/mobile';

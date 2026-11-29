@@ -8,7 +8,7 @@
  * on most resolvers. example.com is RFC 2606 reserved with real A/AAAA records.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { getAdminDb } from '../../helpers/emulator';
 import { TEST_SITES } from '../../helpers/seed';

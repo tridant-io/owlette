@@ -10,7 +10,7 @@
  * minted by the agent device-code pairing flow.
  */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '../../helpers/test';
 import { Timestamp } from 'firebase-admin/firestore';
 import { roleState } from '../../helpers/roles';
 import { getAdminDb } from '../../helpers/emulator';

@@ -1,6 +1,6 @@
 import { type Auth } from 'firebase-admin/auth';
 import { FieldValue, type Firestore } from 'firebase-admin/firestore';
-import { expect, test, type APIRequestContext } from '@playwright/test';
+import { expect, test, type APIRequestContext } from '../../helpers/test';
 import { randomUUID } from 'node:crypto';
 import {
   assertDevProject,

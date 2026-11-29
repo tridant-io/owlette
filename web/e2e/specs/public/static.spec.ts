@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import {
   deleteDocIfExists,
   seedInstallerLatest,

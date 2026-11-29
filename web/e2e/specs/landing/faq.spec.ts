@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { LICENSE_URL } from '@/lib/repoLinks';
 
 // Public landing page — no auth required.

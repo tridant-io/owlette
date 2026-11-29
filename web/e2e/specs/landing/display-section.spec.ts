@@ -2,7 +2,7 @@
  * Landing — display section. The negative assertion is the point: copy must
  * never claim owlette APPLIES mosaic topologies. We only detect and protect them.
  */
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 
 test.use({ storageState: { cookies: [], origins: [] } });
 

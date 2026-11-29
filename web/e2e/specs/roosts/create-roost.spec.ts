@@ -9,7 +9,7 @@
  * "save without publishing" path.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { getAdminDb } from '../../helpers/emulator';
 import { seedMachine, TEST_SITES, TEST_USERS } from '../../helpers/seed';

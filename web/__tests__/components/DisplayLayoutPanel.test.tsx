@@ -6,13 +6,13 @@
  * disabled branches, the setAutoRestore call, the admin/read-only fork of the breaker banner, and
  * the breaker reset button.
  *
- * Peer hooks (useDisplayDraft, useDisplayModes, useDisplayEventFeed, useCommandResult) are mocked
+ * Peer hooks (useDisplayDraft, useDisplayModes, useDisplayEventFeed, useCommandOutcome) are mocked
  * inert so the controlled mocks below are the single source of truth — no real Firestore or
  * sessionStorage.
  */
 
 import React from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type {
   AssignedLayout,
@@ -36,7 +36,7 @@ jest.mock('@/hooks/useDisplayActions', () => ({
 }));
 
 jest.mock('@/hooks/useCommandResult', () => ({
-  useCommandResult: jest.fn(),
+  useCommandOutcome: jest.fn(),
 }));
 
 jest.mock('@/hooks/useDisplayDraft', () => ({
@@ -96,7 +96,7 @@ jest.mock('@/components/ConfirmDialog', () => ({
 import { DisplayLayoutPanel } from '@/components/charts/DisplayLayoutPanel';
 import { useDisplayState } from '@/hooks/useDisplayState';
 import { useDisplayActions } from '@/hooks/useDisplayActions';
-import { useCommandResult } from '@/hooks/useCommandResult';
+import { useCommandOutcome, type CommandOutcome } from '@/hooks/useCommandResult';
 import { useDisplayDraft } from '@/hooks/useDisplayDraft';
 import { useDisplayModes } from '@/hooks/useDisplayModes';
 import { useDisplayEventFeed } from '@/hooks/useDisplayEventFeed';
@@ -105,7 +105,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 
 const mockedUseDisplayState = useDisplayState as jest.MockedFunction<typeof useDisplayState>;
 const mockedUseDisplayActions = useDisplayActions as jest.MockedFunction<typeof useDisplayActions>;
-const mockedUseCommandResult = useCommandResult as jest.MockedFunction<typeof useCommandResult>;
+const mockedUseCommandOutcome = useCommandOutcome as jest.MockedFunction<typeof useCommandOutcome>;
 const mockedUseDisplayDraft = useDisplayDraft as jest.MockedFunction<typeof useDisplayDraft>;
 const mockedUseDisplayModes = useDisplayModes as jest.MockedFunction<typeof useDisplayModes>;
 const mockedUseDisplayEventFeed = useDisplayEventFeed as jest.MockedFunction<typeof useDisplayEventFeed>;
@@ -249,7 +249,7 @@ function setup(options: SetupOptions = {}): SetupResult {
   });
 
   // No self-test dispatched by default: null reads as "nothing pending".
-  mockedUseCommandResult.mockReturnValue(null);
+  mockedUseCommandOutcome.mockReturnValue(null);
 
   const setAutoRestore = jest.fn().mockResolvedValue(undefined);
   const resetAutoRestoreBreaker = jest.fn().mockResolvedValue(undefined);
@@ -560,9 +560,15 @@ describe('DisplayLayoutPanel — restore capability gate', () => {
 });
 
 describe('DisplayLayoutPanel — apply self-test', () => {
-  // The result rides `useCommandResult`, scoped to the dispatched command id:
-  // in-flight is "id set, no result yet", and dismiss clears the id (which drops
-  // the subscription with it).
+  // the outcome rides `useCommandOutcome`, scoped to the dispatched command id:
+  // in-flight is "id set, no outcome yet", and dismiss clears the id (which drops
+  // the subscription with it). mocks mirror the real hook: an outcome exists only
+  // while its command id is set.
+  const outcomeOnceDispatched = (outcome: CommandOutcome) =>
+    mockedUseCommandOutcome.mockImplementation((_siteId, _machineId, commandId) =>
+      commandId ? outcome : null,
+    );
+
   it('disables the test button while the dispatched command is unresolved', async () => {
     const user = userEvent.setup();
     const { testDisplayApply } = setup({ access: SITE_ADMIN, remoteApplyEnabled: false });
@@ -580,27 +586,95 @@ describe('DisplayLayoutPanel — apply self-test', () => {
   it('renders the agent result and dismisses it', async () => {
     const user = userEvent.setup();
     setup({ access: SITE_ADMIN, remoteApplyEnabled: false });
-    // Mirrors the real hook: a result exists only while its command id is set.
-    mockedUseCommandResult.mockImplementation((_siteId, _machineId, commandId) =>
-      commandId ? 'helper reachable' : null,
-    );
+    outcomeOnceDispatched({ status: 'completed', result: 'helper reachable' });
     renderPanel();
 
     await user.click(screen.getByTestId('display-test-apply-button'));
 
     const banner = await screen.findByTestId('display-test-apply-result');
     expect(banner).toHaveTextContent('helper reachable');
+    expect(banner).toHaveAttribute('role', 'status');
 
     await user.click(within(banner).getByRole('button', { name: 'dismiss' }));
     expect(screen.queryByTestId('display-test-apply-result')).not.toBeInTheDocument();
   });
 
+  it('shows the error of a failed self-test and stops spinning', async () => {
+    const user = userEvent.setup();
+    setup({ access: SITE_ADMIN, remoteApplyEnabled: false });
+    outcomeOnceDispatched({
+      status: 'failed',
+      error: 'Error: DisplayErrorCode.HELPER_FAILED: no active console session; display helper requires an interactive user',
+    });
+    renderPanel();
+
+    await user.click(screen.getByTestId('display-test-apply-button'));
+
+    const banner = await screen.findByTestId('display-test-apply-result');
+    expect(banner).toHaveTextContent(
+      'self-test failed: no active console session; display helper requires an interactive user',
+    );
+    expect(banner).toHaveAttribute('role', 'alert');
+    expect(screen.getByTestId('display-test-apply-button')).toBeEnabled();
+  });
+
+  // the helper's codes come by value, the service's by enum name, and an
+  // exception the agent caught carries no code at all
+  it.each([
+    ['Error: validate_rejected: SDC_VALIDATE rejected live config (rc=87)', 'SDC_VALIDATE rejected live config (rc=87)'],
+    ['Error: unexpected: unexpected: OSError: boom', 'unexpected: OSError: boom'],
+    ["Error: No module named 'display_manager'", "No module named 'display_manager'"],
+  ])('reads %p without its error lead', async (error, message) => {
+    const user = userEvent.setup();
+    setup({ access: SITE_ADMIN, remoteApplyEnabled: false });
+    outcomeOnceDispatched({ status: 'failed', error });
+    renderPanel();
+
+    await user.click(screen.getByTestId('display-test-apply-button'));
+
+    expect(await screen.findByTestId('display-test-apply-result')).toHaveTextContent(
+      `self-test failed: ${message}`,
+      { normalizeWhitespace: false },
+    );
+  });
+
+  it('gives up on a machine that never answers, then shows a late outcome', async () => {
+    jest.useFakeTimers();
+    try {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      setup({ access: SITE_ADMIN, remoteApplyEnabled: false });
+      const { rerender } = renderPanel();
+
+      await user.click(screen.getByTestId('display-test-apply-button'));
+      await waitFor(() =>
+        expect(mockedUseCommandOutcome).toHaveBeenLastCalledWith('site-a', 'machine-1', 'test-cmd'),
+      );
+
+      act(() => jest.advanceTimersByTime(44_000));
+      expect(screen.getByTestId('display-test-apply-button')).toBeDisabled();
+
+      act(() => jest.advanceTimersByTime(1_000));
+      const banner = screen.getByTestId('display-test-apply-result');
+      expect(banner).toHaveTextContent('self-test timed out — the machine may be offline');
+      expect(banner).toHaveAttribute('role', 'alert');
+      expect(screen.getByTestId('display-test-apply-button')).toBeEnabled();
+      // still listening on the same command
+      expect(mockedUseCommandOutcome).toHaveBeenLastCalledWith('site-a', 'machine-1', 'test-cmd');
+
+      outcomeOnceDispatched({ status: 'completed', result: 'self-test ok — 1 monitors, query 4ms, validate 2ms' });
+      rerender(panelElement());
+      expect(screen.getByTestId('display-test-apply-result')).toHaveTextContent(
+        'self-test ok — 1 monitors, query 4ms, validate 2ms',
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('drops the command when the panel switches to another machine', async () => {
     const user = userEvent.setup();
     setup({ access: SITE_ADMIN, remoteApplyEnabled: false });
-    mockedUseCommandResult.mockImplementation((_siteId, _machineId, commandId) =>
-      commandId ? 'helper reachable' : null,
-    );
+    outcomeOnceDispatched({ status: 'completed', result: 'helper reachable' });
     const { rerender } = renderPanel();
 
     await user.click(screen.getByTestId('display-test-apply-button'));
@@ -610,7 +684,7 @@ describe('DisplayLayoutPanel — apply self-test', () => {
     // resolved command must not keep a listener open on the new machine's doc.
     rerender(panelElement(undefined, 'machine-2'));
 
-    expect(mockedUseCommandResult).toHaveBeenLastCalledWith('site-a', 'machine-2', null);
+    expect(mockedUseCommandOutcome).toHaveBeenLastCalledWith('site-a', 'machine-2', null);
     expect(screen.queryByTestId('display-test-apply-result')).not.toBeInTheDocument();
   });
 });
