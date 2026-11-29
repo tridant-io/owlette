@@ -6,7 +6,7 @@
  * it (screenshot-storage.test.ts).
  */
 import crypto from 'crypto';
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { mintApiKey, revokeApiKey, authHeaders, type MintedApiKey } from '../../helpers/apiKey';
 import { getAdminDb } from '../../helpers/emulator';
 import { seedMachine, seedMemberRow, releaseFixtureSite } from '../../helpers/seed';

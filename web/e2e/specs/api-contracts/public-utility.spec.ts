@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { seedCliDeviceCode } from '../../helpers/coverageSeed';
 import { E2E_CRON_SECRET } from '../../helpers/cron';
 import { getAdminDb } from '../../helpers/emulator';

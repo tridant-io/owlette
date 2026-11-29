@@ -7,7 +7,7 @@
  * No data plane — no push, no chunks, no /api/chunks calls.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { getAdminDb } from '../../helpers/emulator';
 import { seedMachine, seedRoostWithVersionHistory } from '../../helpers/seed';

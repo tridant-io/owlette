@@ -11,7 +11,7 @@
  * fixture: the `__session` cookie is HttpOnly + Secure, so only the page's own
  * JS context carries it on same-origin fetches.
  */
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { getAdminDb } from '../../helpers/emulator';
 import {

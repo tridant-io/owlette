@@ -495,6 +495,56 @@ describe('deleteOwnAccount — screenshots', () => {
   });
 });
 
+// a token belongs to its site, not to whoever paired the machine: a fielded agent refused a
+// refresh unpairs, so only the sites the cascade deletes lose theirs
+describe('deleteOwnAccount — agent tokens', () => {
+  function seedTokens(userId: string): FakeDbResult {
+    const seedDocs = seedUser(userId, ['site-own', 'site-member']);
+    seedDocs['sites/site-member'] = { exists: true, data: { name: 'site-member', owner: 'uid_bob' } };
+    seedDocs['agent_refresh_tokens/tok_member'] = {
+      exists: true,
+      data: { siteId: 'site-member', machineId: 'm-member', createdBy: userId },
+    };
+    seedDocs['agent_refresh_tokens/tok_own'] = {
+      exists: true,
+      data: { siteId: 'site-own', machineId: 'm-own', createdBy: userId },
+    };
+    seedDocs['agent_refresh_tokens/tok_own_other'] = {
+      exists: true,
+      data: { siteId: 'site-own', machineId: 'm-own-2', createdBy: 'uid_super' },
+    };
+    return buildFakeDb({ seedDocs });
+  }
+
+  it("keeps a token the person paired on a site they don't own, and deletes every token of a site it deletes", async () => {
+    const userId = 'uid_alice';
+    const fake = seedTokens(userId);
+
+    const result = await deleteOwnAccount({ userId, operationId: 'op_tokens', db: fake.db, auth: null, storage: null });
+
+    if (result.kind !== 'ok') throw new Error('expected ok result');
+    expect(fake.batchDeleteCalls).not.toContain('agent_refresh_tokens/tok_member');
+    expect(fake.batchDeleteCalls).toEqual(
+      expect.arrayContaining(['agent_refresh_tokens/tok_own', 'agent_refresh_tokens/tok_own_other']),
+    );
+    expect(result.deletedCounts.agentRefreshTokens).toBe(2);
+  });
+
+  it("counts only the deleted sites' tokens on a dry run, and deletes none", async () => {
+    const userId = 'uid_alice';
+    const fake = seedTokens(userId);
+
+    const result = await deleteOwnAccount({
+      userId, operationId: 'op_tokens_dry', db: fake.db, auth: null, storage: null, dryRun: true,
+    });
+
+    if (result.kind !== 'ok') throw new Error('expected ok result');
+    expect(result.deletedCounts.agentRefreshTokens).toBe(2);
+    expect(result.deletedPaths).not.toContain('agent_refresh_tokens/tok_member');
+    expect(fake.batchDeleteCalls).toEqual([]);
+  });
+});
+
 describe('deleteOwnAccount — input validation', () => {
   it('throws when userId is empty', async () => {
     const fake = buildFakeDb();

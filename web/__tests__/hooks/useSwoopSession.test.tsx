@@ -9,6 +9,8 @@
  */
 
 import { useEffect } from 'react';
+// node's own, which the fake clock leaves alone: jsdom has no setImmediate to fake
+import { setImmediate as realSetImmediate } from 'timers';
 import { act, render, screen } from '@testing-library/react';
 import { SwoopToolbar } from '@/components/swoop/SwoopToolbar';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -211,9 +213,30 @@ async function flush(): Promise<void> {
   });
 }
 
+/** one turn of node's event loop: every promise already started settles in it. */
+const settle = () => new Promise<void>((resolve) => realSetImmediate(resolve));
+
+/**
+ * move the fake clock on by `ms`, firing the timers due on the way in order and
+ * letting the promises they started settle after each instant one falls due,
+ * much as `jest.advanceTimersByTimeAsync` does. that one waits out a real
+ * `setTimeout(0)` after every timer, since jsdom gives the fake clock no
+ * setImmediate, and windows rounds each wait up to its timer tick, 15.6 ms by
+ * default: ten fake minutes of this hook's one-second timers outran jest's 5 s
+ * timeout, and the timed-out test ran on into the ones after it. a timer of our
+ * own marks the end of the span, so the clock never steps past it.
+ */
 async function advance(ms: number): Promise<void> {
   await act(async () => {
-    await jest.advanceTimersByTimeAsync(ms);
+    let reached = false;
+    setTimeout(() => {
+      reached = true;
+    }, ms);
+    await settle();
+    while (!reached) {
+      jest.advanceTimersToNextTimer();
+      await settle();
+    }
   });
   await flush();
 }

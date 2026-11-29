@@ -69,7 +69,9 @@ jest.mock('@/lib/toast', () => ({
 }));
 
 function renderDialog(onCreateDeployment: jest.Mock = jest.fn()) {
-  const user = userEvent.setup();
+  // no real setTimeout(0) after each key and click: windows rounds each up to
+  // its 15.6 ms timer tick, and a typed url alone is dozens of them
+  const user = userEvent.setup({ delay: null });
   render(
     <TooltipProvider>
       <DeploymentDialog

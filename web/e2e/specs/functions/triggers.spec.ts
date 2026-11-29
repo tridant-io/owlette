@@ -18,7 +18,7 @@
  * created), so a sampled bucket cannot perturb dashboard specs.
  */
 
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../../helpers/test';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { verifyRecord, type AuditRecord } from '@/lib/auditLogVerify';
 import { getAdminDb } from '../../helpers/emulator';

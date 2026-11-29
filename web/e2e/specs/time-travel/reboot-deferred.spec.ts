@@ -15,7 +15,7 @@
  * machines run on UTC, so the machine clock reads as an ISO time.
  */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { getAdminDb } from '../../helpers/emulator';
 import { activeHoursAroundNow, seedMachine } from '../../helpers/seed';

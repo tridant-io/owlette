@@ -9,7 +9,7 @@
  */
 
 import crypto from 'crypto';
-import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
+import { test, expect, type APIRequestContext, type Page } from '../../helpers/test';
 import { sealData, unsealData } from 'iron-session';
 import { authenticator } from 'otplib';
 import { getAdminDb } from '../../helpers/emulator';

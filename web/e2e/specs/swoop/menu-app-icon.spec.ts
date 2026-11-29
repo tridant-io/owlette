@@ -6,7 +6,7 @@
  * token) the half is not there: the row itself opens one of its windows.
  */
 
-import { test, expect, devices, type Page, type Locator } from '@playwright/test';
+import { test, expect, devices, type Page, type Locator } from '../../helpers/test';
 import { getAdminDb } from '../../helpers/emulator';
 import { roleState } from '../../helpers/roles';
 import { seedMachine, setSiteSwoop } from '../../helpers/seed';

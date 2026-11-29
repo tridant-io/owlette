@@ -9,7 +9,7 @@
  * sticks despite Firestore updating passes E3.1 + E3.2 and fails only here.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { getAdminDb } from '../../helpers/emulator';
 import { seedMachine } from '../../helpers/seed';

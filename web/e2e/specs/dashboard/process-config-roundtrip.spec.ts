@@ -21,7 +21,7 @@
  * Admin role: process write controls are site-admin gated.
  */
 
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '../../helpers/test';
 import { clippedFocusRings } from '../../helpers/focusRing';
 import { roleState } from '../../helpers/roles';
 import { recordSlides } from '../../helpers/slide';
