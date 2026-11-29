@@ -381,7 +381,7 @@ test('a b4a run that reports every step is a result; a busy, unreachable or brok
   assert.ok(full.base.has('jest'));
   const busy = await runOnB4a('/x', 'a'.repeat(40), null, s, 1000, 60, fakeRun({ rc: 75, text: 'b4a: another owlette suite holds the b4a lock (x 1234 e2e since now); gave up after 60 s', secs: 61 }));
   assert.equal(busy.ran, false);
-  assert.match(busy.why, /busy for 60 s \(x 1234 e2e since now\)/);
+  assert.match(busy.why, /another gate run held b4a's checks lane for 60 s \(x 1234 e2e since now\)/);
   assert.match((await runOnB4a('/x', 'a', null, s, 1000, 60, fakeRun({ rc: 69, text: '', secs: 15 }))).why, /could not be reached/);
   assert.match((await runOnB4a('/x', 'a', null, s, 1000, 60, fakeRun({ rc: 70, text: 'b4a: npm ci failed (exit 1)', secs: 15 }))).why, /npm ci failed/);
   const hung = await runOnB4a('/x', 'a', null, s, 1000, 60, fakeRun({ rc: null, text: 'b4a: step tsc begin\n', secs: 600, timedOut: true }));

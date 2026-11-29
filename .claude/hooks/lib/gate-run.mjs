@@ -15,7 +15,8 @@ import { tryGit } from './gate-scope.mjs'
 export const RUNNER = process.env.OWLETTE_GATE_RUNNER || join(homedir(), 'tools', 'owlette-b4a', 'owlette-b4a.sh')
 // cmd's own `bash` is the wsl launcher on the owner's machines, so git bash by full path
 const BASH = process.env.OWLETTE_GATE_BASH || (process.platform === 'win32' ? 'C:\\Program Files\\Git\\bin\\bash.exe' : 'bash')
-// a hook waits this long behind someone else's b4a run, then checks here instead
+// a hook waits this long behind another gate run in b4a's checks lane (suites
+// and e2e have a lane of their own), then checks here instead
 export const LOCK_WAIT_S = 60
 const LOCAL_JEST_WORKERS = 4
 
@@ -85,7 +86,7 @@ export async function runOnB4a(top, tip, base, steps, timeoutMs, waitS = LOCK_WA
     return { ran: true, steps: done, base: baseRuns, secs: r.secs }
   }
   const why = r.timedOut ? `b4a gave no result within ${Math.round(r.secs)} s`
-    : r.rc === 75 ? `b4a was busy for ${Math.round(waitS)} s (${(r.text.match(/holds the b4a lock \((.*)\); gave up/) ?? [])[1] ?? 'another run'})`
+    : r.rc === 75 ? `another gate run held b4a's checks lane for ${Math.round(waitS)} s (${(r.text.match(/holds the b4a lock \((.*)\); gave up/) ?? [])[1] ?? 'unnamed'})`
       : r.rc === 69 ? 'b4a could not be reached'
         : r.rc === 70 ? `b4a could not set up the run: ${lastB4aLine(r.text)}`
           : `the b4a run stopped before ${missing.join(', ')} reported (exit ${r.rc}): ${lastB4aLine(r.text)}`

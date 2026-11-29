@@ -7,8 +7,9 @@
  * their remote branch or their merge-base with origin/dev) and runs only the
  * checks those files need: tsc, jest on the related tests, py_compile and the
  * related agent tests on a commit, the whole agent suite on a push. They run
- * on TEC-B4A through ~/tools/owlette-b4a (jest at four workers); when b4a is
- * busy for a minute, unreachable or not set up, they run here, capped. A tree
+ * on TEC-B4A through ~/tools/owlette-b4a (jest at four workers), in a lane of
+ * their own that no suite or e2e run holds; when another gate run holds it for
+ * a minute, or b4a is unreachable or not set up, they run here, capped. A tree
  * that passed is cached in the repo's git dir, so pushing it again is free.
  * On b4a, a failure the base commit has too is reported apart and does not
  * block; a local run cannot compare, so it blocks.
