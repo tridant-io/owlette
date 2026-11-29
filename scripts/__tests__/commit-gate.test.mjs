@@ -161,6 +161,7 @@ test('a folder or refspec a shell variable names is refused, never guessed', () 
   assert.match(refused('cd "$W" && git commit -m x'), /shell variable.*literally/);
   assert.match(refused('for w in a b; do git -C "../$w" push origin x:x; done'), /shell variable.*literally/);
   assert.match(refused('git push origin "$B"'), /names \$B through a shell variable/);
+  assert.match(refused('git commit -m x -- $(git diff --name-only) 2>&1 | tail'), /names \$\(git diff --name-only\) through a shell variable or \$\(\.\.\.\)/);
   assert.match(refused('git -C "$W" add -A && git commit -m x'), /git add -A.*own call/);
   // a message from a variable is fine: it does not change the tree
   assert.equal(targetsOf(dir, 'git commit -m "$MSG"').targets.length, 1);
@@ -237,6 +238,61 @@ test('a release\'s version bump is not a dependency change; a dependency change 
 test('a commit in a folder that does not exist yet is refused', () => {
   const { dir } = repo();
   assert.match(targetsOf(dir, 'git worktree add ../new-wt && git -C ../new-wt commit -m x').refusals[0], /does not exist yet/);
+});
+
+// ---- what is not a git argument
+
+const argsOf = (command, shell) => gitCalls(command, resolve('/work/owlette'), { shell, exists: () => true }).map((g) => [g.sub, g.args]);
+
+test('a redirection or a pipe is not a git argument, in bash', () => {
+  for (const c of [
+    'git commit -F msg.txt 2>&1 | tail -5',
+    'git commit -F msg.txt 2>&1',
+    'git commit -F msg.txt >log.txt',
+    'git commit -F msg.txt > log.txt',
+    'git commit -F msg.txt >> "my log.txt"',
+    'git commit -F msg.txt 2>/dev/null',
+    'git commit -F msg.txt &>log.txt',
+    'git commit -F msg.txt >&2',
+    'git commit -F msg.txt </dev/null',
+    'git commit -F msg.txt <<<"input"',
+    'git commit -F msg.txt 2>&1 |& tee log.txt',
+  ]) assert.deepEqual(argsOf(c), [['commit', ['-F', 'msg.txt']]], c);
+  assert.deepEqual(argsOf("git commit -F - <<'EOF'\nfix: a > b\nEOF"), [['commit', ['-F', '-']]]);
+  assert.deepEqual(argsOf('git push origin x:x 2>&1 | grep -v remote'), [['push', ['origin', 'x:x']]]);
+});
+
+test('a redirection or a pipe is not a git argument, in powershell', () => {
+  for (const c of [
+    'git commit -F msg.txt 2>$null',
+    'git commit -F msg.txt *> log.txt',
+    'git commit -F msg.txt 2>&1 | Select-Object -Last 5',
+    'git commit -F msg.txt > $env:TEMP\\log.txt',
+  ]) assert.deepEqual(argsOf(c, 'powershell'), [['commit', ['-F', 'msg.txt']]], c);
+});
+
+test('a committed tree is unchanged by the redirections and pipes on its command', () => {
+  const { dir, put } = repo();
+  put('web/lib/a.ts', 'export const a = 15\n');
+  put('msg.txt', 'fix: x\n');
+  sh(dir, 'add', 'web/lib/a.ts');
+  const { targets, refusals } = targetsOf(dir, 'git commit -F msg.txt 2>&1 | tail -5');
+  assert.deepEqual(refusals, []);
+  assert.deepEqual(paths(targets[0]), ['web/lib/a.ts']);
+});
+
+test('separators and command substitutions inside a command do not split it', () => {
+  assert.deepEqual(argsOf('git commit -m "fix: a; b && c || d | e & f" && git push'), [['commit', ['-m', 'fix: a; b && c || d | e & f']], ['push', []]]);
+  assert.deepEqual(argsOf("git commit -m 'add the push; then pull' && git push origin x:x"), [['commit', ['-m', 'add the push; then pull']], ['push', ['origin', 'x:x']]]);
+  assert.deepEqual(argsOf('git commit -m "$(cat msg.txt; echo)" && git push'), [['commit', ['-m', '$(cat msg.txt; echo)']], ['push', []]]);
+  assert.deepEqual(argsOf('git commit -m $(printf "a b") -q'), [['commit', ['-m', '$(printf "a b")', '-q']]]);
+  assert.deepEqual(argsOf('git commit -m `cat msg.txt` -q'), [['commit', ['-m', '`cat msg.txt`', '-q']]]);
+  assert.deepEqual(argsOf('git push origin x:x & git push origin y:y'), [['push', ['origin', 'x:x']], ['push', ['origin', 'y:y']]]);
+  assert.deepEqual(argsOf('git commit -F m.txt || git commit -F m2.txt'), [['commit', ['-F', 'm.txt']], ['commit', ['-F', 'm2.txt']]]);
+  // a message that names git commands is a message
+  assert.deepEqual(argsOf('git commit -m "git add and git push"').map(([s]) => s), ['commit']);
+  assert.deepEqual(argsOf('git commit -m "x" -- web/a.ts 2>&1'), [['commit', ['-m', 'x', '--', 'web/a.ts']]]);
+  assert.deepEqual(argsOf('git commit -m "$(cat m.txt)" -q', 'powershell'), [['commit', ['-m', '$(cat m.txt)', '-q']]]);
 });
 
 // ---- which checks the files need
