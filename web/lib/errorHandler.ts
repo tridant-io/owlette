@@ -1,5 +1,6 @@
 /** User-facing error strings that don't leak internal implementation detail. */
 import * as Sentry from '@sentry/nextjs';
+import { describeErrorForLog } from '@/lib/logSanitize';
 
 /** code on the error signUp throws when bootstrap's bot check refused; signUp has deleted the new account. */
 export const SIGNUP_CHALLENGE_FAILED = 'signup/challenge-failed';
@@ -53,6 +54,20 @@ const FIREBASE_ERROR_MESSAGES: Record<string, string> = {
   'auth/network-request-failed': 'network error. please check your connection and try again',
   'timeout': 'request timed out. please try again',
 };
+
+// what a browser's fetch says when the request never reached the server: chrome and
+// edge, firefox, safari. exact strings, so an app message that starts the same is kept.
+const NETWORK_FAILURE_TEXTS = new Set([
+  'Failed to fetch',
+  'NetworkError when attempting to fetch resource.',
+  'Load failed',
+]);
+
+export const NETWORK_ERROR_MESSAGE = "can't reach the server. check your connection and try again.";
+
+/** The app's copy in place of a browser's network-failure text; anything else is returned as is. */
+export const networkErrorCopy = <T>(text: T): T | string =>
+  typeof text === 'string' && NETWORK_FAILURE_TEXTS.has(text) ? NETWORK_ERROR_MESSAGE : text;
 
 /** Full detail in development, generic user-facing strings in production. */
 export const sanitizeError = (error: unknown): string => {
@@ -113,14 +128,17 @@ export interface ErrorDetail {
   extra?: Record<string, unknown>;
 }
 
-/** Console in development, Sentry in production. */
+/** Console in development; outside it, Sentry plus a console line, which on a server carries the scrubbed error. */
 export const logError = (error: unknown, context?: string, detail?: ErrorDetail): void => {
   const isDevelopment = process.env.NODE_ENV === 'development';
 
   if (isDevelopment) {
     console.error(`[Error${context ? ` - ${context}` : ''}]`, error, detail?.extra ?? '');
   } else {
-    console.error('[Error]', context || 'An error occurred');
+    const where = context || 'An error occurred';
+    // a server's log is the only copy of the detail when sentry is down or over quota; a browser keeps the short line
+    if (typeof window === 'undefined') console.error('[Error]', where, describeErrorForLog(error));
+    else console.error('[Error]', where);
     const tags = { ...(context ? { context } : {}), ...(detail?.tags ?? {}) };
     const scope = {
       tags: Object.keys(tags).length > 0 ? tags : undefined,

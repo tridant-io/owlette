@@ -8,7 +8,7 @@ import {
 import { emitMutation } from '@/lib/auditLogClient';
 import logger from '@/lib/logger';
 import { ActionInputError, type ActionContext } from './createProcess.server';
-import { validateUpdateProcessFields } from '@/lib/processPayloadValidation';
+import { checkProcessFieldLengths, validateUpdateProcessFields } from '@/lib/processPayloadValidation';
 
 export interface UpdateProcessInput {
   machineId: string;
@@ -49,6 +49,10 @@ export async function updateProcess(
       throw new ProcessConfigError(404, `Process ${processId} not found`, 'process_not_found');
     }
     const updated = [...processes];
+    const lengths = checkProcessFieldLengths(safePatch, updated[idx]);
+    if (!lengths.ok) {
+      throw new ActionInputError(lengths.error.status, lengths.error.code, lengths.error.detail);
+    }
     if (safePatch.launch_mode === 'scheduled') {
       const schedules = safePatch.schedules ?? updated[idx].schedules;
       if (!Array.isArray(schedules) || schedules.length === 0) {

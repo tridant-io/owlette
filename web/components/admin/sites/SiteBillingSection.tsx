@@ -4,7 +4,8 @@
  * site settings → billing (adr 0018), the owner's alone: the site's plan, what
  * it is billed, and the owner's changes to it. stripe checkout returns here
  * with `session_id`, which is confirmed with the server and then dropped from
- * the url.
+ * the url. a tridant link started from the upgrade dialog returns here with
+ * `link=`, which says what the plan page says (`LinkResult`).
  *
  * the plan is the site's (`useSitePlan`); the trial's end and the machine count
  * come from the account plan (`usePlan`).
@@ -14,6 +15,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
 import { Panel } from '@/components/admin/Panel';
+import { LinkNotice, linkTridantHref, useLinkResult } from '@/components/plan/LinkResult';
 import { PlanBadge } from '@/components/plan/PlanBadge';
 import { UpgradeSiteDialog } from '@/components/plan/UpgradeSiteDialog';
 import { Badge } from '@/components/ui/badge';
@@ -89,7 +91,12 @@ export function SiteBillingSection({ site }: { site: { id: string; name: string 
   const router = useRouter();
   const sessionId = useSearchParams().get('session_id');
   const { plan, loading, error, refresh } = useSitePlan(site.id);
-  const { plan: account } = usePlan();
+  const { plan: account, refresh: refreshAccount } = usePlan();
+  const linkResult = useLinkResult(siteSettingsPath(site.id, 'billing'), () => {
+    // as on the plan page: re-read what was read before the link, and leave a read still on its way.
+    if (account) void refreshAccount();
+    if (plan) void refresh();
+  });
   const { confirmCheckout } = useSiteBilling(site.id);
   const [checkout, setCheckout] = useState<Checkout | null>(null);
   const [now] = useState(() => Date.now());
@@ -132,6 +139,7 @@ export function SiteBillingSection({ site }: { site: { id: string; name: string 
   return (
     <Panel id="site-section-billing" title="billing" description="this site's plan, and what you are billed for it.">
       <div className="space-y-3">
+        <LinkNotice result={linkResult} linkHref={linkTridantHref(siteSettingsPath(site.id, 'billing'))} />
         {sessionId && !checkout && (
           <Notice tone="info" testId="checkout-confirming">
             <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin" aria-hidden="true" />

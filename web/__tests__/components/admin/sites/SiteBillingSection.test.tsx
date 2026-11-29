@@ -38,8 +38,9 @@ jest.mock('@/hooks/useSitePlan', () => ({
 }));
 
 let mockAccount: AccountPlanResponse | undefined;
+const mockRefreshAccount = jest.fn();
 jest.mock('@/hooks/usePlan', () => ({
-  usePlan: () => ({ plan: mockAccount }),
+  usePlan: () => ({ plan: mockAccount, refresh: mockRefreshAccount }),
 }));
 
 let mockSiteMachines: { id: string }[] | null;
@@ -834,5 +835,30 @@ describe('the return from checkout', () => {
 
     expect(screen.getByTestId('checkout-complete')).toBeInTheDocument();
     expect(screen.getByText('billing period')).toBeInTheDocument();
+  });
+});
+
+// the link itself, and each outcome's copy, are the plan page's tests: the two share LinkResult.
+describe('the return from linking a tridant account', () => {
+  it('confirms a finished link, re-reads both plans, and drops the result from the url', () => {
+    mockSearch = 'section=billing&link=done';
+    show();
+
+    expect(toast.success).toHaveBeenCalledWith('your tridant account is linked');
+    expect(mockRefreshAccount).toHaveBeenCalledTimes(1);
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
+    expect(mockReplace).toHaveBeenCalledWith('/admin/sites/site-a?section=billing', { scroll: false });
+    expect(within(panel()).queryByTestId(/^link-/)).toBeNull();
+  });
+
+  it('says a failed link in the section', () => {
+    mockSearch = 'section=billing&link=failed&code=access_denied';
+    show();
+
+    expect(within(panel()).getByTestId('link-failed')).toHaveTextContent(
+      'the tridant sign-in was cancelled, so nothing was linked.',
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(mockReplace).toHaveBeenCalledWith('/admin/sites/site-a?section=billing', { scroll: false });
   });
 });

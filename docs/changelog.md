@@ -47,6 +47,12 @@ All notable changes to owlette are documented here. The format is based on [Keep
 - desktop app dialogs open without a focus outline, and the restart countdown's clock is evenly spaced.
 - on Windows 11 the desktop app's window edge takes the app's own line colour instead of Windows' grey.
 - hoot's conversation list shows keyboard focus quietly, as the rest of the dashboard does, with no bright cyan ring.
+- a site timezone that isn't a real zone, or an offset such as `+05:00`, is refused, and one already stored no longer breaks the schedule editor. [more](https://owlette.app/docs/dashboard/timezones)
+- a process's name, paths and arguments have length limits, so one long value can't leave a machine's processes unsaveable. [more](https://owlette.app/docs/dashboard/process-management)
+- pages say "can't reach the server, retrying..." instead of loading forever when the server stops answering, and a stalled sign-in no longer holds up the dashboard.
+- a request your browser can't send says the server can't be reached, not "failed to fetch".
+- a site's billing section says how linking tridant ended, as the plan page does.
+- sign-in, sign-out and account messages read in lowercase.
 
 ## [4.2.8] - 2026-11-28
 

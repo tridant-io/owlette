@@ -14,6 +14,7 @@ import { toast } from '@/lib/toast';
 import DayPillSelector from '@/components/DayPillSelector';
 import { TimezoneChip } from '@/components/TimezoneChip';
 import { compareVersions, SITE_TIME_MIN_AGENT_VERSION } from '@/lib/versionUtils';
+import { isValidTimezone } from '@/lib/timeUtils';
 
 // ─── Time Picker ─────────────────────────────────────────────────────────────
 
@@ -393,7 +394,8 @@ export function ScheduleBlocksEditor({ blocks, onChange, compact, maxHeight }: S
 
 function isCurrentlyInSchedule(blocks: ScheduleBlock[], timezone?: string): boolean {
   if (!blocks || blocks.length === 0) return true;
-  const now = timezone
+  // a site can still hold a zone no clock knows, which reads on the browser's clock
+  const now = timezone && isValidTimezone(timezone)
     ? new Date(new Date().toLocaleString('en-US', { timeZone: timezone }))
     : new Date();
   const dayNames = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
