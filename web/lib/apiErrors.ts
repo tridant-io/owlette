@@ -199,6 +199,22 @@ export function problemNotFound(detail = 'resource not found'): NextResponse {
   });
 }
 
+/** a machine the site does not have; `machine_not_found` is the code callers key on */
+export function problemMachineNotFound(): NextResponse {
+  return problem({
+    type: ProblemType.NotFound,
+    title: 'machine not found',
+    status: 404,
+    detail: 'machine not found',
+    code: 'machine_not_found',
+  });
+}
+
+/** a path machine id the gate's rule refuses; swoop's viewer reads `errors.machineId` */
+export function problemInvalidMachineId(rule: string): NextResponse {
+  return problemValidation('invalid machineId format', { machineId: [rule] });
+}
+
 export function problemRateLimited(
   retryAfterSeconds: number,
   detail?: string,

@@ -4,13 +4,14 @@ import type { Actor } from '@/lib/capabilities';
 
 const mockSet = jest.fn().mockResolvedValue(undefined);
 const mockEmitMutation = jest.fn();
+let mockMachineExists = true;
 
 jest.mock('@/lib/firebase-admin', () => ({
   getAdminDb: () => ({
     collection: () => ({
       doc: () => ({
         collection: () => ({
-          doc: () => ({ set: mockSet }),
+          doc: () => ({ get: async () => ({ exists: mockMachineExists }), set: mockSet }),
         }),
       }),
     }),
@@ -40,6 +41,7 @@ const CTX: ActionContext = { siteId: SITE, actor: ACTOR, auditActor: 'user:uid' 
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockMachineExists = true;
 });
 
 describe('clearDisplayLayout', () => {
@@ -80,5 +82,16 @@ describe('clearDisplayLayout', () => {
   it('returns the machineId in the result', async () => {
     const result = await clearDisplayLayout(CTX, { machineId: MACHINE });
     expect(result).toEqual({ machineId: MACHINE });
+  });
+});
+
+describe('a machine the site does not have', () => {
+  it('is refused with 404 machine_not_found, and nothing is written', async () => {
+    mockMachineExists = false;
+    await expect(clearDisplayLayout(CTX, { machineId: MACHINE })).rejects.toMatchObject({
+      status: 404,
+      code: 'machine_not_found',
+    });
+    expect(mockSet).not.toHaveBeenCalled();
   });
 });

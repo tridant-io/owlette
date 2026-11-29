@@ -13,7 +13,7 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { emitMutation } from '@/lib/auditLogClient';
 import logger from '@/lib/logger';
-import type { ActionContext } from './createProcess.server';
+import { assertMachineExists, type ActionContext } from './createProcess.server';
 
 export interface ClearDisplayLayoutInput {
   machineId: string;
@@ -27,6 +27,8 @@ export async function clearDisplayLayout(
   ctx: ActionContext,
   input: ClearDisplayLayoutInput,
 ): Promise<ClearDisplayLayoutResult> {
+  await assertMachineExists(ctx.siteId, input.machineId);
+
   const db = getAdminDb();
   const configRef = db
     .collection('config')

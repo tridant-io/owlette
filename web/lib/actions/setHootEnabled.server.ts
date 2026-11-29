@@ -9,7 +9,7 @@
 import { getAdminDb } from '@/lib/firebase-admin';
 import { emitMutation } from '@/lib/auditLogClient';
 import logger from '@/lib/logger';
-import { ActionInputError, type ActionContext } from './createProcess.server';
+import { ActionInputError, assertMachineExists, type ActionContext } from './createProcess.server';
 
 export interface SetHootEnabledInput {
   machineId: string;
@@ -28,6 +28,8 @@ export async function setHootEnabled(
   if (typeof input.enabled !== 'boolean') {
     throw new ActionInputError(400, 'invalid_enabled', 'Field `enabled` must be a boolean.');
   }
+
+  await assertMachineExists(ctx.siteId, input.machineId);
 
   const db = getAdminDb();
   const machineRef = db

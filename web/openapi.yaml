@@ -8125,9 +8125,9 @@ paths:
       summary: toggle Hoot tool dispatch for a machine
       description: |
         Toggles the machine's `cortexEnabled` flag; when false, hoot tool calls
-        (chat and autonomous) are refused for the machine. An unknown machine
-        currently answers 500, not 404. Error bodies on this route are
-        `{ type: "about:blank", title, status, code, detail }` without
+        (chat and autonomous) are refused for the machine. A machine the site
+        does not have answers 404 `machine_not_found`. 4xx bodies on this route
+        are `{ type: "about:blank", title, status, code, detail }` without
         `requestId`/`docsUrl`.
 
         ### Authentication and scopes
@@ -11953,7 +11953,12 @@ components:
       required: true
       schema:
         type: string
-      description: Machine id (path param on `/api/sites/{siteId}/machines/{machineId}`).
+      description: |
+        Machine id (path param on `/api/sites/{siteId}/machines/{machineId}`).
+        An id that cannot be a document id (a slash, `.` or `..`, the reserved
+        `__name__` form, over 1,500 bytes) answers 400 with `errors.machineId`.
+        The command status, process read, screenshot and issue-log routes also
+        need 1-128 letters, digits, underscores, hyphens or dots.
 
     VersionRefPath:
       name: versionRef
