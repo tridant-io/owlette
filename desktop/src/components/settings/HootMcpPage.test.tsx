@@ -97,6 +97,17 @@ describe('HootMcpPage states', () => {
     expect(onTurnOn).toHaveBeenCalledTimes(1)
   })
 
+  it('puts its switch first, right before its label', async () => {
+    fleetState.mockResolvedValue(off)
+    show()
+
+    const label = await screen.findByText('let ai tools on this computer act on other machines in TEC', {
+      selector: 'label',
+    })
+    expect(hootSwitch().parentElement?.firstElementChild).toBe(hootSwitch())
+    expect(hootSwitch().nextElementSibling?.contains(label)).toBe(true)
+  })
+
   it('waiting: shows the switch on and the admin panel link', async () => {
     fleetState.mockResolvedValue(off)
     show({ pending: true })

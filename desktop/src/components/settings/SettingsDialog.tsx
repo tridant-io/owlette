@@ -1,6 +1,7 @@
 import { Plug, ShieldCheck, SlidersHorizontal, type LucideIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { focusDialogItself } from '@/lib/dialogFocus'
 import { hootMcpCommand } from '@/lib/ipc'
 import { IS_MAC } from '@/lib/platform'
 import { cn } from '@/lib/utils'
@@ -45,7 +46,8 @@ export function SettingsDialog({ open, onOpenChange, ...rest }: SettingsDialogPr
       <DialogContent
         aria-describedby={undefined}
         data-testid="settings-dialog"
-        className="gap-0 overflow-hidden p-0 sm:max-w-2xl"
+        onOpenAutoFocus={focusDialogItself}
+        className="gap-0 overflow-hidden p-0 outline-none sm:max-w-2xl"
       >
         <SettingsPages {...rest} />
       </DialogContent>
@@ -93,18 +95,23 @@ function SettingsPages({
         className="flex flex-col gap-0.5 border-b bg-card-sunken p-2 sm:border-r sm:border-b-0 sm:p-3"
       >
         <DialogTitle className="px-2 pt-1 pb-2 max-sm:sr-only">settings</DialogTitle>
-        <ul className="flex gap-0.5 overflow-x-auto sm:flex-col">
+        {/* scrolls only as a phone-width row: a scroller clips its rows' focus outline */}
+        <ul className="flex gap-0.5 max-sm:overflow-x-auto sm:flex-col">
           {pages.map((id) => {
             const { title, Icon } = PAGES[id]
             return (
               <li key={id}>
+                {/* the dashboard's settings nav rows: the open page keeps its fill,
+                    the others sweep on hover and keyboard focus */}
                 <button
                   type="button"
                   aria-current={id === current ? 'page' : undefined}
                   onClick={() => setPage(id)}
                   className={cn(
-                    'flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm whitespace-nowrap text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                    id === current && 'bg-accent text-foreground',
+                    'flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm whitespace-nowrap',
+                    id === current
+                      ? 'bg-accent text-foreground'
+                      : 'btn-sweep text-muted-foreground hover:text-foreground focus-visible:text-foreground',
                   )}
                 >
                   <Icon aria-hidden className="size-4 shrink-0" />

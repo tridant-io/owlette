@@ -17,6 +17,7 @@ import {
   type PairPhrase,
 } from '@/lib/agentCli'
 import { copyText } from '@/lib/clipboard'
+import { focusDialogItself } from '@/lib/dialogFocus'
 import { environmentToken, hostForServer, hostOf } from '@/lib/environment'
 
 type Server = 'dev' | 'prod'
@@ -257,7 +258,11 @@ export function JoinSiteDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="sm:max-w-md" data-testid="join-site-dialog">
+      <DialogContent
+        className="outline-none sm:max-w-md"
+        onOpenAutoFocus={focusDialogItself}
+        data-testid="join-site-dialog"
+      >
         <DialogHeader>
           <div className="flex items-center gap-2">
             {/* select-none: five clicks would otherwise leave the title highlighted */}

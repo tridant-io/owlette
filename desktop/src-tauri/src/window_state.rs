@@ -68,6 +68,15 @@ impl ThemeChoice {
 const DARK_BACKGROUND: Color = Color(0x02, 0x0b, 0x16, 0xff);
 const LIGHT_BACKGROUND: Color = Color(0xf4, 0xf7, 0xfb, 0xff);
 
+/// the 1 px edge windows 11 draws round the frameless window, grey unless told
+/// otherwise: the srgb `--border` of `src/globals.css`, `oklch(0.35 0.08 250)`
+/// dark and `oklch(0.88 0.016 250)` light, through css color 4's oklab matrices
+/// (the same conversion gives the two backgrounds above).
+#[cfg(windows)]
+const DARK_BORDER: Color = Color(0x14, 0x3c, 0x62, 0xff);
+#[cfg(windows)]
+const LIGHT_BORDER: Color = Color(0xd0, 0xd9, 0xe2, 0xff);
+
 /// The window minimums declared in `tauri.conf.json`. Applied here because the
 /// window manager would correct anything smaller on first paint; a test asserts
 /// these constants still match the config they mirror.
@@ -505,6 +514,62 @@ fn paint_frame(window: &WebviewWindow, theme: Theme) {
   if let Err(error) = window.set_background_color(Some(color)) {
     log::warn!("could not paint the window background: {error}");
   }
+  #[cfg(windows)]
+  paint_border(
+    window,
+    match theme {
+      Theme::Light => LIGHT_BORDER,
+      _ => DARK_BORDER,
+    },
+  );
+}
+
+/// colour the window's edge through dwm, which tauri does not expose.
+#[cfg(windows)]
+fn paint_border(window: &WebviewWindow, color: Color) {
+  use std::ffi::c_void;
+  use windows::core::HRESULT;
+  use windows::Win32::Foundation::HWND;
+
+  // declared by hand: the `windows` crate binds it behind its `Win32_Graphics_Dwm`
+  // feature, which this crate does not turn on
+  #[link(name = "dwmapi")]
+  extern "system" {
+    fn DwmSetWindowAttribute(
+      hwnd: HWND,
+      attribute: u32,
+      value: *const c_void,
+      size: u32,
+    ) -> HRESULT;
+  }
+  const DWMWA_BORDER_COLOR: u32 = 34;
+
+  let hwnd = match window.hwnd() {
+    Ok(hwnd) => hwnd,
+    Err(error) => {
+      log::warn!("could not colour the window edge: {error}");
+      return;
+    }
+  };
+  let value = colorref(color);
+  // SAFETY: a live window of this process and a pointer to a u32 that outlives the
+  // call, the size dwm expects for a COLORREF. windows 10 has no attribute 34 and
+  // refuses it, so its edge stays grey; nothing to report.
+  let _ = unsafe {
+    DwmSetWindowAttribute(
+      hwnd,
+      DWMWA_BORDER_COLOR,
+      std::ptr::from_ref(&value).cast(),
+      std::mem::size_of::<u32>() as u32,
+    )
+  };
+}
+
+/// win32's COLORREF, `0x00bbggrr`.
+#[cfg(windows)]
+fn colorref(color: Color) -> u32 {
+  let Color(red, green, blue, _) = color;
+  u32::from(red) | (u32::from(green) << 8) | (u32::from(blue) << 16)
 }
 
 /// Restore the remembered appearance and geometry onto the main window and build the
@@ -670,8 +735,8 @@ mod tests {
 
   #[test]
   fn the_frame_colours_match_the_palette_they_were_converted_from() {
-    // the two hexes are these tokens in srgb; a palette change must re-derive them
-    // or the window shows a stale colour before the webview's first frame
+    // the hexes are these tokens in srgb; a palette change must re-derive them or
+    // the window shows a stale colour before the webview's first frame
     let css = include_str!("../../src/globals.css");
     assert!(
       css.contains("--background: oklch(0.975 0.006 250);"),
@@ -681,6 +746,23 @@ mod tests {
       css.contains("--background: oklch(0.145 0.03 250);"),
       "dark --background moved"
     );
+    // and the window edge's two, on windows
+    assert!(
+      css.contains("--border: oklch(0.88 0.016 250);"),
+      "light --border moved"
+    );
+    assert!(
+      css.contains("--border: oklch(0.35 0.08 250);"),
+      "dark --border moved"
+    );
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn the_edge_colour_reaches_dwm_as_bgr() {
+    // the dark one, whose red and blue differ: a swap would show as an orange edge
+    assert_eq!(colorref(DARK_BORDER), 0x0062_3c14);
+    assert_eq!(colorref(LIGHT_BORDER), 0x00e2_d9d0);
   }
 
   #[test]

@@ -30,6 +30,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 - a machine card's open displays no longer say "no display data reported" and then jump as the page loads.
 - menus, side navs and pickers across the dashboard, the admin panel and the docs sweep on rollover like its buttons.
 - the uninstall dialog's software list and the folder browser sweep on rollover like the menus.
+- **account settings** opens without a focus outline on its first section.
 - a Mac's desktop app that macOS suspended and never resumed is restarted after two minutes. [more](https://owlette.app/docs/agent#on-macos)
 - section titles on the admin panel's site settings, alerts, hoot and issue pages read larger than the settings under them.
 - deleting your account no longer unpairs the machines you paired on sites you don't own. [more](https://owlette.app/docs/dashboard/account-settings#danger-zone)
@@ -42,6 +43,10 @@ All notable changes to owlette are documented here. The format is based on [Keep
 - sign-ups from one network address are limited to 50 an hour, up from 10, and sign-in and 2FA steps to 120 a minute, up from 10. [more](https://owlette.app/docs/api/rate-limits#buckets)
 - a sign-up the verification check refuses no longer leaves an account you can neither use nor register again; it says why.
 - **update owlette** is on the dashboard above the machines list for a site's owners and admins, not only on the deploy page, and its messages read in lowercase. [more](https://owlette.app/docs/agent/self-update#from-the-dashboard)
+- a desktop app switch, such as **start on login**, sits right beside its label, not across the window.
+- desktop app dialogs open without a focus outline, and the restart countdown's clock is evenly spaced.
+- on Windows 11 the desktop app's window edge takes the app's own line colour instead of Windows' grey.
+- hoot's conversation list shows keyboard focus quietly, as the rest of the dashboard does, with no bright cyan ring.
 
 ## [4.2.8] - 2026-11-28
 
