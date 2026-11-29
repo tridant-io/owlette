@@ -282,7 +282,7 @@ describe('buildHootSystemPrompt — only validated ids reach the model', () => {
     'site/kiosk-01',
     '__site__',
     'Lobby Kiosk 01',
-    'x'.repeat(65),
+    'x'.repeat(129),
     'kiosk\u0007-99',
     '',
   ];

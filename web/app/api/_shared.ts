@@ -666,9 +666,10 @@ export async function requireSiteMachineAuthAndScope(
  * - `seesScreens` says whether the caller may see the machine's screen; a route
  *   that serves screenshots refuses or withholds them on false.
  *
- * machineId is checked against MACHINE_ID_RE (1-128 of [A-Za-z0-9_.-]) because
- * machine ids have several historical shapes (`mach_*`, hostnames, uuids, a
- * mac's dotted hostname).
+ * machineId is checked against MACHINE_ID_RE, the rule pairing takes too: 1-128
+ * unicode letters, digits, marks, `_`, `-` or `.`, because machine ids have
+ * several historical shapes (`mach_*`, hostnames in any script, uuids, a mac's
+ * dotted hostname).
  *
  * No `checkRoostVersion()` — machine endpoints aren't part of the roost surface
  * and take no deprecation header.

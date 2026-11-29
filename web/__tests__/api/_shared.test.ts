@@ -451,7 +451,23 @@ describe('_shared.ts (v2 route helpers)', () => {
         expect(member.ok && member.machineIds).toEqual(['Mac.localdomain']);
       });
 
-      it.each(['.', '..', 'a/b', '', 'm'.repeat(129)])('refuses %j as a machine id with 400', async (machineId) => {
+      // windows takes unicode letters in a hostname, and devanagari spells vowels with marks
+      it.each(['Müller-PC', '展示-01', 'कंप्यूटर-1'])('serves the hostname id %j, for its agent and for a member', async (machineId) => {
+        mockVerifyIdToken.mockResolvedValueOnce({ uid: 'agent-x', role: 'agent', site_id: SITE, machine_id: machineId });
+        const agent = await requireMachineAuthAndScope(
+          makeRequest({ headers: { authorization: 'Bearer agent-id-token' } }),
+          SITE,
+          machineId,
+          'write',
+        );
+        expect(agent.ok).toBe(true);
+
+        asCaller([machineId]);
+        const member = await requireMachineAuthAndScope(makeRequest(), SITE, machineId, 'read');
+        expect(member.ok && member.machineIds).toEqual([machineId]);
+      });
+
+      it.each(['.', '..', 'a/b', '', 'm'.repeat(129), 'kiosk:1', 'a,b', 'a b'])('refuses %j as a machine id with 400', async (machineId) => {
         asCaller(null);
         const { status, body } = await refusal(
           await requireMachineAuthAndScope(makeRequest(), SITE, machineId, 'read'),
