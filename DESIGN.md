@@ -304,6 +304,7 @@ quiet and precise. the fill is flat at rest and wakes up with a directional swee
 - **Outline:** input-navy fill with a hairline-blue border. never revert it to the old `--input` border, which is invisible on a card.
 - **Secondary / Ghost:** control-navy fill, or no fill. ghost picks up only the sweep tint, except as a toggle that is on (`aria-pressed`), which takes the accent fill.
 - **Destructive:** alarm coral at 60% with white text. `ghost-destructive` is a red glyph with no fill, for icon-only deletes.
+- **Tinted:** `outline-destructive`, `outline-accent`, `outline-warm`, `outline-warning`, `ghost-accent` and `ghost-warning` keep a red, cyan, warm or warning label on the sweep, at its hover step where the colour has one. a call site sets only its resting fill and border, never a `hover:bg-*`; a source guard (`web/__tests__/styles/no-button-hover-overrides.test.ts`) holds that.
 - **Link:** opts out of the sweep and uses the highlighter link below.
 - **Icon-only:** always `IconButton` (`web/components/ui/icon-button.tsx`). its `label` is required and becomes both the accessible name and the tooltip, and it defaults to `type="button"` so it never submits a form by accident.
 
@@ -333,6 +334,7 @@ quiet and precise. the fill is flat at rest and wakes up with a directional swee
 - **Style:** a 30% input-navy fill, a 1px border, 4px radius, 36px tall.
 - **Focus:** the border goes cyan, with a 3px cyan ring at 50%.
 - **Error:** a destructive border plus a 3px destructive ring that stays visible after blur, so an invalid field can be found at a glance. native date and time pickers follow `color-scheme` per theme.
+- **Switches:** on web, a setting's switch sits in a `SwitchRow` (`web/components/ui/switch-row.tsx`): the switch first, its label right beside it and an optional line under the label, never pushed to the far side of its panel (owner call on 2026-11-28). a table's switch column comes first, beside the name it is for (admin → swoop). a list card's switch leads it on the name's line, with the card's buttons left at the far end (alert rules, webhooks). a compact toolbar toggle (show deleted accounts, auto-restore) leads with its switch, its short label right after it. `web/__tests__/styles/switch-first.test.ts` fails a switch, or the lone cell or wrapper holding it, that comes after anything in its row, and a row that spreads it with `justify-between`.
 
 ### Navigation
 - **Header:** 56px, console-navy, bottom hairline. it holds the owlette eye mark plus the word "owlette", then `/`-separated breadcrumbs in muted steel. the site and page crumbs open frosted dropdowns. the active page shows in readout white with its lucide icon. under `md` the crumbs collapse into a drawer.

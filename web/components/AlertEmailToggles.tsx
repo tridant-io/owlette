@@ -3,6 +3,7 @@
 import { useId, useState } from 'react';
 import { useAuth, type UserPreferences } from '@/contexts/AuthContext';
 import { Switch } from '@/components/ui/switch';
+import { SwitchRow } from '@/components/ui/switch-row';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import type { AlertDelivery } from '@/lib/alerts/delivery';
@@ -177,20 +178,20 @@ export function AlertEmailToggles({ onChangeTimezone }: { onChangeTimezone?: () 
         </p>
       </div>
       {ALERT_TOGGLES.map(({ key, label, desc }) => (
-        <div key={key} className="flex items-center gap-2 p-3 sm:gap-4 sm:p-4 rounded-lg border border-border bg-card">
+        <SwitchRow
+          key={key}
+          id={`${idPrefix}-${key}`}
+          label={label}
+          description={desc}
+          className="p-3 sm:p-4 rounded-lg border border-border bg-card"
+        >
           <Switch
             id={`${idPrefix}-${key}`}
             checked={prefs[key]}
             onCheckedChange={(v) => void toggle(key, v)}
             disabled={savingKey !== null}
           />
-          <div className="min-w-0 space-y-0.5">
-            <Label htmlFor={`${idPrefix}-${key}`} className="text-foreground">
-              {label}
-            </Label>
-            <p className="text-xs text-muted-foreground">{desc}</p>
-          </div>
-        </div>
+        </SwitchRow>
       ))}
     </div>
   );

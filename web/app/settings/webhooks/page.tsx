@@ -203,8 +203,9 @@ export default function WebhooksSettingsPage() {
                   {revealedSecret}
                 </code>
                 <CopyButton
+                  variant="outline-accent"
                   value={revealedSecret}
-                  className="h-9 border-border text-accent-cyan hover:bg-muted"
+                  className="h-9 border-border"
                 />
               </div>
             </Card>

@@ -13,7 +13,7 @@ import { test, expect } from '../../helpers/test';
 import { mintApiKey, revokeApiKey, authHeaders, type MintedApiKey } from '../../helpers/apiKey';
 import { getAdminDb } from '../../helpers/emulator';
 import { roleState } from '../../helpers/roles';
-import { seedMachine, seedMemberRow, releaseFixtureSite } from '../../helpers/seed';
+import { heartbeatOnlineMachines, seedMachine, seedMemberRow, releaseFixtureSite } from '../../helpers/seed';
 
 // the tests build on each other: the last one adds the superadmin to the site
 test.describe.configure({ mode: 'serial' });
@@ -36,6 +36,8 @@ const pending = async () =>
   Object.keys(
     (await getAdminDb().doc(`sites/${SITE_ID}/machines/${MACHINE_ID}/commands/pending`).get()).data() ?? {},
   );
+
+test.beforeEach(() => heartbeatOnlineMachines(SITE_ID));
 
 test.beforeAll(async () => {
   const db = getAdminDb();

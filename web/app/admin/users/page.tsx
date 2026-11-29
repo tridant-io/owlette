@@ -446,15 +446,18 @@ export default function UserManagementPage() {
                 {counts.deleted} deleted account{counts.deleted === 1 ? '' : 's'} hidden
               </span>
             )}
-            <Label htmlFor="show-deleted-users" className="text-sm text-muted-foreground cursor-pointer">
-              show deleted accounts
-            </Label>
-            <Switch
-              id="show-deleted-users"
-              checked={showDeletedUsers}
-              onCheckedChange={setShowDeletedUsers}
-              aria-label="show deleted accounts"
-            />
+            {/* one group, so the switch never wraps away from its label */}
+            <div className="flex items-center gap-2">
+              <Switch
+                id="show-deleted-users"
+                checked={showDeletedUsers}
+                onCheckedChange={setShowDeletedUsers}
+                aria-label="show deleted accounts"
+              />
+              <Label htmlFor="show-deleted-users" className="text-sm text-muted-foreground cursor-pointer">
+                show deleted accounts
+              </Label>
+            </div>
           </div>
           {/* below md each user stacks into a block: name and options, then the email,
               then role and sites; joined and last seen are desktop columns */}
@@ -610,7 +613,7 @@ export default function UserManagementPage() {
                                 <Button
                                   variant="ghost"
                                   aria-label={`options for ${user.email}`}
-                                  className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground! hover:bg-accent! cursor-pointer"
+                                  className="h-8 w-8 p-0 text-muted-foreground"
                                 >
                                   <MoreVertical className="h-4 w-4" />
                                 </Button>

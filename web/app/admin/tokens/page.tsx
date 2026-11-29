@@ -10,7 +10,7 @@ import { IconButton } from '@/components/ui/icon-button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { SitePicker } from '@/components/SitePicker';
+import { AdminSitePicker } from '@/components/admin/AdminSitePicker';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import {
   Dialog,
@@ -316,12 +316,7 @@ export default function TokensPage() {
         title="agent tokens"
         description="view and revoke agent authentication tokens"
         toolbar={
-          <SitePicker
-            sites={sites}
-            value={selectedSiteId}
-            onChange={handleSiteChange}
-            className="min-w-32 flex-1 sm:w-[180px] sm:flex-none"
-          />
+          <AdminSitePicker sites={sites} value={selectedSiteId} onChange={handleSiteChange} />
         }
         actions={
           <>
@@ -330,7 +325,7 @@ export default function TokensPage() {
               variant="outline"
               onClick={fetchTokens}
               disabled={!selectedSiteId || loading}
-              className="border-border text-foreground hover:bg-accent! hover:text-foreground!"
+              className="border-border text-foreground"
             >
               <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
             </IconButton>
@@ -377,13 +372,11 @@ export default function TokensPage() {
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
-                variant="outline"
+                variant={duplicatesOnly ? 'outline-accent' : 'outline'}
                 size="sm"
                 onClick={() => setDuplicatesOnly((v) => !v)}
                 aria-pressed={duplicatesOnly}
-                className={`border-border cursor-pointer ${duplicatesOnly
-                  ? 'bg-accent-cyan/10 text-accent-cyan border-accent-cyan/40 dark:hover:bg-accent-cyan/30!'
-                  : 'text-foreground hover:bg-accent! hover:text-foreground!'}`}
+                className={duplicatesOnly ? 'bg-accent-cyan/10 border-accent-cyan/40' : 'border-border text-foreground'}
               >
                 <Layers className="h-4 w-4 mr-2" />
                 duplicates{duplicateMachineCount > 0 ? ` (${duplicateMachineCount})` : ''}
@@ -399,10 +392,10 @@ export default function TokensPage() {
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
-                    variant="outline"
+                    variant="outline-warning"
                     size="sm"
                     onClick={() => setPruneDialogOpen(true)}
-                    className="border-warning-border text-warning hover:bg-warning-surface! hover:text-warning! cursor-pointer"
+                    className="border-warning-border"
                   >
                     <Eraser className="h-4 w-4 mr-2" />
                     prune dead ({prunableCount})
@@ -504,13 +497,12 @@ export default function TokensPage() {
                               icon={KeyRound}
                               label="revoke"
                               iconClassName="sm:mr-1"
-                              variant="ghost"
+                              variant="ghost-warning"
                               size="sm"
                               onClick={() => {
                                 setTokenToRevoke(token);
                                 setRevokeDialogOpen(true);
                               }}
-                              className="text-warning hover:text-warning! hover:bg-warning-surface!"
                             />
                           </TableCell>
                         </TableRow>

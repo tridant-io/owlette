@@ -121,7 +121,7 @@ function buildFakeDb() {
               docPath[0] === 'sites' &&
               docPath[2] === 'machines'
             ) {
-              return { exists: true, data: () => ({ online: true }) };
+              return { exists: true, data: () => ({ online: true, lastHeartbeat: new Date() }) };
             }
             return { exists: false, data: () => undefined };
           }),

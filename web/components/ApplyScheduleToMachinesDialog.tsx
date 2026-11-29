@@ -143,7 +143,7 @@ function ApplyScheduleToMachinesDialogBody({
             size="sm"
             onClick={toggleAllOthers}
             disabled={otherCount === 0}
-            className="bg-secondary border-border hover:bg-accent text-xs"
+            className="bg-secondary border-border text-xs"
           >
             {allOthersSelected ? 'deselect all' : 'select all'}
           </Button>

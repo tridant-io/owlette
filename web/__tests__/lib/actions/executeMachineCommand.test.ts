@@ -77,8 +77,11 @@ const PUBLISHED_INSTALLER = {
   files: { windows_x64: { download_url: 'https://example.com/x.exe', checksum_sha256: 'abc' } },
 };
 
+/** a machine doc as a running agent keeps it: the flag, and a fresh heartbeat */
+const live = () => ({ online: true, lastHeartbeat: Timestamp.now() });
+
 function buildFakeDb(
-  initialMachine: Record<string, unknown> | null = { online: true },
+  initialMachine: Record<string, unknown> | null = live(),
   installerDocs: Record<string, Record<string, unknown>> = {
     'installer_metadata/latest': PUBLISHED_INSTALLER,
     'installer_metadata/data/versions/2.11.0': PUBLISHED_INSTALLER,
@@ -130,6 +133,7 @@ function buildFakeDb(
 }
 
 const SITE = 'site-alpha';
+const DAY_MS = 24 * 60 * 60 * 1000;
 const MACHINE = 'mach_test_1';
 
 const USER_ACTOR: Actor = {
@@ -342,17 +346,39 @@ describe('executeMachineCommand — machine doc gating', () => {
     expect(mockedEmit).not.toHaveBeenCalled();
   });
 
+  // the dashboard's reading (lib/machineOnline.ts): an agent that died leaves the
+  // flag true, and an asleep machine is offered no command there either
+  it.each([
+    ['an agent that died with its flag stuck online', { online: true, lastHeartbeat: Timestamp.fromMillis(Date.now() - 18 * DAY_MS) }],
+    ['an asleep machine', { online: true, asleep: true, lastHeartbeat: Timestamp.now() }],
+  ])('refuses %s with the offline 409, and queues nothing', async (_label, machine) => {
+    const fake = buildFakeDb(machine);
+    await expect(
+      executeMachineCommand(
+        ctxFor(),
+        { type: 'reboot_machine', payload: {} },
+        { db: fake.db },
+      ),
+    ).rejects.toMatchObject({
+      status: 409,
+      code: 'machine_offline',
+      detail: `machine ${MACHINE} is currently offline; commands cannot be queued until it reconnects`,
+    });
+    expect(fake.setCalls).toHaveLength(0);
+    expect(mockedEmit).not.toHaveBeenCalled();
+  });
+
   describe('a restart held until active hours end', () => {
     const HELD = { type: 'reboot_machine', payload: { when: 'after_active_hours' } };
 
     it.each([
-      ['an agent older than the guard', { online: true, capabilities: { swoop: 1 } }],
-      ['a machine with no capabilities', { online: true }],
-      ['a capability that is not 1', { online: true, agent_version: '4.1.21', capabilities: { activeHoursGuard: true } }],
-      ['a Mac, which has no active hours', { online: true, osFamily: 'macos', capabilities: { keepAwake: 1 } }],
+      ['an agent older than the guard', { ...live(), capabilities: { swoop: 1 } }],
+      ['a machine with no capabilities', live()],
+      ['a capability that is not 1', { ...live(), agent_version: '4.1.21', capabilities: { activeHoursGuard: true } }],
+      ['a Mac, which has no active hours', { ...live(), osFamily: 'macos', capabilities: { keepAwake: 1 } }],
       // the old agent never clears the 1 its newer self wrote
-      ['a machine rolled back to 3.3.7', { online: true, agent_version: '3.3.7', capabilities: { activeHoursGuard: 1 } }],
-      ['a capability with no agent version', { online: true, capabilities: { activeHoursGuard: 1 } }],
+      ['a machine rolled back to 3.3.7', { ...live(), agent_version: '3.3.7', capabilities: { activeHoursGuard: 1 } }],
+      ['a capability with no agent version', { ...live(), capabilities: { activeHoursGuard: 1 } }],
     ])('throws 409 held_restart_unsupported on %s, before anything is queued', async (_label, machine) => {
       const fake = buildFakeDb(machine);
       await expect(executeMachineCommand(ctxFor(), HELD, { db: fake.db })).rejects.toMatchObject({
@@ -366,14 +392,14 @@ describe('executeMachineCommand — machine doc gating', () => {
     });
 
     it('queues it on an agent that holds it', async () => {
-      const fake = buildFakeDb({ online: true, agent_version: '4.1.21', capabilities: { activeHoursGuard: 1 } });
+      const fake = buildFakeDb({ ...live(), agent_version: '4.1.21', capabilities: { activeHoursGuard: 1 } });
       await executeMachineCommand(ctxFor(), HELD, { db: fake.db, now: () => 1 });
       const entry = Object.values(fake.setCalls[0].payload)[0] as Record<string, unknown>;
       expect(entry).toMatchObject({ type: 'reboot_machine', when: 'after_active_hours' });
     });
 
     it('leaves a restart now, and a shutdown, to every agent', async () => {
-      const fake = buildFakeDb({ online: true });
+      const fake = buildFakeDb(live());
       for (const input of [
         { type: 'reboot_machine', payload: { when: 'now' } },
         { type: 'reboot_machine', payload: {} },
@@ -385,17 +411,12 @@ describe('executeMachineCommand — machine doc gating', () => {
     });
   });
 
-  it('writes when machine.online is missing (legacy docs without the field)', async () => {
-    // `online === false` is the gate; an absent field means online, so legacy
-    // pre-heartbeat machine docs still accept commands.
+  it('refuses a machine doc with no flag and no heartbeat, which the dashboard shows offline', async () => {
     const fake = buildFakeDb({});
-    const result = await executeMachineCommand(
-      ctxFor(),
-      { type: 'reboot_machine', payload: {} },
-      { db: fake.db, now: () => 1 },
-    );
-    expect(result.commandId).toMatch(/^cmd_/);
-    expect(fake.setCalls).toHaveLength(1);
+    await expect(
+      executeMachineCommand(ctxFor(), { type: 'reboot_machine', payload: {} }, { db: fake.db }),
+    ).rejects.toMatchObject({ status: 409, code: 'machine_offline' });
+    expect(fake.setCalls).toHaveLength(0);
   });
 });
 
@@ -495,7 +516,7 @@ describe('executeMachineCommand — command write shape', () => {
   });
 
   it('strips every active-hours override name from the payload', async () => {
-    const fake = buildFakeDb({ online: true, agent_version: '4.1.21', capabilities: { activeHoursGuard: 1 } });
+    const fake = buildFakeDb({ ...live(), agent_version: '4.1.21', capabilities: { activeHoursGuard: 1 } });
     await executeMachineCommand(
       ctxFor(),
       { type: 'reboot_machine', payload: { ...overrideBag(), delay_seconds: 5, when: 'after_active_hours' } },
@@ -1078,7 +1099,7 @@ describe('executeMachineCommand — update_owlette takes only a published instal
 
   it('accepts an older published version on any platform, in either hash case', async () => {
     const fake = buildFakeDb(
-      { online: true },
+      live(),
       {
         'installer_metadata/latest': PUBLISHED_INSTALLER,
         'installer_metadata/data/versions/2.10.0': OLD_VERSION,
@@ -1094,7 +1115,7 @@ describe('executeMachineCommand — update_owlette takes only a published instal
 
   it('refuses a deleted version', async () => {
     const fake = buildFakeDb(
-      { online: true },
+      live(),
       {
         'installer_metadata/latest': PUBLISHED_INSTALLER,
         'installer_metadata/data/versions/2.10.0': { ...OLD_VERSION, deletedAt: 5 },
@@ -1111,7 +1132,7 @@ describe('executeMachineCommand — update_owlette takes only a published instal
 
   it('refuses a file another version published, named under the wrong version', async () => {
     const fake = buildFakeDb(
-      { online: true },
+      live(),
       {
         'installer_metadata/latest': PUBLISHED_INSTALLER,
         'installer_metadata/data/versions/2.11.0': PUBLISHED_INSTALLER,
@@ -1126,7 +1147,7 @@ describe('executeMachineCommand — update_owlette takes only a published instal
   it('a legacy record with flat windows fields still matches', async () => {
     const legacy = { version: '2.11.0', download_url: PUBLISHED_UPDATE.installer_url, checksum_sha256: 'abc' };
     const fake = buildFakeDb(
-      { online: true },
+      live(),
       {
         'installer_metadata/latest': legacy,
         'installer_metadata/data/versions/2.11.0': legacy,
@@ -1137,7 +1158,7 @@ describe('executeMachineCommand — update_owlette takes only a published instal
   });
 
   it('an unrelated command reads no installer metadata', async () => {
-    const fake = buildFakeDb({ online: true }, {});
+    const fake = buildFakeDb(live(), {});
     await executeMachineCommand(ctxFor(), { type: 'reboot_machine', payload: {} }, { db: fake.db });
     expect(fake.setCalls).toHaveLength(1);
   });
@@ -1147,7 +1168,7 @@ describe("executeMachineCommand — the machine's hoot switch", () => {
   it.each(['user:user_42', 'apiKey:key_1', 'system:hoot_autonomous'])(
     'refuses a tool call from %s while hoot is off on the machine',
     async (auditActor) => {
-      const fake = buildFakeDb({ online: true, cortexEnabled: false });
+      const fake = buildFakeDb({ ...live(), cortexEnabled: false });
       await expect(
         executeMachineCommand(
           ctxFor({ auditActor }),
@@ -1164,13 +1185,13 @@ describe("executeMachineCommand — the machine's hoot switch", () => {
     ['cancel_mcp_tool', { target_command_id: 'cmd_1' }],
     ['reboot_machine', {}],
   ])('still queues %s, which is not a tool call', async (type, payload) => {
-    const fake = buildFakeDb({ online: true, cortexEnabled: false });
+    const fake = buildFakeDb({ ...live(), cortexEnabled: false });
     await executeMachineCommand(ctxFor(), { type, payload }, { db: fake.db });
     expect(fake.setCalls).toHaveLength(1);
   });
 
   it('runs the call when the field is absent or true', async () => {
-    for (const machine of [{ online: true }, { online: true, cortexEnabled: true }]) {
+    for (const machine of [live(), { ...live(), cortexEnabled: true }]) {
       const fake = buildFakeDb(machine);
       await executeMachineCommand(
         ctxFor(),

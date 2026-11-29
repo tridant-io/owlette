@@ -380,6 +380,20 @@ describe('an opened row', () => {
 });
 
 describe('the filters', () => {
+  it.each(['user', 'site'])('names the %s filter with a visible label on its left, as the admin site picker does', (name) => {
+    fetchMock.mockResolvedValue(jsonResponse({ rows: [] }));
+    renderPage();
+
+    const label = screen.getByText(name, { selector: 'label' });
+    const trigger = screen.getByRole('button', { name });
+    expect(label).toBeVisible();
+    expect(label).toHaveAttribute('for', trigger.id);
+    expect(trigger).toHaveAttribute('aria-labelledby', label.id);
+    // the visible label names it, not a hidden one
+    expect(trigger).not.toHaveAttribute('aria-label');
+    expect(label.compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('reads view, user and site from the url into the request', async () => {
     mockSearch = 'view=refused&user=uid-sam&site=site-lumen';
     fetchMock.mockResolvedValue(jsonResponse({ rows: [] }));

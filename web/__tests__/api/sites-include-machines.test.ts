@@ -51,7 +51,8 @@ jest.mock('firebase-admin/firestore', () => {
 
 // every document by its full path
 const store = new Map<string, Record<string, unknown>>();
-const reads = { collectionGroup: 0, getAll: 0, users: 0 };
+// `collectionGroup` counts the machines read, `memberRows` the caller's member rows
+const reads = { collectionGroup: 0, memberRows: 0, getAll: 0, users: 0 };
 
 function masked(data: Record<string, unknown>, fields: readonly string[] | null): Record<string, unknown> {
   if (!fields) return data;
@@ -123,12 +124,18 @@ function colRef(path: string, filters: Filter[] = [], fields: readonly string[] 
 }
 
 function collectionGroup(name: string) {
+  const inGroup = () => [...store.keys()].filter((p) => p.split('/').slice(-2, -1)[0] === name);
   return {
     select: (...fields: string[]) => ({
       get: async () => {
         reads.collectionGroup++;
-        const docs = [...store.keys()].filter((p) => p.split('/').slice(-2, -1)[0] === name);
-        return { docs: docs.map((p) => snapshot(p, fields)) };
+        return { docs: inGroup().map((p) => snapshot(p, fields)) };
+      },
+    }),
+    where: (field: string, _op: '==', value: unknown) => ({
+      get: async () => {
+        reads.memberRows++;
+        return { docs: inGroup().filter((p) => store.get(p)?.[field] === value).map((p) => snapshot(p)) };
       },
     }),
   };
@@ -180,6 +187,7 @@ const machinesOf = (body: { sites: { id: string; machines: unknown }[] }, siteId
 beforeEach(() => {
   store.clear();
   reads.collectionGroup = 0;
+  reads.memberRows = 0;
   reads.getAll = 0;
   reads.users = 0;
   mockResolveAuth.mockReset();
@@ -217,6 +225,23 @@ describe('a member of the whole site', () => {
     // the site fields are the plain listing's
     expect(body.sites[0]).toMatchObject({ id: 'site-a', name: 'Alpha', timezone: 'UTC' });
     expect(reads.collectionGroup).toBe(0);
+  });
+});
+
+describe('a member through a member row alone', () => {
+  // member rows are the access model; `users/{uid}.sites[]` is legacy, and this
+  // caller has no entry there: the admin site list's machines column counts the site
+  it("lists the site and its machines, as the per-site route reads them", async () => {
+    seedUser('mia', { sites: [] });
+    seedMember('site-b', 'mia');
+    session('mia');
+
+    const { body } = await list();
+
+    expect(body.sites.map((s: { id: string }) => s.id)).toEqual(['site-b']);
+    expect(machinesOf(body, 'site-b')).toEqual([
+      { id: 'm-b1', name: 'B1', online: true, asleep: false, lastHeartbeat: FRESH.toDate().toISOString(), agentVersion: null },
+    ]);
   });
 });
 
@@ -274,6 +299,7 @@ describe('a superadmin', () => {
     ]);
     expect(machinesOf(body, 'site-empty')).toEqual([]);
     expect(reads.collectionGroup).toBe(1);
+    expect(reads.memberRows).toBe(0);
     expect(reads.getAll).toBe(0);
   });
 

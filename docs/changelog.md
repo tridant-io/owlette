@@ -11,9 +11,19 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+### added
+
+- **admin** → **swoop** shows each site's owner and filters its sites, as **admin** → **sites** does.
+
+### changed
+
+- **admin panel → sites** and `GET /api/sites` list every site you are a member of, with its machines.
+- the admin panel's site pickers have a **site** label beside them, the activity page's filters a **user** and a **site** label, and moving a machine to another site offers the header switcher's site filter.
+
 ### fixed
 
 - the **Low Disk** alert preset fires on a nearly full disk, not an empty one; edit older ones to `>` 90. [more](https://owlette.app/docs/dashboard/admin/email-alerts#threshold-alert-rules)
+- a machine whose agent stopped without saying so is refused commands and swoop, as the dashboard already shows it offline, and so is an asleep one.
 - a display layout's **test** result reads in lowercase, as the rest of the dashboard does.
 - a display layout's **test** shows why it failed, and stops spinning after 45 seconds when the machine never answers.
 - **admin** → **hoot** says a machine "may act on others" only while its switch is on.
@@ -26,6 +36,8 @@ All notable changes to owlette are documented here. The format is based on [Keep
 - admin → alerts no longer goes blank while a site's rules load, which also lost an address being typed into activity emails.
 - **add machine** says a silent-install code pairs one machine: generate one per machine. [more](https://owlette.app/docs/agent/installation#method-2-silent-install-with-add)
 - pairing many machines from one network no longer stops on a rate limit partway through. [more](https://owlette.app/docs/api/rate-limits)
+- a setting's switch, such as **keep screens awake**, sits right beside its label, not at the far side of the panel.
+- buttons drop the flat fill they drew under the rollover sweep, and red, cyan and warm buttons keep their colour on rollover by night.
 - a wrong email or password says so, and a two-factor lockout says to wait, instead of "an error occurred".
 - sign-ups from one network address are limited to 50 an hour, up from 10, and sign-in and 2FA steps to 120 a minute, up from 10. [more](https://owlette.app/docs/api/rate-limits#buckets)
 - a sign-up the verification check refuses no longer leaves an account you can neither use nor register again; it says why.

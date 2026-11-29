@@ -67,7 +67,7 @@ let idemCounter = 0;
 async function post(params: Record<string, unknown>) {
   mocks.get.mockReset();
   mocks.get.mockResolvedValueOnce(docSnapshot('idem', null));
-  mocks.get.mockResolvedValueOnce(docSnapshot(MACHINE, { online: true }));
+  mocks.get.mockResolvedValueOnce(docSnapshot(MACHINE, { online: true, lastHeartbeat: new Date() }));
   mocks.get.mockImplementation(() => Promise.resolve(docSnapshot('any', null)));
   idemCounter += 1;
   const req = createMockRequest(`http://localhost/api/sites/${SITE}/machines/${MACHINE}/commands`, {

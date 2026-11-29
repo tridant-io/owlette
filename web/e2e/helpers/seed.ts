@@ -10,6 +10,7 @@ import {
   type SetOptions,
   type WriteBatch,
 } from 'firebase-admin/firestore';
+import { machineOnlineState } from '@/lib/machineOnline';
 import type { SwoopMode } from '@/lib/swoopMode';
 import { getAdminAuth, getAdminDb } from './emulator';
 
@@ -587,6 +588,28 @@ export async function seedMachine(
         mosaicActive: false,
       });
   }
+}
+
+/**
+ * a heartbeat on each of the site's machines that reads online, as a running
+ * agent writes one every 120 s. the api refuses a machine whose heartbeat is 5
+ * minutes old (lib/machineOnline.ts), so a spec whose machines must stay online
+ * longer than that runs this before each test. a machine a spec left offline,
+ * stale or asleep stays so, and a deleted one stays deleted.
+ */
+export async function heartbeatOnlineMachines(siteId: string): Promise<void> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const flagged = await getAdminDb()
+    .collection('sites')
+    .doc(siteId)
+    .collection('machines')
+    .where('online', '==', true)
+    .get();
+  await Promise.all(
+    flagged.docs
+      .filter((doc) => machineOnlineState(doc.data(), nowSec) === 'online')
+      .map((doc) => doc.ref.update({ lastHeartbeat: nowSec })),
+  );
 }
 
 export interface SeedRoostOptions {

@@ -306,10 +306,12 @@ export function WebhookList({ siteId }: { siteId: string }) {
           // actions wrap under them, so nothing is pushed past the edge
           className={`flex flex-wrap sm:flex-nowrap items-center gap-x-4 gap-y-2 p-3 sm:p-4 rounded-lg border border-border bg-card ${!webhook.enabled ? 'opacity-80' : ''}`}
         >
+          {/* on the name's line, as SwitchRow puts a switch on its label's */}
           <Switch
             checked={webhook.enabled}
             onCheckedChange={() => handleToggle(webhook)}
             aria-label={`enable ${webhook.name}`}
+            className="self-start mt-0.5"
           />
 
           {/* Left: name inline, url + pills stacked below */}
@@ -357,7 +359,7 @@ export function WebhookList({ siteId }: { siteId: string }) {
               onClick={() => handleTest(webhook)}
               disabled={testingId === webhook.id || !webhook.enabled}
               aria-label={`test ${webhook.name}`}
-              className="text-muted-foreground hover:text-foreground hover:bg-accent cursor-pointer"
+              className="text-muted-foreground"
             >
               <span className="hidden sm:inline">test</span>
               {testingId === webhook.id ? (
@@ -370,7 +372,7 @@ export function WebhookList({ siteId }: { siteId: string }) {
               label={`edit ${webhook.name}`}
               variant="ghost"
               onClick={() => openEdit(webhook)}
-              className="h-8 w-8 text-muted-foreground hover:text-foreground hover:bg-accent cursor-pointer"
+              className="h-8 w-8 text-muted-foreground"
             >
               <Pencil className="h-3.5 w-3.5" />
             </IconButton>
@@ -670,7 +672,7 @@ export default function AddWebhookDialog({ siteId, open, onOpenChange }: AddWebh
                 if (generatedSecret) navigator.clipboard.writeText(generatedSecret);
                 toast.success('secret copied');
               }}
-              className="border-border hover:bg-accent hover:text-foreground cursor-pointer"
+              className="border-border"
             >
               <Copy className="h-4 w-4 mr-2" />
               copy secret
