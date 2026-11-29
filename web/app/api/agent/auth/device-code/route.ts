@@ -128,6 +128,6 @@ export const POST = withRateLimit(async (request: NextRequest) => {
     return apiError(error, 'agent/auth/device-code');
   }
 }, {
-  strategy: 'tokenExchange',
+  strategy: 'pairingMint',
   identifier: 'ip',
 });

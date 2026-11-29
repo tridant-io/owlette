@@ -6,7 +6,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useIssue, type Issue } from '@/hooks/useIssues';
 import { BackLink } from '@/components/admin/BackLink';
 import { DetailSkeleton } from '@/components/admin/DetailSkeleton';
-import { Panel } from '@/components/admin/Panel';
+import { Panel, SECTION_TITLE_CLASS } from '@/components/admin/Panel';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { issueAttachmentsSummary, issueCategoryLabel, issueSourceLabel, plural } from '@/lib/issues';
@@ -221,7 +221,7 @@ function LogTail({ logTail }: { logTail: string }) {
           <CollapsibleTrigger asChild>
             <Button variant="ghost" className="h-auto w-full justify-between rounded-none px-4 py-3 sm:px-5">
               <span className="flex items-baseline gap-2">
-                <span className="text-sm font-semibold">log tail</span>
+                <span className={SECTION_TITLE_CLASS}>log tail</span>
                 <span className="text-xs font-normal text-muted-foreground">{plural(lines, 'line')}</span>
               </span>
               <ChevronDown className={cn('transition-transform', open && 'rotate-180')} />

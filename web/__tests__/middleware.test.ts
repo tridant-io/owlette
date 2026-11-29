@@ -7,7 +7,10 @@
  * !! THIS IS UX, NOT SAFETY !! — see `lib/securityVersion.ts`.
  */
 
+import { readdirSync } from 'fs';
+import path from 'path';
 import { NextRequest } from 'next/server';
+import { unstable_doesMiddlewareMatch } from 'next/experimental/testing/server';
 
 const mockValidateSession = jest.fn();
 const mockEvaluateSessionMfa = jest.fn();
@@ -16,7 +19,7 @@ jest.mock('@/lib/sessionManager.server', () => ({
   evaluateSessionMfa: (...args: unknown[]) => mockEvaluateSessionMfa(...args),
 }));
 
-import { proxy } from '@/proxy';
+import { config, proxy } from '@/proxy';
 import {
   CURRENT_SECURITY_VERSION,
   SECURITY_VERSION_HEADER,
@@ -567,5 +570,98 @@ describe('proxy — app-link pages', () => {
       makeRequest(`/login?redirect=${encodeURIComponent('/app-link/approve?code=abc')}`),
     );
     expect(response.headers.get('location')).toBe('http://localhost/app-link/approve?code=abc');
+  });
+});
+
+// every page the app has, read off app/, so a new page is gated or listed here on purpose
+
+const WEB_ROOT = path.join(__dirname, '..');
+
+/** pages anyone may open: everything else is behind the session and its second factor */
+const PUBLIC_PAGES = [
+  '/',
+  '/app-link',
+  '/demo',
+  '/docs/[[...slug]]',
+  '/for-ai',
+  '/forgot-password',
+  '/legal/dmca',
+  '/login',
+  '/privacy',
+  '/register',
+  '/reset-password',
+  '/share/[token]',
+  '/terms',
+  '/unsubscribe',
+  '/verify-2fa',
+  '/verify-email',
+];
+
+function filesUnder(dir: string): string[] {
+  return readdirSync(path.join(WEB_ROOT, dir), { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.relative(path.join(WEB_ROOT, dir), path.join(entry.parentPath, entry.name)).split(path.sep).join('/'));
+}
+
+const PAGE_ROUTES = filesUnder('app')
+  .filter((file) => /(^|\/)page\.(tsx|ts|jsx|js|mdx)$/.test(file) && !file.startsWith('api/'))
+  .map((file) => `/${path.posix.dirname(file)}`.replace(/\/\.$/, '').replace(/\/\([^)]+\)/g, '') || '/');
+
+/** a URL of the route, every dynamic segment filled with a name that looks like an image */
+function sampleUrl(route: string): string {
+  return route.replace(/\[\[?\.{0,3}[^\]]+\]\]?/g, 'x.png');
+}
+
+const runsProxy = (url: string) => unstable_doesMiddlewareMatch({ config, url });
+
+describe('proxy — every app page', () => {
+  beforeEach(() => {
+    mockEvaluateSessionMfa.mockReset();
+  });
+
+  it('reads the pages off app/, and lists only pages that exist as public', () => {
+    expect(PAGE_ROUTES).toEqual(expect.arrayContaining(['/dashboard', '/hoot/[chatId]', '/swoop/[siteId]/[machineId]']));
+    expect(PAGE_ROUTES).toEqual(expect.arrayContaining(PUBLIC_PAGES));
+  });
+
+  it.each(PAGE_ROUTES.filter((route) => !PUBLIC_PAGES.includes(route)).map(sampleUrl))(
+    'sends a session that has not passed its second factor from %s to /verify-2fa',
+    async (url) => {
+      mockEvaluateSessionMfa.mockResolvedValue({ outcome: 'challenge', userId: 'user-1', requiresSetup: false });
+      expect(runsProxy(url)).toBe(true);
+      const response = await proxy(makeRequest(url));
+      expect(new URL(response.headers.get('location') ?? 'http://localhost/').pathname).toBe('/verify-2fa');
+    },
+  );
+
+  it.each(PAGE_ROUTES.map(sampleUrl))('sets the CSP on %s', async (url) => {
+    mockEvaluateSessionMfa.mockResolvedValue({ outcome: 'unauthenticated', userId: null });
+    expect(runsProxy(url)).toBe(true);
+    const response = await proxy(makeRequest(url));
+    expect(response.headers.get('Content-Security-Policy')).toContain("frame-ancestors 'none'");
+  });
+});
+
+describe('proxy — static files', () => {
+  // the app's own icons, and every file in public/: /dashboard.png and /logs.png share a
+  // protected page's prefix, so the proxy must skip them or a signed-out page loses its images
+  const STATIC_FILES = [
+    ...filesUnder('app').filter((file) => /^(favicon\.ico|icon\.(png|svg))$/.test(file)),
+    ...filesUnder('public'),
+  ].map((file) => `/${file}`);
+
+  beforeEach(() => {
+    mockEvaluateSessionMfa.mockResolvedValue({ outcome: 'unauthenticated', userId: null });
+  });
+
+  it.each(STATIC_FILES)('serves %s to a signed-out visitor', async (url) => {
+    if (!runsProxy(url)) return;
+    const response = await proxy(makeRequest(url));
+    expect(response.headers.get('location')).toBeNull();
+  });
+
+  it('skips the build output and the image optimizer', () => {
+    expect(runsProxy('/_next/static/chunks/app.js')).toBe(false);
+    expect(runsProxy('/_next/image?url=%2Fdashboard.png&w=640&q=75')).toBe(false);
   });
 });

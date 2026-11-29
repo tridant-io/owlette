@@ -140,7 +140,12 @@ export function FleetSendersEditor({ siteId }: { siteId: string }) {
                 data-testid={`fleet-sender-${machine.id}`}
                 className="rounded-lg border border-border p-3 space-y-3"
               >
-                <SwitchRow id={toggleId} label={machine.name} description={FLEET_COPY.senderToggle}>
+                {/* the server grants a machine only while its row is on, so an off row claims nothing */}
+                <SwitchRow
+                  id={toggleId}
+                  label={machine.name}
+                  description={grant ? FLEET_COPY.senderToggle : undefined}
+                >
                   <Switch
                     id={toggleId}
                     checked={grant !== null}

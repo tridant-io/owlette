@@ -326,6 +326,24 @@ describe('the switch', () => {
     expect(screen.queryByText('turn this on to choose which machines may act.')).not.toBeInTheDocument();
   });
 
+  // the server grants a machine only while its row is on (`fleetGrantFor`), so an off row claims nothing
+  it('says a machine may act on others only while its own switch is on', () => {
+    fleetEnabled = true;
+    siteMachines = [
+      { id: 'm1', name: 'Kiosk One' },
+      { id: 'm2', name: 'Kiosk Two' },
+    ];
+    storedSenders = { m1: { maxTier: 1, machineIds: ['m2'] } };
+    render(<HootSettingsPage />);
+
+    const on = screen.getByTestId('fleet-sender-m1');
+    expect(within(on).getByRole('switch', { name: 'Kiosk One may act on others' })).toHaveAttribute('aria-checked', 'true');
+    expect(within(on).getByText('may act on others')).toBeInTheDocument();
+    const off = screen.getByTestId('fleet-sender-m2');
+    expect(within(off).getByRole('switch', { name: 'Kiosk Two may act on others' })).toHaveAttribute('aria-checked', 'false');
+    expect(within(off).queryByText('may act on others')).not.toBeInTheDocument();
+  });
+
   it('hides the senders while it is off, and says how to get them', () => {
     render(<HootSettingsPage />);
 

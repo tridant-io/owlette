@@ -4,8 +4,9 @@
  * sidebar) instead of an instant fill: account settings' section navs, the hoot
  * conversation list and its phone sheet, the header's phone drawer and its site
  * list, the site picker, the metrics panel's machine switcher, the timezone
- * picker, the screenshot history, the logs filter's checkbox rows and the docs
- * sidebar.
+ * picker, the screenshot history, the logs filter's checkbox rows, the docs
+ * sidebar, the uninstall dialog's software list and the path warning's folder
+ * browser.
  *
  * each checks a representative row: it sweeps on hover over an unchanged
  * background-color (a flat hover:bg left on a row would pass the size check and
@@ -20,8 +21,10 @@ import { getAdminDb } from '../../helpers/emulator';
 import { roleState } from '../../helpers/roles';
 import { TEST_USERS, seedMachine } from '../../helpers/seed';
 import { seedHootFixture } from '../../helpers/coverageSeed';
+import { machineCard, pinDashboardContext, processEditButton, processRow, seedMachineWithProcesses } from '../../helpers/processConfig';
 import { openScreenshotDialog, removeScreenshotMachine, seedScreenshotMachine } from '../../helpers/screenshotDialog';
 import { sitePickerList, sitePickerTrigger } from '../../helpers/sitePicker';
+import { completeCommand } from '../../helpers/stubAgent';
 import { attachPicture } from '../../helpers/picture';
 import { expectSweepAtRest, expectSweepSize, sweepState, sweptContrast } from '../../helpers/sweep';
 
@@ -91,6 +94,20 @@ async function openAccountSettings(page: Page) {
   const dialog = page.getByRole('dialog', { name: 'account settings' });
   await expect(dialog).toBeVisible();
   return dialog;
+}
+
+/** plays the agent's answer to the next check_path about `field`, as specs/dashboard/missing-path-warning.spec.ts does */
+async function answerPathCheck(machineId: string, field: string, answer: Record<string, unknown>) {
+  const pending = getAdminDb().collection('sites').doc(SITE_ID).collection('machines').doc(machineId).collection('commands').doc('pending');
+  let id: string | undefined;
+  await expect
+    .poll(async () => {
+      const commands = (await pending.get()).data() ?? {};
+      id = Object.keys(commands).find((key) => commands[key]?.type === 'check_path' && commands[key]?.field === field);
+      return id !== undefined;
+    })
+    .toBe(true);
+  await completeCommand(SITE_ID, machineId, id!, JSON.stringify(answer), { cmdType: 'check_path' });
 }
 
 test.describe('at desktop width', () => {
@@ -274,6 +291,96 @@ test.describe('at desktop width', () => {
         await expectReadsOnSweep(row, 'a focused site');
       } finally {
         await context.close();
+      }
+    });
+
+    test(`the uninstall dialog's software rows sweep, ${scheme}`, async ({ page }) => {
+      const machineId = 'e2e-nav-hover-uninstall';
+      const db = getAdminDb();
+      const machine = db.collection('sites').doc(SITE_ID).collection('machines').doc(machineId);
+      const deployment = db.collection('sites').doc(SITE_ID).collection('deployments').doc('e2e-nav-hover-deployment');
+      const software = [
+        { id: 'e2e-nav-hover-alpha', name: 'e2e sweep alpha', publisher: 'Derivative' },
+        { id: 'e2e-nav-hover-beta', name: 'e2e sweep beta', publisher: 'Resolume' },
+      ];
+      await seedMachine(SITE_ID, machineId);
+      for (const { id, ...fields } of software) {
+        await machine.collection('installed_software').doc(id).set({
+          ...fields, version: '1.0', install_location: '', uninstall_command: '', installer_type: 'exe', registry_key: '',
+        });
+      }
+      // the row menu opens the dialog filtered by the installer's first word, which matches
+      // both, and its name matches neither, so nothing is picked until the test picks it
+      await deployment.set({
+        name: 'e2e nav hover rollout',
+        installer_name: 'e2e-sweep-setup.exe',
+        installer_url: 'https://example.com/e2e-sweep-setup.exe',
+        silent_flags: '/S',
+        status: 'completed',
+        createdAt: Timestamp.now(),
+        targets: [{ machineId, status: 'completed' }],
+      });
+      try {
+        await useScheme(page, scheme);
+        await page.goto('/deployments');
+        await page.getByRole('button', { name: 'deployment actions for e2e nav hover rollout' }).click();
+        await page.getByRole('menuitem', { name: /uninstall software/i }).click();
+        const dialog = page.getByRole('dialog', { name: 'uninstall software' });
+        const picked = dialog.getByRole('button', { name: /^e2e sweep alpha/ });
+        await picked.click();
+        await expect(picked).toHaveAttribute('aria-pressed', 'true');
+        await expectUnswept(picked, 'the picked software');
+
+        const other = dialog.getByRole('button', { name: /^e2e sweep beta/ });
+        const list = other.locator('xpath=../../..');
+        await expectRowSweeps(page, other, 'uninstall dialog, a software row', { surface: list, scheme, away: { x: 1, y: 1 } });
+        await expectReadsOnSweep(other, "a focused row's publisher", other.getByText('Resolume'));
+      } finally {
+        await deployment.delete();
+        for (const { id } of software) await machine.collection('installed_software').doc(id).delete();
+        await machine.delete();
+      }
+    });
+
+    test(`the path warning's folder browser rows sweep, ${scheme}`, async ({ page }) => {
+      const machineId = 'e2e-nav-hover-paths';
+      const db = getAdminDb();
+      const machine = db.collection('sites').doc(SITE_ID).collection('machines').doc(machineId);
+      const config = db.collection('config').doc(SITE_ID).collection('machines').doc(machineId);
+      await pinDashboardContext(TEST_USERS.admin.uid, SITE_ID);
+      await seedMachineWithProcesses(SITE_ID, machineId, [
+        { id: 'proc-show', name: 'show.exe', exe_path: 'C:\\show\\show.exe', file_path: '', cwd: 'C:\\show' },
+      ]);
+      await machine.collection('commands').doc('pending').set({});
+      await machine.collection('commands').doc('completed').set({});
+      try {
+        await useScheme(page, scheme);
+        await page.goto('/dashboard');
+        await processEditButton(processRow(machineCard(page, machineId), 'show.exe')).click();
+        const editor = page.getByRole('dialog', { name: /^edit process$/i });
+        await editor.locator('#edit-file-path').fill('C:\\show\\gone.toe');
+        await editor.getByRole('button', { name: /^save changes$/i }).click();
+        await expect(editor).toBeHidden();
+        await answerPathCheck(machineId, 'file_path', {
+          status: 'missing', warning: 'missing', path: 'C:\\show\\gone.toe', rest: '', nearest: 'C:\\show',
+        });
+        await page.getByRole('dialog', { name: /^can't find this file$/i }).getByRole('button', { name: /^browse$/i }).click();
+        await answerPathCheck(machineId, 'folder', {
+          status: 'folder', warning: null, path: 'C:\\show', rest: '', nearest: null, parent: 'C:\\', folders: ['media'], files: ['run.py'], truncated: false,
+        });
+
+        const list = page.getByRole('dialog', { name: `browse ${machineId}` }).getByRole('list', { name: 'folder entries' });
+        for (const name of ['media', 'run.py']) {
+          const row = list.getByRole('button', { name });
+          await expect(row).toBeEnabled();
+          await expectRowSweeps(page, row, `folder browser, ${name}`, { surface: list, scheme, away: { x: 1, y: 1 }, picture: name === 'media' });
+          await expectReadsOnSweep(row, `the focused ${name}`);
+        }
+      } finally {
+        await machine.collection('commands').doc('pending').delete();
+        await machine.collection('commands').doc('completed').delete();
+        await config.delete();
+        await machine.delete();
       }
     });
   }

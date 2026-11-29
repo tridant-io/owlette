@@ -252,7 +252,7 @@ status colours come from token families rather than raw palette classes: `danger
 - **Display** (700, fluid 40→72px, line-height 1.1, tight tracking): the landing hero headline only.
 - **Section** (600, fluid 28→40px, tight tracking): landing section headlines. its partner is a light-weight (300) muted subheadline, fluid 16→20px.
 - **Headline** (700, 24px below `md`, 30px from `md` up, tight tracking): page titles in the app ("welcome to owlette!").
-- **Title** (600, 20px): section and dialog titles. card titles are 600 at leading-none.
+- **Title** (600, 20px): section and dialog titles. dialogs and the admin panel's sections take its 18px step: `SECTION_TITLE_CLASS` (`web/components/admin/Panel.tsx`), which still sits clearly above the 14px setting labels under it. card titles are 600 at leading-none.
 - **Body** (400, 14px, line-height 1.43): default UI text. text inputs render at 16px below `md` and 14px from `md` up.
 - **Control** (500, 14px): button and tab labels.
 - **Label** (500, 12px): the most-used size in the app. metadata, badges, units, table detail lines.
