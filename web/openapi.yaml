@@ -7886,7 +7886,10 @@ paths:
         '401': { $ref: '#/components/responses/Problem401' }
         '403': { $ref: '#/components/responses/Problem403' }
         '404':
-          description: Site not found or no access, or no object at `storagePath` (the upload never completed).
+          description: |
+            Site not found or no access, a machine the site does not have
+            (`machine_not_found`, and nothing is written), or no object at
+            `storagePath` (the upload never completed).
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/ProblemDetails' }
