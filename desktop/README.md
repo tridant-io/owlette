@@ -659,11 +659,11 @@ re-running `npx shadcn add`:
 - `input.tsx`: `aria-invalid:ring-[3px]` unconditionally, not only when focused.
 - `sonner.tsx`: owlette toast palette and lucide icon set.
 
-A dialog whose first control is a button, a switch or a nav row opens focused on
-itself: `onOpenAutoFocus={focusDialogItself}` (`lib/dialogFocus.ts`) plus
+A dialog whose first control is a button, a switch, a select or a nav row opens
+focused on itself: `onOpenAutoFocus={focusDialogItself}` (`lib/dialogFocus.ts`) plus
 `outline-none` on its `DialogContent`. Radix would focus that control, and the
 webview draws keyboard focus for it even when a click opened the dialog. A dialog
-that opens on a field keeps radix's default, or `autoFocus` on the field.
+that opens on a text field keeps radix's default, or `autoFocus` on the field.
 
 ### globals.css
 

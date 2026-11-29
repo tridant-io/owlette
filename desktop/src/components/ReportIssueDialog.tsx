@@ -24,6 +24,7 @@ import {
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { runAgent } from '@/lib/agentCli'
+import { focusDialogItself } from '@/lib/dialogFocus'
 import {
   discardAttachments,
   IMAGE_EXTENSIONS,
@@ -326,8 +327,9 @@ export function ReportIssueDialog({ open, onClose }: ReportIssueDialogProps) {
   return (
     <Dialog open={open} onOpenChange={(next) => !next && !submitting && onClose()}>
       <DialogContent
-        className="sm:max-w-md"
+        className="outline-none sm:max-w-md"
         data-testid="report-issue-dialog"
+        onOpenAutoFocus={focusDialogItself}
         onPaste={pasteScreenshots}
       >
         <DialogHeader>
