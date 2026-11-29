@@ -63,7 +63,8 @@ const ARRIVING = 'e2e-move-arriving';
 const OFFLINE = 'e2e-move-offline';
 // a move doc only: the machine needs no row for the target's delete to be refused
 const SWITCHING = 'e2e-move-switching';
-const SOURCE_MACHINES = [READY, OLD, CLASH, BUSY, CONFIRM, BOTH, PHONE, REFUSED, ARRIVING, OFFLINE, SWITCHING];
+const UNSTUCK = 'e2e-move-unstuck';
+const SOURCE_MACHINES = [READY, OLD, CLASH, BUSY, CONFIRM, BOTH, PHONE, REFUSED, ARRIVING, OFFLINE, SWITCHING, UNSTUCK];
 
 const SOURCE_TOKEN = 'e2e-move-confirm-source-token';
 const TARGET_TOKEN = 'e2e-move-confirm-target-token';
@@ -181,6 +182,7 @@ test.afterAll(async () => {
     machinePath(TARGET.id, CLASH),
     machinePath(TARGET.id, CONFIRM),
     machinePath(TARGET.id, REFUSED),
+    machinePath(TARGET.id, UNSTUCK),
     `config/${SOURCE.id}/machines/${CONFIRM}`,
     `agent_refresh_tokens/${SOURCE_TOKEN}`,
     `agent_refresh_tokens/${TARGET_TOKEN}`,
@@ -422,6 +424,32 @@ test('the agent confirms from the target: the source copy is gone and the target
   await expect(row(page, CONFIRM)).toHaveCount(0);
   await openMachines(page, TARGET.id);
   await expect(row(page, CONFIRM)).toBeVisible();
+});
+
+// adr 0020: removing the machine from the site it is moving out of is the way out of a switch
+test('removing a switching machine from its source finishes the move onto the target', async ({ page }) => {
+  await seedMachine(SOURCE.id, UNSTUCK, { siteMove: true, monitorCount: 0 });
+  await seedMove(UNSTUCK, TARGET.id, 'switching', superadmin.uid);
+  // the agent holds the target's credentials, but its heartbeat there makes no doc
+  expect(await agentHeartbeat(TARGET.id, UNSTUCK)).toBe(403);
+
+  await openMachines(page);
+  const status = await page.evaluate(
+    async ({ siteId, machineId }) => {
+      const res = await fetch(`/api/sites/${siteId}/machines/${machineId}`, {
+        method: 'DELETE',
+        headers: { 'Idempotency-Key': `e2e-remove-${machineId}-${Date.now()}` },
+      });
+      return res.status;
+    },
+    { siteId: SOURCE.id, machineId: UNSTUCK },
+  );
+  expect(status).toBe(200);
+
+  expect(await readDoc(machinePath(SOURCE.id, UNSTUCK))).toBeNull();
+  expect(await readDoc(movePath(UNSTUCK))).toBeNull();
+  expect((await readDoc(machinePath(TARGET.id, UNSTUCK)))?.pairedAt).toBeTruthy();
+  expect(await agentHeartbeat(TARGET.id, UNSTUCK)).toBe(200);
 });
 
 test.describe('an admin of both sites', () => {

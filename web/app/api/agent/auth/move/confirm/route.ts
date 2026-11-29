@@ -17,7 +17,8 @@
  * `wrong_site`, 409 `move_not_switching`: the agent retries on its next connect.
  *
  * the move is deleted in removeMachineData's one commit with the source
- * machine doc, so a failed cleanup leaves it switching for the retry. the
+ * machine doc, which also makes the target's machine doc while the move is
+ * switching, so a failed cleanup leaves it switching for the retry. the
  * source's agent auth user stays, as remove machine leaves it. no token is
  * logged or audited.
  */
@@ -32,7 +33,6 @@ import { emitMutation } from '@/lib/auditLogClient';
 import { siteStanding, type UserActor } from '@/lib/capabilities';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { readMoveById } from '@/lib/machineMoves.server';
-import { recordPairing, stampPairing } from '@/lib/pairingPlan.server';
 import { resolveSiteAccess, standingOf } from '@/lib/sitePolicy.server';
 import { withRateLimit } from '@/lib/withRateLimit';
 
@@ -92,14 +92,7 @@ export const POST = withRateLimit(
         ...siteStanding([[move.sourceSiteId, standingOf(facts)]]),
       };
 
-      // the target's doc before the source is cleaned: the agent updates its doc
-      // but never creates it, and a failure leaves the move switching for the
-      // agent's next confirm.
-      const existed = await db.runTransaction((transaction) =>
-        stampPairing(transaction, move.targetSiteId, machineId),
-      );
       await removeMachineData({ siteId: move.sourceSiteId, machineId, actor, db });
-      await recordPairing(move.targetSiteId, machineId, existed);
 
       const attributes = {
         endpoint: ENDPOINT,

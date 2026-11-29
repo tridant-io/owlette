@@ -106,8 +106,10 @@ export async function ensureAgentAuthUser(adminAuth: Auth, uid: string): Promise
 }
 
 /**
- * makes the machine's doc in `transaction`, the one that hands over its
- * credentials: firestore.rules let an agent update its doc but never create it.
+ * makes the machine's doc in `transaction`: the one that hands over its
+ * credentials, or the source's cleanup that finishes its move onto this site
+ * (`removeMachineData`). firestore.rules let an agent update its doc but never
+ * create it.
  * stamps `pairedAt` unless the doc has one, so a re-pair keeps the original date
  * the lapse ui orders machines by. it reads, so call it before the transaction's
  * writes. resolves whether the doc was there, which `recordPairing` takes.
