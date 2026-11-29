@@ -321,7 +321,8 @@ desktop/
 │  ├─ assets/fonts/      # self-hosted Geist / Geist Mono (variable woff2)
 │  ├─ components/        # the process list and detail, schedule editor, join/leave site, drop confirm,
 │  │                     #   missing path, restart countdown, permission banner (macOS), submit issue,
-│  │                     #   settings, status footer
+│  │                     #   settings, status footer; SwitchRow puts a switch before its label, as
+│  │                     #   web's does (settings' SettingsRow is for every other control)
 │  ├─ components/ui/     # 14 shadcn primitives, copied from web/ (see "Design system")
 │  ├─ hooks/             # config, app states, file watch, service health, file drop, launch flags
 │  ├─ lib/ipc.ts         # typed wrappers for every host command + event

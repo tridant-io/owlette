@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { SwitchRow } from '@/components/SwitchRow'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -131,16 +132,15 @@ export function RestartCountdown({ open, onClose }: RestartCountdownProps) {
           </InlineNotice>
         )}
 
-        <div className="flex items-center justify-between rounded-md border px-3 py-2">
-          <span className="text-sm">pause the countdown</span>
+        <SwitchRow id="restart-pause" label="pause the countdown" className="rounded-md border px-3 py-2">
           <Switch
+            id="restart-pause"
             checked={state.paused}
             disabled={busy !== null}
             data-testid="restart-pause"
-            aria-label="pause the countdown"
             onCheckedChange={() => setState(togglePause)}
           />
-        </div>
+        </SwitchRow>
 
         <DialogFooter>
           <Button variant="outline" onClick={dismiss} disabled={busy !== null}>
