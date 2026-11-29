@@ -1,7 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminAuth, getAdminDb } from '@/lib/firebase-admin';
 import { FieldValue } from 'firebase-admin/firestore';
-import { withRateLimit } from '@/lib/withRateLimit';
+import {
+  checkRateLimit,
+  deviceCodePollMissRateLimit,
+  deviceCodePollRateLimit,
+  getClientIp,
+  pairPhrasePollRateLimit,
+  peekRateLimit,
+} from '@/lib/rateLimit';
+import { applyRateLimitCounters, rateLimitedResponse } from '@/lib/withRateLimit';
 import { mintAgentIdToken, newRefreshToken } from '@/lib/agentCredentials.server';
 import { apiError } from '@/lib/apiErrorResponse';
 import { emitMutation } from '@/lib/auditLogClient';
@@ -24,7 +32,14 @@ const MINT_CLAIM_LEASE_MS = 60_000;
  * authorize, or a deferred mint the site's plan has no slot for) · 409 `{ error }`
  * a deferred mint for a machine already on the site that the code neither names nor
  * allows with `replaceAnyMachine`, which never covers a sender in the site's fleet
- * grant (the phrase is left unused) · 410 expired · 404 unknown code.
+ * grant (the phrase is left unused) · 410 expired · 404 unknown code · 429
+ * `rate_limited` with `Retry-After`: the code's `deviceCodePollRateLimit`, the caller
+ * IP's `deviceCodePollMissRateLimit` (device codes that found nothing), or for a phrase
+ * poll the caller IP's `pairPhrasePollRateLimit`, is spent.
+ *
+ * rate limited per device code, not per ip: a venue pairs its machines from one
+ * address, and the installer stops at its first 429. a phrase is guessable, so
+ * phrase polls keep a per-ip cap of their own.
  *
  * Audits `site_mutated` / `machine.pair` when a deferred mint issues credentials,
  * as the user who authorized the code, with `existingMachine` and `replaceAnyMachine`.
@@ -40,9 +55,10 @@ const MINT_CLAIM_LEASE_MS = 60_000;
  *   reject phrase polling so the phrase on the installer screen cannot redeem
  *   credentials.
  */
-export const POST = withRateLimit(async (request: NextRequest) => {
+export async function POST(request: NextRequest): Promise<NextResponse> {
   try {
-    const body = await request.json();
+    // no limiter runs before the body is read, so a malformed one is a 400, never a 500 for sentry
+    const body = (await request.json().catch(() => null)) ?? {};
     const { deviceCode, pairPhrase } = body;
 
     if (!deviceCode && !pairPhrase) {
@@ -60,6 +76,40 @@ export const POST = withRateLimit(async (request: NextRequest) => {
     const lookupMode: 'deviceCode' | 'pairPhrase' = pairPhrase ? 'pairPhrase' : 'deviceCode';
     let machineId: string | null = null;
     let version = 'unknown';
+
+    const clientIp = getClientIp(request);
+    const missKey = `device_code_poll_miss:${clientIp}`;
+    let deviceCodeHash: string | null = null;
+    if (lookupMode === 'deviceCode') {
+      // the hash keys the rate limit, and a non-string would throw there: a 500 no limit counts
+      if (typeof deviceCode !== 'string') {
+        return NextResponse.json(
+          { error: 'Invalid device code format' },
+          { status: 400 }
+        );
+      }
+      // a made-up code gets a fresh per-code budget, so codes that find nothing are capped per
+      // ip, and read before the per-code limit so a flood past the cap spends no key per code
+      const missBudget = await peekRateLimit(deviceCodePollMissRateLimit, missKey);
+      if (!missBudget.success) {
+        console.warn(`[agent/auth/device-code/poll] rate limited: ${missKey}`);
+        return rateLimitedResponse(missBudget, 'endpoint-rate');
+      }
+      const crypto = await import('crypto');
+      deviceCodeHash = crypto.createHash('sha256').update(deviceCode).digest('hex');
+    }
+
+    const rateLimitKey = deviceCodeHash
+      ? `device_code_poll:${deviceCodeHash}`
+      : `pair_phrase_poll:${clientIp}`;
+    const rateResult = await checkRateLimit(
+      deviceCodeHash ? deviceCodePollRateLimit : pairPhrasePollRateLimit,
+      rateLimitKey,
+    );
+    if (!rateResult.success) {
+      console.warn(`[agent/auth/device-code/poll] rate limited: ${rateLimitKey}`);
+      return rateLimitedResponse(rateResult, 'endpoint-rate');
+    }
 
     if (lookupMode === 'pairPhrase') {
       if (typeof pairPhrase !== 'string') {
@@ -113,15 +163,13 @@ export const POST = withRateLimit(async (request: NextRequest) => {
       }
     } else {
       adminDb = getAdminDb();
-      const crypto = await import('crypto');
-      const deviceCodeHash = crypto.createHash('sha256').update(deviceCode).digest('hex');
-
       const snapshot = await adminDb.collection('device_codes')
         .where('deviceCodeHash', '==', deviceCodeHash)
         .limit(1)
         .get();
 
       if (snapshot.empty) {
+        await checkRateLimit(deviceCodePollMissRateLimit, missKey);
         return NextResponse.json(
           { error: 'Invalid device code' },
           { status: 404 }
@@ -336,14 +384,17 @@ export const POST = withRateLimit(async (request: NextRequest) => {
 
       await recordPairing(result.siteId, claimedMachineId);
 
-      return NextResponse.json(
-        {
-          accessToken: idToken,
-          refreshToken,
-          expiresIn: 3600,
-          siteId: result.siteId,
-        },
-        { status: 200 }
+      return applyRateLimitCounters(
+        NextResponse.json(
+          {
+            accessToken: idToken,
+            refreshToken,
+            expiresIn: 3600,
+            siteId: result.siteId,
+          },
+          { status: 200 }
+        ),
+        rateResult,
       );
     }
 
@@ -360,11 +411,8 @@ export const POST = withRateLimit(async (request: NextRequest) => {
       await recordPairing(result.paired.siteId, result.paired.machineId);
     }
 
-    return NextResponse.json(result.body, { status: result.status });
+    return applyRateLimitCounters(NextResponse.json(result.body, { status: result.status }), rateResult);
   } catch (error: unknown) {
     return apiError(error, 'agent/auth/device-code/poll');
   }
-}, {
-  strategy: 'api',
-  identifier: 'ip',
-});
+}

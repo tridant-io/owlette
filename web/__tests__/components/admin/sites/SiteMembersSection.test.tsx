@@ -13,6 +13,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { SiteMembersSection } from '@/components/admin/sites/SiteMembersSection';
+import { SECTION_TITLE_CLASS } from '@/components/admin/Panel';
 import type { AddMemberDialog } from '@/components/admin/sites/AddMemberDialog';
 import type { ChangeAccessDialog } from '@/components/admin/sites/ChangeAccessDialog';
 import { useSiteMachines, type SiteMachine } from '@/hooks/useSiteMachines';
@@ -208,6 +209,15 @@ describe('the frame and the table', () => {
       'access',
       'actions',
     ]);
+  });
+
+  it('sets its title above the table it holds', () => {
+    renderSection();
+
+    const panel = screen.getByRole('region', { name: 'members' });
+    expect(within(panel).getByRole('heading', { level: 2, name: 'members' })).toHaveClass(SECTION_TITLE_CLASS);
+    for (const header of within(panel).getAllByRole('columnheader')) expect(header).toHaveClass('text-sm');
+    expect(within(panel).getAllByRole('heading')).toHaveLength(1);
   });
 
   it('badges each site role, and marks your own row', () => {

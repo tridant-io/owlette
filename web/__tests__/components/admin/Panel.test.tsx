@@ -2,11 +2,12 @@
 /**
  * @jest-environment jsdom
  *
- * the titled card the admin pages share: its h2 names the section, and the
- * danger tone marks the one that cannot be taken back.
+ * the titled card the admin pages share: its h2 names the section, sits above
+ * the settings in it, and the danger tone marks the one that cannot be taken back.
  */
 import { render, screen, within } from '@testing-library/react';
 import { Panel } from '@/components/admin/Panel';
+import { Label } from '@/components/ui/label';
 
 describe('Panel', () => {
   it('is a section labelled by its h2', () => {
@@ -52,5 +53,19 @@ describe('Panel', () => {
     const section = screen.getByRole('region', { name: 'members' });
     expect(within(section).getByText('who can reach this site')).toBeInTheDocument();
     expect(within(section).getByRole('button', { name: 'add member' })).toBeInTheDocument();
+  });
+
+  // owner review 2026-11-28: a section's title read at the size of the setting under it
+  it('sets its title above the settings in it', () => {
+    render(
+      <Panel id="site-section-machines" title="machines" description="add one from the dashboard's + button.">
+        <Label htmlFor="keep-awake">keep screens awake</Label>
+      </Panel>,
+    );
+    const heading = screen.getByRole('heading', { level: 2, name: 'machines' });
+    expect(heading).toHaveClass('text-lg', 'font-semibold');
+    expect(screen.getByText('keep screens awake')).toHaveClass('text-sm', 'font-medium');
+    expect(screen.getByText("add one from the dashboard's + button.")).toHaveClass('text-xs');
+    expect(screen.getAllByRole('heading')).toEqual([heading]);
   });
 });

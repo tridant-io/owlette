@@ -415,3 +415,22 @@ test('the cli authorize page sends a password-only session to the challenge firs
   await page.goto('/cli/authorize?code=some-pairing-phrase');
   await expect(page).toHaveURL(/\/verify-2fa\?redirect=.*cli.*authorize/, { timeout: 20_000 });
 });
+
+test('the site log and a page behind an image-looking path send a password-only session to the challenge', async ({ page, request }) => {
+  const signedOut = await request.get('/hoot/x.png', { maxRedirects: 0 });
+  expect.soft(signedOut.status(), 'signed out').toBe(307);
+  expect.soft(signedOut.headers().location ?? '', 'signed out: to the sign-in').toMatch(/\/login\?redirect=/);
+  expect.soft(signedOut.headers()['content-security-policy'] ?? '', 'signed out: csp').toContain("frame-ancestors 'none'");
+
+  const { user } = await seedEnrolledAdmin('pages');
+  await page.goto('/login');
+  await page.getByLabel(/email/i).fill(user.email);
+  await page.getByLabel(/password/i).first().fill(user.password);
+  await page.getByRole('button', { name: /sign in with email/i }).click();
+  await expect(page).toHaveURL(/\/verify-2fa/, { timeout: 20_000 });
+
+  for (const path of ['/logs', '/hoot/x.png', `/swoop/${SITE_ID}/x.png`]) {
+    await page.goto(path);
+    await expect.soft(page, path).toHaveURL(/\/verify-2fa\?redirect=/, { timeout: 20_000 });
+  }
+});

@@ -4,7 +4,8 @@
  * A failed sign-in, sign-up or google sign-in shows one toast. /login and
  * /register own it (they toast what they caught); the context used to toast
  * the same failure first, so every mistyped password showed two. A sign-up
- * also toasted "you can now sign in" to a user it had just signed in.
+ * also toasted "you can now sign in" to a user it had just signed in. A sign-out
+ * the server did not confirm says so rather than "signed out".
  */
 import { useEffect } from 'react';
 import { act, render } from '@testing-library/react';
@@ -15,6 +16,7 @@ const signInWithEmailAndPassword = jest.fn();
 const createUserWithEmailAndPassword = jest.fn();
 const signInWithPopup = jest.fn();
 const deleteUser = jest.fn();
+const firebaseSignOut = jest.fn();
 
 jest.mock('firebase/auth', () => ({
   onAuthStateChanged: jest.fn(() => () => {}),
@@ -22,7 +24,7 @@ jest.mock('firebase/auth', () => ({
   EmailAuthProvider: { credential: jest.fn() },
   signInWithEmailAndPassword: (...args: unknown[]) => signInWithEmailAndPassword(...args),
   createUserWithEmailAndPassword: (...args: unknown[]) => createUserWithEmailAndPassword(...args),
-  signOut: jest.fn(),
+  signOut: (...args: unknown[]) => firebaseSignOut(...args),
   getAdditionalUserInfo: jest.fn(),
   signInWithPopup: (...args: unknown[]) => signInWithPopup(...args),
   updateProfile: jest.fn(),
@@ -162,4 +164,39 @@ it('a sign-up whose bot check is refused deletes the new account and throws the 
   expect(deleteUser).toHaveBeenCalledWith(user);
   expect(sanitizeError(refusal)).toBe('verification failed. please complete the verification challenge and try again');
   expect(toast.error).not.toHaveBeenCalled();
+});
+
+describe('signing out', () => {
+  function sessionDeleteAnswers(ok: boolean) {
+    global.fetch = jest.fn(async () => ({ ok, status: ok ? 200 : 500, text: async () => '' })) as unknown as typeof fetch;
+  }
+
+  it('confirms a sign-out the server recorded', async () => {
+    sessionDeleteAnswers(true);
+    mount();
+
+    await act(async () => {
+      await auth.signOut();
+    });
+
+    expect(firebaseSignOut).toHaveBeenCalled();
+    expect(toast.success).toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it('signs this browser out but says the server did not confirm it', async () => {
+    sessionDeleteAnswers(false);
+    mount();
+
+    await act(async () => {
+      await auth.signOut();
+    });
+
+    expect(firebaseSignOut).toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledWith(
+      'sign-out not confirmed',
+      expect.objectContaining({ description: expect.stringContaining('sign in and sign out again') }),
+    );
+  });
 });

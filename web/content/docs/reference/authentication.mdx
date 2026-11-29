@@ -33,7 +33,7 @@ sessions are [iron-session](https://github.com/vvo/iron-session) cookies: sealed
 | property | value |
 |----------|-------|
 | **name** | `__session` |
-| **holds** | the user ID, when the session was minted (`issuedAt`), its expiry and its 2FA state (`mfaRequired`, `mfaVerified`, `mfaCompletedAt`, `mfaSatisfiedBy`, `mfaNetwork`, `requiresMfaSetup`). no role |
+| **holds** | the user ID, an ID for the sign-in (`sessionId`), when the session was minted (`issuedAt`), its expiry and its 2FA state (`mfaRequired`, `mfaVerified`, `mfaCompletedAt`, `mfaSatisfiedBy`, `mfaNetwork`, `requiresMfaSetup`). no role |
 | **sealing** | iron-session v8's defaults: AES-256-CBC with an HMAC-SHA256 integrity check, keyed by `SESSION_SECRET`. the secret must be at least 32 characters; the server throws on load without it |
 | **flags** | `HttpOnly`, `SameSite=Lax`, path `/`, and `Secure` in production |
 | **lifetime** | `POST /api/auth/session` takes `durationDays`, 1 to 30 (default 7), for the session's own expiry, but the cookie's max age is fixed at 7 days, so a longer session still ends with the cookie |
@@ -44,8 +44,10 @@ sessions are [iron-session](https://github.com/vvo/iron-session) cookies: sealed
 
 a session ends before its expiry when the account changes what proves it. every API request compares the session's `issuedAt` with two times, and refuses an older session with `401`:
 
-- `users/{uid}.sessionsValidAfter`, set whenever a second factor is added or removed, a [superadmin reset](#superadmin-factor-reset) included. the browser that made the change keeps its session; every other one ends at once
+- `users/{uid}.sessionsValidAfter`, set whenever a second factor is added or removed, a [superadmin reset](#superadmin-factor-reset) included. the browser that made the change keeps its session; every other one ends at once. a sign-out that finds 100 others still on record sets it too (see below)
 - Firebase Auth's `tokensValidAfterTime` for the account, which a password reset or change moves. each server reads it at most once a minute per account, so a session started before the reset ends within a minute, the one that changed the password included
+
+signing out ends that browser's session on the server as well as in the browser: its `sessionId` goes into `users/{uid}.signedOutSessions` for 30 days, longer than any copy of the cookie can last, and every API request refuses a cookie carrying it with `401`, so a copy of the cookie stops working too. `GET /api/auth/session` reports such a cookie as signed out. with 100 sign-outs still on record, the next one also sets `sessionsValidAfter`, which ends every session of the account, and the record starts again from it. the account's other browsers keep their sessions. the ID lasts the whole sign-in, through every page load; a cookie minted before it existed gets one at its next page load.
 
 a browser whose session ended signs in again, and is asked for its second factor again even if the old session had passed it. a cookie minted before `issuedAt` existed is dated by its 7-day expiry. an account that changed none of these keeps every session it has.
 
@@ -157,7 +159,7 @@ every site member sees the button, but authorizing needs `MACHINE_ENROLL`, so a 
 
 **losing the token.** a `401` or `403` answer to a refresh makes the agent wipe its token store, and the machine has to pair again. a revocation therefore lands at the machine's next refresh: the access token it already holds keeps working until then, for up to an hour.
 
-**rate limits**, per IP, with the shared Redis limiter configured: device-code and authorize share 60 requests an hour (200 on dev), polling counts against the general 300 an hour, and refresh allows 120 an hour. without Redis every endpoint falls back to 15 a minute per process.
+**rate limits**, with the shared Redis limiter configured: minting a phrase allows 200 an hour per IP, and authorizing one 300 an hour per signed-in user. polling by device code allows 30 a minute per code, and 400 an hour per IP for codes that do not exist; polling by phrase allows 300 an hour per IP, and refresh 120. without Redis every endpoint falls back to 15 a minute per process.
 
 ### moving to another site
 
