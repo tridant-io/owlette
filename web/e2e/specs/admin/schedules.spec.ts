@@ -124,8 +124,7 @@ test('creating a preset writes a Firestore doc with valid blocks', async ({ page
 // a preset's name and description take the caps a talon's do: the dialog stops typing at each
 test('the preset dialog stops the name at 80 characters and the description at 500', async ({
   page,
-}, testInfo) => {
-  if (testInfo.project.name === 'mobile-chromium') await page.setViewportSize({ width: 375, height: 812 });
+}) => {
   await gotoSchedulesForSeededSite(page);
   await page.getByRole('button', { name: /create preset/i }).click();
   const dialog = page.getByRole('dialog', { name: /create schedule preset/i });

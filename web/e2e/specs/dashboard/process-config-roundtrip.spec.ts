@@ -427,7 +427,6 @@ test('the schedule editor stops at 10 blocks, 10 ranges and a 64-character block
     { ...SEEDED_PROCESSES[0], launch_mode: 'scheduled', schedules: fullSchedule },
     SEEDED_PROCESSES[1],
   ]);
-  if (testInfo.project.name === 'mobile-chromium') await page.setViewportSize({ width: 375, height: 812 });
   await page.goto('/dashboard');
   const dialog = await openEditDialog(page, ALPHA_NAME);
   const section = dialog.getByTestId('process-dialog-schedule-section');
@@ -442,13 +441,17 @@ test('the schedule editor stops at 10 blocks, 10 ranges and a 64-character block
   await names.first().pressSequentially('n'.repeat(70));
   await expect(names.first()).toHaveValue('n'.repeat(64));
 
-  await names.last().scrollIntoViewIfNeeded();
-  for (const colorScheme of ['light', 'dark'] as const) {
-    await page.emulateMedia({ colorScheme });
-    await expect
-      .poll(() => page.evaluate(() => document.documentElement.classList.contains('dark')))
-      .toBe(colorScheme === 'dark');
-    await page.screenshot({ path: testInfo.outputPath(`schedule-limits-${colorScheme}.png`) });
+  // this spec runs on the desktop project only, so the phone width is set here
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 812 });
+    await names.last().scrollIntoViewIfNeeded();
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme });
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.classList.contains('dark')))
+        .toBe(colorScheme === 'dark');
+      await page.screenshot({ path: testInfo.outputPath(`schedule-limits-${width}-${colorScheme}.png`) });
+    }
   }
 
   await dialog.getByRole('button', { name: /^save changes$/i }).click();
