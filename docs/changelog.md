@@ -26,6 +26,8 @@ All notable changes to owlette are documented here. The format is based on [Keep
 - admin → alerts no longer goes blank while a site's rules load, which also lost an address being typed into activity emails.
 - **add machine** says a silent-install code pairs one machine: generate one per machine. [more](https://owlette.app/docs/agent/installation#method-2-silent-install-with-add)
 - pairing many machines from one network no longer stops on a rate limit partway through. [more](https://owlette.app/docs/api/rate-limits)
+- a wrong email or password says so, and a two-factor lockout says to wait, instead of "an error occurred".
+- a sign-up the verification check refuses no longer leaves an account you can neither use nor register again; it says why.
 
 ## [4.2.8] - 2026-11-28
 

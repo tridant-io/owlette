@@ -11,7 +11,7 @@ export const validatePassword = (password: string): ValidationResult => {
   if (password.length < 8) {
     return {
       isValid: false,
-      error: 'Password must be at least 8 characters',
+      error: 'password must be at least 8 characters',
     };
   }
 
@@ -26,7 +26,7 @@ export const validatePassword = (password: string): ValidationResult => {
   if (complexity < 2) {
     return {
       isValid: false,
-      error: 'Password must include at least 2 of: lowercase, uppercase, numbers, or special characters',
+      error: 'password must include at least 2 of: lowercase, uppercase, numbers, or special characters',
     };
   }
 
@@ -41,14 +41,14 @@ export const validateEmail = (email: string): ValidationResult => {
   if (!email || email.trim() === '') {
     return {
       isValid: false,
-      error: 'Email is required',
+      error: 'email is required',
     };
   }
 
   if (!emailRegex.test(email)) {
     return {
       isValid: false,
-      error: 'Please enter a valid email address',
+      error: 'please enter a valid email address',
     };
   }
 
