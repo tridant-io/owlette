@@ -192,7 +192,7 @@ const webServer = {
     NEXT_PUBLIC_SENTRY_DSN: '',
     // Empty strings short-circuit the init block in web/lib/rateLimit.ts. Without
     // this the webServer inherits UPSTASH_* from .env.local and global-setup's
-    // three back-to-back sign-ins blow the 10/min per-IP auth-session limit.
+    // sign-ins spend the real limiter's per-IP budgets.
     UPSTASH_REDIS_REST_URL: '',
     UPSTASH_REDIS_REST_TOKEN: '',
     // In-memory limiter too (15/min per IP): back-to-back admin-API specs hit it

@@ -208,11 +208,11 @@ export async function sendOwletteUpdateCommand(
   }
 
   if (!checksumSha256) {
-    throw new Error('Checksum is required for self-updates. The agent will reject updates without SHA256 verification.');
+    throw new Error('a self-update needs a checksum: the agent refuses one without SHA-256 verification.');
   }
 
   if (!targetVersion) {
-    throw new Error('Target version is required for update tracking.');
+    throw new Error('a self-update needs a target version to track.');
   }
 
   try {
@@ -239,12 +239,12 @@ export async function sendOwletteUpdateCommand(
     );
     const body = await res.json().catch(() => null);
     if (!res.ok) {
-      throw new Error(body?.detail || body?.title || 'Failed to queue update command');
+      throw new Error(body?.detail || body?.title || 'the update command could not be queued');
     }
 
     const commandId = body?.data?.commandId;
     if (typeof commandId !== 'string' || commandId.length === 0) {
-      throw new Error('Update command response did not include a commandId.');
+      throw new Error('the update command was queued without a command id');
     }
 
     console.log(`Sent update_owlette command to ${machineId}:`, commandId);

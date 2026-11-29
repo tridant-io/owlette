@@ -4,7 +4,7 @@
  * Wave 1B locked the user-doc write rules (firestore.rules affectedKeys allowlist),
  * so `mfaEnrolled` / `mfaSecret` / `backupCodes` can no longer be mutated from a
  * client; this admin-SDK route is the only authorized path. There is no `userId`
- * parameter — the session decides the account. Rate-limited 10/min/IP.
+ * parameter — the session decides the account. Rate-limited 120/min/IP.
  *
  * Request: { code: string, isBackupCode?: boolean } → { success, backupCodeUsed }
  * 400 bad code / not enrolled · 401 no session · 404 no user doc · 500 no MFA key.

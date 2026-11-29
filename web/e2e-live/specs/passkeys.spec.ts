@@ -64,9 +64,8 @@ const AUTH_BUCKET_PREFIXES = [
   '/api/mfa/',
   '/api/settings/llm-key',
   '/api/settings/llm-models',
-  '/api/auth/forgot-password',
 ];
-/** authRateLimit is slidingWindow(10, '1 m'). */
+/** authRateLimit is slidingWindow(120, '1 m'). */
 const AUTH_BUCKET_WINDOW_MS = 60_000;
 /**
  * Step 2's auth-bucket requests: GET llm-key as account settings opens; GET mfa/factors and
@@ -110,7 +109,7 @@ interface BucketReading {
 
 /**
  * The auth rate-limit bucket as dev reports it to this page. This check draws 12 requests from a
- * bucket of 10 a minute per public IP: 1 for the password sign-in, 8 to add the passkey, 3 for the
+ * bucket of 120 a minute per public IP: 1 for the password sign-in, 8 to add the passkey, 3 for the
  * passkey sign-in. Every successful response says what is left, so before each burst the check
  * waits until the burst fits, and no longer.
  */
@@ -192,7 +191,7 @@ class AuthBucket {
 
   private refusalMessage(): string {
     return (
-      `dev's auth rate limit (10 a minute per public IP, authRateLimit in web/lib/rateLimit.ts) refused ` +
+      `dev's auth rate limit (120 a minute per public IP, authRateLimit in web/lib/rateLimit.ts) refused ` +
       `${this.refused.join(', ')}. Something else on this IP spent the budget, such as a browser signed in ` +
       'to dev or another run; wait two minutes and re-run.'
     );

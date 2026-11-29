@@ -19,7 +19,7 @@ if (process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN) 
   console.log('[RateLimit] Upstash Redis initialized');
 } else {
   // Not "disabled": every endpoint collapses to the same flat 15/min/identifier
-  // budget, per replica — a ~90x loosening for signupRateLimit (10/hr) before
+  // budget, per replica — a ~18x loosening for signupRateLimit (50/hr) before
   // you multiply by replica count. Say so plainly.
   console.warn(
     '[RateLimit] Upstash Redis not configured — falling back to a per-process ' +
@@ -40,26 +40,44 @@ export function isDistributedRateLimitEnabled(): boolean {
 
 const isDevEnv = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.includes('-dev');
 
-/** General auth endpoints: 10/min per IP. */
+/**
+ * session creation, second-factor and passkey steps, llm-key settings: 120/min per ip. one
+ * sign-up spends about 5 (the session, then setting up a second factor) and a room shares its
+ * venue's address, so 10 a minute refused a class signing up together. second-factor codes at
+ * sign-in stay counted per account (mfaAttemptRateLimit), a session needs a firebase id token,
+ * and reset emails have the bucket below. the cost: one address can write 120 passkey sign-in
+ * challenges a minute without signing in (10-minute docs), and a signed-in user can try 120
+ * llm provider keys a minute.
+ */
 export const authRateLimit = redis
   ? new Ratelimit({
       redis,
-      limiter: Ratelimit.slidingWindow(10, '1 m'),
+      limiter: Ratelimit.slidingWindow(120, '1 m'),
       prefix: 'auth',
+      analytics: true,
+    })
+  : null;
+
+/** password reset emails: 10/min per ip, apart from the auth bucket, since each call can send an email. */
+export const forgotPasswordRateLimit = redis
+  ? new Ratelimit({
+      redis,
+      limiter: Ratelimit.slidingWindow(10, '1 m'),
+      prefix: 'forgot-password',
       analytics: true,
     })
   : null;
 
 /**
  * Self-serve signup — guards POST /api/users/bootstrap, which creates a
- * `users/{uid}` doc. Deliberately far tighter than the general auth limiter:
- * signups from one IP are rare, so 10/hr blunts a spraying bot without
- * blocking a human onboarding a team. Dev gets 100/hr.
+ * `users/{uid}` doc. Far tighter than the general auth limiter, and per IP,
+ * so one room shares it: a class of 40 signing up behind a venue's address
+ * spends 40 in its hour. 50/hr clears that and still bounds a bot. Dev gets 100/hr.
  */
 export const signupRateLimit = redis
   ? new Ratelimit({
       redis,
-      limiter: Ratelimit.slidingWindow(isDevEnv ? 100 : 10, '1 h'),
+      limiter: Ratelimit.slidingWindow(isDevEnv ? 100 : 50, '1 h'),
       prefix: 'signup',
       analytics: true,
     })

@@ -24,89 +24,12 @@
       "expires": "2027-01-25",
       "revisit": "When mermaid moves to 12.2.0 or later (katex ^0.18), drop this entry and let the bump land."
     },
-    "alert:code-scanning:299": {
-      "reason": "UNTRIAGED. js/clear-text-logging at scripts/checks/smoke-r2-roundtrip.mjs:110, rated high by CodeQL. Waived for 30 days ONLY to let the security gate land without a permanently red CI; nobody has assessed exploitability yet. This is a scheduling decision, not a safety judgement.",
-      "accepted_by": "rosco@theexperiential.com",
-      "accepted_on": "2026-09-12",
-      "expires": "2026-10-12",
-      "revisit": "Triage before expiry: confirm or refute a real path, then fix it or replace this entry with a reasoned dismissal on GitHub. On 2026-10-12 this stops applying and the gate blocks again."
-    },
-    "alert:dependabot:409": {
-      "reason": "ASSESSED. deepmerge 4.3.1 (GHSA-gcqx-w48m-w2h4, prototype poisoning of merged objects) is a dev-only dependency that jest-config brings in, in the root and web lockfiles. It runs only under the test runner and is in no web bundle or installer. No patched release exists: 4.3.1 is the latest, and the advisory covers >=4.2.0 <=4.3.1.",
-      "accepted_by": "dylan@roscover.com",
-      "accepted_on": "2026-11-01",
-      "expires": "2027-01-30",
-      "revisit": "When deepmerge publishes a fix or jest-config drops it, drop this entry and let the bump land."
-    },
-    "alert:dependabot:416": {
-      "reason": "ASSESSED. deepmerge 4.3.1 (GHSA-gcqx-w48m-w2h4, prototype poisoning of merged objects) is a dev-only dependency that jest-config brings in, in the root and web lockfiles. It runs only under the test runner and is in no web bundle or installer. No patched release exists: 4.3.1 is the latest, and the advisory covers >=4.2.0 <=4.3.1.",
-      "accepted_by": "dylan@roscover.com",
-      "accepted_on": "2026-11-01",
-      "expires": "2027-01-30",
-      "revisit": "When deepmerge publishes a fix or jest-config drops it, drop this entry and let the bump land."
-    },
-    "alert:dependabot:393": {
-      "reason": "ASSESSED, not on dev. pylint (GHSA-22qq-2fwx-7p67) is in no agent/requirements*.txt on dev. The alert is filed against main, where agent/requirements-dev.txt still lists it as a dev tool. The gate reports a package a manifest no longer lists as UNPROVEN by design. The alert closes itself when the prod merge carries the removal; the expiry makes a slipped merge block again.",
-      "accepted_by": "dylan@roscover.com",
-      "accepted_on": "2026-11-01",
-      "expires": "2026-12-31",
-      "revisit": "Once the prod merge lands and Dependabot closes alert 393, drop this entry."
-    },
-    "alert:dependabot:410": {
-      "reason": "ASSESSED, not on dev. postcss-selector-parser (GHSA-rj75-hqrm-r3gf) came only from @tailwindcss/typography, which nothing loaded; both were removed from web/package.json, so the web lockfile on dev pins none. This replaces the entry for alert 374, which Dependabot withdrew and re-filed as 410 under the same advisory. The gate reports a package a lockfile no longer pins as UNPROVEN by design. The alert is filed against main and closes itself when the prod merge carries the removal; the expiry makes a slipped merge block again.",
-      "accepted_by": "dylan@roscover.com",
-      "accepted_on": "2026-11-01",
-      "expires": "2026-12-31",
-      "revisit": "Once the prod merge lands and Dependabot closes alert 410, drop this entry."
-    },
     "alert:dependabot:422": {
       "reason": "TIME-BOXED DEFERRAL, reachability not settled. glob in the web lockfile arrives through @sentry/nextjs and @sentry/bundler-plugins at build time (glob 13.0.6; the plugin still asks for glob ^13.0.6 in its latest release) and through firebase-admin, @google-cloud/firestore-api, google-gax 5.0.8 and rimraf 5 (glob 10.5.0); the glob 7.2.3 jest brings is below the advisory range. It gets no untrusted input from anything found in that tooling, though whether google-gax ever runs its rimraf path in production is unverified. An override to the fixed majors was tried on 2026-11-01 and broke `npm run test:coverage`: test-exclude 6 promisifies require('glob'), and glob 14 exports an object. The minimatch those globs load moved to 11 on 2026-11-12 through a range-keyed override (alert 428), which leaves jest's and eslint's minimatch 3.x alone. functions and root carry the glob override, so this entry covers web only.",
       "accepted_by": "dylan@roscover.com",
       "accepted_on": "2026-11-01",
       "expires": "2027-01-30",
       "revisit": "Retry the top-level overrides after jest 30 lands on web, and check the eslint plugins that call minimatch as a function. Drop this entry when they hold."
-    },
-    "audit:web:@rollup/plugin-commonjs": {
-      "reason": "ASSESSED, owner-accepted. picomatch <= 4.0.7 (GHSA-fc5q-39xc-vjpf, high: ReDoS through single-branch repeated extglobs) has no patched release. In web it arrives only through build tooling: @sentry/nextjs's @rollup/plugin-commonjs and @rollup/pluginutils, fumadocs-mdx's MDX compiler, and fumadocs-core's tinyglobby, which glob owlette's own source and docs files; none takes a pattern from a request. Dev's web already ran these exact versions when the npm audit leg began flagging them on 2026-11-17, and 4.2.3 changes no web dependency; the agent installers carry none of them. Revisit when picomatch ships a fix.",
-      "accepted_by": "dylan@roscover.com",
-      "accepted_on": "2026-11-17",
-      "expires": "2027-02-17"
-    },
-    "audit:web:@rollup/pluginutils": {
-      "reason": "ASSESSED, owner-accepted. picomatch <= 4.0.7 (GHSA-fc5q-39xc-vjpf, high: ReDoS through single-branch repeated extglobs) has no patched release. In web it arrives only through build tooling: @sentry/nextjs's @rollup/plugin-commonjs and @rollup/pluginutils, fumadocs-mdx's MDX compiler, and fumadocs-core's tinyglobby, which glob owlette's own source and docs files; none takes a pattern from a request. Dev's web already ran these exact versions when the npm audit leg began flagging them on 2026-11-17, and 4.2.3 changes no web dependency; the agent installers carry none of them. Revisit when picomatch ships a fix.",
-      "accepted_by": "dylan@roscover.com",
-      "accepted_on": "2026-11-17",
-      "expires": "2027-02-17"
-    },
-    "audit:web:@sentry/nextjs": {
-      "reason": "ASSESSED, owner-accepted. picomatch <= 4.0.7 (GHSA-fc5q-39xc-vjpf, high: ReDoS through single-branch repeated extglobs) has no patched release. In web it arrives only through build tooling: @sentry/nextjs's @rollup/plugin-commonjs and @rollup/pluginutils, fumadocs-mdx's MDX compiler, and fumadocs-core's tinyglobby, which glob owlette's own source and docs files; none takes a pattern from a request. Dev's web already ran these exact versions when the npm audit leg began flagging them on 2026-11-17, and 4.2.3 changes no web dependency; the agent installers carry none of them. Revisit when picomatch ships a fix.",
-      "accepted_by": "dylan@roscover.com",
-      "accepted_on": "2026-11-17",
-      "expires": "2027-02-17"
-    },
-    "audit:web:fumadocs-core": {
-      "reason": "ASSESSED, owner-accepted. picomatch <= 4.0.7 (GHSA-fc5q-39xc-vjpf, high: ReDoS through single-branch repeated extglobs) has no patched release. In web it arrives only through build tooling: @sentry/nextjs's @rollup/plugin-commonjs and @rollup/pluginutils, fumadocs-mdx's MDX compiler, and fumadocs-core's tinyglobby, which glob owlette's own source and docs files; none takes a pattern from a request. Dev's web already ran these exact versions when the npm audit leg began flagging them on 2026-11-17, and 4.2.3 changes no web dependency; the agent installers carry none of them. Revisit when picomatch ships a fix.",
-      "accepted_by": "dylan@roscover.com",
-      "accepted_on": "2026-11-17",
-      "expires": "2027-02-17"
-    },
-    "audit:web:fumadocs-mdx": {
-      "reason": "ASSESSED, owner-accepted. picomatch <= 4.0.7 (GHSA-fc5q-39xc-vjpf, high: ReDoS through single-branch repeated extglobs) has no patched release. In web it arrives only through build tooling: @sentry/nextjs's @rollup/plugin-commonjs and @rollup/pluginutils, fumadocs-mdx's MDX compiler, and fumadocs-core's tinyglobby, which glob owlette's own source and docs files; none takes a pattern from a request. Dev's web already ran these exact versions when the npm audit leg began flagging them on 2026-11-17, and 4.2.3 changes no web dependency; the agent installers carry none of them. Revisit when picomatch ships a fix.",
-      "accepted_by": "dylan@roscover.com",
-      "accepted_on": "2026-11-17",
-      "expires": "2027-02-17"
-    },
-    "audit:web:picomatch": {
-      "reason": "ASSESSED, owner-accepted. picomatch <= 4.0.7 (GHSA-fc5q-39xc-vjpf, high: ReDoS through single-branch repeated extglobs) has no patched release. In web it arrives only through build tooling: @sentry/nextjs's @rollup/plugin-commonjs and @rollup/pluginutils, fumadocs-mdx's MDX compiler, and fumadocs-core's tinyglobby, which glob owlette's own source and docs files; none takes a pattern from a request. Dev's web already ran these exact versions when the npm audit leg began flagging them on 2026-11-17, and 4.2.3 changes no web dependency; the agent installers carry none of them. Revisit when picomatch ships a fix.",
-      "accepted_by": "dylan@roscover.com",
-      "accepted_on": "2026-11-17",
-      "expires": "2027-02-17"
-    },
-    "audit:web:tinyglobby": {
-      "reason": "ASSESSED, owner-accepted. picomatch <= 4.0.7 (GHSA-fc5q-39xc-vjpf, high: ReDoS through single-branch repeated extglobs) has no patched release. In web it arrives only through build tooling: @sentry/nextjs's @rollup/plugin-commonjs and @rollup/pluginutils, fumadocs-mdx's MDX compiler, and fumadocs-core's tinyglobby, which glob owlette's own source and docs files; none takes a pattern from a request. Dev's web already ran these exact versions when the npm audit leg began flagging them on 2026-11-17, and 4.2.3 changes no web dependency; the agent installers carry none of them. Revisit when picomatch ships a fix.",
-      "accepted_by": "dylan@roscover.com",
-      "accepted_on": "2026-11-17",
-      "expires": "2027-02-17"
     }
   }
 }

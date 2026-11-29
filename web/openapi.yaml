@@ -10786,7 +10786,7 @@ paths:
         '401': { description: Unauthorized }
         '403': { description: 'Turnstile challenge failed.' }
         '422': { $ref: '#/components/responses/Problem422' }
-        '429': { description: 'Sign-up limit — 10 per hour per IP in production.' }
+        '429': { description: 'Sign-up limit — 50 per hour per IP in production.' }
 
   /api/users/{uid}:
     parameters:

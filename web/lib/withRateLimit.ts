@@ -12,6 +12,7 @@
 import type { NextRequest, NextResponse } from 'next/server';
 import {
   authRateLimit,
+  forgotPasswordRateLimit,
   signupRateLimit,
   tokenExchangeRateLimit,
   tokenRefreshRateLimit,
@@ -30,6 +31,7 @@ import { problem, ProblemType } from './apiErrors';
 
 type RateLimitStrategy =
   | 'auth'
+  | 'forgotPassword'
   | 'signup'
   | 'tokenExchange'
   | 'tokenRefresh'
@@ -55,6 +57,7 @@ function reasonFor(strategy: RateLimitStrategy, identifier: IdentifierType): Rat
   }
   if (
     strategy === 'auth' ||
+    strategy === 'forgotPassword' ||
     strategy === 'signup' ||
     strategy === 'tokenExchange' ||
     strategy === 'tokenRefresh' ||
@@ -146,6 +149,7 @@ export function withRateLimit<TArgs extends unknown[]>(
   return async (request: NextRequest, ...rest: TArgs): Promise<NextResponse> => {
     const ratelimiter =
       options.strategy === 'auth' ? authRateLimit :
+      options.strategy === 'forgotPassword' ? forgotPasswordRateLimit :
       options.strategy === 'signup' ? signupRateLimit :
       options.strategy === 'tokenExchange' ? tokenExchangeRateLimit :
       options.strategy === 'tokenRefresh' ? tokenRefreshRateLimit :

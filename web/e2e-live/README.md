@@ -150,7 +150,7 @@ the offline alert the health-check cron raises for it reaches no one (see [no al
 - One live run at a time. Runs share the three test users and the one stub machine; a second
   stub refuses to start.
 - Not alongside a local `npm run e2e` (CPU contention).
-- Keep dev closed in browsers on the same network. Dev's auth rate limit is 10 requests a minute
+- Dev's auth rate limit is 120 requests a minute
   per public IP, shared by every sign-in, passkey and LLM-key request from that IP. The passkey
   check paces itself and fails with a clear message when something else drained the budget.
 - Runs leave traces on dev by design: `global/audit_log` rows for member and passkey changes, and
