@@ -52,16 +52,24 @@ const SECRETS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\beyJ[\w-]+\.[\w-]+\.[\w-]*/g, '[jwt]'],
   [/\b(Bearer|Basic)\s+[^\s,;'"]+/gi, '$1 [redacted]'],
   [/\bowk_[\w-]+/g, '[redacted]'],
+  // a header holds several values (cookies, a scheme and its credentials), so all of the rest goes
+  [/\b(authorization|(?:set-)?cookie)(["']?\s*[:=]\s*)[^\r\n]*/gi, '$1$2[redacted]'],
   [
-    /\b((?:x-api-|api[_-]?)key|(?:access|refresh|id)?[_-]?token|client[_-]?secret|secret|password|authorization|(?:set-)?cookie)(["']?\s*[:=]\s*["']?)[^\s"',;&}]+/gi,
+    /\b((?:x-api-|api[_-]?)key|(?:access|refresh|id)?[_-]?token|client[_-]?secret|secret|password)(["']?\s*[:=]\s*["']?)[^\s"',;&}]+/gi,
     '$1$2[redacted]',
   ],
-  [/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '[email]'],
-  // opaque runs: mixed case with digits (refresh tokens, oauth codes, signatures) or long hex. a slash
-  // ends a run, so a firestore path or a file path stays readable.
-  [/(?=[\w+=-]*\d)(?=[\w+=-]*[a-z])(?=[\w+=-]*[A-Z])[\w+=-]{32,}/g, '[redacted]'],
+  // only from the start of a run, or a long run is rescanned from every character
+  [/(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '[email]'],
   [/\b[0-9a-fA-F]{32,}\b/g, '[redacted]'],
 ];
+
+// a slash ends a run, so a firestore path or a file path stays readable
+const LONG_RUN = /[\w+=-]{32,}/g;
+// mixed case with digits: refresh tokens, oauth codes, signatures
+const isOpaque = (run: string) => /\d/.test(run) && /[a-z]/.test(run) && /[A-Z]/.test(run);
+
+// the rules see no more than a log line can use, so a long message costs no more than a short one
+const SCRUB_LIMIT = 4 * MAX_LOG_FIELD_LENGTH;
 
 /**
  * Take out what an error message can carry that must never reach a log: tokens,
@@ -69,7 +77,13 @@ const SECRETS: ReadonlyArray<readonly [RegExp, string]> = [
  * caller still never logs a request, its headers or its body.
  */
 export function scrubSecrets(text: string): string {
-  return SECRETS.reduce((scrubbed, [pattern, replacement]) => scrubbed.replace(pattern, replacement), text);
+  // cut at a space, so no secret is left half there for the rules to miss
+  const bounded =
+    text.length > SCRUB_LIMIT ? `${text.slice(0, SCRUB_LIMIT).replace(/\S+$/, '')}...[truncated]` : text;
+  return SECRETS.reduce((scrubbed, [pattern, replacement]) => scrubbed.replace(pattern, replacement), bounded).replace(
+    LONG_RUN,
+    (run) => (isOpaque(run) ? '[redacted]' : run),
+  );
 }
 
 const STACK_FRAMES = 5;

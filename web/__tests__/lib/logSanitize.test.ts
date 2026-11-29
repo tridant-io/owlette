@@ -21,10 +21,30 @@ describe('scrubSecrets', () => {
     ['a token in a query', 'GET /x?token=s3cr3tValue&site=a', 'GET /x?token=[redacted]&site=a'],
     ['a json credential', '{"refresh_token":"1//0gAbc"}', '{"refresh_token":"[redacted]"}'],
     ['a cookie header', 'cookie: __session=abc123', 'cookie: [redacted]'],
+    ['every cookie in a header', 'cookie: a=1; sid=hunter2value', 'cookie: [redacted]'],
+    ['an authorization header of any scheme', 'Authorization: Token abc123', 'Authorization: [redacted]'],
     ['an x-api-key header', 'x-api-key: owk_abc', 'x-api-key: [redacted]'],
     ['a long hex secret', `key ${'a1b2c3d4'.repeat(8)} refused`, 'key [redacted] refused'],
   ])('takes out %s', (_label, text, scrubbed) => {
     expect(scrubSecrets(text)).toBe(scrubbed);
+  });
+
+  // it runs on a request's error path, so a long message must not hold the request up
+  it.each([
+    ['a long run with digits', 'a1'.repeat(100_000)],
+    ['a long run of one letter', 'x'.repeat(100_000)],
+    ['a long run with no domain', `${'a'.repeat(100_000)}@`],
+  ])('scrubs %s at once, and keeps only the start', (_label, text) => {
+    const started = Date.now();
+    const scrubbed = scrubSecrets(text);
+    expect(Date.now() - started).toBeLessThan(500);
+    expect(scrubbed.length).toBeLessThan(4 * MAX_LOG_FIELD_LENGTH + 20);
+  });
+
+  it('cuts a long message at a space, so no secret is left half there', () => {
+    const scrubbed = scrubSecrets(`${'word '.repeat(407)}AMf-vBxZ3k9Qp2LmN8rT5wY1aH6sD4fG7jK0cV2bN5mX8qW3eR6tY9uI1oP4aS7dF0gH3jK6l`);
+    expect(scrubbed).not.toContain('AMf');
+    expect(scrubbed.endsWith('...[truncated]')).toBe(true);
   });
 });
 
