@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import fs from 'fs';
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { authenticator } from 'otplib';
 import { E2E_BASE_URL, getAdminDb } from '../../helpers/emulator';
 import { dedicatedUser, seedDedicatedUser } from '../../helpers/coverageSeed';
@@ -17,14 +17,14 @@ test.use({ storageState: { cookies: [], origins: [] } });
 const DEVICE_TRUST_COOKIE = 'owlette_device_trust';
 const DEVICE_TRUST_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
 
-async function signIn(page: import('@playwright/test').Page, email: string, password: string) {
+async function signIn(page: import('../../helpers/test').Page, email: string, password: string) {
   await page.goto('/login');
   await page.getByLabel(/email/i).fill(email);
   await page.getByLabel(/password/i).first().fill(password);
   await page.getByRole('button', { name: /sign in with email/i }).click();
 }
 
-async function fillFreshTotp(page: import('@playwright/test').Page, secret: string) {
+async function fillFreshTotp(page: import('../../helpers/test').Page, secret: string) {
   const secondsUntilNextCode = authenticator.timeRemaining();
   if (secondsUntilNextCode <= 5) {
     await page.waitForTimeout((secondsUntilNextCode + 1) * 1000);

@@ -19,7 +19,7 @@
  * locator uses the SEEDED name.
  */
 
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { TEST_USERS } from '../../helpers/seed';
 import {

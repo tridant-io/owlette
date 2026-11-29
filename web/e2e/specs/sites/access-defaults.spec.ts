@@ -11,13 +11,13 @@
  * Owner defaults are covered by C2.1's Admin SDK read-through, not duplicated here.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 
 const SITE_A_NAME = 'Site A (Assigned)';
 const SITE_B_NAME = 'Site B (Unassigned)';
 
-async function openSiteSwitcher(page: import('@playwright/test').Page) {
+async function openSiteSwitcher(page: import('../../helpers/test').Page) {
   await page.goto('/dashboard');
   await page.getByTestId('site-switcher-trigger').click();
   // The dropdown content has no accessible dialog/listbox wrapper name —

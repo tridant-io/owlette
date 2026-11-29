@@ -12,7 +12,7 @@
  */
 
 import crypto from 'crypto';
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '../../helpers/test';
 import { dedicatedUser, seedDedicatedUser } from '../../helpers/coverageSeed';
 import { getAdminAuth, getAdminDb } from '../../helpers/emulator';
 import { attachPicture } from '../../helpers/picture';
