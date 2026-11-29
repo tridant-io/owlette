@@ -19,18 +19,23 @@ import { FIRESTORE_IN_LIMIT } from '@/lib/logFilters';
 /** at most this many machines per scoped member: the dashboard lists them with one documentId() `in` query */
 export const MAX_MACHINE_SCOPE = FIRESTORE_IN_LIMIT;
 
-// the api's machine id rule, for the machine gates and machine scope alike.
-// dots are in because a mac paired before its id dropped `.local` keeps a
-// dotted hostname (`Mac.localdomain`); `.`, `..` and firestore's reserved
-// `__name__` form can't be document ids.
-export const MACHINE_ID_RE = /^(?!\.\.?$)(?!__.*__$)[A-Za-z0-9_.-]{1,128}$/;
-export const MACHINE_ID_RULE = 'must be 1-128 chars: letters, digits, underscore, hyphen, dot; not . or .., nor __name__';
+// the one machine id rule: pairing, the machine gates, machine scope and hoot.
+// an id starts as the hostname, and windows takes most unicode letters in one
+// (`Müller-PC`, `展示-01`); marks are in because devanagari and thai write
+// vowels with them. dots are in because a mac paired before its id dropped
+// `.local` keeps a dotted hostname (`Mac.localdomain`). `:`, `,`, `/`,
+// whitespace and control characters are out: ids sit in hoot's
+// `cmd:<machine>:<commandId>` call ids, rate-limit keys and prompts. `.`, `..`
+// and firestore's reserved `__name__` form can't be document ids.
+export const MACHINE_ID_RE = /^(?!\.\.?$)(?!__.*__$)[\p{L}\p{M}\p{N}_.-]{1,128}$/u;
+export const MACHINE_ID_RULE =
+  'must be 1-128 letters, digits, marks, underscores, hyphens or dots; not . or .., nor __name__';
 
 /**
- * whether firestore can hold the id as a document id. pairing takes any id up
- * to 128 chars without a slash or control character, and the agent seeds it
- * from the hostname, so a route that has always served such machines refuses
- * only what firestore itself would.
+ * whether firestore can hold the id as a document id. pairing took any id up
+ * to 128 chars without a slash or control character until it took the rule
+ * above, so a route that has always served such machines refuses only what
+ * firestore itself would.
  */
 export function isMachineDocumentId(id: string): boolean {
   return (

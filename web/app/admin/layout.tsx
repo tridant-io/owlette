@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import RequireAdminAccess from '@/components/RequireAdminAccess';
+import { ServerAnsweringBanner } from '@/components/ServerAnsweringBanner';
 import { ArrowLeft, Menu, X, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { OwletteEyeIcon } from '@/components/landing/OwletteEye';
 import { Button } from '@/components/ui/button';
@@ -346,6 +347,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
         {/* Main Content */}
         <main ref={mainRef} className="flex-1 overflow-auto pt-12 md:pt-16 lg:pt-0">
+          <ServerAnsweringBanner />
           {children}
         </main>
       </div>

@@ -18,6 +18,7 @@ import { OwletteEyeIcon } from '@/components/landing/OwletteEye';
 import { ReportBugDialog } from '@/components/ReportBugDialog';
 import { HootIcon } from '@/components/icons/HootIcon';
 import { VerifyEmailBanner } from '@/components/VerifyEmailBanner';
+import { ServerAnsweringBanner } from '@/components/ServerAnsweringBanner';
 import { TrialBanner, planBannerKind } from '@/components/plan/TrialBanner';
 import { MemberLockBanner } from '@/components/MemberLock';
 import { usePlan } from '@/hooks/usePlan';
@@ -492,6 +493,7 @@ export function PageHeader({
         </div>
       </div>
     </header>
+    <ServerAnsweringBanner />
     {/* the plan banner's unverified state is the same prompt with its reason, so it stands alone. once
         dismissed, TrialBanner itself puts VerifyEmailBanner back. */}
     {planBannerKind(plan) !== 'unverified' && <VerifyEmailBanner />}

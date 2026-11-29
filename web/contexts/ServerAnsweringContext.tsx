@@ -4,6 +4,9 @@ import { createContext, useContext, type ReactNode } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useFirestoreAnswering } from '@/hooks/useFirestoreAnswering';
 
+/** what every surface says while the server isn't answering and the app keeps trying. */
+export const SERVER_RETRYING_MESSAGE = "can't reach the server, retrying...";
+
 // answering outside the provider: nothing there waits on firestore
 const ServerAnsweringContext = createContext(true);
 
