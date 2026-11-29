@@ -357,14 +357,17 @@ export const COMMON_TIMEZONES = [
 export const INVALID_TIMEZONE_REASON = 'timezone must be an IANA zone name, such as Europe/Berlin';
 
 /**
- * A site timezone as `Intl` spells it (`europe/berlin` → `Europe/Berlin`), or null
- * for a name `Intl` rejects or one it reads as an offset (`+05:00`). The agent loads
- * the site's zone with ZoneInfo, which is case-sensitive and knows no offsets.
+ * A site timezone with the casing `Intl` gives it (`europe/berlin` → `Europe/Berlin`), or
+ * null for a name `Intl` rejects or one it reads as an offset (`+05:00`). The agent loads
+ * the site's zone with ZoneInfo, which is case-sensitive and knows no offsets. Only the
+ * casing is taken: `Intl` also answers some zones by an older name (`Asia/Kolkata` →
+ * `Asia/Calcutta`), and the zone picker lists the name the site was given.
  */
 export function siteTimezone(timezone: string): string | null {
   try {
     const resolved = new Intl.DateTimeFormat('en-US', { timeZone: timezone }).resolvedOptions().timeZone;
-    return /^[+-]/.test(resolved) ? null : resolved;
+    if (/^[+-]/.test(resolved)) return null;
+    return resolved.toLowerCase() === timezone.toLowerCase() ? resolved : timezone;
   } catch {
     return null;
   }

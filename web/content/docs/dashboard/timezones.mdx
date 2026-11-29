@@ -14,7 +14,7 @@ keywords: ["time zone", "dst", "daylight saving", "local time", "utc", "site tim
 
 all three are stored as IANA identifiers (e.g. `America/New_York`, `Europe/Berlin`). there is no offset or abbreviation field — offsets are resolved from the IANA name, so DST transitions work.
 
-`POST /api/sites` and `PATCH /api/sites/{siteId}` refuse a site timezone that the server's `Intl.DateTimeFormat` does not know, or an offset such as `+05:00`, with a 400 validation error on `body.timezone`, and store a valid one as `Intl` spells it (`europe/berlin` as `Europe/Berlin`), because the agent reads it case-sensitively; an empty one on an update leaves the site with no timezone. a site that stored another name before this check keeps it until someone picks a timezone in its settings. until then the schedule editor's outside-window hint reads on your browser's clock, and an agent told to follow it keeps its own clock.
+`POST /api/sites` and `PATCH /api/sites/{siteId}` refuse a site timezone that the server's `Intl.DateTimeFormat` does not know, or an offset such as `+05:00`, with a 400 validation error on `body.timezone`, and store a valid one with the casing `Intl` gives it (`europe/berlin` as `Europe/Berlin`), because the agent reads it case-sensitively; an empty one on an update leaves the site with no timezone. a site that stored another name before this check keeps it until someone picks a timezone in its settings. until then the schedule editor's outside-window hint reads on your browser's clock, and an agent told to follow it keeps its own clock.
 
 the last column is the part that catches people out: a display mode never moves a schedule. only the site's opt-in does, and only for process launch windows.
 

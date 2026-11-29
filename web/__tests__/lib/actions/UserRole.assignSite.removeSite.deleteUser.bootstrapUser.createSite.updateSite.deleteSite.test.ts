@@ -1014,11 +1014,14 @@ describe('site CRUD actions', () => {
     expect(mockSiteCreation).not.toHaveBeenCalled();
   });
 
-  // the agent's ZoneInfo is case-sensitive, so a zone is stored as Intl spells it
+  // the agent's ZoneInfo is case-sensitive, so a zone is stored as Intl spells it; a zone
+  // Intl knows under an older name keeps the name it was given, as the zone picker lists it
   it.each([
     ['europe/berlin', 'Europe/Berlin'],
     ['UTC', 'UTC'],
     ['Etc/GMT+5', 'Etc/GMT+5'],
+    ['Asia/Kolkata', 'Asia/Kolkata'],
+    ['Europe/Kyiv', 'Europe/Kyiv'],
   ])('updateSite and createSite store %p as %p', async (typed, stored) => {
     const db = new FakeDb();
     db.seed('users/owner-1', { sites: [] });
