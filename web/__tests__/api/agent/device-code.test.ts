@@ -176,6 +176,7 @@ import { POST as generatePOST } from '@/app/api/agent/auth/device-code/route';
 import { POST as pollPOST } from '@/app/api/agent/auth/device-code/poll/route';
 import { POST as authorizePOST } from '@/app/api/agent/auth/device-code/authorize/route';
 import { MACHINE_LIMIT_ERROR } from '@/lib/planResponse';
+import { MACHINE_ID_REFUSAL } from '@/lib/pairingPlan.server';
 
 const FREE = {
   ok: true,
@@ -305,13 +306,27 @@ describe('POST /api/agent/auth/device-code (generate)', () => {
     ['control char', 'PC\u0001'],
     ['too long', 'A'.repeat(129)],
     ['not a string', 42],
-  ])('refuses a %s machine id, storing nothing', async (_case, machineId) => {
+    // the machine routes refuse these, so a machine paired under one could not use them
+    ['colon', 'kiosk:1'],
+    ['comma', 'a,b'],
+    ['space', 'a b'],
+  ])('refuses a %s machine id with the rule, storing nothing', async (_case, machineId) => {
     const req = makeRequest('/api/agent/auth/device-code', { machineId, version: '4.1.28' });
+
+    const { status, body } = await parseResponse(await generatePOST(req));
+
+    expect(status).toBe(400);
+    expect(body.error).toBe(MACHINE_ID_REFUSAL);
+    expect(mockDocSet).not.toHaveBeenCalled();
+  });
+
+  it.each(['Müller-PC', '展示-01', 'कंप्यूटर-1'])('takes the hostname id %j', async (machineId) => {
+    const req = makeRequest('/api/agent/auth/device-code', { machineId, version: '4.2.9' });
 
     const { status } = await parseResponse(await generatePOST(req));
 
-    expect(status).toBe(400);
-    expect(mockDocSet).not.toHaveBeenCalled();
+    expect(status).toBe(200);
+    expect((mockDocSet.mock.calls[0]![0] as Record<string, unknown>).machineId).toBe(machineId);
   });
 
   it('stores the machine id trimmed', async () => {
@@ -575,6 +590,9 @@ describe('POST /api/agent/auth/device-code/poll', () => {
     ['control char', 'DESKTOP\u0001CRA2RC0'],
     ['too long', 'A'.repeat(129)],
     ['empty after trim', '   '],
+    ['colon', 'kiosk:1'],
+    ['comma', 'a,b'],
+    ['space', 'a b'],
   ])('returns 400 for %s deferred machineId without minting or consuming', async (_case, value) => {
     mockDocGet.mockResolvedValue({
       exists: true,
@@ -593,9 +611,10 @@ describe('POST /api/agent/auth/device-code/poll', () => {
     }
 
     const req = makeRequest('/api/agent/auth/device-code/poll', payload);
-    const { status } = await parseResponse(await pollPOST(req));
+    const { status, body } = await parseResponse(await pollPOST(req));
 
     expect(status).toBe(400);
+    if (value !== undefined) expect(body.error).toBe(MACHINE_ID_REFUSAL);
     expect(mockCreateCustomToken).not.toHaveBeenCalled();
     expect(mockSetCustomUserClaims).not.toHaveBeenCalled();
     expect(global.fetch).not.toHaveBeenCalled();

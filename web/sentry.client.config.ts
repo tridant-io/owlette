@@ -1,4 +1,5 @@
 import * as Sentry from "@sentry/nextjs";
+import { scrubSentryEvent } from "@/lib/sentryScrub";
 
 Sentry.init({
   dsn: process.env.NEXT_PUBLIC_SENTRY_DSN,
@@ -12,6 +13,9 @@ Sentry.init({
   tracesSampleRate: 0,
   replaysSessionSampleRate: 0,
   replaysOnErrorSampleRate: 0,
+
+  // an event leaves with the scrub server logs get
+  beforeSend: scrubSentryEvent,
 
   // No-op when DSN is not configured
   enabled: !!process.env.NEXT_PUBLIC_SENTRY_DSN,

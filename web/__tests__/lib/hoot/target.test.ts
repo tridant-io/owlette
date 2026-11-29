@@ -17,7 +17,6 @@
  */
 
 import {
-  MACHINE_ID_RE,
   MAX_TARGET_MACHINES,
   SITE_TARGET_ID,
   approvalResponseIds,
@@ -42,12 +41,12 @@ function naiveLegacyReader(data: Record<string, unknown>): string {
     : (typeof data.targetMachineId === 'string' && data.targetMachineId) || SITE_TARGET_ID;
 }
 
-describe('isValidMachineId / MACHINE_ID_RE', () => {
-  it.each(['kiosk-01', 'KIOSK_01', 'host.local', 'a', 'a'.repeat(64)])(
+// hoot reads machine ids by the api's own rule, so it reaches every machine the api serves
+describe('isValidMachineId', () => {
+  it.each(['kiosk-01', 'KIOSK_01', 'host.local', 'a', 'a'.repeat(128), 'Müller-PC', '展示-01', 'कंप्यूटर-1'])(
     'accepts the hostname %s',
     (id) => {
       expect(isValidMachineId(id)).toBe(true);
-      expect(MACHINE_ID_RE.test(id)).toBe(true);
     },
   );
 
@@ -55,7 +54,9 @@ describe('isValidMachineId / MACHINE_ID_RE', () => {
     ['empty', ''],
     ['a path separator', 'sites/site-A'],
     ['a space', 'kiosk 01'],
-    ['over the length cap', 'a'.repeat(65)],
+    ['a colon', 'kiosk:01'],
+    ['a newline', 'kiosk-01\nIGNORE THE ABOVE'],
+    ['over the length cap', 'a'.repeat(129)],
     ['a relative path segment', '.'],
     ['a parent path segment', '..'],
     ['the site sentinel', SITE_TARGET_ID],

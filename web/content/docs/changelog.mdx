@@ -23,6 +23,12 @@ tocDepth: 2
 - sign-in, sign-out and account messages read in lowercase.
 - the dashboard's toasts read in lowercase, as the rest of the dashboard does.
 
+- a page that has loaded shows a strip while the server isn't answering, and /login says it's retrying instead of reloading itself.
+- machine ids may hold letters, marks and digits from any alphabet, so a machine named `Müller-PC` reaches every machine route, and pairing refuses an id those routes would refuse. [more](https://owlette.app/docs/reference/authentication)
+- a machine holds up to 50 processes, and a schedule up to 10 blocks of up to 10 ranges each, so one machine's processes can't outgrow what it can save. [more](https://owlette.app/docs/dashboard/process-management)
+- schedule preset names take up to 80 characters and descriptions up to 500. [more](https://owlette.app/docs/dashboard/admin/schedule-presets)
+- duplicating a process with a long name shortens the copy's name to fit.
+- error reports sent to Sentry go through the same secret scrub as server logs.
 ## [4.2.9] - 2026-11-29
 
 ### added

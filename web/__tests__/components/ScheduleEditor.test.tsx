@@ -25,7 +25,7 @@
 import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import ScheduleEditor from '@/components/ScheduleEditor';
+import ScheduleEditor, { ScheduleBlocksEditor } from '@/components/ScheduleEditor';
 import type { ScheduleBlock } from '@/hooks/useFirestore';
 import { SITE_TIME_MIN_AGENT_VERSION } from '@/lib/versionUtils';
 
@@ -192,5 +192,43 @@ describe('ScheduleEditor — the outside-window banner is frozen and flag-indepe
     });
 
     expect(screen.getByText(OUTSIDE_WINDOW_BANNER, { exact: true })).toBeInTheDocument();
+  });
+});
+
+// a machine's schedules live in its one config document, so the editor stops where the api does
+describe('ScheduleBlocksEditor — the caps', () => {
+  const range = { start: '09:00', stop: '17:00' };
+  const blocks = (count: number, rangeCount = 1): ScheduleBlock[] =>
+    Array.from({ length: count }, (_, i) => ({
+      colorIndex: i,
+      days: ['mon'],
+      ranges: Array.from({ length: rangeCount }, () => range),
+    }));
+  const renderBlocks = (value: ScheduleBlock[]) =>
+    render(
+      <TooltipProvider>
+        <ScheduleBlocksEditor blocks={value} onChange={() => {}} maxHeight="none" />
+      </TooltipProvider>,
+    );
+
+  it('offers another block below 10 and none at 10', () => {
+    const { unmount } = renderBlocks(blocks(9));
+    expect(screen.getByRole('button', { name: /add schedule block/i })).toBeInTheDocument();
+    unmount();
+    renderBlocks(blocks(10));
+    expect(screen.queryByRole('button', { name: /add schedule block/i })).not.toBeInTheDocument();
+  });
+
+  it('offers another range below 10 in a block and none at 10', () => {
+    const { unmount } = renderBlocks(blocks(1, 9));
+    expect(screen.getByRole('button', { name: 'add time range' })).toBeInTheDocument();
+    unmount();
+    renderBlocks(blocks(1, 10));
+    expect(screen.queryByRole('button', { name: 'add time range' })).not.toBeInTheDocument();
+  });
+
+  it('stops a block name at 64 characters', () => {
+    renderBlocks(blocks(1));
+    expect(screen.getByRole('textbox', { name: 'block name' })).toHaveAttribute('maxLength', '64');
   });
 });

@@ -60,7 +60,7 @@ after you save a changed path, the dashboard asks the machine about it. if it is
 
 ## schedules
 
-a process in `scheduled` launch mode runs inside **blocks**: a set of days plus one or more start/stop ranges. a range whose stop time is earlier than its start is an overnight window and carries into the next day.
+a process in `scheduled` launch mode runs inside **blocks**: a set of days plus one or more start/stop ranges. a range whose stop time is earlier than its start is an overnight window and carries into the next day. a schedule holds up to 10 blocks, each with up to 10 ranges and a name of up to 64 characters.
 
 the editor previews the whole week as a **seven-day bar**: one column per day, with a coloured segment for every range. each block keeps its own colour, so a process with a morning block and an evening block reads at a glance, and a pattern that accidentally covers only four days is obvious before you save. the same bar appears on the process row and in the schedule preset list.
 
@@ -88,7 +88,9 @@ windows are wall-clock rules, not absolute instants. which clock they are read a
 
 paths must be absolute and cannot be symbolic links; on Windows they cannot be network (UNC) paths either. the agent refuses a launch that breaks either rule.
 
-the dialog stops typing at each text limit, and the API refuses a longer value with a 400 `invalid_field` that names the field and its limit. a longer value already on the machine, set there by its agent, is kept when you save another change.
+the dialog stops typing at each text limit, and the API refuses a longer value with a 400 `invalid_field` that names the field and its limit. a longer value already on the machine, set there by its agent, is kept when you save another change. the same goes for a schedule past its limits, and for a preset id over 128 characters.
+
+a machine holds up to 50 processes, because everything about them lives in one configuration document of at most 1 MiB. adding one more is refused with a 409 `too_many_processes`; a machine whose agent already holds more keeps them.
 
 ---
 

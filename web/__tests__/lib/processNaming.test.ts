@@ -35,4 +35,17 @@ describe('nextDuplicateName', () => {
   it('preserves the base name casing and surrounding whitespace', () => {
     expect(nextDuplicateName('My App', [])).toBe('My App (copy)');
   });
+
+  // the server takes a name of at most 200 characters, so a copy of a long one is cut to fit
+  it('cuts a long base name so the copy fits the 200-character name limit', () => {
+    const long = 'a'.repeat(200);
+    expect(nextDuplicateName(long, [long])).toBe(`${'a'.repeat(193)} (copy)`);
+    expect(nextDuplicateName(long, [long, `${'a'.repeat(193)} (copy)`])).toBe(`${'a'.repeat(191)} (copy 2)`);
+  });
+
+  it('never cuts a character in half', () => {
+    const copy = nextDuplicateName(`${'a'.repeat(192)}😀x`, []);
+    expect(copy).toBe(`${'a'.repeat(192)} (copy)`);
+    expect(copy.length).toBeLessThanOrEqual(200);
+  });
 });

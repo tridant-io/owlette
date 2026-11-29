@@ -18,6 +18,7 @@ import { normalizePairPhrase } from '@/lib/pairPhrases';
 import {
   ensureAgentAuthUser,
   fleetSenderOnSite,
+  MACHINE_ID_REFUSAL,
   machineLimitRefusal,
   machineOnSite,
   recordPairing,
@@ -131,7 +132,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       const machineIdResult = sanitizeMachineId(body.machineId);
       if (!machineIdResult.ok) {
         return NextResponse.json(
-          { error: 'Invalid machineId' },
+          { error: MACHINE_ID_REFUSAL },
           { status: 400 }
         );
       }

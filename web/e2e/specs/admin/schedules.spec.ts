@@ -121,6 +121,23 @@ test('creating a preset writes a Firestore doc with valid blocks', async ({ page
   }
 });
 
+// a preset's name and description take the caps a talon's do: the dialog stops typing at each
+test('the preset dialog stops the name at 80 characters and the description at 500', async ({
+  page,
+}) => {
+  await gotoSchedulesForSeededSite(page);
+  await page.getByRole('button', { name: /create preset/i }).click();
+  const dialog = page.getByRole('dialog', { name: /create schedule preset/i });
+  await expect(dialog).toBeVisible();
+
+  const name = dialog.getByLabel('Name', { exact: true });
+  await name.pressSequentially('n'.repeat(90));
+  await expect(name).toHaveValue('n'.repeat(80));
+  const description = dialog.getByLabel('Description', { exact: true });
+  await description.pressSequentially('d'.repeat(510));
+  await expect(description).toHaveValue('d'.repeat(500));
+});
+
 test('deleting a custom preset removes the Firestore doc', async ({ page }) => {
   const presetName = 'Custom to delete';
   const presetId = await seedCustomPreset(presetName);
