@@ -5,7 +5,7 @@
  * for that machine and says why. every other machine keeps it.
  */
 
-import { test, expect, type Page, type Locator } from '@playwright/test';
+import { test, expect, type Page, type Locator } from '../../helpers/test';
 import { getAdminDb } from '../../helpers/emulator';
 import { roleState } from '../../helpers/roles';
 import { seedMachine, setSiteSwoop } from '../../helpers/seed';

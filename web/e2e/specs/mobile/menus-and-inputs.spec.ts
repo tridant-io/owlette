@@ -11,7 +11,7 @@
  * composer types at 16px, below which iOS zooms the page into the field.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { clippedFocusRings } from '../../helpers/focusRing';
 import { recordSlides, slideSettled, twoFrames } from '../../helpers/slide';

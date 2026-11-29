@@ -6,7 +6,7 @@
  * Public page, so no storage state.
  */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '../../helpers/test';
 
 test.use({ storageState: { cookies: [], origins: [] } });
 

@@ -12,7 +12,7 @@
  * keyboard.
  */
 
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '../../helpers/test';
 import type { DocumentData } from 'firebase-admin/firestore';
 import { getAdminDb } from '../../helpers/emulator';
 import { roleState } from '../../helpers/roles';

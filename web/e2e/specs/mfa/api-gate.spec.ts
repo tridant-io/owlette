@@ -6,7 +6,7 @@
  */
 
 import crypto from 'crypto';
-import { test, expect, type APIRequestContext } from '@playwright/test';
+import { test, expect, type APIRequestContext } from '../../helpers/test';
 import { sealData } from 'iron-session';
 import { authenticator } from 'otplib';
 import { AUTH_EMULATOR_URL, getAdminDb } from '../../helpers/emulator';

@@ -5,23 +5,15 @@
  * person's other browsers stay signed in.
  */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '../../helpers/test';
 import { dedicatedUser, seedDedicatedUser } from '../../helpers/coverageSeed';
-import type { TestUser } from '../../helpers/seed';
+import { signIn } from '../../helpers/plans';
 
 const E2E_PORT = Number(process.env.E2E_PORT) || 3100;
 const signedOutUrlPattern = new RegExp(`^http://127\\.0\\.0\\.1:${E2E_PORT}/(login)?$`);
 
 // a user of its own: signing out ends that session for good, and the role fixtures are shared
 test.use({ storageState: { cookies: [], origins: [] } });
-
-async function signIn(page: Page, user: TestUser): Promise<void> {
-  await page.goto('/login');
-  await page.getByLabel(/email/i).fill(user.email);
-  await page.getByLabel(/password/i).first().fill(user.password);
-  await page.getByRole('button', { name: /sign in with email/i }).click();
-  await expect(page).toHaveURL(/\/dashboard/, { timeout: 20_000 });
-}
 
 async function sessionCookie(page: Page): Promise<string> {
   const cookie = (await page.context().cookies()).find((c) => c.name === '__session');

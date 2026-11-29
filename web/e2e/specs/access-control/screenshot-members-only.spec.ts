@@ -6,7 +6,7 @@
  * cannot sign a storage read (screenshot-image.spec.ts).
  */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { TEST_SITES } from '../../helpers/seed';
 import { openScreenshotDialog, removeScreenshotMachine, seedScreenshotMachine } from '../../helpers/screenshotDialog';

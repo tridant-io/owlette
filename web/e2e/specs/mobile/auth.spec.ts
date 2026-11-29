@@ -11,7 +11,7 @@
  * the register test stops at client-side validation, so no account is created.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { assertNoHorizontalOverflow } from '../../helpers/mobile';
 import { dedicatedUser, seedDedicatedUser } from '../../helpers/coverageSeed';
 

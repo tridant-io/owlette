@@ -19,7 +19,7 @@
  */
 
 import crypto from 'node:crypto';
-import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
+import { test, expect, type APIRequestContext, type Page } from '../../helpers/test';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { E2E_CRON_SECRET } from '../../helpers/cron';
 import { getAdminDb } from '../../helpers/emulator';

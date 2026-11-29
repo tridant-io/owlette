@@ -7,7 +7,7 @@
  * 'hello roost' so the digest matches the seeded `siteChunks/{digest}` row
  * that `verifyChunksPresent` reads server-side under OWLETTE_E2E=1.
  */
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { getAdminDb } from '../../helpers/emulator';
 import {

@@ -9,7 +9,7 @@
  *     on /admin/sites for admins and /admin/installers for superadmins
  */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 
 async function openUserMenu(page: Page) {
