@@ -485,12 +485,18 @@ class FirebaseClient:
         is what notices: a machine doc that is gone is a removal.
 
         Held back when the read fails, when the token store names another site
-        or none, as one it could not read does, and while a move onto this
+        or none, as one it could not read does, while a move is being followed
+        (site_move_commands.follow_in_progress), and while a move onto this
         site waits for its confirm: the new site's doc appears only then. The
         next refused write asks again, so holding back costs seconds, while a
         wrong unpair costs a visit to the machine.
         """
+        import site_move_commands
+
         if not _refused_by_the_rules(error) or self.db is None:
+            return False
+        if site_move_commands.follow_in_progress():
+            self.logger.debug("Removal check: a move is being followed")
             return False
         try:
             stored_site, move = self.auth_manager.storage.get_site_and_move()

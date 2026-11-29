@@ -1426,6 +1426,20 @@ class TestRemovalSeenOnARefusedWrite:
         left.assert_not_called()
         assert client._removed is False
 
+    def test_a_refusal_while_a_move_is_followed_is_not_a_removal(self, client, mock_rest_client):
+        # once the server has switched the move and before the new tokens are
+        # stored, a removal from the old site reads like one here: the store
+        # still names that site, with no move
+        import site_move_commands
+        client, report, left = client
+
+        with site_move_commands._follow_lock:
+            client._on_connected()
+
+        left.assert_not_called()
+        assert not self._read_machine_doc(mock_rest_client)
+        report.assert_called()
+
     def test_a_store_that_raises_holds_the_removal_back(self, client, storage):
         client, report, left = client
         storage.get_site_and_move.side_effect = OSError('held open')

@@ -60,6 +60,14 @@ _confirm_lock = threading.Lock()
 _reconcile_due = threading.Event()
 
 
+def follow_in_progress() -> bool:
+    """True while a follow runs. Between the server's switch and the token
+    store write, the old site's copy can be removed while the store still
+    names that site with no move, so the cloud client holds its removal check
+    back meanwhile."""
+    return _follow_lock.locked()
+
+
 def reconcile_due() -> bool:
     """True while a switch could not name its site in config.json: the main
     loop's site check calls reconcile until it lands."""

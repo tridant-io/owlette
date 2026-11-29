@@ -267,6 +267,22 @@ def test_the_request_sends_the_machine_id_percent_encoded(
     assert headers['User-Agent'].endswith(f"; {quote(non_ascii_machine_id, safe='')})")
 
 
+def test_a_follow_is_in_progress_until_it_returns(calls, config):
+    # the cloud client holds removal back meanwhile: between the server's
+    # switch and the token store write, a removal from the old site reads
+    # like one
+    seen = []
+    service = _service(FakeStorage(calls), calls)
+    service.end_hoot = lambda why, wait=False: seen.append(site_move_commands.follow_in_progress())
+
+    assert site_move_commands.follow_in_progress() is False
+    with patch('site_move_commands.requests.post', return_value=_response(200, MOVED)):
+        follow_move(service, MOVE_ID)
+
+    assert seen == [True]
+    assert site_move_commands.follow_in_progress() is False
+
+
 def test_hoot_and_the_fleet_session_end_before_the_credentials_are_written(calls, config):
     # off windows hoot answers its end with an `offline` write on the old
     # site's token, which must go out before the switch
