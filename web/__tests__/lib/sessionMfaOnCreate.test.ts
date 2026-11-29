@@ -162,7 +162,7 @@ describe('resolveMfaOnSessionCreate', () => {
       const decide = (sessionId: string) =>
         resolveMfaOnSessionCreate({
           prev: { ...preservablePrev(), sessionId },
-          resolved: { ...REQUIRED, endedSessions: { 'signed-out': NOW + 60_000 } },
+          resolved: { ...REQUIRED, signedOutSessions: { 'signed-out': NOW + 60_000 } },
           userId: USER,
           now: NOW,
           deviceTrusted: false,

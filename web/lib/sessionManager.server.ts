@@ -31,7 +31,8 @@ import {
   findValidTrustedDevice,
 } from '@/lib/deviceTrust.server';
 import {
-  endSession,
+  accountCutoffs,
+  recordSignOut,
   SESSION_LIFETIME_DAYS,
   type SessionCutoffs,
   sessionRevoked,
@@ -150,7 +151,7 @@ async function resolveMfaStateForUser(userId: string): Promise<{
   mfaRequired: boolean;
   mfaVerified: boolean;
   requiresMfaSetup: boolean;
-} & Omit<SessionCutoffs, 'tokensRevokedAt'>> {
+} & SessionCutoffs> {
   // Doc-not-exists stays fail-soft on purpose: first-login users can hit this
   // before /api/users/bootstrap runs, and with no doc they cannot have MFA.
   const db = getAdminDb();
@@ -167,7 +168,7 @@ async function resolveMfaStateForUser(userId: string): Promise<{
   // ANDing `!enrolled` is a safety belt: a hand-edited doc must never divert an
   // enrolled user into mandatory setup (setup outranks challenge in the proxy).
   const requiresMfaSetup = data?.requiresMfaSetup === true && !enrolled;
-  const cutoffs = { sessionsValidAfter: data?.sessionsValidAfter, endedSessions: data?.endedSessions };
+  const cutoffs = accountCutoffs(data);
   if (enrolled) {
     return { mfaRequired: true, mfaVerified: false, requiresMfaSetup, ...cutoffs };
   }
@@ -614,7 +615,7 @@ export async function destroySession(): Promise<void> {
 
   try {
     if (userId && sessionId && typeof expiresAt === 'number' && expiresAt > Date.now()) {
-      await endSession(userId, sessionId, expiresAt);
+      await recordSignOut(userId, sessionId, expiresAt);
     }
   } finally {
     session.destroy();

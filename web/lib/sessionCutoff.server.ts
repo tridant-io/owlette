@@ -2,7 +2,7 @@
  * Three things end a login session before its expiry:
  * - `users/{uid}.sessionsValidAfter` (epoch ms), set by a factor change (`applyMfaFactorChange`);
  * - Firebase Auth's `tokensValidAfterTime` for the uid, which a password reset or change moves;
- * - signing out, which keeps the session's id in `users/{uid}.endedSessions` (`endSession`).
+ * - signing out, which keeps the session's id in `users/{uid}.signedOutSessions` (`recordSignOut`).
  * The first two end every session minted before them, signing out only that one. An account
  * with none of these keeps every session it has.
  */
@@ -21,16 +21,28 @@ const revocations = new Map<string, { at: number; revokedAt: Promise<number | nu
 /** What ends a session early: the account's two fields and its Firebase revocation. */
 export interface SessionCutoffs {
   sessionsValidAfter?: unknown;
-  endedSessions?: unknown;
+  signedOutSessions?: unknown;
   tokensRevokedAt?: number | null;
+}
+
+/** The cutoffs a `users/{uid}` document holds, with the uid's Firebase revocation when known. */
+export function accountCutoffs(
+  account: FirebaseFirestore.DocumentData | undefined,
+  tokensRevokedAt?: number | null,
+): SessionCutoffs {
+  return {
+    sessionsValidAfter: account?.sessionsValidAfter,
+    signedOutSessions: account?.signedOutSessions,
+    tokensRevokedAt,
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isSignedOut(sessionId: string | undefined, endedSessions: unknown): boolean {
-  return typeof sessionId === 'string' && isRecord(endedSessions) && Object.hasOwn(endedSessions, sessionId);
+function isSignedOut(sessionId: string | undefined, signedOutSessions: unknown): boolean {
+  return typeof sessionId === 'string' && isRecord(signedOutSessions) && Object.hasOwn(signedOutSessions, sessionId);
 }
 
 export function sessionIssuedAt(session: { issuedAt?: number; expiresAt?: number }): number {
@@ -45,7 +57,7 @@ export function sessionRevoked(
 ): boolean {
   const issuedAt = sessionIssuedAt(session);
   return (
-    isSignedOut(session.sessionId, cutoffs.endedSessions) ||
+    isSignedOut(session.sessionId, cutoffs.signedOutSessions) ||
     [cutoffs.sessionsValidAfter, cutoffs.tokensRevokedAt].some(
       (cutoff) => typeof cutoff === 'number' && issuedAt < cutoff,
     )
@@ -57,20 +69,20 @@ export function sessionRevoked(
  * (its expiry), when they would all have lapsed anyway; lapsed ids are dropped as it writes. An
  * account with no user document yet keeps nothing, since a write here would create the document.
  */
-export async function endSession(uid: string, sessionId: string, keepUntil: number): Promise<void> {
+export async function recordSignOut(uid: string, sessionId: string, keepUntil: number): Promise<void> {
   const db = getAdminDb();
   const ref = db.collection('users').doc(uid);
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists) return;
-    const ended = snap.data()?.endedSessions;
+    const ended = snap.data()?.signedOutSessions;
     // a copy of the cookie signing out again must not shorten how long the id is kept
     if (isSignedOut(sessionId, ended)) return;
     const now = Date.now();
     const live = isRecord(ended)
       ? Object.fromEntries(Object.entries(ended).filter(([, until]) => typeof until === 'number' && until > now))
       : {};
-    tx.update(ref, { endedSessions: { ...live, [sessionId]: keepUntil } });
+    tx.update(ref, { signedOutSessions: { ...live, [sessionId]: keepUntil } });
   });
 }
 

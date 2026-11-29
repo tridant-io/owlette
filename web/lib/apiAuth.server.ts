@@ -10,7 +10,7 @@ import {
   sessionClearedMfaChallenge,
 } from '@/lib/mfaEnrollmentGate.server';
 import { deriveMfaEnrolled, readMfaFactors } from '@/lib/mfaFactors.server';
-import { sessionRevoked, tokensRevokedAt } from '@/lib/sessionCutoff.server';
+import { accountCutoffs, sessionRevoked, tokensRevokedAt } from '@/lib/sessionCutoff.server';
 import { resolveSiteAccess, standingOf } from '@/lib/sitePolicy.server';
 import { type Actor, type Capability, hasCapability, isMemberRole, MEMBERS_ONLY_CHANGE, siteStanding } from '@/lib/capabilities';
 import {
@@ -143,12 +143,7 @@ export function assertSessionCurrent(
   account: FirebaseFirestore.DocumentData | undefined,
   revokedAt: number | null,
 ): void {
-  const cutoffs = {
-    sessionsValidAfter: account?.sessionsValidAfter,
-    endedSessions: account?.endedSessions,
-    tokensRevokedAt: revokedAt,
-  };
-  if (sessionRevoked(session, cutoffs)) {
+  if (sessionRevoked(session, accountCutoffs(account, revokedAt))) {
     throw new ApiAuthError(401, 'Unauthorized: Session revoked', { code: 'session_revoked' });
   }
 }

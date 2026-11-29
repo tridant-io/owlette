@@ -176,13 +176,13 @@ describe('signing out', () => {
   });
 
   it('drops the record of sessions that have lapsed when it writes a new one', async () => {
-    users.set(UID, { ...users.get(UID), endedSessions: { lapsed: Date.now() - 1_000 } });
+    users.set(UID, { ...users.get(UID), signedOutSessions: { lapsed: Date.now() - 1_000 } });
     const laptop: Browser = new Map();
     await signIn(laptop);
 
     await signOut(laptop);
 
-    const ended = users.get(UID)?.endedSessions as Record<string, number>;
+    const ended = users.get(UID)?.signedOutSessions as Record<string, number>;
     expect(Object.keys(ended)).toHaveLength(1);
     expect(ended.lapsed).toBeUndefined();
   });
