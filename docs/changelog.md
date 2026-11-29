@@ -11,6 +11,8 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+## [4.2.9] - 2026-11-29
+
 ### added
 
 - **admin** → **swoop** shows each site's owner and filters its sites, as **admin** → **sites** does.
