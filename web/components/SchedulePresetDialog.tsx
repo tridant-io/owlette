@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label';
 import { ScheduleBlocksEditor } from '@/components/ScheduleEditor';
 import WeekSummaryBar from '@/components/WeekSummaryBar';
 import { DEFAULT_SCHEDULE } from '@/lib/scheduleDefaults';
+import { SCHEDULE_PRESET_LIMITS } from '@/lib/processPayloadValidation';
 import { useSchedulePresets, type SchedulePreset } from '@/hooks/useSchedulePresets';
 import type { ScheduleBlock } from '@/hooks/useFirestore';
 import { toast } from '@/lib/toast';
@@ -113,6 +114,7 @@ export default function SchedulePresetDialog({
             <Label htmlFor="schedule-preset-name" className="text-foreground text-sm">Name</Label>
             <Input
               id="schedule-preset-name"
+              maxLength={SCHEDULE_PRESET_LIMITS.name}
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Business Hours, Night Shift"
@@ -124,6 +126,7 @@ export default function SchedulePresetDialog({
             <Label htmlFor="schedule-preset-description" className="text-foreground text-sm">Description</Label>
             <Input
               id="schedule-preset-description"
+              maxLength={SCHEDULE_PRESET_LIMITS.description}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Optional description"

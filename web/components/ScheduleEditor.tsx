@@ -9,7 +9,7 @@ import { Plus, Minus, Trash2, ChevronUp, ChevronDown, Save, Pencil, X } from 'lu
 import type { ScheduleBlock } from '@/hooks/useFirestore';
 import type { SchedulePreset } from '@/hooks/useSchedulePresets';
 import { BLOCK_COLORS, BUILT_IN_PRESETS, ensureBlockColors } from '@/lib/scheduleDefaults';
-import { SCHEDULE_LIMITS } from '@/lib/processPayloadValidation';
+import { SCHEDULE_LIMITS, SCHEDULE_PRESET_LIMITS } from '@/lib/processPayloadValidation';
 import { useAuth } from '@/contexts/AuthContext';
 import { toast } from '@/lib/toast';
 import DayPillSelector from '@/components/DayPillSelector';
@@ -626,6 +626,7 @@ export default function ScheduleEditor({
                             className="absolute left-1/2 top-full z-10 mt-1 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap"
                           >
                             <Input
+                              maxLength={SCHEDULE_PRESET_LIMITS.name}
                               value={editPresetName}
                               onChange={(e) => setEditPresetName(e.target.value)}
                               aria-label="preset name"
@@ -697,6 +698,7 @@ export default function ScheduleEditor({
                 {savingPreset && onCreatePreset && (
                   <form onSubmit={(e) => { e.preventDefault(); handleCreatePreset(); }} className="flex items-center gap-1.5">
                     <Input
+                      maxLength={SCHEDULE_PRESET_LIMITS.name}
                       value={newPresetName}
                       onChange={(e) => setNewPresetName(e.target.value)}
                       placeholder="preset name"

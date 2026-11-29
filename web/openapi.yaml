@@ -12394,8 +12394,8 @@ components:
       type: object
       required: [name]
       properties:
-        name: { type: string }
-        description: { type: string }
+        name: { type: string, maxLength: 80 }
+        description: { type: string, maxLength: 500 }
         blocks:
           type: array
           maxItems: 10
@@ -12412,8 +12412,8 @@ components:
       type: object
       minProperties: 1
       properties:
-        name: { type: string }
-        description: { type: string }
+        name: { type: string, maxLength: 80 }
+        description: { type: string, maxLength: 500 }
         blocks:
           type: array
           maxItems: 10

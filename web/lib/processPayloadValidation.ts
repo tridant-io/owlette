@@ -92,6 +92,8 @@ export const PROCESS_FIELD_MAX_LENGTH: Record<CappedField, number> = {
 // 0.7 MiB of ascii.
 export const MAX_PROCESSES_PER_MACHINE = 50;
 export const SCHEDULE_LIMITS = { blocks: 10, ranges: 10, blockName: 64 } as const;
+// a schedule preset's own words, capped as a talon's are
+export const SCHEDULE_PRESET_LIMITS = { name: 80, description: 500 } as const;
 
 const CREATE_ALLOWED_FIELDS = new Set<string>([
   ...STRING_FIELDS,

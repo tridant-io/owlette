@@ -10,7 +10,7 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { emitMutation } from '@/lib/auditLogClient';
 import type { SiteHandlerContext } from '@/lib/authorizedHandler.server';
-import { SCHEDULE_LIMITS } from '@/lib/processPayloadValidation';
+import { SCHEDULE_LIMITS, SCHEDULE_PRESET_LIMITS } from '@/lib/processPayloadValidation';
 import { siteAuditActor } from './auditActor.server';
 
 /** Time range within a day. Mirrors web/hooks/useFirestore.ts:TimeRange. */
@@ -61,9 +61,19 @@ export function validateSchedulePresetInput(
     if (typeof input.name !== 'string' || input.name.trim().length === 0) {
       throw new SchedulePresetValidationError('name', 'name is required and must be a non-empty string');
     }
+    // the name is stored trimmed, so that is what is measured
+    if (input.name.trim().length > SCHEDULE_PRESET_LIMITS.name) {
+      throw new SchedulePresetValidationError('name', `name must be ${SCHEDULE_PRESET_LIMITS.name} characters or fewer`);
+    }
   }
   if (input.description !== undefined && typeof input.description !== 'string') {
     throw new SchedulePresetValidationError('description', 'description must be a string when provided');
+  }
+  if (input.description !== undefined && input.description.length > SCHEDULE_PRESET_LIMITS.description) {
+    throw new SchedulePresetValidationError(
+      'description',
+      `description must be ${SCHEDULE_PRESET_LIMITS.description} characters or fewer`,
+    );
   }
   if (!allowPartial || input.blocks !== undefined) {
     if (!Array.isArray(input.blocks)) {
