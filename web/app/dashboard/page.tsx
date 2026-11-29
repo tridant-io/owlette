@@ -1092,10 +1092,9 @@ export default function DashboardPage() {
               viewType={viewType}
               onViewChange={handleViewChange}
             >
-              {/* with plans on, deployments can be outside the plan, and the
-                  deployments page was the only way to update; every plan may
-                  update, so the dashboard offers it too. */}
-              {sitePlan.plan?.enforced && isSiteAdmin(currentSiteId) && (
+              {/* every plan may update, and deployments can sit outside the
+                  plan, so the machines list offers it, not only the deploy page. */}
+              {isSiteAdmin(currentSiteId) && (
                 <UpdateOwletteButton siteId={currentSiteId} machines={machines} compact />
               )}
               {!memberLocked && (
