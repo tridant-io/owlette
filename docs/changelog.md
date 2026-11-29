@@ -21,6 +21,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 - a Mac's desktop app that macOS suspended and never resumed is restarted after two minutes. [more](https://owlette.app/docs/agent#on-macos)
 - section titles on the admin panel's site settings, alerts, hoot and issue pages read larger than the settings under them.
 - deleting your account no longer unpairs the machines you paired on sites you don't own. [more](https://owlette.app/docs/dashboard/account-settings#danger-zone)
+- admin → alerts no longer goes blank while a site's rules load, which also lost an address being typed into activity emails.
 
 ## [4.2.8] - 2026-11-28
 

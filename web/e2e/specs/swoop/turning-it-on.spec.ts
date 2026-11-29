@@ -8,7 +8,7 @@
  * still lands on the switch.
  */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '../../helpers/test';
 import { getAdminDb } from '../../helpers/emulator';
 import { roleState } from '../../helpers/roles';
 import { seedMachine, setSiteSwoop } from '../../helpers/seed';

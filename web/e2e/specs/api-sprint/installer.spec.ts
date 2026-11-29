@@ -11,7 +11,7 @@
  * The storage object is stubbed directly so finalize's `file.exists()` passes.
  */
 import crypto from 'crypto';
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { mintApiKey, revokeApiKey, authHeaders, type MintedApiKey } from '../../helpers/apiKey';
 import { getAdminDb } from '../../helpers/emulator';
 

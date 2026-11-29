@@ -13,7 +13,7 @@
  * surface, not the pairing backend.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { assertNoHorizontalOverflow } from '../../helpers/mobile';
 import { roleState } from '../../helpers/roles';
 import { revokeMembership, seedMemberRow, TEST_SITES, TEST_USERS } from '../../helpers/seed';

@@ -163,7 +163,8 @@ export default function AlertsPage() {
   // admin moved to another site must not show, or be saved again, under that one
   const [loaded, setLoaded] = useState<{ siteId: string; rules: AlertRule[] }>({ siteId: '', rules: [] });
   const rules = loaded.siteId === selectedSiteId ? loaded.rules : NO_RULES;
-  const [loading, setLoading] = useState(false);
+  // the selected site's rules have not come back yet
+  const loading = Boolean(db) && selectedSiteId !== '' && loaded.siteId !== selectedSiteId;
   const [saving, setSaving] = useState(false);
 
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -191,30 +192,31 @@ export default function AlertsPage() {
     }
   }, [sites, selectedSiteId, lastSiteId]);
 
-  const fetchRules = useCallback(async (siteId: string) => {
-    if (!db || !siteId) return;
-    setLoading(true);
-    try {
-      const alertsRef = doc(db, 'sites', siteId, 'settings', 'alerts');
-      const snap = await getDoc(alertsRef);
-      if (snap.exists() && Array.isArray(snap.data()?.rules)) {
-        setLoaded({ siteId, rules: snap.data().rules as AlertRule[] });
-      } else {
+  // a read for a site the admin has since left is dropped, whichever order the reads
+  // come back in, so it can neither end the wait for the one now selected nor stand in
+  // for its rules
+  useEffect(() => {
+    if (!db || !selectedSiteId) return;
+    const firestore = db;
+    const siteId = selectedSiteId;
+    let cancelled = false;
+    (async () => {
+      try {
+        const snap = await getDoc(doc(firestore, 'sites', siteId, 'settings', 'alerts'));
+        const stored = snap.exists() ? snap.data()?.rules : undefined;
+        if (!cancelled) setLoaded({ siteId, rules: Array.isArray(stored) ? (stored as AlertRule[]) : [] });
+      } catch (err: unknown) {
+        if (cancelled) return;
+        console.error('Failed to fetch alert rules:', err);
+        toast.error('Failed to load alert rules');
+        // as before, a failed read shows the site with no rules
         setLoaded({ siteId, rules: [] });
       }
-    } catch (err: unknown) {
-      console.error('Failed to fetch alert rules:', err);
-      toast.error('Failed to load alert rules');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (selectedSiteId) {
-      fetchRules(selectedSiteId);
-    }
-  }, [selectedSiteId, fetchRules]);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSiteId]);
 
   // Persist rules through the site-scoped API.
   // resolves false when the save failed, so callers don't confirm a change that didn't land.
@@ -348,17 +350,6 @@ export default function AlertsPage() {
     if (await saveRules(updatedRules)) toast.success(`Preset "${preset.name}" added`);
   };
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="flex items-center gap-3 text-foreground">
-          <Loader2 className="h-6 w-6 animate-spin" />
-          <span>loading alert rules...</span>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="p-4 sm:p-6 md:p-8">
       <div className="max-w-screen-2xl mx-auto">
@@ -414,7 +405,7 @@ export default function AlertsPage() {
               <UpgradeGate flag="control" siteId={selectedSiteId} feature="alert rules" variant="inline">
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="outline" className="hover:bg-accent! hover:text-foreground! cursor-pointer" disabled={saving}>
+                    <Button variant="outline" className="hover:bg-accent! hover:text-foreground! cursor-pointer" disabled={saving || loading}>
                       <Zap className="h-4 w-4 mr-2" />
                       presets
                     </Button>
@@ -435,7 +426,7 @@ export default function AlertsPage() {
               )}
             </>
           }
-          actions={!rulesGated && !memberLocked && <CompactButton icon={Plus} label="create rule" onClick={openCreateDialog} disabled={saving} />}
+          actions={!rulesGated && !memberLocked && <CompactButton icon={Plus} label="create rule" onClick={openCreateDialog} disabled={saving || loading} />}
         />
 
         {/* the built-in alerts are each person's own emails, the same on every site (owner, 2026-11-11) */}
@@ -458,6 +449,15 @@ export default function AlertsPage() {
 
         <h2 className={cn(SECTION_TITLE_CLASS, 'mb-3 text-foreground')}>custom rules</h2>
         <MemberLockSection siteId={selectedSiteId}>
+
+        {/* only the rules wait for their site: the sections above stay as they are,
+            with whatever is being typed into them */}
+        {loading && (
+          <div className="flex items-center justify-center gap-3 py-10 sm:py-16 text-muted-foreground">
+            <Loader2 className="h-5 w-5 animate-spin" />
+            <span className="text-sm">loading alert rules...</span>
+          </div>
+        )}
 
         {/* Empty state */}
         {rules.length === 0 && !loading && (
