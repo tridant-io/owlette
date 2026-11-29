@@ -146,6 +146,11 @@ def _os_identity() -> Dict[str, str]:
     }
 
 
+def _refused_by_the_rules(error: Exception) -> bool:
+    """Whether a Firestore request failed because the rules refused it (403)."""
+    return getattr(getattr(error, 'response', None), 'status_code', None) == 403
+
+
 class FirebaseClient:
     """
     Main Firebase client for Owlette agent.
@@ -156,8 +161,12 @@ class FirebaseClient:
     """
 
     # Class-level because the heartbeat and keep-awake tests build the client
-    # with __new__ and skip __init__. See _on_removed_from_site.
+    # with __new__ and skip __init__. See _on_removed_from_site and
+    # _start_owed_inventory_sync.
     _removed = False
+    # the config listener and a refused heartbeat can notice a removal at once
+    _removal_lock = threading.Lock()
+    _inventory_sync_owed = False
 
     def __init__(self, auth_manager: AuthManager, project_id: str, site_id: str, config_cache_path: str = "config/firebase_cache.json"):
         """
@@ -261,6 +270,9 @@ class FirebaseClient:
 
         # Track last synced software inventory hash to prevent unnecessary writes
         self._last_software_inventory_hash: Optional[str] = None
+        # The start-up inventory sync, owed until the first heartbeat lands.
+        self._inventory_sync_owed = True
+        self._inventory_sync_lock = threading.Lock()
 
         # Wall-clock secs of the last landed heartbeat write (presence or metrics
         # — both carry lastHeartbeat); 0.0 until one lands.
@@ -370,7 +382,10 @@ class FirebaseClient:
             # round trip or (in _ensure_profile) tens of seconds of WMI and
             # sensor work, so this keeps time-to-online = connect time. Mirrored
             # in start(); do not reorder.
-            self._update_presence(True)
+            # removal_check here and in the metrics loop, not in start(): this
+            # runs on the reconnect thread, start() on the service's own, and
+            # a refusal in start() reconnects straight into here
+            self._update_presence(True, removal_check=True)
             self.logger.debug("Heartbeat sent after connection")
 
             self._fetch_site_metadata()
@@ -380,7 +395,7 @@ class FirebaseClient:
             self._ensure_profile()
 
             metrics = shared_utils.get_system_metrics()
-            self._upload_metrics(metrics)
+            self._upload_metrics(metrics, removal_check=True)
             self.logger.debug("Initial metrics uploaded after connection")
         except Exception as e:
             self.logger.error(f"Failed to send initial data after connection: {e}")
@@ -401,7 +416,8 @@ class FirebaseClient:
 
     def _on_removed_from_site(self):
         """The dashboard removed this machine: its config doc, deleted in the
-        same batch as the machine doc, vanished from under the config listener.
+        same batch as the machine doc, vanished from under the config listener,
+        or a refused write found the machine doc gone (_left_after_refusal).
 
         Removal deletes the refresh token too, but the access token is good for
         up to an hour, and every heartbeat, presence and health write upserts,
@@ -432,9 +448,10 @@ class FirebaseClient:
                 f"This machine's config on site {self.site_id} is gone, but it now "
                 f"belongs to {configured_site} (a site move) - not leaving the site")
             return
-        if self._removed:
-            return
-        self._removed = True
+        with self._removal_lock:
+            if self._removed:
+                return
+            self._removed = True
         self.logger.warning(
             "This machine was removed from the site on the dashboard - "
             "stopping all cloud writes")
@@ -459,6 +476,51 @@ class FirebaseClient:
             self.logger.info("Removed machine: deleted the row a late heartbeat may have written back")
         except Exception as e:
             self.logger.warning(f"Removed machine: could not delete the row again, it may linger offline: {e}")
+
+    def _left_after_refusal(self, error: Exception) -> bool:
+        """Whether a refused write to this machine's doc meant the dashboard
+        removed the machine. If it did, leave the site and return True.
+
+        The token may update this machine's doc but never create it, so once a
+        removal has deleted the doc, every write to it is refused. The
+        reconnect a refusal starts restarts the config listener, and a new
+        listener never reports a config doc that is already gone, so this read
+        is what notices: a machine doc that is gone is a removal.
+
+        Held back when the read fails, when the token store names another site
+        or none, as one it could not read does, while a move is being followed
+        (site_move_commands.follow_in_progress), and while a move onto this
+        site waits for its confirm: the new site's doc appears only then. The
+        next refused write asks again, so holding back costs seconds, while a
+        wrong unpair costs a visit to the machine.
+        """
+        import site_move_commands
+
+        if not _refused_by_the_rules(error) or self.db is None:
+            return False
+        if site_move_commands.follow_in_progress():
+            self.logger.debug("Removal check: a move is being followed")
+            return False
+        try:
+            stored_site, move = self.auth_manager.storage.get_site_and_move()
+        except Exception as e:
+            self.logger.debug(f"Removal check: could not read the token store: {e}")
+            return False
+        if stored_site != self.site_id:
+            return False
+        if move and move.get('phase') == 'switched' and move.get('target') == self.site_id:
+            self.logger.debug("Removal check: a move onto this site waits for its confirm")
+            return False
+        try:
+            machine_doc = self.db.get_document(
+                f"sites/{self.site_id}/machines/{self.machine_id}", _suppress_logging=True)
+        except Exception as e:
+            self.logger.debug(f"Removal check: could not read the machine doc: {e}")
+            return False
+        if machine_doc is not None:
+            return False
+        self._on_removed_from_site()
+        return self._removed
 
     # Thread Factories (for ConnectionManager supervision)
 
@@ -722,18 +784,8 @@ class FirebaseClient:
             self._seed_seen_commands()
             self.connection_manager._restart_all_threads()
             self.logger.debug("Listener threads started (supervised by ConnectionManager)")
-
-            # Backgrounded: inventory enumeration is slow
-            def _sync_inventory_bg():
-                try:
-                    self._sync_software_inventory(force=True)
-                    self.logger.info("Initial software inventory synced to Firestore")
-                except Exception as e:
-                    self.logger.error(f"Failed to sync initial software inventory: {e}")
-            threading.Thread(target=_sync_inventory_bg, daemon=True, name="InventorySync").start()
         else:
             self.logger.warning("Listener threads NOT started (offline mode)")
-            self.logger.warning("Software inventory NOT synced (offline mode)")
 
     def _seed_seen_commands(self):
         """Pre-populate _seen_commands from the completed doc on startup.
@@ -882,7 +934,7 @@ class FirebaseClient:
                         # This IS the heartbeat: _upload_metrics writes online +
                         # lastHeartbeat. Keep upload_ok — see report_success below.
                         metrics = shared_utils.get_system_metrics()
-                        upload_ok = self._upload_metrics(metrics)
+                        upload_ok = self._upload_metrics(metrics, removal_check=True)
 
                         # Canonical last_alive refresh; the next startup classifier
                         # measures the "last seen alive" gap from it.
@@ -1134,8 +1186,10 @@ class FirebaseClient:
         except Exception as e:
             self.logger.debug(f"[HEALTH] Failed to write health to Firestore: {e}")
 
-    def _update_presence(self, online: bool):
-        """Update machine presence/heartbeat in Firestore."""
+    def _update_presence(self, online: bool, removal_check: bool = False):
+        """Update machine presence/heartbeat in Firestore. With removal_check,
+        a refused write first asks whether the machine was removed
+        (_left_after_refusal)."""
         if not self.connected or not self.db:
             return
 
@@ -1162,6 +1216,8 @@ class FirebaseClient:
 
         except Exception as e:
             self.logger.error(f"Error updating presence: {e}")
+            if removal_check and self._left_after_refusal(e):
+                return
             self.connection_manager.report_error(e, "Presence update")
 
     # Hardware Profile (schemaVersion 1)
@@ -1555,8 +1611,9 @@ class FirebaseClient:
             .collection('machines').document(self.machine_id).set(self._asleep_fields(), merge=True)
         self.logger.info("Machine marked asleep in Firestore")
 
-    def _upload_metrics(self, metrics: Dict[str, Any]) -> bool:
-        """Upload system metrics to Firestore.
+    def _upload_metrics(self, metrics: Dict[str, Any], removal_check: bool = False) -> bool:
+        """Upload system metrics to Firestore. With removal_check, a refused
+        write first asks whether the machine was removed (_left_after_refusal).
 
         The `metrics` argument provides the lean in-line dict from
         shared_utils.get_system_metrics_with_config (memory + processes).
@@ -1664,12 +1721,37 @@ class FirebaseClient:
             })
 
             self._last_heartbeat_time = time.time()
-            return True
 
         except Exception as e:
             self.logger.error(f"Error uploading metrics: {e}")
+            if removal_check and self._left_after_refusal(e):
+                return False
             self.connection_manager.report_error(e, "Metrics upload")
             return False
+
+        self._start_owed_inventory_sync()
+        return True
+
+    def _start_owed_inventory_sync(self):
+        """Start the start-up installed-software sync, once, after the first
+        heartbeat that lands: the machine doc exists then, so the sync's
+        writes are not refused. On a moved machine's new site the doc appears
+        only at the move's confirm. Backgrounded: inventory enumeration is slow.
+        """
+        if not self._inventory_sync_owed:
+            return
+        with self._inventory_sync_lock:
+            if not self._inventory_sync_owed:
+                return
+            self._inventory_sync_owed = False
+
+        def _sync_inventory_bg():
+            try:
+                self._sync_software_inventory(force=True)
+                self.logger.info("Initial software inventory synced to Firestore")
+            except Exception as e:
+                self.logger.error(f"Failed to sync initial software inventory: {e}")
+        threading.Thread(target=_sync_inventory_bg, daemon=True, name="InventorySync").start()
 
     # Fast (<30s) and concurrency-safe. cancel_sync, cancel_mcp_tool and
     # cancel_installation MUST stay on this lane or they serialise behind the

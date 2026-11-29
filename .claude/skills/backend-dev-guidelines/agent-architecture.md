@@ -216,7 +216,7 @@ FirebaseClient
 - `start()` / `stop()` — lifecycle management
 - `register_command_callback(fn)` — service registers command handler
 - `register_config_update_callback(fn)` — service registers config handler
-- `register_removed_callback(fn)` — service registers what leaves the site once the dashboard removed this machine (its config doc vanished); the client stops every write and deletes its row again
+- `register_removed_callback(fn)` — service registers what leaves the site once the dashboard removed this machine (its config doc vanished, or a refused heartbeat found its machine doc gone); the client stops every write and deletes its row again
 - `log_event(action, level, process_name=None, details=None, ...)` — log events for web dashboard
 - `send_process_alert(process_name, error_message, event_type)` — fire-and-forget alert via `/api/agent/alert` (daemon thread, non-blocking)
 - `finish_command(cmd_id, cmd_data, result)` / `update_command_progress(...)` — terminal and progress writes for commands

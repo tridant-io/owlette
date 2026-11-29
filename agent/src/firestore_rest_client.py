@@ -55,6 +55,16 @@ SERVER_TIMESTAMP = "SERVER_TIMESTAMP"
 # afford it.
 DEFAULT_REQUEST_TIMEOUT = 30
 
+def _says_not_found(response) -> bool:
+    """Whether a 404 is Firestore's own NOT_FOUND error body."""
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    error = body.get('error') if isinstance(body, dict) else None
+    return isinstance(error, dict) and error.get('status') == 'NOT_FOUND'
+
+
 def timestamp_to_ms(value) -> int:
     """Convert a Firestore timestamp value to epoch milliseconds.
 
@@ -300,13 +310,16 @@ class FirestoreRestClient:
             _suppress_logging: If True, don't log errors (used by listener loops)
 
         Returns:
-            Document data as dict, or None if not found
+            Document data as dict, or None if not found. A 404 counts as not
+            found only when Firestore says NOT_FOUND: any other 404 (a proxy's
+            page, say) raises, since a missing config or machine doc is a
+            removal.
         """
         try:
             url = f"{self.base_url}/{path}"
             response = self.session.get(url, headers=self._get_auth_headers(), timeout=self.request_timeout)
 
-            if response.status_code == 404:
+            if response.status_code == 404 and _says_not_found(response):
                 logger.debug(f"Document not found: {path}")
                 return None
 
@@ -319,8 +332,6 @@ class FirestoreRestClient:
             return self._from_firestore_document(doc)
 
         except requests.exceptions.HTTPError as e:
-            if e.response.status_code == 404:
-                return None
             if not _suppress_logging:
                 logger.error(f"HTTP error getting document {path}: {e}")
             raise

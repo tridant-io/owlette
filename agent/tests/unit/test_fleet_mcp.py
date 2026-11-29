@@ -22,6 +22,7 @@ import sys
 import time
 import uuid
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 import requests
@@ -280,6 +281,19 @@ def test_with_a_session_the_server_catalog_follows_fleet_status(session, api, fl
     assert request['headers']['Authorization'] == f'Bearer {TOKEN}'
     assert request['headers']['User-Agent'].startswith('Owlette-Agent/')
     assert request['headers']['User-Agent'].endswith(f'; {MACHINE_ID})')
+
+
+def test_a_request_sends_the_machine_id_percent_encoded(
+    data_root, api, fleet, non_ascii_machine_id, http_client_sends,
+):
+    # http.client sends header values as latin-1: a raw `展示-01` never left
+    write_session(machineId=non_ascii_machine_id)
+
+    list_tools(fleet)
+
+    headers = api.requests[0]['headers']
+    http_client_sends(headers)
+    assert headers['User-Agent'].endswith(f"; {quote(non_ascii_machine_id, safe='')})")
 
 
 @pytest.mark.parametrize('answer, why', [

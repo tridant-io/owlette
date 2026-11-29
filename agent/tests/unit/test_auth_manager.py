@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch, PropertyMock
 import logging
 import time
 import json
+from urllib.parse import quote
 
 import osadapter
 import secure_storage
@@ -398,3 +399,24 @@ class TestApiBase:
         """A refresh token must never be sent to a host outside owlette.app."""
         with pytest.raises(ValueError, match="attacker.example"):
             AuthManager(api_base="https://attacker.example/api", machine_id="TEST-MACHINE", storage=storage)
+
+
+# TestUserAgent — the machine id rides the User-Agent of every refresh
+class TestUserAgent:
+    def test_the_refresh_sends_the_machine_id_percent_encoded(
+        self, storage, non_ascii_machine_id, http_client_sends,
+    ):
+        """http.client sends header values as latin-1, so a raw `展示-01`
+        failed every refresh once the first access token ran out."""
+        am = AuthManager(api_base="https://owlette.app/api", machine_id=non_ascii_machine_id, storage=storage)
+        response = MagicMock()
+        response.status_code = 200
+        response.json.return_value = {"accessToken": "fresh-token", "expiresIn": 3600}
+
+        with patch("requests.post", return_value=response) as post:
+            am.refresh_access_token()
+
+        headers = post.call_args.kwargs["headers"]
+        http_client_sends(headers)
+        assert headers["User-Agent"].endswith(f"; {quote(non_ascii_machine_id, safe='')})")
+        assert post.call_args.kwargs["json"]["machineId"] == non_ascii_machine_id
