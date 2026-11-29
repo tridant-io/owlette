@@ -1,6 +1,7 @@
 """Tests for firebase_client.py — high-level Firebase client (presence, metrics, commands)."""
 
 import pytest
+import requests
 from unittest.mock import MagicMock, patch, PropertyMock
 import logging
 import threading
@@ -1032,9 +1033,10 @@ class TestSendDisplayAlert:
 # TestRemovedFromSite — the dashboard deleted this machine (#326)
 class TestRemovedFromSite:
     """The config doc goes in the same batch as the machine doc, so the config
-    listener seeing it vanish is the removal signal. Before this, nothing in
-    the agent ever noticed: it kept writing on its access token and each
-    heartbeat upserted the deleted row straight back."""
+    listener seeing it vanish is one removal signal; a refused write that finds
+    the machine doc gone is the other (TestRemovalSeenOnARefusedWrite). Before
+    this, nothing in the agent ever noticed: it kept writing on its access
+    token and each heartbeat upserted the deleted row straight back."""
 
     @pytest.fixture
     def connected_client(self, firebase_client, mock_rest_client):
@@ -1200,3 +1202,239 @@ class TestRemovedFromSite:
 
         left.assert_called_once()
         assert client._removed is True
+
+
+def _refused():
+    """What the REST client raises when the rules refuse a request."""
+    response = requests.Response()
+    response.status_code = 403
+    return requests.exceptions.HTTPError('403 Client Error: Forbidden', response=response)
+
+
+MACHINE_DOC = 'sites/test-site/machines/TEST-MACHINE'
+CONFIG_DOC = 'config/test-site/machines/TEST-MACHINE'
+
+
+class _EndingClock:
+    """firebase_client's `time`, whose sleep ends the metrics loop after
+    `passes` sleeps."""
+
+    def __init__(self, client, passes=2):
+        self.client = client
+        self.passes = passes
+        self.slept = 0
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+    def sleep(self, seconds):
+        self.slept += 1
+        if self.slept >= self.passes:
+            self.client.running = False
+
+
+class TestRemovalSeenOnARefusedWrite:
+    """The token may update this machine's doc but never create it, so once a
+    removal deleted the doc every heartbeat is refused. The refusal's
+    reconnect restarts the config listener, and a new listener never reports
+    a config doc that is already gone: the machine stayed paired until its
+    token refresh was refused, up to an hour later. A refused write on the
+    reconnect or the heartbeat reads the machine doc, and a doc that is gone
+    is the removal."""
+
+    @pytest.fixture
+    def docs(self):
+        """The documents the client reads back, by path: the machine doc is
+        gone, as after a removal."""
+        return {}
+
+    @pytest.fixture
+    def storage(self, mock_auth_manager):
+        """A token store holding this site's credentials and no move."""
+        storage = MagicMock()
+        storage.get_site_id.return_value = 'test-site'
+        storage.get_move.return_value = None
+        mock_auth_manager.storage = storage
+        return storage
+
+    @pytest.fixture
+    def machine_ref(self, mock_rest_client):
+        """The machine doc's reference, as presence and the heartbeat reach it."""
+        return (mock_rest_client.collection.return_value.document.return_value
+                .collection.return_value.document.return_value)
+
+    @pytest.fixture
+    def client(self, firebase_client, mock_rest_client, machine_ref, storage, docs):
+        """A started client whose writes to its machine doc are refused;
+        yields (client, report_error, the removal callback)."""
+        firebase_client.running = True
+        firebase_client.connection_manager._state = ConnectionState.CONNECTED
+        machine_ref.set.side_effect = _refused()
+        machine_ref.update.side_effect = _refused()
+        mock_rest_client.get_document.side_effect = lambda path, *args, **kwargs: docs.get(path)
+        left = MagicMock()
+        firebase_client.register_removed_callback(left)
+        with patch.object(firebase_client.connection_manager, 'report_error') as report, \
+             patch.object(firebase_client, '_fetch_site_metadata'), \
+             patch.object(firebase_client, '_ensure_profile', return_value=None), \
+             patch.object(firebase_client, '_ensure_display_profile', return_value=None), \
+             patch('firebase_client.shared_utils.get_system_metrics',
+                   return_value={'memory': {}, 'processes': {}}), \
+             patch('session_state.update_alive'):
+            yield firebase_client, report, left
+
+    @staticmethod
+    def _read_machine_doc(mock_rest_client):
+        return any(call.args[0] == MACHINE_DOC for call in mock_rest_client.get_document.call_args_list)
+
+    def test_a_refused_presence_on_reconnect_with_the_doc_gone_leaves_the_site(
+        self, client, mock_rest_client,
+    ):
+        client, report, left = client
+
+        client._on_connected()
+
+        left.assert_called_once()
+        assert 'removed from the site' in left.call_args.args[0]
+        assert client._removed is True
+        assert client.connected is False
+        report.assert_not_called()
+        mock_rest_client.delete_document.assert_called_once_with(MACHINE_DOC)
+
+    def test_a_refused_heartbeat_with_the_doc_gone_leaves_the_site(self, client):
+        client, report, left = client
+
+        with patch('firebase_client.time', _EndingClock(client)):
+            client._metrics_loop()
+
+        left.assert_called_once()
+        assert client._removed is True
+        report.assert_not_called()
+
+    def test_a_refused_write_from_start_only_reports(self, client, mock_rest_client):
+        # start() runs on the service's own thread, at a reinit from the 5s
+        # loop; its refusal reconnects, and the reconnect checks
+        client, report, left = client
+
+        client._update_presence(True)
+        client._upload_metrics({'memory': {}, 'processes': {}})
+
+        assert not self._read_machine_doc(mock_rest_client)
+        left.assert_not_called()
+        assert report.call_count == 2
+
+    @pytest.mark.parametrize('error', [
+        RuntimeError('firestore unavailable'),
+        requests.exceptions.ConnectionError('offline'),
+    ])
+    def test_a_write_that_failed_for_another_reason_only_reports(
+        self, client, mock_rest_client, machine_ref, error,
+    ):
+        client, report, left = client
+        machine_ref.set.side_effect = error
+        machine_ref.update.side_effect = error
+
+        client._on_connected()
+
+        assert not self._read_machine_doc(mock_rest_client)
+        left.assert_not_called()
+        report.assert_called()
+
+    @pytest.mark.parametrize('machine_doc', [{}, {'online': True}])
+    def test_a_machine_doc_that_is_there_is_not_a_removal(self, client, docs, machine_doc):
+        # {} is a doc with no fields, not a missing one
+        client, report, left = client
+        docs[MACHINE_DOC] = machine_doc
+
+        client._on_connected()
+
+        left.assert_not_called()
+        assert client._removed is False
+        report.assert_called()
+
+    def test_a_missing_config_doc_at_first_start_is_not_a_removal(self, client, docs):
+        # a fresh pairing has its machine doc from the server, and no config
+        # doc until the agent seeds it
+        client, report, left = client
+        docs[MACHINE_DOC] = {'machineId': 'TEST-MACHINE'}
+        assert CONFIG_DOC not in docs
+
+        client._on_connected()
+
+        left.assert_not_called()
+        assert client._removed is False
+
+    def test_a_move_onto_this_site_awaiting_its_confirm_is_not_a_removal(
+        self, client, storage, mock_rest_client,
+    ):
+        # the new site's machine doc appears only at the move's confirm, so
+        # its writes are refused for the 15-30s before it
+        client, report, left = client
+        storage.get_move.return_value = {
+            'moveId': 'site-a:TEST-MACHINE', 'phase': 'switched',
+            'source': 'site-a', 'target': 'test-site',
+        }
+
+        client._on_connected()
+
+        left.assert_not_called()
+        assert not self._read_machine_doc(mock_rest_client)
+        report.assert_called()
+
+    def test_a_move_to_another_site_does_not_hold_the_removal_back(self, client, storage):
+        # a move left behind by a later pairing to this site
+        client, report, left = client
+        storage.get_move.return_value = {
+            'moveId': 'test-site:TEST-MACHINE', 'phase': 'switched',
+            'source': 'test-site', 'target': 'site-b',
+        }
+
+        client._on_connected()
+
+        left.assert_called_once()
+
+    @pytest.mark.parametrize('stored_site', ['site-b', None])
+    def test_a_store_naming_another_site_or_none_holds_the_removal_back(
+        self, client, storage, mock_rest_client, stored_site,
+    ):
+        # another site: a client left on the site a move just left. none: a
+        # store that could not be read, which reads as holding no move too
+        client, report, left = client
+        storage.get_site_id.return_value = stored_site
+
+        client._on_connected()
+
+        left.assert_not_called()
+        assert not self._read_machine_doc(mock_rest_client)
+
+    def test_a_store_that_raises_holds_the_removal_back(self, client, storage):
+        client, report, left = client
+        storage.get_move.side_effect = OSError('held open')
+
+        client._on_connected()
+
+        left.assert_not_called()
+        report.assert_called()
+
+    @pytest.mark.parametrize('error', [_refused(), requests.exceptions.ConnectionError('offline')])
+    def test_a_read_that_fails_holds_the_removal_back(self, client, mock_rest_client, error):
+        client, report, left = client
+        mock_rest_client.get_document.side_effect = error
+
+        client._on_connected()
+
+        left.assert_not_called()
+        assert client._removed is False
+        report.assert_called()
+
+    def test_a_config_naming_another_site_reports_the_refusal(self, client):
+        # _on_removed_from_site holds a move's old site back; the refusal is
+        # then an ordinary error
+        client, report, left = client
+
+        with patch('firebase_client.shared_utils.read_config',
+                   side_effect=lambda keys=None, **_: 'site-b' if keys == ['firebase', 'site_id'] else None):
+            client._on_connected()
+
+        left.assert_not_called()
+        report.assert_called()
