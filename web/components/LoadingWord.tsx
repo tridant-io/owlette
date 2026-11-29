@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { getLoadingWord } from '@/lib/loadingWords';
-import { useServerAnswering } from '@/contexts/ServerAnsweringContext';
+import { SERVER_RETRYING_MESSAGE, useServerAnswering } from '@/contexts/ServerAnsweringContext';
 
 /**
  * Renders a random industry-flavoured loading verb (e.g. "cooking...", "rendering...").
@@ -13,5 +13,5 @@ import { useServerAnswering } from '@/contexts/ServerAnsweringContext';
 export function LoadingWord() {
   const [word] = useState(getLoadingWord);
   const answering = useServerAnswering();
-  return <span suppressHydrationWarning>{answering ? `${word}...` : "can't reach the server, retrying..."}</span>;
+  return <span suppressHydrationWarning>{answering ? `${word}...` : SERVER_RETRYING_MESSAGE}</span>;
 }
