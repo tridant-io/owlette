@@ -6,6 +6,7 @@
 import { NextResponse } from 'next/server';
 import * as Sentry from '@sentry/nextjs';
 import { MEMBERS_ONLY_CHANGE } from '@/lib/capabilities';
+import { describeErrorForLog } from '@/lib/logSanitize';
 
 /** Public identifiers clients switch on — keep stable across versions. */
 export const ProblemType = {
@@ -121,12 +122,12 @@ export function problemFromError(
   // Server-side only; never surfaces to the client.
   if (err instanceof Error) {
     Sentry.captureException(err, { tags: { context, surface: 'v2-api' } });
-    console.error(`[v2-api error - ${context}]`, err.message, err.stack);
+    console.error(`[v2-api error - ${context}]`, describeErrorForLog(err));
   } else {
     Sentry.captureMessage(`non-error thrown: ${String(err).slice(0, 200)}`, {
       tags: { context, surface: 'v2-api' },
     });
-    console.error(`[v2-api non-error - ${context}]`, err);
+    console.error(`[v2-api non-error - ${context}]`, describeErrorForLog(err));
   }
   return problem({
     type: ProblemType.Internal,

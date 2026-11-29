@@ -857,8 +857,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUserDocUid(null);
         setLoading(false);
         if (involuntary) {
-          toast.error('Session Expired', {
-            description: 'You were signed out. Please sign in again.',
+          toast.error('session expired', {
+            description: 'you were signed out. please sign in again.',
           });
         }
       }
@@ -982,7 +982,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       if (!auth) {
         const error = new Error('Firebase authentication is not configured.');
-        toast.error('Authentication Error', {
+        toast.error('authentication error', {
           description: 'Firebase is not configured properly.',
         });
         throw error;
@@ -994,8 +994,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const confirmed = await destroySessionCookie();
       await firebaseSignOut(auth);
       if (confirmed) {
-        toast.success('Signed Out', {
-          description: 'You have been signed out successfully.',
+        toast.success('signed out', {
+          description: 'you have been signed out successfully.',
         });
       } else {
         // this browser is out either way, but a copy of its cookie keeps working until the
@@ -1009,7 +1009,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Leave the flag armed only for a sign-out that actually happened.
       intentionalSignOutRef.current = false;
       const friendlyMessage = handleError(error);
-      toast.error('Sign Out Failed', {
+      toast.error('sign-out failed', {
         description: friendlyMessage,
       });
       throw error; // Re-throw so calling component can handle it
@@ -1020,8 +1020,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       if (!auth?.currentUser) {
         const error = new Error('No user is currently signed in.');
-        toast.error('Update Failed', {
-          description: 'You must be signed in to update your profile.',
+        toast.error('update failed', {
+          description: 'you must be signed in to update your profile.',
         });
         throw error;
       }
@@ -1030,8 +1030,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (!displayName) {
         const error = new Error('Please provide at least a first or last name.');
-        toast.error('Update Failed', {
-          description: 'Please provide at least a first or last name.',
+        toast.error('update failed', {
+          description: 'please provide at least a first or last name.',
         });
         throw error;
       }
@@ -1042,8 +1042,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // `!user` guard waves through.
       setUser(auth.currentUser ? { ...auth.currentUser } : null);
 
-      toast.success('Profile Updated', {
-        description: 'Your profile has been updated successfully.',
+      toast.success('profile updated', {
+        description: 'your profile has been updated successfully.',
       });
     } catch (error: unknown) {
       // Session ended mid-update — the listener already told the user; not a defect.
@@ -1051,7 +1051,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw error;
       }
       const friendlyMessage = handleError(error);
-      toast.error('Update Failed', {
+      toast.error('update failed', {
         description: friendlyMessage,
       });
       throw error;
@@ -1091,10 +1091,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       setUser(auth.currentUser ? { ...auth.currentUser } : null);
 
-      toast.success(photoBlob ? 'Photo Updated' : 'Photo Removed', {
+      toast.success(photoBlob ? 'photo updated' : 'photo removed', {
         description: photoBlob
-          ? 'Your profile photo has been updated.'
-          : 'Your profile photo has been removed.',
+          ? 'your profile photo has been updated.'
+          : 'your profile photo has been removed.',
       });
     } catch (error: unknown) {
       // Session ended mid-upload — see updateUserProfile. Blaming the photo
@@ -1103,7 +1103,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw error;
       }
       const friendlyMessage = handleError(error);
-      toast.error('Photo Update Failed', {
+      toast.error('photo update failed', {
         description: friendlyMessage,
       });
       throw error;
@@ -1114,8 +1114,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       if (!auth?.currentUser || !db) {
         const error = new Error('No user is currently signed in.');
-        toast.error('Update Failed', {
-          description: 'You must be signed in to update your preferences.',
+        toast.error('update failed', {
+          description: 'you must be signed in to update your preferences.',
         });
         throw error;
       }
@@ -1139,13 +1139,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUserPreferences((prev) => ({ ...prev, ...preferences }));
 
       if (!options?.silent) {
-        toast.success('Preferences Updated', {
-          description: 'Your preferences have been saved successfully.',
+        toast.success('preferences updated', {
+          description: 'your preferences have been saved successfully.',
         });
       }
     } catch (error: unknown) {
       const friendlyMessage = handleError(error);
-      toast.error('Update Failed', {
+      toast.error('update failed', {
         description: friendlyMessage,
       });
       throw error;
@@ -1181,16 +1181,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       if (!auth?.currentUser) {
         const error = new Error('No user is currently signed in.');
-        toast.error('Update Failed', {
-          description: 'You must be signed in to update your password.',
+        toast.error('update failed', {
+          description: 'you must be signed in to update your password.',
         });
         throw error;
       }
 
       if (!auth.currentUser.email) {
         const error = new Error('Cannot update password for accounts without email.');
-        toast.error('Update Failed', {
-          description: 'Password updates are only available for email/password accounts.',
+        toast.error('update failed', {
+          description: 'password updates are only available for email/password accounts.',
         });
         throw error;
       }
@@ -1204,22 +1204,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       await firebaseUpdatePassword(auth.currentUser, newPassword);
 
-      toast.success('Password Updated', {
-        description: 'Your password has been updated successfully.',
+      toast.success('password updated', {
+        description: 'your password has been updated successfully.',
       });
     } catch (error: unknown) {
       const code = (error as { code?: string } | null)?.code;
       if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
-        toast.error('Update Failed', {
-          description: 'Current password is incorrect.',
+        toast.error('update failed', {
+          description: 'current password is incorrect.',
         });
       } else if (code === 'auth/weak-password') {
-        toast.error('Update Failed', {
-          description: 'New password is too weak. Please choose a stronger password.',
+        toast.error('update failed', {
+          description: 'new password is too weak. please choose a stronger password.',
         });
       } else {
         const friendlyMessage = handleError(error);
-        toast.error('Update Failed', {
+        toast.error('update failed', {
           description: friendlyMessage,
         });
       }
@@ -1274,8 +1274,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       if (!auth?.currentUser || !db) {
         const error = new Error('No user is currently signed in.');
-        toast.error('Deletion Failed', {
-          description: 'You must be signed in to delete your account.',
+        toast.error('deletion failed', {
+          description: 'you must be signed in to delete your account.',
         });
         throw error;
       }
@@ -1305,24 +1305,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // revoked tokens and deleted the Auth record before this response.
       await destroySessionCookie();
 
-      toast.success('Account Deleted', {
-        description: 'Your account has been permanently deleted.',
+      toast.success('account deleted', {
+        description: 'your account has been permanently deleted.',
       });
     } catch (error: unknown) {
       // The account survived, so a later sign-out is not this one.
       intentionalSignOutRef.current = false;
       const code = (error as { code?: string } | null)?.code;
       if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
-        toast.error('Deletion Failed', {
-          description: 'Password is incorrect.',
+        toast.error('deletion failed', {
+          description: 'password is incorrect.',
         });
       } else if (code === 'auth/requires-recent-login') {
-        toast.error('Deletion Failed', {
-          description: 'Please sign out and sign in again before deleting your account.',
+        toast.error('deletion failed', {
+          description: 'please sign out and sign in again before deleting your account.',
         });
       } else {
         const friendlyMessage = handleError(error);
-        toast.error('Deletion Failed', {
+        toast.error('deletion failed', {
           description: friendlyMessage,
         });
       }

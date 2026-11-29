@@ -1,5 +1,6 @@
 /** User-facing error strings that don't leak internal implementation detail. */
 import * as Sentry from '@sentry/nextjs';
+import { describeErrorForLog } from '@/lib/logSanitize';
 
 /** code on the error signUp throws when bootstrap's bot check refused; signUp has deleted the new account. */
 export const SIGNUP_CHALLENGE_FAILED = 'signup/challenge-failed';
@@ -127,14 +128,17 @@ export interface ErrorDetail {
   extra?: Record<string, unknown>;
 }
 
-/** Console in development, Sentry in production. */
+/** Console in development; outside it, Sentry plus a console line, which on a server carries the scrubbed error. */
 export const logError = (error: unknown, context?: string, detail?: ErrorDetail): void => {
   const isDevelopment = process.env.NODE_ENV === 'development';
 
   if (isDevelopment) {
     console.error(`[Error${context ? ` - ${context}` : ''}]`, error, detail?.extra ?? '');
   } else {
-    console.error('[Error]', context || 'An error occurred');
+    const where = context || 'An error occurred';
+    // a server's log is the only copy of the detail when sentry is down or over quota; a browser keeps the short line
+    if (typeof window === 'undefined') console.error('[Error]', where, describeErrorForLog(error));
+    else console.error('[Error]', where);
     const tags = { ...(context ? { context } : {}), ...(detail?.tags ?? {}) };
     const scope = {
       tags: Object.keys(tags).length > 0 ? tags : undefined,

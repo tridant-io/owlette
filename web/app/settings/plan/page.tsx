@@ -14,25 +14,24 @@
  */
 
 import Link from 'next/link';
-import { Suspense, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useId, type ReactNode } from 'react';
+import { useRouter } from 'next/navigation';
 import { CreditCard, Loader2 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePlan } from '@/hooks/usePlan';
 import { useSendVerification } from '@/hooks/useSendVerification';
 import { PageCascade } from '@/components/PageCascade';
 import { PageHeader } from '@/components/PageHeader';
+import { LinkNotice, useLinkResult } from '@/components/plan/LinkResult';
 import { PlanBadge } from '@/components/plan/PlanBadge';
 import { LINK_TRIDANT_HREF } from '@/components/plan/TrialBanner';
 import { siteBillingPath } from '@/components/plan/UpgradeGate';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { InlineNotice } from '@/components/ui/inline-notice';
 import type { AccountPlanFree, AccountPlanOn, AccountPlanSite } from '@/lib/planResponse';
 import { PRICING_FACTS, perMachineMonth } from '@/lib/product-facts';
 import { formatDay } from '@/lib/timeUtils';
-import { toast } from '@/lib/toast';
 
 const SUPPORT_HREF = 'mailto:support@tridant.io';
 
@@ -43,131 +42,6 @@ const lastUtcDay = (endMs: number) => utcDay(endMs - 1);
 
 function plural(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? '' : 's'}`;
-}
-
-interface TridantAccount {
-  id: string;
-  name: string;
-}
-
-type LinkResult =
-  | { kind: 'done' }
-  | { kind: 'choose'; accounts: TridantAccount[] }
-  | { kind: 'no_org' }
-  | { kind: 'failed'; code: string | null };
-
-const ACCOUNT_ID = /^org_[A-Za-z0-9_-]{1,64}$/;
-const FAILURE_CODE = /^[a-z0-9_]{1,64}$/;
-const MAX_ACCOUNTS = 20;
-const ACCOUNT_NAME_MAX = 80;
-
-/**
- * the tridant accounts to choose from, as the link callback put them in the
- * url. anyone can write a url, so whatever is not a well-formed entry is
- * dropped and the names are only ever rendered as text.
- */
-function readAccounts(encoded: string | null): TridantAccount[] {
-  if (!encoded) return [];
-  try {
-    const binary = atob(encoded.replace(/-/g, '+').replace(/_/g, '/'));
-    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
-    const parsed: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-    if (!Array.isArray(parsed)) return [];
-
-    const names = new Map<string, string>();
-    for (const entry of parsed) {
-      if (names.size >= MAX_ACCOUNTS) break;
-      if (typeof entry !== 'object' || entry === null) continue;
-      const { id, name } = entry as { id?: unknown; name?: unknown };
-      if (typeof id !== 'string' || !ACCOUNT_ID.test(id)) continue;
-      const shown = typeof name === 'string' ? name.trim().slice(0, ACCOUNT_NAME_MAX) : '';
-      names.set(id, shown || id);
-    }
-    return Array.from(names, ([id, name]) => ({ id, name }));
-  } catch {
-    return [];
-  }
-}
-
-/** the result of linking a tridant account, from /api/auth/tridant/callback. null when the url carries none. */
-function readLinkResult(params: { get(name: string): string | null }): LinkResult | null {
-  switch (params.get('link')) {
-    case 'done':
-      return { kind: 'done' };
-    case 'no_org':
-      return { kind: 'no_org' };
-    case 'choose': {
-      const accounts = readAccounts(params.get('orgs'));
-      return accounts.length > 0 ? { kind: 'choose', accounts } : { kind: 'failed', code: null };
-    }
-    case 'failed': {
-      const code = params.get('code');
-      return { kind: 'failed', code: code !== null && FAILURE_CODE.test(code) ? code : null };
-    }
-    default:
-      return null;
-  }
-}
-
-const NOT_OWNED = "you don't own that tridant account, so it wasn't linked. choose one you own.";
-const EXPIRED = 'the link attempt expired before it finished. start it again.';
-// a map, not an object: the code comes out of the url, and `constructor` is a key of every object.
-const LINK_FAILURES = new Map([
-  ['org_not_owned', NOT_OWNED],
-  ['owner_required', NOT_OWNED],
-  [
-    'id_token_not_fresh',
-    'that tridant sign-in was more than 10 minutes old, which is too old to link with. link it again and sign in when asked.',
-  ],
-  [
-    'subject_linked_elsewhere',
-    'this owlette account is already linked to another tridant account. contact support to move it.',
-  ],
-  ['access_denied', 'the tridant sign-in was cancelled, so nothing was linked.'],
-  ['state_missing', EXPIRED],
-  ['state_mismatch', EXPIRED],
-  [
-    'session_mismatch',
-    'you came back signed in to a different owlette account than the one that started linking. nothing was linked.',
-  ],
-]);
-
-function linkFailure(code: string | null): string {
-  if (code === null) return 'linking your tridant account failed. try again.';
-  return (
-    LINK_FAILURES.get(code) ??
-    `linking your tridant account failed (${code}). try again, or contact support with that code.`
-  );
-}
-
-function LinkNotice({ result }: { result: Exclude<LinkResult, { kind: 'done' }> }) {
-  if (result.kind === 'choose') {
-    return (
-      <InlineNotice data-testid="link-choose">
-        <p className="text-sm text-foreground">
-          you own more than one tridant account. choose the one to link:
-        </p>
-        <div className="flex flex-wrap gap-2">
-          {result.accounts.map(({ id, name }) => (
-            <Button key={id} asChild variant="outline" size="sm" className="max-w-full">
-              <a href={`${LINK_TRIDANT_HREF}&org=${id}`}>
-                <span className="truncate">{name}</span>
-              </a>
-            </Button>
-          ))}
-        </div>
-      </InlineNotice>
-    );
-  }
-  return (
-    <InlineNotice data-testid={result.kind === 'no_org' ? 'link-no-org' : 'link-failed'}>
-      <p className="text-sm text-foreground">
-        {result.kind === 'no_org'
-          ? "that tridant sign-in doesn't own a tridant account, so there was nothing to link. sign in as the owner and link again."
-          : linkFailure(result.code)}
-      </p>
-    </InlineNotice>
-  );
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -403,30 +277,22 @@ function Prices({ plan }: { plan: AccountPlanOn }) {
 
 function PlanSettings() {
   const router = useRouter();
-  const searchParams = useSearchParams();
   const { user, loading: authLoading } = useAuth();
   const { plan, loading, error, refresh } = usePlan();
-  // read once: the result is dropped from the url below, and the notice outlives it.
-  const [linkResult] = useState(() => readLinkResult(searchParams));
-  const linkHandled = useRef(false);
+  const linkResult = useLinkResult(
+    '/settings/plan',
+    () => {
+      // a plan read before the link is stale. one not read yet comes after it,
+      // and a second read beside it would race it to start the trial.
+      if (plan) void refresh();
+    },
+    !authLoading && !!user,
+  );
 
   useEffect(() => {
     if (authLoading) return;
     if (!user) router.push('/login');
   }, [user, authLoading, router]);
-
-  useEffect(() => {
-    if (!linkResult || linkHandled.current || authLoading || !user) return;
-    linkHandled.current = true;
-    if (linkResult.kind === 'done') {
-      toast.success('your tridant account is linked');
-      // a plan read before the link is stale. one not read yet comes after it,
-      // and a second read beside it would race it to start the trial.
-      if (plan) void refresh();
-    }
-    // so a reload does not repeat the toast or the notice.
-    router.replace('/settings/plan', { scroll: false });
-  }, [linkResult, authLoading, user, plan, refresh, router]);
 
   if (authLoading || !user) return null;
 
@@ -435,7 +301,7 @@ function PlanSettings() {
     if (plan.enforced) {
       body = (
         <div className="space-y-6">
-          {linkResult && linkResult.kind !== 'done' && <LinkNotice result={linkResult} />}
+          <LinkNotice result={linkResult} linkHref={LINK_TRIDANT_HREF} />
           <Section title="trial">
             <TrialCard plan={plan} />
           </Section>

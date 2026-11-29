@@ -173,6 +173,15 @@ describe('apiErrors (rfc 7807 problem+json)', () => {
       expect(body.detail).toMatch(/internal error.*requestId/i);
     });
 
+    it('logs the message scrubbed, as the legacy helper does', () => {
+      const bearer = 'eyJhbGciOiJSUzI1NiJ9.eyJ1aWQiOiJ1MSJ9.c2lnbmF0dXJl';
+      problemFromError(new Error(`refused Bearer ${bearer} for owner@example.com`), 'v2/test/route');
+      const line = consoleErrorSpy.mock.calls.map((args) => args.join(' ')).join('\n');
+      expect(line).toContain('[v2-api error - v2/test/route] Error: refused Bearer [redacted] for [email]');
+      expect(line).not.toContain(bearer.slice(0, 12));
+      expect(line).not.toContain('owner@example.com');
+    });
+
     it('respects an explicit status override', () => {
       const res = problemFromError(new Error('x'), 'ctx', 503);
       expect(res.status).toBe(503);
