@@ -15,39 +15,23 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ### added
 
-- **admin** → **swoop** shows each site's owner and filters its sites, as **admin** → **sites** does.
+- **admin** → **swoop** shows each site's owner and filters its sites.
 
 ### changed
 
-- **admin panel → sites** and `GET /api/sites` list every site you are a member of, with its machines.
-- the admin panel's site pickers have a **site** label beside them, the activity page's filters a **user** and a **site** label, and moving a machine to another site offers the header switcher's site filter.
+- **admin** → **sites** and `GET /api/sites` list every site you belong to, with its machines.
+- **update owlette** is on the dashboard, above the machines list. [more](https://owlette.app/docs/agent/self-update#from-the-dashboard)
+- switches sit beside their labels, on the dashboard and in the desktop app.
 
 ### fixed
 
-- the **Low Disk** alert preset fires on a nearly full disk, not an empty one; edit older ones to `>` 90. [more](https://owlette.app/docs/dashboard/admin/email-alerts#threshold-alert-rules)
-- a machine whose agent stopped without saying so is refused commands and swoop, as the dashboard already shows it offline, and so is an asleep one.
-- a display layout's **test** result reads in lowercase, as the rest of the dashboard does.
-- a display layout's **test** shows why it failed, and stops spinning after 45 seconds when the machine never answers.
-- **admin** → **hoot** says a machine "may act on others" only while its switch is on.
-- a machine card's open displays no longer say "no display data reported" and then jump as the page loads.
-- menus, side navs and pickers across the dashboard, the admin panel and the docs sweep on rollover like its buttons.
-- the uninstall dialog's software list and the folder browser sweep on rollover like the menus.
-- **account settings** opens without a focus outline on its first section.
-- a Mac's desktop app that macOS suspended and never resumed is restarted after two minutes. [more](https://owlette.app/docs/agent#on-macos)
-- section titles on the admin panel's site settings, alerts, hoot and issue pages read larger than the settings under them.
-- deleting your account no longer unpairs the machines you paired on sites you don't own. [more](https://owlette.app/docs/dashboard/account-settings#danger-zone)
-- admin → alerts no longer goes blank while a site's rules load, which also lost an address being typed into activity emails.
-- **add machine** says a silent-install code pairs one machine: generate one per machine. [more](https://owlette.app/docs/agent/installation#method-2-silent-install-with-add)
-- pairing many machines from one network no longer stops on a rate limit partway through. [more](https://owlette.app/docs/api/rate-limits)
-- a setting's switch, such as **keep screens awake**, sits right beside its label, not at the far side of the panel.
-- buttons drop the flat fill they drew under the rollover sweep, and red, cyan and warm buttons keep their colour on rollover by night.
-- a wrong email or password says so, and a two-factor lockout says to wait, instead of "an error occurred".
-- a sign-up the verification check refuses no longer leaves an account you can neither use nor register again; it says why.
-- **update owlette** is on the dashboard above the machines list for a site's owners and admins, not only on the deploy page, and its messages read in lowercase. [more](https://owlette.app/docs/agent/self-update#from-the-dashboard)
-- a desktop app switch, such as **start on login**, sits right beside its label, not across the window.
-- desktop app dialogs open without a focus outline, and the restart countdown's clock is evenly spaced.
-- on Windows 11 the desktop app's window edge takes the app's own line colour instead of Windows' grey.
-- hoot's conversation list shows keyboard focus quietly, as the rest of the dashboard does, with no bright cyan ring.
+- **Low Disk** alerts fire on a nearly full disk; edit older ones to `>` 90. [more](https://owlette.app/docs/dashboard/admin/email-alerts#threshold-alert-rules)
+- offline and asleep machines no longer take commands or swoop.
+- deleting your account no longer unpairs machines on sites you don't own. [more](https://owlette.app/docs/dashboard/account-settings#danger-zone)
+- pairing many machines from one network no longer hits a rate limit. [more](https://owlette.app/docs/api/rate-limits)
+- sign-in errors say what went wrong, and a refused sign-up no longer leaves a dead account.
+- a Mac desktop app that macOS suspended restarts after two minutes. [more](https://owlette.app/docs/agent#on-macos)
+- and 15 smaller fixes.
 
 ## [4.2.8] - 2026-11-28
 
