@@ -4,7 +4,7 @@
  * version. No data plane.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { getAdminDb } from '../../helpers/emulator';
 import { seedRoostWithVersionHistory } from '../../helpers/seed';
@@ -39,12 +39,12 @@ test.afterEach(async () => {
 });
 
 /** The row container for version #N, per version-history.spec.ts's convention. */
-function rowFor(page: import('@playwright/test').Page, n: number) {
+function rowFor(page: import('../../helpers/test').Page, n: number) {
   return page.locator(`[data-testid="roost-version-row"][data-version-number="${n}"]`);
 }
 
 async function expandRoostAndOpenMenu(
-  page: import('@playwright/test').Page,
+  page: import('../../helpers/test').Page,
   versionNumber: number,
 ) {
   await page.goto('/roosts');

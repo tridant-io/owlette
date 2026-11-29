@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { CLI_DIR_URL } from '@/lib/repoLinks';
 
 // Public landing-page section — no auth state required. Run unauthenticated so

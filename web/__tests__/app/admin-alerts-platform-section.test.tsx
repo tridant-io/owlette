@@ -4,10 +4,12 @@
  *
  * /admin/alerts is open to site admins, but its `platform` section (the activity
  * email card) is for superadmins only: absent for everyone else, and after
- * `built-in` and before `custom rules` for a superadmin.
+ * `built-in` and before `custom rules` for a superadmin. It stays mounted while a
+ * site's rules load, or an address being typed into the card is lost.
  */
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
+import { getDoc } from 'firebase/firestore';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import AlertsPage from '@/app/admin/alerts/page';
 
@@ -34,8 +36,14 @@ jest.mock('@/components/plan/UpgradeGate', () => ({
 }));
 
 jest.mock('@/components/AlertEmailToggles', () => ({ AlertEmailToggles: () => <div>built-in toggles</div> }));
+let mockCardMounts = 0;
 jest.mock('@/components/admin/activity/ActivityEmailSettings', () => ({
-  ActivityEmailSettings: () => <div>activity email card</div>,
+  ActivityEmailSettings: function ActivityEmailSettings() {
+    jest.requireActual<typeof React>('react').useEffect(() => {
+      mockCardMounts++;
+    }, []);
+    return <div>activity email card</div>;
+  },
 }));
 
 jest.mock('@/lib/toast', () => ({
@@ -67,6 +75,23 @@ it('shows a superadmin the platform section between built-in and custom rules', 
   order.slice(1).forEach((el, i) => {
     expect(order[i].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
+});
+
+it('keeps the card mounted while the site rules load', async () => {
+  mockIsSuperadmin = true;
+  mockCardMounts = 0;
+  let land: () => void = () => {};
+  (getDoc as jest.Mock).mockImplementationOnce(
+    () => new Promise((resolve) => (land = () => resolve({ exists: () => false, data: () => undefined }))),
+  );
+  renderPage();
+
+  expect(await screen.findByText('loading alert rules...')).toBeInTheDocument();
+  expect(screen.getByText('activity email card')).toBeInTheDocument();
+  await act(async () => land());
+
+  expect(screen.queryByText('loading alert rules...')).not.toBeInTheDocument();
+  expect(mockCardMounts).toBe(1);
 });
 
 it('hides it from a site admin', async () => {

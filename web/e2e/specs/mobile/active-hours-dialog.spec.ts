@@ -6,7 +6,7 @@
  * the page sideways. The dispatch behaviour itself is dispatch/active-hours.spec.ts.
  */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '../../helpers/test';
 import { assertNoHorizontalOverflow, expectFullyWithinViewport } from '../../helpers/mobile';
 import { roleState } from '../../helpers/roles';
 import { activeHoursAroundNow, seedMachine, TEST_SITES } from '../../helpers/seed';

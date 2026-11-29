@@ -10,7 +10,7 @@
  * Admin role because the context-menu item is `isSiteAdmin`-gated (B3.2).
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 import { getAdminDb } from '../../helpers/emulator';
 import { seedMachine } from '../../helpers/seed';

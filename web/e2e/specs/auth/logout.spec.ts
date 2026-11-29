@@ -3,7 +3,7 @@
  * client auth state, redirect away, and force re-auth on protected routes.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
 
 const E2E_PORT = Number(process.env.E2E_PORT) || 3100;

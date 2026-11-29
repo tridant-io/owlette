@@ -5,6 +5,18 @@ import nextTs from "eslint-config-next/typescript";
 const systemInvokerImportMessage =
   "systemInvoker.server may only be imported from web/lib/hoot/**, web/lib/jobs/**, or web/__tests__/**. " +
   "Use authorizedHandler for user-facing routes. Keep this rule in sync with scripts/check-system-invoker-callers.mjs.";
+const systemInvokerImports = {
+  paths: [
+    { name: "@/lib/systemInvoker.server", message: systemInvokerImportMessage },
+    { name: "@/lib/systemInvoker.server.ts", message: systemInvokerImportMessage },
+  ],
+  patterns: [
+    {
+      group: ["**/lib/systemInvoker.server", "**/lib/systemInvoker.server.ts"],
+      message: systemInvokerImportMessage,
+    },
+  ],
+};
 
 // Editor-time guard against logging auth tokens (roost wave 5.10). The
 // authoritative CI gate is `scripts/check-no-token-logs.mjs`, which also covers
@@ -98,26 +110,24 @@ const eslintConfig = defineConfig([
   // `scripts/check-system-invoker-callers.mjs` — update both together.
   {
     rules: {
+      "no-restricted-imports": ["error", systemInvokerImports],
+    },
+  },
+  // the suite's test (e2e/helpers/test.ts) carries the fixture that releases the
+  // emulator listens a closed context leaves; a spec on Playwright's own misses it.
+  // repeats the boundary above, since a later block replaces the rule's options.
+  {
+    files: ["e2e/specs/**/*.ts"],
+    rules: {
       "no-restricted-imports": [
         "error",
         {
+          ...systemInvokerImports,
           paths: [
+            ...systemInvokerImports.paths,
             {
-              name: "@/lib/systemInvoker.server",
-              message: systemInvokerImportMessage,
-            },
-            {
-              name: "@/lib/systemInvoker.server.ts",
-              message: systemInvokerImportMessage,
-            },
-          ],
-          patterns: [
-            {
-              group: [
-                "**/lib/systemInvoker.server",
-                "**/lib/systemInvoker.server.ts",
-              ],
-              message: systemInvokerImportMessage,
+              name: "@playwright/test",
+              message: "import from e2e/helpers/test, which re-exports it with the suite's fixtures.",
             },
           ],
         },
