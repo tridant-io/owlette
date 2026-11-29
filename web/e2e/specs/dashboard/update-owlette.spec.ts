@@ -1,7 +1,8 @@
 /**
- * The signed-in pages link the public release notes from the update owlette
- * dialog and from the download menu, in a new tab so a dialog and its machine
- * selection stay put.
+ * update owlette sits above the dashboard's machines list as well as on the
+ * deploy page, whether or not the site's plan is enforced. the signed-in pages
+ * link the public release notes from its dialog and from the download menu,
+ * in a new tab so a dialog and its machine selection stay put.
  */
 
 import { test, expect } from '../../helpers/test';
@@ -33,6 +34,16 @@ test.afterEach(async () => {
   await db.collection('installer_metadata').doc('data').collection('versions').doc(LATEST).delete();
   await (saved ? latestRef().set(saved) : latestRef().delete());
   await db.collection('sites').doc(SITE_ID).collection('machines').doc(MACHINE_ID).delete();
+});
+
+// site-A has no e2e_entitlements doc, so its plan is not enforced (playwright.config.ts)
+test('the dashboard offers the update to a site admin on an unenforced plan', async ({ page }) => {
+  await page.goto('/dashboard');
+  await page.getByRole('button', { name: /^update owlette/ }).click();
+
+  const dialog = page.getByRole('dialog', { name: 'update owlette agents' });
+  await expect(dialog).toContainText(`update selected machines to owlette v${LATEST}`);
+  await expect(dialog).toContainText(MACHINE_ID);
 });
 
 test('the update dialog links the release notes in a new tab', async ({ page }) => {

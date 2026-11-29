@@ -204,7 +204,7 @@ export function useOwletteUpdates(machines: Machine[]): UseOwletteUpdatesReturn 
       const versionData = await getLatestOwletteVersion();
 
       if (!versionData || Object.keys(versionData.files).length === 0) {
-        throw new Error('No Owlette installer uploaded yet. Please upload an installer via Admin → Installers first.');
+        throw new Error('no owlette installer uploaded yet. upload one in admin → installers first.');
       }
 
       const skipped: SkippedMachine[] = [];
@@ -222,7 +222,7 @@ export function useOwletteUpdates(machines: Machine[]): UseOwletteUpdatesReturn 
 
       // The agent rejects updates without a checksum — fail fast here instead.
       if (targets.some(target => !target.file.checksum_sha256)) {
-        throw new Error('Installer checksum not available. Please re-upload the installer via Admin → Installers.');
+        throw new Error('the installer has no checksum. upload it again in admin → installers.');
       }
 
       const targetIds = targets.map(target => target.machineId);
@@ -278,7 +278,7 @@ export function useOwletteUpdates(machines: Machine[]): UseOwletteUpdatesReturn 
           return newMap;
         });
 
-        const errorMessage = `${successCount}/${targetIds.length} updates sent. Failed: ${errors.join('; ')}`;
+        const errorMessage = `${successCount}/${targetIds.length} updates sent. failed: ${errors.join('; ')}`;
         if (successCount === 0) {
           setUpdateError(errorMessage);
           throw new Error(errorMessage);
@@ -291,7 +291,7 @@ export function useOwletteUpdates(machines: Machine[]): UseOwletteUpdatesReturn 
       console.log(`Successfully sent update commands to ${successCount}/${targetIds.length} machine(s)`);
       return skipped;
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Failed to update machines';
+      const errorMessage = error instanceof Error ? error.message : 'the update could not be sent';
       if (!errorMessage.includes('updates sent')) {
         setUpdateError(errorMessage);
       }
