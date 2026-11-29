@@ -40,6 +40,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 - buttons drop the flat fill they drew under the rollover sweep, and red, cyan and warm buttons keep their colour on rollover by night.
 - a wrong email or password says so, and a two-factor lockout says to wait, instead of "an error occurred".
 - a sign-up the verification check refuses no longer leaves an account you can neither use nor register again; it says why.
+- **update owlette** is on the dashboard above the machines list for a site's owners and admins, not only on the deploy page, and its messages read in lowercase. [more](https://owlette.app/docs/agent/self-update#from-the-dashboard)
 
 ## [4.2.8] - 2026-11-28
 
