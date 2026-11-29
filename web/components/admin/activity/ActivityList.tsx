@@ -282,8 +282,8 @@ function FilterPicker({
         {label}
       </ToolbarLabel>
       {/* the date range's width: with the labels beside them, wider pickers push it onto a
-          second row at a 1280px window */}
-      <div className="relative min-w-0 flex-1 md:w-44 md:flex-none">
+          second row at a 1280px window, as 176px did on linux's fonts */}
+      <div className="relative min-w-0 flex-1 md:w-40 md:flex-none">
         <Popover modal open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
             <button
@@ -356,7 +356,7 @@ function DateRangeFilter({ filters, onChange }: { filters: ActivityFilters; onCh
   return (
     <div className="flex w-full flex-wrap gap-2 md:w-auto md:flex-nowrap">
       <Select value={filters.datePreset} onValueChange={(datePreset) => onChange({ ...filters, datePreset: datePreset as DatePreset })}>
-        <SelectTrigger aria-label="date range" className="min-w-0 w-full md:w-44">
+        <SelectTrigger aria-label="date range" className="min-w-0 w-full md:w-40">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
