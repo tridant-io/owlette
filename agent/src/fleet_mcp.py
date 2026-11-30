@@ -20,6 +20,10 @@ description and in every refused call. The reason comes from the service's
 
 Never imports auth_manager or secure_storage and never refreshes anything: a
 401 means read the file once more and retry, nothing else.
+
+Never imports the mcp package either, nor requests before its first request to
+owlette: a client gives the script about three seconds to answer when it
+starts it, and those two take most of that to load (mcp_stdio says more).
 """
 
 import asyncio
@@ -35,11 +39,7 @@ import uuid
 from datetime import datetime, timezone
 from urllib.parse import quote, urlparse
 
-import requests
-from mcp import types
-from mcp.server import Server
-from mcp.server.stdio import stdio_server
-
+import mcp_stdio
 import shared_utils
 
 logger = logging.getLogger(__name__)
@@ -120,6 +120,10 @@ FLEET_STATUS_TOOL = {
 
 class NoSession(Exception):
     """There is no fleet session to send; the message says why."""
+
+
+class Unreachable(Exception):
+    """A fleet route could not be reached; the message is the error's type."""
 
 
 def session_path():
@@ -255,13 +259,14 @@ def fetch_image(http, url):
 class FleetClient:
     """The fleet routes, reached with whatever session the agent has written.
 
-    `http` is a requests.Session-like object; `sleep` (async) and `clock` pace
-    the poll of a started call. `last_refusal` is the problem text of the last
-    non-2xx answer from any fleet route, cleared by the next 2xx.
+    `http` is a requests.Session-like object, made on the first request when
+    none is given; `sleep` (async) and `clock` pace the poll of a started
+    call. `last_refusal` is the problem text of the last non-2xx answer from
+    any fleet route, cleared by the next 2xx.
     """
 
     def __init__(self, http=None, sleep=asyncio.sleep, clock=time.monotonic):
-        self.http = http if http is not None else requests.Session()
+        self.http = http
         self.sleep = sleep
         self.clock = clock
         self.last_refusal = None
@@ -297,22 +302,21 @@ class FleetClient:
             response = await asyncio.to_thread(self._send, 'GET', '/agent/fleet/tools')
         except NoSession as e:
             return [fleet_status_tool(str(e))]
-        except requests.RequestException as e:
-            logger.warning(f"Could not list the fleet tools: {type(e).__name__}")
-            return [fleet_status_tool(UNREACHABLE.format(error=type(e).__name__))]
+        except Unreachable as e:
+            logger.warning(f"Could not list the fleet tools: {e}")
+            return [fleet_status_tool(UNREACHABLE.format(error=e))]
         if response.status_code != 200:
             problem = _problem_text(response)
             logger.warning(f"The fleet tools route refused: {problem}")
             return [fleet_status_tool(REFUSED.format(problem=problem))]
         catalog = _json(response).get('tools')
         for entry in catalog if isinstance(catalog, list) else []:
-            try:
-                types.Tool.model_validate(entry)
-            except ValueError:
+            tool = mcp_stdio.tool(entry)
+            if tool is None:
                 name = entry.get('name') if isinstance(entry, dict) else None
                 logger.warning(f"Dropping a malformed fleet tool: {name if isinstance(name, str) else '(unnamed)'}")
                 continue
-            tools.append(entry)
+            tools.append(tool)
         return tools
 
     async def call_tool(self, name, arguments):
@@ -328,8 +332,8 @@ class FleetClient:
             )
         except NoSession as e:
             return _result(str(e), error=True)
-        except requests.RequestException as e:
-            return _result(f'could not reach owlette: {type(e).__name__}', error=True)
+        except Unreachable as e:
+            return _result(f'could not reach owlette: {e}', error=True)
         if response.status_code == 200:
             return await self._finish(_json(response))
         if response.status_code != 202:
@@ -359,8 +363,8 @@ class FleetClient:
                 response = await asyncio.to_thread(self._send, 'GET', path)
             except NoSession as e:
                 return _result(str(e), error=True)
-            except requests.RequestException as e:
-                logger.warning(f"Polling call {call_id} failed, trying again: {type(e).__name__}")
+            except Unreachable as e:
+                logger.warning(f"Polling call {call_id} failed, trying again: {e}")
                 continue
             if response.status_code == 429 or response.status_code >= 500:
                 logger.warning(f"Polling call {call_id} answered {response.status_code}, trying again")
@@ -403,7 +407,8 @@ class FleetClient:
         """One request to a fleet route; on a 401, read the session file once
         more and retry. Keeps the answer's refusal, if any, in last_refusal.
 
-        Raises NoSession when there is no session to send.
+        Raises NoSession when there is no session to send, Unreachable when
+        the request could not be made.
         """
         response = self._request(method, path, body, headers)
         if response.status_code == 401:
@@ -417,47 +422,34 @@ class FleetClient:
         session, why = read_session()
         if session is None:
             raise NoSession(why)
-        return self.http.request(
-            method,
-            session['apiBase'] + path,
-            json=body,
-            timeout=REQUEST_TIMEOUT_SECONDS,
-            headers={
-                **(headers or {}),
-                'Authorization': f"Bearer {session['token']}",
-                'User-Agent': shared_utils.agent_user_agent(session['machineId']),
-            },
-        )
+        # imported on first use, off the event loop: requests takes longer to
+        # load than everything a client's first request waits for
+        import requests
+        if self.http is None:
+            self.http = requests.Session()
+        try:
+            return self.http.request(
+                method,
+                session['apiBase'] + path,
+                json=body,
+                timeout=REQUEST_TIMEOUT_SECONDS,
+                headers={
+                    **(headers or {}),
+                    'Authorization': f"Bearer {session['token']}",
+                    'User-Agent': shared_utils.agent_user_agent(session['machineId']),
+                },
+            )
+        except requests.RequestException as e:
+            # the type only: a requests error's text can quote the token's header
+            raise Unreachable(type(e).__name__) from None
 
 
 def build_server(fleet):
     """The MCP server named owlette, serving `fleet`'s tools. Its instructions
-    are read once, when the client connects."""
-
-    async def list_tools(ctx, params):
-        return types.ListToolsResult.model_validate({'tools': await fleet.list_tools()})
-
-    async def call_tool(ctx, params):
-        return types.CallToolResult.model_validate(
-            await fleet.call_tool(params.name, params.arguments)
-        )
-
-    return Server(
-        'owlette',
-        version=shared_utils.APP_VERSION,
-        instructions=instructions(),
-        on_list_tools=list_tools,
-        on_call_tool=call_tool,
+    are read once, when the server is built."""
+    return mcp_stdio.Server(
+        'owlette', shared_utils.APP_VERSION, instructions(), fleet.list_tools, fleet.call_tool,
     )
-
-
-async def serve(server):
-    """Run `server` over stdio until the client hangs up."""
-    async with stdio_server() as (read_stream, write_stream):
-        # mcp diverts fd 1 while serving, but a print buffered meanwhile would be
-        # flushed onto the wire at exit, once mcp has handed fd 1 back (gate 0.2)
-        sys.stdout = sys.stderr
-        await server.run(read_stream, write_stream, server.create_initialization_options())
 
 
 def main():
@@ -467,7 +459,7 @@ def main():
         level=logging.INFO,
         format='%(asctime)s [%(levelname)s] %(message)s',
     )
-    asyncio.run(serve(build_server(FleetClient())))
+    mcp_stdio.run(build_server(FleetClient()))
 
 
 def _poll_bound(started):

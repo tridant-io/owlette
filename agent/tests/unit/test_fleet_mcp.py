@@ -2,12 +2,15 @@
 Unit tests for fleet_mcp — the stdio MCP server an AI assistant on this machine
 launches to act on its site through the fleet routes.
 
-Every in-process test drives the real MCP server through mcp's in-memory
-Client, so the handlers and the wire-shaped results are exercised as a client
-sees them. The fleet API is a FakeApi standing in for the requests.Session the
-script holds; the poll's sleep and clock are a FakeClock, so nothing sleeps.
-The session file lives under a temp OWLETTE_DATA_ROOT (shared_utils resolves
-the root per call), so nothing here touches the real machine's data root.
+Every in-process test drives the script's server with mcp's own Client, over
+the lines of JSON the two would exchange on stdio (mcp_wire), so the handlers
+and the results are exercised as a client sees them. Each test runs twice: for
+a client that probes and speaks the 2026-07-28 protocol, and for one that opens
+with the initialize handshake. The fleet API is a FakeApi standing in for the
+requests.Session the script holds; the poll's sleep and clock are a FakeClock,
+so nothing sleeps. The session file lives under a temp OWLETTE_DATA_ROOT
+(shared_utils resolves the root per call), so nothing here touches the real
+machine's data root.
 
 One test launches the script itself over stdio, with no session, the way an
 MCP client would.
@@ -15,7 +18,6 @@ MCP client would.
 
 import asyncio
 import base64
-import contextlib
 import json
 import os
 import sys
@@ -32,6 +34,7 @@ from mcp import Client  # noqa: E402
 from mcp.client.stdio import StdioServerParameters  # noqa: E402
 
 import fleet_mcp  # noqa: E402
+import mcp_wire  # noqa: E402
 
 
 API_BASE = 'https://dev.owlette.app/api'
@@ -227,10 +230,18 @@ def fleet(api, clock):
     return fleet_mcp.FleetClient(http=api, sleep=clock.sleep, clock=clock)
 
 
+@pytest.fixture(autouse=True, params=list(mcp_wire.ERAS))
+def era(request):
+    """Which protocol the test's client opens with; every test meets both."""
+    global ERA
+    ERA = request.param
+    return ERA
+
+
 def over_mcp(fleet, action):
-    """Run `action(client)` against the real server, through mcp's in-memory client."""
+    """Run `action(client)` against the script's server, through mcp's client."""
     async def run():
-        async with Client(fleet_mcp.build_server(fleet)) as client:
+        async with mcp_wire.client(fleet_mcp.build_server(fleet), ERA) as client:
             return await action(client)
     return asyncio.run(run())
 
@@ -321,6 +332,30 @@ def test_a_malformed_catalog_entry_is_dropped_and_the_rest_kept(session, api, fl
 
     assert [tool.name for tool in list_tools(fleet)] == ['fleet_status', 'list_machines']
     assert 'broken_tool' in caplog.text
+
+
+def test_a_catalog_entry_whose_schema_is_for_no_object_is_dropped_and_the_rest_kept(session, api, fleet):
+    """mcp's own model takes such an entry and then fails the whole list."""
+    api.answer('GET', '/agent/fleet/tools', FakeResponse(200, {'tools': [
+        {'name': 'broken_tool', 'inputSchema': {}}, CATALOG[0],
+    ]}))
+
+    assert [tool.name for tool in list_tools(fleet)] == ['fleet_status', 'list_machines']
+
+
+def test_a_catalog_entry_reaches_the_client_as_its_mcp_fields_and_nothing_else(session, api, fleet):
+    schema = {'type': 'object', 'properties': {'machine': {'type': 'string', 'default': None}}}
+    api.answer('GET', '/agent/fleet/tools', FakeResponse(200, {'tools': [{
+        'name': 'shoot', 'title': 'take a picture', 'description': None, 'inputSchema': schema,
+        'annotations': {'readOnlyHint': True}, 'tier': 3, 'outputSchema': schema,
+    }]}))
+
+    tool = list_tools(fleet)[1]
+
+    assert tool.model_dump(by_alias=True, exclude_none=True) == {
+        'name': 'shoot', 'title': 'take a picture', 'inputSchema': schema,
+        'annotations': {'readOnlyHint': True},
+    }
 
 
 def test_fleet_status_says_why_the_server_offers_no_tools_until_it_answers(session, api, fleet):
@@ -863,7 +898,7 @@ def test_the_script_over_stdio_on_a_machine_not_allowed_says_where_to_allow_it(t
             args=[str(SCRIPT)],
             env={'OWLETTE_DATA_ROOT': str(tmp_path)},
         )
-        async with Client(params) as client:
+        async with Client(params, mode=mcp_wire.ERAS[ERA]) as client:
             return client.server_info.name, client.instructions, await _list_and_status(client)
 
     server_name, instructions, (names, status) = asyncio.run(run())
@@ -874,29 +909,3 @@ def test_the_script_over_stdio_on_a_machine_not_allowed_says_where_to_allow_it(t
     assert names == ['fleet_status']
     assert not status.is_error
     assert status.content[0].text == off
-
-
-def test_serve_points_stdout_at_stderr_while_the_server_runs(monkeypatch):
-    # set to itself so monkeypatch puts the original back after the test
-    monkeypatch.setattr(sys, 'stdout', sys.stdout)
-    assert sys.stdout is not sys.stderr
-
-    @contextlib.asynccontextmanager
-    async def fake_stdio_server():
-        yield 'read-stream', 'write-stream'
-
-    class FakeServer:
-        def create_initialization_options(self):
-            return 'options'
-
-        async def run(self, read_stream, write_stream, options):
-            self.ran_with = (read_stream, write_stream, options)
-            self.stdout_was_stderr = sys.stdout is sys.stderr
-
-    monkeypatch.setattr(fleet_mcp, 'stdio_server', fake_stdio_server)
-    server = FakeServer()
-
-    asyncio.run(fleet_mcp.serve(server))
-
-    assert server.ran_with == ('read-stream', 'write-stream', 'options')
-    assert server.stdout_was_stderr is True
