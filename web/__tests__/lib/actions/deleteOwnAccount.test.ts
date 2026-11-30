@@ -56,8 +56,11 @@ jest.mock('@/lib/tridantSiteRemoval.server', () => ({
   removeTridantSite: (...a: unknown[]) => mockRemoveTridantSite(...a),
 }));
 const mockUnlinkTridantAccount = jest.fn();
+// the sweep itself is pinned in userDeleteCascade's suite; here only which sites it is asked for
+const mockCancelUserCommandsOnSites = jest.fn(async (..._a: unknown[]) => 0);
 jest.mock('@/lib/userDeleteCascade.server', () => ({
   unlinkTridantAccount: (uid: string) => mockUnlinkTridantAccount(uid),
+  cancelUserCommandsOnSites: (...a: unknown[]) => mockCancelUserCommandsOnSites(...a),
 }));
 // the move store has its own suite; here it only matters that each deleted site's moves end,
 // and that a site a machine is switching into or out of is not deleted
@@ -71,6 +74,11 @@ jest.mock('@/lib/machineMoves.server', () => ({
 const mockDeleteSiteScreenshots = jest.fn(async (..._a: unknown[]) => undefined);
 jest.mock('@/lib/screenshotStorage.server', () => ({
   deleteScreenshotsBestEffort: (...a: unknown[]) => mockDeleteSiteScreenshots(...a),
+}));
+// how a revocation ends sessions is pinned in its own suite; here only that leaving a site asks for it
+const mockRevokeSwoopSessionsForUser = jest.fn(async (..._a: unknown[]) => ({ revokedSids: [] }));
+jest.mock('@/lib/swoop/revokeViewerSessions.server', () => ({
+  revokeSwoopSessionsForUser: (...a: unknown[]) => mockRevokeSwoopSessionsForUser(...a),
 }));
 
 import {
@@ -96,6 +104,8 @@ interface FakeDbOptions {
   progressSetFailure?: Error;
   /** When set, the first `recursiveDelete()` of this path rejects before deleting anything. */
   recursiveDeleteFailsOnce?: string;
+  /** When set, a transaction that would delete this path rejects and writes nothing. */
+  transactionFailsDeleting?: string;
 }
 
 interface FakeDbResult {
@@ -137,10 +147,26 @@ function buildFakeDb(opts: FakeDbOptions = {}): FakeDbResult {
     return collections.get(path.slice(0, lastSlash))?.includes(path.slice(lastSlash + 1)) ?? false;
   }
 
+  /** an update as the sdk applies it, arrayRemove included. */
+  function applyUpdate(docPath: string, payload: Record<string, unknown>): void {
+    const data = { ...(docs.get(docPath)?.data ?? {}) };
+    for (const [field, value] of Object.entries(payload)) {
+      const removed = (value as { __arrayRemove?: unknown[] } | null)?.__arrayRemove;
+      data[field] = removed
+        ? ((data[field] as unknown[] | undefined) ?? []).filter((v) => !removed.includes(v))
+        : value;
+    }
+    docs.set(docPath, { exists: true, data });
+  }
+
   function makeDocRef(docPath: string): unknown {
+    const segments = docPath.split('/');
     return {
       path: docPath,
+      // the owning doc's id, as a collection-group read recovers a member row's site
+      parent: { id: segments[segments.length - 2], parent: segments.length > 2 ? { id: segments[segments.length - 3] } : null },
       collection: (sub: string) => makeCollectionRef(`${docPath}/${sub}`),
+      update: async (payload: Record<string, unknown>) => applyUpdate(docPath, payload),
       get: async () => {
         const seed = docs.get(docPath);
         const ref = makeDocRef(docPath);
@@ -309,14 +335,7 @@ function buildFakeDb(opts: FakeDbOptions = {}): FakeDbResult {
       commit: async () => {
         for (const op of ops) {
           if (op.op === 'update') {
-            const data = { ...(docs.get(op.path)?.data ?? {}) };
-            for (const [field, value] of Object.entries(op.payload)) {
-              const removed = (value as { __arrayRemove?: unknown[] } | null)?.__arrayRemove;
-              data[field] = removed
-                ? ((data[field] as unknown[] | undefined) ?? []).filter((v) => !removed.includes(v))
-                : value;
-            }
-            docs.set(op.path, { exists: true, data });
+            applyUpdate(op.path, op.payload);
             continue;
           }
           batchDeleteCalls.push(op.path);
@@ -360,11 +379,57 @@ function buildFakeDb(opts: FakeDbOptions = {}): FakeDbResult {
     }
   };
 
+  /** every doc of collection id `name` at any depth, seeded either way; equality filters only. */
+  function collectionGroup(name: string, wheres: Array<[string, unknown]> = []) {
+    return {
+      where: (field: string, _op: '==', value: unknown) => collectionGroup(name, [...wheres, [field, value]]),
+      get: async () => {
+        const paths = new Set<string>();
+        for (const [path, seed] of docs) if (seed.exists) paths.add(path);
+        for (const [colPath, ids] of collections) for (const id of ids) paths.add(`${colPath}/${id}`);
+        const matched = [...paths].filter((path) => {
+          const segments = path.split('/');
+          if (segments.length % 2 !== 0 || segments[segments.length - 2] !== name) return false;
+          const data = docs.get(path)?.data ?? {};
+          return wheres.every(([field, value]) => data[field] === value);
+        });
+        return {
+          empty: matched.length === 0,
+          size: matched.length,
+          docs: matched.map((path) => ({
+            id: path.slice(path.lastIndexOf('/') + 1),
+            ref: makeDocRef(path),
+            data: () => docs.get(path)?.data ?? {},
+          })),
+        };
+      },
+    };
+  }
+
+  // reads as it goes, writes on commit, all or nothing
+  const runTransaction = async <T,>(fn: (tx: unknown) => Promise<T>): Promise<T> => {
+    const writes: Array<{ path: string; run: () => Promise<void> | void }> = [];
+    const result = await fn({
+      get: (ref: { get: () => Promise<unknown> }) => ref.get(),
+      update: (ref: { path: string }, payload: Record<string, unknown>) =>
+        writes.push({ path: ref.path, run: () => applyUpdate(ref.path, payload) }),
+      delete: (ref: { path: string; delete: () => Promise<void> }) =>
+        writes.push({ path: ref.path, run: () => ref.delete() }),
+    });
+    if (writes.some((w) => w.path === opts.transactionFailsDeleting)) {
+      throw new Error('ABORTED: too much contention');
+    }
+    for (const write of writes) await write.run();
+    return result;
+  };
+
   const db = {
     collection: (name: string) => makeCollectionRef(name),
+    collectionGroup: (name: string) => collectionGroup(name),
     batch,
     getAll: async (...refs: Array<{ get: () => Promise<unknown> }>) => Promise.all(refs.map((r) => r.get())),
     recursiveDelete,
+    runTransaction,
   };
 
   return {
@@ -450,9 +515,12 @@ function seedSubs(
 beforeEach(() => {
   loggerWarnSpy.mockClear();
   loggerErrorSpy.mockClear();
+  mockRevokeSwoopSessionsForUser.mockClear();
   mockStopBillingBeforeDelete.mockResolvedValue(undefined);
   mockRemoveTridantSite.mockResolvedValue(undefined);
   mockUnlinkTridantAccount.mockResolvedValue(undefined);
+  mockCancelUserCommandsOnSites.mockReset();
+  mockCancelUserCommandsOnSites.mockResolvedValue(0);
   mockSwitchingMoveForSite.mockResolvedValue(null);
 });
 
@@ -663,10 +731,18 @@ describe('deleteOwnAccount — sites it owns alone', () => {
     'fleet_calls/fc_site-member',
   ];
 
-  function seedOwnAndMemberSites(opts: Pick<FakeDbOptions, 'recursiveDeleteFailsOnce'> = {}): FakeDbResult {
+  function seedOwnAndMemberSites(
+    opts: Pick<FakeDbOptions, 'recursiveDeleteFailsOnce' | 'transactionFailsDeleting'> = {},
+  ): FakeDbResult {
     const seedDocs = seedUser(userId, ['site-own', 'site-member']);
     seedDocs['sites/site-member'] = { exists: true, data: { name: 'site-member', owner: 'uid_bob' } };
     seedDocs['users/uid_bob'] = { exists: true, data: { sites: ['site-member'] } };
+    seedDocs['sites/site-member/members/uid_bob'] = { exists: true, data: { uid: 'uid_bob', role: 'owner', status: 'active' } };
+    seedDocs[`sites/site-member/members/${userId}`] = {
+      exists: true,
+      data: { uid: userId, role: 'admin', status: 'active', swoop: 'control' },
+    };
+    seedDocs[`sites/site-own/members/${userId}`] = { exists: true, data: { uid: userId, role: 'owner', status: 'active' } };
     for (const siteId of ['site-own', 'site-member']) {
       seedDocs[`sites/${siteId}/settings/fleet`] = { exists: true, data: { enabled: true } };
       seedDocs[`config/${siteId}`] = { exists: true, data: {} };
@@ -697,19 +773,90 @@ describe('deleteOwnAccount — sites it owns alone', () => {
     });
   }
 
-  it('removes everything of a site the person owns alone and leaves a site they belong to as it was', async () => {
+  it('removes everything of a site the person owns alone and keeps a site they belong to, without them', async () => {
     const fake = seedOwnAndMemberSites();
-    expect([...OWN_PATHS, ...MEMBER_PATHS].filter((p) => !fake.exists(p))).toEqual([]);
+    const myRow = `sites/site-member/members/${userId}`;
+    expect([...OWN_PATHS, ...MEMBER_PATHS, myRow].filter((p) => !fake.exists(p))).toEqual([]);
 
     const result = await deleteOwnAccount({ userId, operationId: 'op_own', db: fake.db, auth: null, storage: null });
 
     if (result.kind !== 'ok') throw new Error('expected ok result');
     expect(OWN_PATHS.filter((p) => fake.exists(p))).toEqual([]);
     expect(MEMBER_PATHS.filter((p) => !fake.exists(p))).toEqual([]);
+    expect(fake.exists(myRow)).toBe(false);
+    expect(result.deletedPaths).toContain(myRow);
+    // the owner's sites[] is theirs: only the person's own entry goes, with their user doc
+    const bob = await fake.db.collection('users').doc('uid_bob').get();
+    expect(bob.data().sites).toEqual(['site-member']);
     // a token the person paired on a site they don't own keeps its creator: refresh needs it
     const kept = await fake.db.collection('agent_refresh_tokens').doc('tok_site-member').get();
     expect(kept.data().createdBy).toBe(userId);
     expect(result.deletedCounts).toMatchObject({ sites: 1, machines: 1, agentRefreshTokens: 1, memberSitesRemoved: 1 });
+  });
+
+  it('ends their swoop sessions on each site they leave, as removing a member does', async () => {
+    const fake = seedOwnAndMemberSites();
+    const actor = { type: 'user' as const, userId, role: 'admin' as const, ...siteStanding([]) };
+
+    await deleteOwnAccount({ userId, operationId: 'op_swoop', db: fake.db, auth: null, storage: null, actor });
+
+    expect(mockRevokeSwoopSessionsForUser).toHaveBeenCalledTimes(1);
+    expect(mockRevokeSwoopSessionsForUser).toHaveBeenCalledWith(
+      expect.objectContaining({ siteId: 'site-member', uid: userId, actor, reason: 'member_removed' }),
+    );
+  });
+
+  it('logs a member row it cannot remove and still deletes the account and the other rows', async () => {
+    const seedDocs = seedUser(userId, ['site-member', 'site-member-2']);
+    for (const siteId of ['site-member', 'site-member-2']) {
+      seedDocs[`sites/${siteId}`] = { exists: true, data: { name: siteId, owner: 'uid_bob' } };
+      seedDocs[`sites/${siteId}/members/${userId}`] = { exists: true, data: { uid: userId, role: 'member', status: 'active' } };
+    }
+    const fake = buildFakeDb({ seedDocs, transactionFailsDeleting: `sites/site-member/members/${userId}` });
+
+    const result = await deleteOwnAccount({ userId, operationId: 'op_row_fails', db: fake.db, auth: null, storage: null });
+
+    expect(result.kind).toBe('ok');
+    expect(fake.exists(`users/${userId}`)).toBe(false);
+    expect(fake.exists(`sites/site-member-2/members/${userId}`)).toBe(false);
+    expect(fake.exists(`sites/site-member/members/${userId}`)).toBe(true);
+    expect(loggerWarnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('member row'),
+      expect.objectContaining({ data: expect.objectContaining({ siteId: 'site-member', uid: userId }) }),
+    );
+  });
+
+  it("lists the rows it would remove on a dry run, leaves out a site it would delete whole, and removes none", async () => {
+    const fake = seedOwnAndMemberSites();
+
+    const result = await deleteOwnAccount({ userId, operationId: 'op_rows_dry', db: fake.db, auth: null, storage: null, dryRun: true });
+
+    if (result.kind !== 'ok') throw new Error('expected ok result');
+    expect(result.deletedPaths).toContain(`sites/site-member/members/${userId}`);
+    expect(result.deletedPaths).not.toContain(`sites/site-own/members/${userId}`);
+    expect(fake.exists(`sites/site-member/members/${userId}`)).toBe(true);
+    expect(mockRevokeSwoopSessionsForUser).not.toHaveBeenCalled();
+    expect(mockCancelUserCommandsOnSites).not.toHaveBeenCalled();
+  });
+
+  it('cancels their queued commands on each site it takes them off', async () => {
+    const fake = seedOwnAndMemberSites();
+
+    await deleteOwnAccount({ userId, operationId: 'op_commands', db: fake.db, auth: null, storage: null });
+
+    expect(mockCancelUserCommandsOnSites).toHaveBeenCalledTimes(1);
+    expect(mockCancelUserCommandsOnSites).toHaveBeenCalledWith(userId, ['site-member']);
+  });
+
+  it('logs a command sweep that fails and still deletes the account', async () => {
+    const fake = seedOwnAndMemberSites();
+    mockCancelUserCommandsOnSites.mockRejectedValue(new Error('unavailable'));
+
+    const result = await deleteOwnAccount({ userId, operationId: 'op_commands_fail', db: fake.db, auth: null, storage: null });
+
+    expect(result.kind).toBe('ok');
+    expect(fake.exists(`users/${userId}`)).toBe(false);
+    expect(loggerWarnSpy).toHaveBeenCalledWith(expect.stringContaining('command'), expect.anything());
   });
 
   it('records each site it deletes in the platform audit as the person, joined to the self-delete', async () => {
@@ -1526,6 +1673,72 @@ describe('deleteOwnAccount — edge cases', () => {
     expect(result.deletedCounts.chatShares).toBe(1);
     expect(result.deletedPaths).toContain('chat_shares/shr_mine');
     expect(fake.batchDeleteCalls).toEqual([]);
+  });
+
+  /** a person on a site they don't own, with chat api conversations and follow-ups of theirs and bob's */
+  function seedConversations(userId: string): FakeDbResult {
+    return buildFakeDb({
+      seedDocs: {
+        [`users/${userId}`]: { exists: true, data: { sites: ['s1'], role: 'member' } },
+        'sites/s1': { exists: true, data: { name: 's1', owner: 'uid_bob' } },
+        'chat_conversations/conv_mine': { exists: true, data: { siteId: 's1', ownerUid: userId } },
+        'chat_conversations/conv_theirs': { exists: true, data: { siteId: 's1', ownerUid: 'uid_bob' } },
+        'cortex-followups/fu_mine': { exists: true, data: { siteId: 's1', chatId: 'chat_mine', userId, status: 'scheduled' } },
+        'cortex-followups/fu_theirs': { exists: true, data: { siteId: 's1', chatId: 'chat_bob', userId: 'uid_bob', status: 'scheduled' } },
+      },
+      seedCollections: {
+        'chat_conversations/conv_mine/chat_messages': ['msg_1', 'msg_2'],
+        'chat_conversations/conv_theirs/chat_messages': ['msg_3'],
+      },
+    });
+  }
+
+  it("deletes the person's chat api conversations with their older messages, and their follow-ups, on a site they don't own", async () => {
+    const userId = 'uid_talker';
+    const fake = seedConversations(userId);
+
+    const result = await deleteOwnAccount({ userId, operationId: 'op_convs', db: fake.db, auth: null, storage: null });
+
+    if (result.kind !== 'ok') throw new Error('expected ok result');
+    expect(
+      ['chat_conversations/conv_mine', 'chat_conversations/conv_mine/chat_messages/msg_1', 'cortex-followups/fu_mine'].filter((p) => fake.exists(p)),
+    ).toEqual([]);
+    expect(
+      ['chat_conversations/conv_theirs', 'chat_conversations/conv_theirs/chat_messages/msg_3', 'cortex-followups/fu_theirs'].filter((p) => !fake.exists(p)),
+    ).toEqual([]);
+    expect(result.deletedCounts).toMatchObject({ conversations: 1, conversationMessages: 2, followups: 1 });
+  });
+
+  it("counts the person's conversations and follow-ups on a dry run and deletes none", async () => {
+    const userId = 'uid_talker_dry';
+    const fake = seedConversations(userId);
+
+    const result = await deleteOwnAccount({
+      userId, operationId: 'op_convs_dry', db: fake.db, auth: null, storage: null, dryRun: true,
+    });
+
+    if (result.kind !== 'ok') throw new Error('expected ok result');
+    expect(result.deletedCounts).toMatchObject({ conversations: 1, conversationMessages: 2, followups: 1 });
+    expect(result.deletedPaths).toEqual(expect.arrayContaining(['chat_conversations/conv_mine', 'cortex-followups/fu_mine']));
+    expect(fake.exists('chat_conversations/conv_mine')).toBe(true);
+    expect(fake.exists('cortex-followups/fu_mine')).toBe(true);
+  });
+
+  it('logs a conversation or follow-up drain that fails and still deletes the account', async () => {
+    const userId = 'uid_talker_fail';
+    const fake = seedConversations(userId);
+    const collection = fake.db.collection;
+    fake.db.collection = (name: string) => {
+      if (name !== 'cortex-followups') return collection(name);
+      return { where: () => { throw new Error('unavailable'); } };
+    };
+
+    const result = await deleteOwnAccount({ userId, operationId: 'op_convs_fail', db: fake.db, auth: null, storage: null });
+
+    expect(result.kind).toBe('ok');
+    expect(fake.exists(`users/${userId}`)).toBe(false);
+    expect(fake.exists('chat_conversations/conv_mine')).toBe(false);
+    expect(loggerWarnSpy).toHaveBeenCalledWith(expect.stringContaining('follow-ups'), expect.anything());
   });
 
   it('revokes + deletes the Firebase Auth user when an Auth admin is provided', async () => {

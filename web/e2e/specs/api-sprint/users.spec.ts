@@ -2,8 +2,8 @@
  * users-api e2e: every verb of the platform-scoped user-management endpoints
  * (list, get, promote, demote, assign-sites, remove-sites, delete) driven by a
  * `user=*:admin` + `user=*:write` superadmin key, plus the 409 last_superadmin
- * and 409 orphan_sites paths, and the hoot share links a delete takes with the
- * account. Site membership lives in `site-members.spec.ts`.
+ * and 409 orphan_sites paths, and the hoot share links and member rows a delete
+ * takes with the account. Site membership lives in `site-members.spec.ts`.
  */
 import crypto from 'crypto';
 import { test, expect } from '../../helpers/test';
@@ -252,5 +252,26 @@ test('DELETE /api/users/{uid} — deletes the hoot share links the user made and
     expect((await db.collection('chat_shares').doc(theirs).get()).exists, "another user's link").toBe(true);
   } finally {
     await Promise.all([mine, theirs].map((token) => db.collection('chat_shares').doc(token).delete()));
+  }
+});
+
+test('DELETE /api/users/{uid} — takes the user off the sites they belong to and keeps the other members', async ({ request }) => {
+  const db = getAdminDb();
+  const members = db.collection('sites').doc(ASSIGN_SITE_ID).collection('members');
+  const row = { status: 'active', addedAt: new Date(0), addedBy: 'system:e2e-seed' };
+  await seedUser(TARGET_UID, 'member', [ASSIGN_SITE_ID]);
+  await members.doc(TARGET_UID).set({ ...row, uid: TARGET_UID, role: 'member', swoop: 'view' });
+  await members.doc(SUCCESSOR_UID).set({ ...row, uid: SUCCESSOR_UID, role: 'admin' });
+
+  try {
+    const res = await request.delete(`/api/users/${TARGET_UID}`, {
+      headers: authHeaders(superKey, false),
+    });
+    expect(res.status()).toBe(200);
+
+    expect((await members.doc(TARGET_UID).get()).exists, "the deleted user's member row").toBe(false);
+    expect((await members.doc(SUCCESSOR_UID).get()).exists, "another member's row").toBe(true);
+  } finally {
+    await Promise.all([members.doc(TARGET_UID).delete(), members.doc(SUCCESSOR_UID).delete()]);
   }
 });
