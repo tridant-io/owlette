@@ -219,6 +219,7 @@ export default function PrivacyPage() {
                 <li><strong>machine metrics:</strong> automatically deleted 400 days after collection.</li>
                 <li><strong>event logs:</strong> automatically deleted 400 days after the logged event.</li>
                 <li><strong>sign-in records:</strong> automatically deleted 400 days after the sign-in or second-factor check.</li>
+                <li><strong>webhook delivery records:</strong> automatically deleted 30 days after the delivery, once it has succeeded or failed.</li>
                 <li><strong>process and configuration data:</strong> until the machine is removed from your account.</li>
                 <li><strong>hoot conversations:</strong> until you delete them or your account. deleting a conversation removes it from every listing and hides it from the interface; the underlying record is retained in a deleted state. ask us if you need it erased.</li>
                 <li><strong>deployment content:</strong> until you delete the associated release or roost.</li>
