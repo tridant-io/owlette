@@ -7529,7 +7529,9 @@ paths:
                     mode: { type: string }
                     schedules:
                       type: array
-                      items: { type: object }
+                      maxItems: 10
+                      description: "`set_launch_mode` only. Held to the dashboard's rules and caps, and sent to the machine as the dashboard stores it; one that breaks them is `400 validation_failed` with the rule in `detail`. Leave it out to keep the process's current schedule."
+                      items: { $ref: '#/components/schemas/ProcessScheduleBlock' }
                     schedulePresetId: { type: string }
                     layout:
                       type: object

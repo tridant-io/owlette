@@ -537,7 +537,7 @@ const tier2Tools: McpToolDefinition[] = [
   },
   {
     name: 'set_launch_mode',
-    description: 'Set the launch mode for an Owlette-configured process. Modes: "off" (not managed), "always" (24/7 with crash recovery), "scheduled" (runs during configured time windows only). When setting to "scheduled", also provide a schedules array with day/time blocks. ' + LAUNCH_APPROVAL_NOTE,
+    description: 'Set the launch mode for an Owlette-configured process. Modes: "off" (not managed), "always" (24/7 with crash recovery), "scheduled" (runs during configured time windows only). When setting to "scheduled", also provide a schedules array with day/time blocks; leave schedules out to keep the current one. ' + LAUNCH_APPROVAL_NOTE,
     tier: 2,
     parameters: {
       type: 'object',
@@ -553,7 +553,7 @@ const tier2Tools: McpToolDefinition[] = [
         },
         schedules: {
           type: 'array',
-          description: 'Schedule blocks (required when mode is "scheduled"). Each block has days and time ranges.',
+          description: 'Schedule blocks for "scheduled" mode; leave out to keep the current one. Each block has days and time ranges.',
           items: {
             type: 'object',
             properties: {
