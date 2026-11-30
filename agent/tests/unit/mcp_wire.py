@@ -8,6 +8,7 @@ script would read from stdin or write to stdout, so what the client meets is
 the server's own parsing and writing.
 """
 
+import asyncio
 import contextlib
 import json
 import math
@@ -46,6 +47,22 @@ async def wire(server):
             tasks.cancel_scope.cancel()
 
 
-def client(server, era):
-    """mcp's Client for `server`, opening the way `era` (a key of ERAS) says."""
-    return Client(wire(server), mode=ERAS[era])
+def client(server, era, **options):
+    """mcp's Client for `server`, opening the way `era` (a key of ERAS) says;
+    `options` are the Client's own."""
+    return Client(wire(server), mode=ERAS[era], **options)
+
+
+async def settled():
+    """Return once every other task is waiting on something, so every answer
+    the lines so far will get is written. What anyio.wait_all_tasks_blocked
+    does, without its tenth of a second between looks, and seen twice running
+    so that what a finished task left for the loop to call has been called."""
+    me, quiet = asyncio.current_task(), 0
+    while quiet < 2:
+        await asyncio.sleep(0)
+        busy = any(
+            task._fut_waiter is None or task._fut_waiter.done()
+            for task in asyncio.all_tasks() if task is not me
+        )
+        quiet = 0 if busy else quiet + 1

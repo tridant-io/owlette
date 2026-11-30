@@ -8,9 +8,10 @@ speaks, and so what to revisit when MCP moves:
 
 - the handshake protocol, versions 2024-11-05, 2025-03-26, 2025-06-18 and
   2025-11-25: initialize, notifications/initialized, ping, tools/list,
-  tools/call and notifications/cancelled;
+  tools/call, notifications/cancelled and notifications/tools/list_changed;
 - the 2026-07-28 protocol, where every request carries its own envelope in
-  params._meta: server/discover, tools/list and tools/call;
+  params._meta: server/discover, tools/list, tools/call and
+  subscriptions/listen, the stream a change to the tool list is told on;
 - the shape of a tool (`tool`).
 
 A connection speaks whichever of the two protocols its first request opens,
@@ -36,6 +37,7 @@ MODERN_VERSIONS = ('2026-07-28',)
 PROTOCOL_VERSION_KEY = 'io.modelcontextprotocol/protocolVersion'
 CLIENT_CAPABILITIES_KEY = 'io.modelcontextprotocol/clientCapabilities'
 SERVER_INFO_KEY = 'io.modelcontextprotocol/serverInfo'
+SUBSCRIPTION_ID_KEY = 'io.modelcontextprotocol/subscriptionId'
 
 INVALID_REQUEST = -32600
 METHOD_NOT_FOUND = -32601
@@ -43,7 +45,7 @@ INVALID_PARAMS = -32602
 INTERNAL_ERROR = -32603
 UNSUPPORTED_PROTOCOL_VERSION = -32022
 
-CAPABILITIES = {'tools': {'listChanged': False}}
+CAPABILITIES = {'tools': {'listChanged': True}}
 # a 2026-07-28 client may reuse what it discovered or listed for as long as the
 # result says: not at all
 NEVER_REUSED = {'ttlMs': 0, 'cacheScope': 'private'}
@@ -55,6 +57,12 @@ TOOL_FIELDS = {
 }
 ANNOTATION_FIELDS = {
     'title': str, 'readOnlyHint': bool, 'destructiveHint': bool, 'idempotentHint': bool, 'openWorldHint': bool,
+}
+# what a subscriptions/listen request may ask to be told of. only the first
+# ever happens here, but like mcp's server this acknowledges whatever is asked
+LISTEN_FIELDS = {
+    'toolsListChanged': bool, 'promptsListChanged': bool, 'resourcesListChanged': bool,
+    'resourceSubscriptions': list,
 }
 
 
@@ -79,10 +87,20 @@ class Server:
         self.instructions = instructions
         self.list_tools = list_tools
         self.call_tool = call_tool
+        self.connections = set()
 
     def connect(self, write):
         """A connection that hands `write` each message for its client."""
-        return Connection(self, write)
+        connection = Connection(self, write)
+        self.connections.add(connection)
+        return connection
+
+    def tools_changed(self):
+        """Say that `list_tools` now answers differently, so each client that
+        has listed the tools is told to list them again. Must run on the event
+        loop."""
+        for connection in self.connections:
+            connection.tools_changed()
 
 
 class Connection:
@@ -94,7 +112,11 @@ class Connection:
         self.write = write
         self.modern = None  # which protocol the first request opened
         self.initialized = False
+        self.ready = False  # the client's notifications/initialized has arrived
         self.running = {}  # request id -> its task, for notifications/cancelled
+        self.listed = False  # the client has been given the tools
+        self.owed = False  # they changed since, and it could not be told yet
+        self.listening = {}  # subscriptions/listen id -> it asked for tool changes
 
     def receive(self, line):
         """Take one line: answer a request, heed a notification, drop the rest."""
@@ -120,7 +142,10 @@ class Connection:
         if self.modern is None:
             self.modern = method != 'initialize' and PROTOCOL_VERSION_KEY in _meta(params)
         try:
-            answer = (self._modern if self.modern else self._handshake)(method, params)
+            if self.modern:
+                answer = self._modern(method, params, request_id)
+            else:
+                answer = self._handshake(method, params)
         except Refused as refused:
             self._answer(request_id, error=refused.error)
             return
@@ -131,8 +156,27 @@ class Connection:
         self.running[str(request_id)] = task
         task.add_done_callback(lambda done: self._forget(str(request_id), done))
 
+    def tools_changed(self):
+        """Tell the client its tool list is out of date, if it has one: a
+        handshake client once it has said it is initialized, a 2026-07-28 one
+        on each stream that asked. A change that cannot be told yet is told
+        when it can be.
+
+        Not as mcp's server, which tells a handshake client at once and
+        forgets a change no stream was open for: a client that listed the
+        tools before it opened one would then keep the old list."""
+        if not self.listed:
+            return
+        streams = [stream for stream, asked in self.listening.items() if asked]
+        self.owed = not (streams if self.modern else self.ready)
+        if self.ready and not self.modern:
+            self.write({'jsonrpc': '2.0', 'method': 'notifications/tools/list_changed'})
+        for stream in streams:
+            self._tell(stream, 'notifications/tools/list_changed')
+
     async def close(self):
         """Stop every request still running; the client has hung up."""
+        self.server.connections.discard(self)
         tasks = list(self.running.values())
         for task in tasks:
             task.cancel()
@@ -165,7 +209,7 @@ class Connection:
             return {}
         return self._tool_request(method, params, self.initialized)
 
-    def _modern(self, method, params):
+    def _modern(self, method, params, request_id):
         """Answer a request of a 2026-07-28 connection: each is checked on its
         own envelope, in the order mcp's server checks it."""
         if method == 'initialize':
@@ -199,16 +243,25 @@ class Connection:
                 {'supported': list(MODERN_VERSIONS), 'requested': version},
             )
         capable = isinstance(meta[CLIENT_CAPABILITIES_KEY], dict)
-        if method != 'server/discover':
+        if method == 'server/discover':
+            if capable:
+                return self._stamped({
+                    **NEVER_REUSED,
+                    'supportedVersions': list(MODERN_VERSIONS),
+                    'capabilities': CAPABILITIES,
+                    'instructions': self.server.instructions,
+                })
+        elif method == 'subscriptions/listen':
+            asked = _typed(params.get('notifications'), LISTEN_FIELDS)
+            if capable and asked is not None:
+                # asked again under an open stream's id, a client has replaced
+                # that stream: left open, nothing could end it any more
+                if request_id in self.listening:
+                    self.running[str(request_id)].cancel()
+                return functools.partial(self._listen, request_id, asked)
+        else:
             return self._tool_request(method, params, capable)
-        if not capable:
-            raise Refused(INVALID_PARAMS, 'Invalid request parameters', '')
-        return self._stamped({
-            **NEVER_REUSED,
-            'supportedVersions': list(MODERN_VERSIONS),
-            'capabilities': CAPABILITIES,
-            'instructions': self.server.instructions,
-        })
+        raise Refused(INVALID_PARAMS, 'Invalid request parameters', '')
 
     def _tool_request(self, method, params, allowed):
         """What to await for a tool request's result: a function, not yet a
@@ -229,7 +282,28 @@ class Connection:
 
     async def _list_tools(self):
         listed = {'tools': await self.server.list_tools()}
+        self.listed, self.owed = True, False
         return {**NEVER_REUSED, **listed} if self.modern else listed
+
+    async def _listen(self, stream, asked):
+        """Serve a subscriptions/listen request, which is a stream named by
+        the request's id: first what of the asked will be told on it, then
+        each change as it happens, until the client cancels the request or
+        hangs up. It is never answered."""
+        self._tell(stream, 'notifications/subscriptions/acknowledged', notifications={
+            key: value for key, value in asked.items() if value
+        })
+        self.listening[stream] = asked.get('toolsListChanged', False)
+        try:
+            if self.owed:
+                self.tools_changed()
+            await asyncio.Event().wait()
+        finally:
+            self.listening.pop(stream, None)
+
+    def _tell(self, stream, method, **params):
+        """Write a notification on a subscriptions/listen stream."""
+        self.write({'jsonrpc': '2.0', 'method': method, 'params': {**params, '_meta': {SUBSCRIPTION_ID_KEY: stream}}})
 
     def _stamped(self, result):
         """A 2026-07-28 result: it says it is complete and names the server."""
@@ -238,7 +312,9 @@ class Connection:
     def _notified(self, method, params):
         """Heed a notification: a cancelled request stops and is never answered."""
         if method == 'notifications/initialized':
-            self.initialized = True
+            self.initialized = self.ready = True
+            if self.owed:
+                self.tools_changed()
         elif method == 'notifications/cancelled':
             task = self.running.get(str(params.get('requestId')))
             if task is not None:

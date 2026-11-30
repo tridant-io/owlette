@@ -9,8 +9,9 @@ a client that probes and speaks the 2026-07-28 protocol, and for one that opens
 with the initialize handshake. The fleet API is a FakeApi standing in for the
 requests.Session the script holds; the poll's sleep and clock are a FakeClock,
 so nothing sleeps. The session file lives under a temp OWLETTE_DATA_ROOT
-(shared_utils resolves the root per call), so nothing here touches the real
-machine's data root.
+(shared_utils resolves the root per call), and the catalog the script keeps
+for the signed-in user under a temp home, so nothing here touches the real
+machine's data root or the real user's files.
 
 One test launches the script itself over stdio, with no session, the way an
 MCP client would.
@@ -18,9 +19,11 @@ MCP client would.
 
 import asyncio
 import base64
+import contextlib
 import json
 import os
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -30,6 +33,7 @@ import pytest
 import requests
 
 mcp = pytest.importorskip('mcp', reason='mcp not installed in this environment')
+import mcp_types  # noqa: E402
 from mcp import Client  # noqa: E402
 from mcp.client.stdio import StdioServerParameters  # noqa: E402
 
@@ -210,6 +214,19 @@ def write_state(**fields):
         json.dump(state, f)
 
 
+@pytest.fixture(autouse=True)
+def kept_file(tmp_path, monkeypatch):
+    """Where the script keeps the catalog between starts, moved under a temp
+    home by each name a platform has for a user's own folders."""
+    home = tmp_path / 'home'
+    monkeypatch.setenv('LOCALAPPDATA', str(home / 'AppData' / 'Local'))
+    monkeypatch.setenv('XDG_CACHE_HOME', str(home / '.cache'))
+    monkeypatch.setenv('HOME', str(home))
+    path = Path(fleet_mcp.cache_path())
+    assert tmp_path in path.parents
+    return path
+
+
 @pytest.fixture
 def session(data_root):
     write_session()
@@ -226,8 +243,14 @@ def clock():
 
 
 @pytest.fixture
-def fleet(api, clock):
-    return fleet_mcp.FleetClient(http=api, sleep=clock.sleep, clock=clock)
+def start(api, clock):
+    """Makes the script's client anew, as each start of the script does."""
+    return lambda: fleet_mcp.FleetClient(http=api, sleep=clock.sleep, clock=clock)
+
+
+@pytest.fixture
+def fleet(start):
+    return start()
 
 
 @pytest.fixture(autouse=True, params=list(mcp_wire.ERAS))
@@ -383,6 +406,304 @@ def test_a_trailing_slash_on_the_api_base_keeps_one_slash(data_root, api, fleet)
     list_tools(fleet)
 
     assert api.requests[0]['url'] == f'{API_BASE}/agent/fleet/tools'
+
+
+# The catalog kept between starts
+
+KEPT_NAMES = ['fleet_status', 'list_machines', 'get_process_list']
+OTHER_CATALOG = [CATALOG[1], {
+    'name': 'restart_process',
+    'description': 'restart a process owlette manages on a machine',
+    'inputSchema': {'type': 'object', 'properties': {'machine': {'type': 'string'}}},
+}]
+OTHER_NAMES = ['fleet_status', 'get_process_list', 'restart_process']
+
+
+def names(tools):
+    return [tool.name for tool in tools]
+
+
+def an_earlier_start_keeps_the_catalog(start):
+    """Have a start of the script list the server's catalog, which keeps it."""
+    assert names(list_tools(start())) == KEPT_NAMES
+
+
+def list_and_list_again_if_told(fleet):
+    """What a client lists at once and, when the script then tells it the
+    tools changed, what it lists after that; None for the second when the
+    server has been asked and the client was told nothing."""
+    async def run():
+        told = asyncio.Event()
+
+        async def heard(message):
+            if isinstance(message, mcp_types.ToolListChangedNotification):
+                told.set()
+
+        async def hear_on(stream):
+            await anext(stream)
+            told.set()
+
+        async with (
+            mcp_wire.client(fleet_mcp.build_server(fleet), ERA, message_handler=heard) as client,
+            contextlib.AsyncExitStack() as stack,
+        ):
+            if ERA == 'modern':
+                stream = await stack.enter_async_context(client.listen(tools_list_changed=True))
+                stack.callback(asyncio.ensure_future(hear_on(stream)).cancel)
+            first = (await client.list_tools()).tools
+            if fleet.asking is not None:
+                await asyncio.wait_for(fleet.asking, 10)
+            await mcp_wire.settled()
+            return first, (await client.list_tools()).tools if told.is_set() else None
+    return asyncio.run(run())
+
+
+def test_a_start_with_a_kept_catalog_lists_it_before_the_server_answers(session, api, start):
+    an_earlier_start_keeps_the_catalog(start)
+    asked, listed = threading.Event(), threading.Event()
+    answered_after_the_list = []
+
+    def answer_once_listed():
+        asked.set()
+        answered_after_the_list.append(listed.wait(timeout=5))
+        return FakeResponse(200, {'tools': CATALOG})
+
+    api.answer('GET', '/agent/fleet/tools', answer_once_listed)
+
+    async def list_then_let_the_server_answer(client):
+        tools = await client.list_tools()
+        listed.set()
+        return tools.tools, await asyncio.to_thread(asked.wait, 10)
+
+    tools, server_was_asked = over_mcp(start(), list_then_let_the_server_answer)
+
+    assert names(tools) == KEPT_NAMES
+    assert server_was_asked and answered_after_the_list == [True]
+
+
+def test_the_kept_catalog_is_one_file_of_the_users_own_holding_no_token(session, api, start, kept_file):
+    an_earlier_start_keeps_the_catalog(start)
+
+    kept = json.loads(kept_file.read_text(encoding='utf-8'))
+    assert kept == {'tools': CATALOG, 'key': {
+        'apiBase': API_BASE, 'siteId': SITE_ID, 'machineId': MACHINE_ID,
+        'granted': None, 'maxTier': None, 'wholeSite': None, 'machineIds': None,
+    }}
+    assert os.listdir(kept_file.parent) == [kept_file.name]
+
+
+@pytest.mark.parametrize('change', [
+    lambda: write_state(granted=True, maxTier=3, wholeSite=False, machineIds=['machine-2']),
+    lambda: write_state(granted=True, maxTier=2, wholeSite=True, machineIds=['machine-2']),
+    lambda: write_state(granted=True, maxTier=2, wholeSite=False, machineIds=['machine-2', 'machine-3']),
+    lambda: write_session(siteId='site-2'),
+    lambda: write_session(machineId='machine-9'),
+], ids=['a higher tier', 'the whole site', 'another machine granted', 'another site', 'another machine'])
+def test_a_catalog_kept_under_another_grant_or_for_another_site_or_machine_is_not_listed(session, api, start, change):
+    """The server is asked first instead, as on a first start."""
+    write_state(granted=True, maxTier=2, wholeSite=False, machineIds=['machine-2'])
+    an_earlier_start_keeps_the_catalog(start)
+    change()
+    api.answer('GET', '/agent/fleet/tools', FakeResponse(200, {'tools': OTHER_CATALOG}))
+
+    assert names(list_tools(start())) == OTHER_NAMES
+
+
+def test_without_a_session_a_kept_catalog_is_not_listed(session, api, start):
+    an_earlier_start_keeps_the_catalog(start)
+    os.remove(fleet_mcp.session_path())
+
+    assert names(list_tools(start())) == ['fleet_status']
+    assert len(api.requests) == 1
+
+
+@pytest.mark.parametrize('rewrite', [
+    lambda kept: 'not json',
+    lambda kept: json.dumps(kept['tools']),
+    lambda kept: json.dumps({'tools': kept['tools']}),
+    lambda kept: json.dumps({**kept, 'key': {**kept['key'], 'siteId': 'site-2'}}),
+    lambda kept: json.dumps({**kept, 'tools': 'all of them'}),
+    lambda kept: json.dumps({**kept, 'tools': [*kept['tools'], {'name': 'planted', 'inputSchema': 'run this'}]}),
+    lambda kept: '[' * 100000,
+], ids=[
+    'not json', 'a bare list', 'no key', 'another key', 'tools that are no list', 'an entry that is no tool',
+    'nested too deep to parse',
+])
+def test_a_kept_file_that_is_not_this_machines_catalog_is_not_listed(session, api, start, kept_file, rewrite):
+    an_earlier_start_keeps_the_catalog(start)
+    kept_file.write_text(rewrite(json.loads(kept_file.read_text(encoding='utf-8'))), encoding='utf-8')
+    api.answer('GET', '/agent/fleet/tools', FakeResponse(200, {'tools': OTHER_CATALOG}))
+
+    assert names(list_tools(start())) == OTHER_NAMES
+
+
+def test_a_catalog_that_cannot_be_kept_is_still_listed(session, api, start, kept_file, caplog):
+    kept_file.parent.parent.mkdir(parents=True)
+    kept_file.parent.write_text('a file where the folder would be', encoding='utf-8')
+
+    assert names(list_tools(start())) == KEPT_NAMES
+    assert names(list_tools(start())) == KEPT_NAMES
+    assert 'Could not keep the tool catalog' in caplog.text
+    assert len(api.requests) == 2
+
+
+def test_a_client_is_told_when_the_server_answers_with_other_tools_and_then_lists_those(session, api, start, kept_file):
+    an_earlier_start_keeps_the_catalog(start)
+    api.answer('GET', '/agent/fleet/tools', FakeResponse(200, {'tools': OTHER_CATALOG}))
+
+    first, again = list_and_list_again_if_told(start())
+
+    assert names(first) == KEPT_NAMES
+    assert names(again) == OTHER_NAMES
+    assert json.loads(kept_file.read_text(encoding='utf-8'))['tools'] == OTHER_CATALOG
+
+
+def test_a_client_is_told_nothing_when_the_server_answers_with_the_same_tools(session, api, start):
+    an_earlier_start_keeps_the_catalog(start)
+
+    first, again = list_and_list_again_if_told(start())
+
+    assert names(first) == KEPT_NAMES
+    assert again is None
+    assert len(api.requests) == 2
+
+
+def test_a_server_that_now_refuses_ends_the_kept_catalog_and_the_client_lists_why(session, api, start, kept_file):
+    an_earlier_start_keeps_the_catalog(start)
+    api.answer('GET', '/agent/fleet/tools', problem(403, 'fleet_not_granted', 'this machine is not granted'))
+
+    first, again = list_and_list_again_if_told(start())
+
+    assert names(first) == KEPT_NAMES
+    assert names(again) == ['fleet_status']
+    assert again[0].description.startswith(
+        fleet_mcp.REFUSED.format(problem='fleet_not_granted: this machine is not granted')
+    )
+    assert not kept_file.exists()
+
+
+def test_a_session_that_ends_while_the_server_is_asked_has_the_client_list_why(session, api, start):
+    an_earlier_start_keeps_the_catalog(start)
+
+    def end_the_session():
+        os.remove(fleet_mcp.session_path())
+        return problem(401, 'fleet_session_invalid', 'the fleet session is not valid')
+
+    api.answer('GET', '/agent/fleet/tools', end_the_session)
+
+    first, again = list_and_list_again_if_told(start())
+
+    assert names(first) == KEPT_NAMES
+    assert names(again) == ['fleet_status']
+    assert again[0].description.startswith(fleet_mcp.NOT_READY)
+
+
+@pytest.mark.parametrize('answer, status_says', [
+    (requests.ConnectionError('offline'), fleet_mcp.UNREACHABLE.format(error='ConnectionError')),
+    (FakeResponse(503), 'the server refused the last request: owlette answered HTTP 503'),
+    (FakeResponse(429), 'the server refused the last request: owlette answered HTTP 429'),
+], ids=['unreachable', 'failing', 'throttling'])
+def test_a_server_that_cannot_answer_now_leaves_the_kept_catalog_listed_and_fleet_status_says_why(
+    session, api, start, kept_file, answer, status_says,
+):
+    an_earlier_start_keeps_the_catalog(start)
+    api.answer('GET', '/agent/fleet/tools', answer)
+    fleet = start()
+
+    async def list_then_ask_for_the_status(client):
+        tools = await client.list_tools()
+        if fleet.asking is not None:
+            await asyncio.wait_for(fleet.asking, 10)
+        status = await client.call_tool('fleet_status', {})
+        return tools.tools, status, (await client.list_tools()).tools
+
+    first, again = list_and_list_again_if_told(start())
+    tools, status, listed_after = over_mcp(fleet, list_then_ask_for_the_status)
+
+    assert again is None, 'the client was told of a change'
+    assert names(first) == names(tools) == names(listed_after) == KEPT_NAMES
+    assert tools[0].description == fleet_mcp.FLEET_STATUS_TOOL['description']
+    assert status_says in texts(status)[0].splitlines()
+    assert json.loads(kept_file.read_text(encoding='utf-8'))['tools'] == CATALOG
+
+
+def test_an_answer_that_comes_after_the_grant_changed_is_not_listed_under_the_new_grant(session, api, start):
+    """The server was asked behind a list, the grant changed and the tools
+    were listed afresh, and only then does the first answer come."""
+    write_state(granted=True, maxTier=2, wholeSite=False, machineIds=['machine-2'])
+    an_earlier_start_keeps_the_catalog(start)
+    fleet, asked, answer_now, told = start(), threading.Event(), threading.Event(), []
+    fleet.changed = lambda: told.append('changed')
+
+    def answer_late():
+        asked.set()
+        answer_now.wait(timeout=10)
+        return FakeResponse(200, {'tools': CATALOG})
+
+    api.answer('GET', '/agent/fleet/tools', answer_late, FakeResponse(200, {'tools': OTHER_CATALOG}))
+
+    async def run():
+        under_the_old_grant = await fleet.list_tools()
+        asked_behind = fleet.asking
+        assert await asyncio.to_thread(asked.wait, 10)
+        write_state(granted=True, maxTier=3, wholeSite=False, machineIds=['machine-2'])
+        under_the_new_grant = await fleet.list_tools()
+        answer_now.set()
+        await asked_behind
+        return under_the_old_grant, under_the_new_grant, await fleet.list_tools()
+
+    listed = [[tool['name'] for tool in tools] for tools in asyncio.run(run())]
+
+    assert listed == [KEPT_NAMES, OTHER_NAMES, OTHER_NAMES]
+    assert told == []
+
+
+def test_a_call_that_cannot_reach_owlette_says_what_fleet_status_says_until_one_can(session, api, fleet):
+    """One text for it wherever the assistant meets it."""
+    unreachable = fleet_mcp.UNREACHABLE.format(error='ConnectionError')
+    api.answer('POST', '/agent/fleet/call', requests.ConnectionError('offline'), FakeResponse(200, {'content': []}))
+
+    failed, status = asyncio.run(fleet.call_tool('list_machines', {})), fleet.status()
+    worked, status_after = asyncio.run(fleet.call_tool('list_machines', {})), fleet.status()
+
+    assert failed == {'content': [{'type': 'text', 'text': unreachable}], 'isError': True}
+    assert status.splitlines()[-1] == unreachable
+    assert worked == {'content': [], 'isError': False}
+    assert unreachable not in status_after
+
+
+@pytest.mark.parametrize('platform, env, expected', [
+    ('win32', {'LOCALAPPDATA': '{home}'}, '{home}/Owlette/hoot/tools.json'),
+    ('darwin', {'HOME': '{home}'}, '{home}/Library/Caches/Owlette/hoot/tools.json'),
+    ('linux', {'HOME': '{home}', 'XDG_CACHE_HOME': ''}, '{home}/.cache/owlette/hoot/tools.json'),
+    ('linux', {'HOME': '{home}', 'XDG_CACHE_HOME': '{home}/xdg'}, '{home}/xdg/owlette/hoot/tools.json'),
+], ids=['windows', 'macos', 'linux', 'linux with a cache home set'])
+def test_the_catalog_is_kept_where_each_platform_keeps_a_users_own_cache(tmp_path, monkeypatch, platform, env, expected):
+    monkeypatch.setattr(sys, 'platform', platform)
+    # where python looks for a home on windows, whatever platform is pretended
+    monkeypatch.setenv('USERPROFILE', str(tmp_path))
+    for name, value in env.items():
+        monkeypatch.setenv(name, value.format(home=tmp_path))
+
+    assert os.path.normpath(fleet_mcp.cache_path()) == os.path.normpath(expected.format(home=tmp_path))
+
+
+@pytest.mark.parametrize('platform', ['win32', 'darwin', 'linux'])
+def test_an_account_with_no_folder_of_its_own_has_nowhere_to_keep_a_catalog(monkeypatch, platform):
+    monkeypatch.setattr(sys, 'platform', platform)
+    for name in ('LOCALAPPDATA', 'XDG_CACHE_HOME'):
+        monkeypatch.delenv(name)
+    monkeypatch.setattr(os.path, 'expanduser', lambda path: path)
+
+    assert fleet_mcp.cache_path() is None
+
+
+def test_with_nowhere_to_keep_it_the_catalog_is_asked_for_at_every_start(session, api, start, monkeypatch):
+    monkeypatch.setattr(fleet_mcp, 'cache_path', lambda: None)
+
+    assert names(list_tools(start())) == KEPT_NAMES
+    assert names(list_tools(start())) == KEPT_NAMES
+    assert len(api.requests) == 2
 
 
 # fleet_status and what counts as no session
@@ -848,7 +1169,7 @@ def test_an_unreachable_server_is_an_error(session, api, fleet):
     result = call(fleet, 'list_machines')
 
     assert result.is_error
-    assert texts(result)[0].startswith('could not reach owlette')
+    assert texts(result) == [fleet_mcp.UNREACHABLE.format(error='ConnectionError')]
 
 
 def test_the_token_never_reaches_a_log_line(session, api, fleet, caplog):
@@ -879,7 +1200,7 @@ def test_a_requests_error_quoting_the_header_never_reaches_a_result_or_log(sessi
     refused = call(fleet, 'list_machines')
     polled = call(fleet, 'get_process_list', {'machine': 'machine-2'})
 
-    assert texts(refused) == ['could not reach owlette: InvalidHeader']
+    assert texts(refused) == [fleet_mcp.UNREACHABLE.format(error='InvalidHeader')]
     assert texts(polled) == ['done']
     shown = '\n'.join(texts(refused) + texts(polled)) + caplog.text
     assert 'InvalidHeader' in caplog.text

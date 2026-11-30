@@ -23,6 +23,7 @@ import mcp_stdio
 
 VERSION_KEY = 'io.modelcontextprotocol/protocolVersion'
 CAPABILITIES_KEY = 'io.modelcontextprotocol/clientCapabilities'
+SUBSCRIPTION_KEY = 'io.modelcontextprotocol/subscriptionId'
 SERVER_INFO = {'io.modelcontextprotocol/serverInfo': {'name': 'owlette', 'version': '1.2.3'}}
 ENVELOPE = {
     VERSION_KEY: '2026-07-28',
@@ -132,7 +133,7 @@ def test_initialize_answers_in_the_version_asked_for_when_it_is_a_handshake_vers
 
     assert answer == {'jsonrpc': '2.0', 'id': 'init-1', 'result': {
         'protocolVersion': given,
-        'capabilities': {'experimental': {}, 'tools': {'listChanged': False}},
+        'capabilities': {'experimental': {}, 'tools': {'listChanged': True}},
         'serverInfo': {'name': 'owlette', 'version': '1.2.3'},
         'instructions': INSTRUCTIONS,
     }}
@@ -222,7 +223,7 @@ def test_the_version_probe_is_answered_with_what_the_server_speaks_and_serves():
 
     assert answer == {'jsonrpc': '2.0', 'id': 'server-discover-probe-1', 'result': {
         'supportedVersions': ['2026-07-28'],
-        'capabilities': {'tools': {'listChanged': False}},
+        'capabilities': {'tools': {'listChanged': True}},
         'instructions': INSTRUCTIONS,
         'ttlMs': 0,
         'cacheScope': 'private',
@@ -474,6 +475,191 @@ def test_closing_the_connection_stops_what_is_running_and_answers_nothing_more(o
     sent = talk(script)
 
     assert [message['id'] for message in sent] == [opening['id']]
+
+
+# A change to the tool list
+
+CHANGED = {'jsonrpc': '2.0', 'method': 'notifications/tools/list_changed'}
+
+
+def listen(asked, id='stream-1'):
+    return modern('subscriptions/listen', {'notifications': asked}, id)
+
+
+def on_stream(method, stream='stream-1', **params):
+    """A notification as a subscriptions/listen stream carries it."""
+    return {'jsonrpc': '2.0', 'method': method, 'params': {**params, '_meta': {SUBSCRIPTION_KEY: stream}}}
+
+
+ACKNOWLEDGED = on_stream('notifications/subscriptions/acknowledged', notifications={'toolsListChanged': True})
+
+
+async def send(connection, *messages):
+    """Hand the connection each message and let what they started run: a tool
+    request to its answer, a stream to its acknowledgement."""
+    for message in messages:
+        connection.receive(json.dumps(message))
+        await asyncio.sleep(0)
+        streams = {str(stream) for stream in connection.listening}
+        others = [task for key, task in connection.running.items() if key not in streams]
+        await asyncio.wait_for(asyncio.gather(*others, return_exceptions=True), 10)
+
+
+def test_a_handshake_client_is_told_of_each_change_once_it_has_listed_the_tools():
+    async def script(connection, sent, tools):
+        await send(connection, initialize(), notification('notifications/initialized'))
+        connection.server.tools_changed()
+        assert len(sent) == 1, 'a client with no list has none to be out of date'
+        await send(connection, request('tools/list'))
+        connection.server.tools_changed()
+        connection.server.tools_changed()
+
+    sent = talk(script)
+
+    assert sent[2:] == [CHANGED, CHANGED]
+
+
+def test_a_handshake_client_is_told_of_a_change_only_once_it_has_said_it_is_initialized():
+    async def script(connection, sent, tools):
+        await send(connection, initialize(), request('tools/list'))
+        connection.server.tools_changed()
+        connection.server.tools_changed()
+        assert len(sent) == 2
+        await send(connection, notification('notifications/initialized'))
+        assert len(sent) == 3
+        connection.server.tools_changed()
+
+    sent = talk(script)
+
+    assert sent[2:] == [CHANGED, CHANGED]
+
+
+def test_a_2026_client_is_told_on_the_stream_it_opened_for_it_which_is_never_answered():
+    async def script(connection, sent, tools):
+        await send(connection, modern('tools/list', id=1), listen({'toolsListChanged': True}))
+        connection.server.tools_changed()
+
+    sent = talk(script)
+
+    assert sent[1:] == [ACKNOWLEDGED, on_stream('notifications/tools/list_changed')]
+
+
+def test_a_stream_is_acknowledged_for_what_it_asked_and_told_only_that():
+    asked = {'toolsListChanged': False, 'promptsListChanged': True, 'resourceSubscriptions': [], 'more': 1}
+
+    async def script(connection, sent, tools):
+        await send(connection, modern('tools/list', id=1), listen(asked, id=7), listen({'toolsListChanged': True}, id=8))
+        connection.server.tools_changed()
+
+    sent = talk(script)
+
+    assert sent[1:] == [
+        on_stream('notifications/subscriptions/acknowledged', stream=7, notifications={'promptsListChanged': True}),
+        on_stream('notifications/subscriptions/acknowledged', stream=8, notifications={'toolsListChanged': True}),
+        on_stream('notifications/tools/list_changed', stream=8),
+    ]
+
+
+def test_a_change_no_stream_was_open_for_is_told_on_the_first_that_asks():
+    async def script(connection, sent, tools):
+        await send(connection, modern('tools/list', id=1))
+        connection.server.tools_changed()
+        assert len(sent) == 1
+        await send(connection, listen({'promptsListChanged': True}, id='other'))
+        assert len(sent) == 2
+        await send(connection, listen({'toolsListChanged': True}))
+        connection.server.tools_changed()
+
+    sent = talk(script)
+
+    assert sent[2:] == [ACKNOWLEDGED, on_stream('notifications/tools/list_changed'), on_stream('notifications/tools/list_changed')]
+
+
+def test_a_change_the_client_has_since_listed_past_is_not_told_again():
+    async def script(connection, sent, tools):
+        await send(connection, modern('tools/list', id=1))
+        connection.server.tools_changed()
+        await send(connection, modern('tools/list', id=2), listen({'toolsListChanged': True}))
+
+    sent = talk(script)
+
+    assert sent[2:] == [ACKNOWLEDGED]
+
+
+def test_a_2026_client_that_has_not_listed_the_tools_is_told_of_no_change():
+    async def script(connection, sent, tools):
+        await send(connection, listen({'toolsListChanged': True}))
+        connection.server.tools_changed()
+        await send(connection, modern('tools/list', id=1))
+
+    sent = talk(script)
+
+    assert [message.get('id', message.get('method')) for message in sent] == [
+        'notifications/subscriptions/acknowledged', 1,
+    ]
+
+
+def test_a_stream_the_client_cancels_ends_unanswered_and_is_told_nothing_more():
+    async def script(connection, sent, tools):
+        await send(
+            connection, modern('tools/list', id=1), listen({'toolsListChanged': True}),
+            notification('notifications/cancelled', {'requestId': 'stream-1'}),
+        )
+        assert connection.listening == {} and connection.running == {}
+        connection.server.tools_changed()
+
+    sent = talk(script)
+
+    assert sent[1:] == [ACKNOWLEDGED]
+
+
+def test_a_stream_asked_again_under_an_open_ones_id_replaces_it():
+    async def script(connection, sent, tools):
+        await send(
+            connection, modern('tools/list', id=1),
+            listen({'toolsListChanged': True}), listen({'toolsListChanged': True}),
+        )
+        assert list(connection.listening) == list(connection.running) == ['stream-1']
+        connection.server.tools_changed()
+        await send(connection, notification('notifications/cancelled', {'requestId': 'stream-1'}))
+        assert connection.listening == {} and connection.running == {}
+        connection.server.tools_changed()
+
+    sent = talk(script)
+
+    assert sent[1:] == [ACKNOWLEDGED, ACKNOWLEDGED, on_stream('notifications/tools/list_changed')]
+
+
+def test_hanging_up_ends_every_stream():
+    async def script(connection, sent, tools):
+        await send(connection, listen({'toolsListChanged': True}, id=1), listen({'toolsListChanged': True}, id=2))
+        await connection.close()
+        assert connection.listening == {} and connection.running == {}
+
+    assert len(talk(script)) == 2
+
+
+@pytest.mark.parametrize('params', [
+    {},
+    {'notifications': None},
+    {'notifications': 'everything'},
+    {'notifications': {'toolsListChanged': 'yes'}},
+    {'notifications': {'resourceSubscriptions': 'a'}},
+], ids=['nothing asked', 'null', 'a string', 'a flag that is no boolean', 'subscriptions that are no list'])
+def test_a_stream_request_that_does_not_say_what_to_tell_is_refused(params):
+    async def script(connection, sent, tools):
+        await send(connection, modern('subscriptions/listen', params))
+        assert connection.listening == {}
+
+    [answer] = talk(script)
+
+    assert answer['error'] == INVALID_PARAMS
+
+
+def test_a_handshake_connection_has_no_streams():
+    _, answer = answers(initialize(), request('subscriptions/listen', {'notifications': {'toolsListChanged': True}}))
+
+    assert answer['error'] == {'code': -32601, 'message': 'Method not found', 'data': 'subscriptions/listen'}
 
 
 # The shape of a tool

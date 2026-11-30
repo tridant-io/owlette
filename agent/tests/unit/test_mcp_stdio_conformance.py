@@ -27,6 +27,8 @@ mcp = pytest.importorskip('mcp', reason='mcp not installed in this environment')
 import anyio  # noqa: E402
 import mcp_types  # noqa: E402
 from mcp.server import Server  # noqa: E402
+from mcp.server.lowlevel import NotificationOptions  # noqa: E402
+from mcp.server.subscriptions import InMemorySubscriptionBus, ListenHandler, ToolsListChanged  # noqa: E402
 from mcp.shared.exceptions import MCPError  # noqa: E402
 from mcp.shared.message import SessionMessage  # noqa: E402
 
@@ -63,21 +65,37 @@ async def call_tool(name, arguments):
 
 
 def front():
-    return mcp_stdio.Server('owlette', '1.2.3', INSTRUCTIONS, list_tools, call_tool)
+    """mcp_stdio's server over the two handlers; calling its tool `change` says
+    the tool list changed."""
+    async def call_or_change(name, arguments):
+        if name == 'change':
+            server.tools_changed()
+        return await call_tool(name, arguments)
+
+    server = mcp_stdio.Server('owlette', '1.2.3', INSTRUCTIONS, list_tools, call_or_change)
+    return server
 
 
 def mcp_server():
     """mcp's own server over the same two handlers, built the way fleet_mcp
-    built it while it was served by the mcp package."""
+    built it while it was served by the mcp package, and able to tell a change
+    to the tool list in each protocol's way; calling `change` tells one."""
+    changes = InMemorySubscriptionBus()
+
     async def on_list_tools(ctx, params):
         return mcp_types.ListToolsResult.model_validate({'tools': await list_tools()})
 
     async def on_call_tool(ctx, params):
+        if params.name == 'change':
+            if ctx.protocol_version in mcp_stdio.MODERN_VERSIONS:
+                await changes.publish(ToolsListChanged())
+            else:
+                await ctx.session.send_tool_list_changed()
         return mcp_types.CallToolResult.model_validate(await call_tool(params.name, params.arguments))
 
     return Server(
         'owlette', version='1.2.3', instructions=INSTRUCTIONS,
-        on_list_tools=on_list_tools, on_call_tool=on_call_tool,
+        on_list_tools=on_list_tools, on_call_tool=on_call_tool, on_subscriptions_listen=ListenHandler(changes),
     )
 
 
@@ -108,6 +126,11 @@ def enveloped(**changes):
 DISCOVER = modern('server/discover', id=0)
 READY = [initialize(), note('notifications/initialized')]
 CALL = {'name': 'echo', 'arguments': {'a': 1}}
+CHANGE = {'name': 'change', 'arguments': {}}
+
+
+def listen(asked, id='stream-1'):
+    return modern('subscriptions/listen', {'notifications': asked}, id)
 
 CASES = {
     # the 2026-07-28 protocol
@@ -121,7 +144,39 @@ CASES = {
     'modern: an unknown method': [DISCOVER, modern('no/such')],
     'modern: resources/list': [DISCOVER, modern('resources/list')],
     'modern: prompts/list': [DISCOVER, modern('prompts/list')],
-    'modern: subscriptions/listen': [DISCOVER, modern('subscriptions/listen', {'notifications': {'toolsListChanged': True}})],
+    'modern: a stream for tool changes': [DISCOVER, listen({'toolsListChanged': True})],
+    'modern: a stream for everything': [DISCOVER, listen({
+        'toolsListChanged': True, 'promptsListChanged': True, 'resourcesListChanged': True,
+        'resourceSubscriptions': ['file:///a'],
+    }, id=5)],
+    'modern: a stream for nothing': [DISCOVER, listen({})],
+    'modern: a stream asked with false, null and empty': [DISCOVER, listen({
+        'toolsListChanged': False, 'promptsListChanged': None, 'resourceSubscriptions': [], 'more': True,
+    })],
+    'modern: a stream opens the connection': [listen({'toolsListChanged': True})],
+    'modern: a change is told on the stream that asked': [
+        DISCOVER, modern('tools/list', id=1), listen({'toolsListChanged': True}), modern('tools/call', CHANGE, id=2),
+    ],
+    'modern: a change is told on every stream that asked, and no other': [
+        DISCOVER, modern('tools/list', id=1), listen({'toolsListChanged': True}, id='a'),
+        listen({'promptsListChanged': True}, id='b'), listen({'toolsListChanged': True}, id=3),
+        modern('tools/call', CHANGE, id=2), modern('tools/call', CHANGE, id=4),
+    ],
+    'modern: a cancelled stream is told nothing more': [
+        DISCOVER, modern('tools/list', id=1), listen({'toolsListChanged': True}),
+        note('notifications/cancelled', {'requestId': 'stream-1'}), modern('tools/call', CHANGE, id=2),
+    ],
+    'modern: a list after a change': [
+        DISCOVER, modern('tools/list', id=1), listen({'toolsListChanged': True}),
+        modern('tools/call', CHANGE, id=2), modern('tools/list', id=3),
+    ],
+    'modern: a stream without what to tell': [DISCOVER, modern('subscriptions/listen')],
+    'modern: a stream whose asking is null': [DISCOVER, modern('subscriptions/listen', {'notifications': None})],
+    'modern: a stream whose asking is no object': [DISCOVER, modern('subscriptions/listen', {'notifications': 'all'})],
+    'modern: a stream whose subscriptions are no list': [DISCOVER, listen({'resourceSubscriptions': 'a'})],
+    'modern: a stream under null capabilities': [
+        DISCOVER, request('subscriptions/listen', {'notifications': {}, **enveloped(**{CAPABILITIES_KEY: None})}),
+    ],
     'modern: initialize after the probe': [DISCOVER, initialize()],
     'modern: initialize without params after the probe': [DISCOVER, request('initialize')],
     'modern: an enveloped initialize after the probe': [DISCOVER, modern('initialize', initialize()['params'])],
@@ -198,6 +253,10 @@ CASES = {
     'handshake: server/discover after initialize': [*READY, request('server/discover', {})],
     'handshake: an enveloped request after initialize': [*READY, modern('tools/list')],
     'handshake: initialize twice': [initialize(), initialize('2024-11-05', id=1), request('tools/list', id=2)],
+    'handshake: a change is told once the tools are listed': [
+        *READY, request('tools/list', id=1), request('tools/call', CHANGE, id=2), request('tools/call', CHANGE, id=3),
+    ],
+    'handshake: a stream': [*READY, request('subscriptions/listen', {'notifications': {'toolsListChanged': True}})],
     'handshake: resources/list': [*READY, request('resources/list')],
     'handshake: prompts/list': [*READY, request('prompts/list')],
     'handshake: logging/setLevel': [*READY, request('logging/setLevel', {'level': 'info'})],
@@ -228,21 +287,6 @@ def lines_of(case):
     return [line if isinstance(line, str) else json.dumps(line) for line in case]
 
 
-async def settled():
-    """Return once every other task is waiting on something, so every answer
-    the lines so far will get is written. What anyio.wait_all_tasks_blocked
-    does, without its tenth of a second between looks, and seen twice running
-    so that what a finished task left for the loop to call has been called."""
-    me, quiet = asyncio.current_task(), 0
-    while quiet < 2:
-        await asyncio.sleep(0)
-        busy = any(
-            task._fut_waiter is None or task._fut_waiter.done()
-            for task in asyncio.all_tasks() if task is not me
-        )
-        quiet = 0 if busy else quiet + 1
-
-
 async def from_mcp(lines):
     """What mcp's server writes for `lines`, read and written as its stdio
     transport does."""
@@ -250,14 +294,15 @@ async def from_mcp(lines):
     server_writes, from_server = anyio.create_memory_object_stream(math.inf)
     server = mcp_server()
     async with to_server, server_reads, server_writes, from_server, anyio.create_task_group() as tasks:
-        tasks.start_soon(server.run, server_reads, server_writes, server.create_initialization_options())
+        options = server.create_initialization_options(NotificationOptions(tools_changed=True))
+        tasks.start_soon(server.run, server_reads, server_writes, options)
         for line in lines:
             try:
                 item = SessionMessage(mcp_types.jsonrpc_message_adapter.validate_json(line, by_name=False))
             except ValueError as e:
                 item = e
             await to_server.send(item)
-            await settled()
+            await mcp_wire.settled()
         written = []
         while from_server.statistics().current_buffer_used:
             message = from_server.receive_nowait().message
@@ -271,7 +316,7 @@ async def from_front(lines):
     connection = front().connect(written.append)
     for line in lines:
         connection.receive(line)
-        await settled()
+        await mcp_wire.settled()
     await connection.close()
     # through json, as the wire would carry it
     return json.loads(json.dumps(written))
@@ -351,6 +396,55 @@ def test_mcps_client_is_told_a_method_the_server_has_not(era):
     error = over_wire(era, ask)
 
     assert (error.code, error.message, error.data) == (-32601, 'Method not found', 'resources/list')
+
+
+def test_mcps_client_on_a_handshake_connection_is_notified_when_the_tools_change():
+    notified = []
+
+    async def note_it(message):
+        notified.append(message)
+
+    async def list_then_change(client):
+        await client.list_tools()
+        await client.call_tool('change', {})
+
+    async def run():
+        async with mcp_wire.client(front(), 'handshake', message_handler=note_it) as client:
+            await list_then_change(client)
+
+    asyncio.run(run())
+
+    assert [type(message) for message in notified] == [mcp_types.ToolListChangedNotification]
+
+
+def test_mcps_client_on_a_2026_connection_hears_of_a_change_on_the_stream_it_opened():
+    async def list_listen_and_change(client):
+        await client.list_tools()
+        async with client.listen(tools_list_changed=True) as stream:
+            await client.call_tool('change', {})
+            return stream.honored.tools_list_changed, await asyncio.wait_for(anext(stream), 10)
+
+    honored, event = over_wire('modern', list_listen_and_change)
+
+    assert honored is True
+    assert isinstance(event, ToolsListChanged)
+
+
+def test_mcps_client_hears_on_the_stream_it_opens_later_of_a_change_it_could_not_be_told():
+    async def change_on_any_call(name, arguments):
+        server.tools_changed()
+        return await call_tool(name, arguments)
+
+    async def list_change_then_listen(client):
+        await client.list_tools()
+        # a tool the client has listed: after any other, mcp's client lists again by itself
+        await client.call_tool('echo', {})
+        async with client.listen(tools_list_changed=True) as stream:
+            return await asyncio.wait_for(anext(stream), 10)
+
+    server = mcp_stdio.Server('owlette', '1.2.3', INSTRUCTIONS, list_tools, change_on_any_call)
+
+    assert isinstance(over_wire('modern', list_change_then_listen, server), ToolsListChanged)
 
 
 def test_mcps_client_pings_a_handshake_connection():

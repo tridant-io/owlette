@@ -12,6 +12,10 @@ The tool catalog and every result come from the server's fleet routes, so the
 surface grows without an agent release. The one local tool, ``fleet_status``,
 says whether there is a session and, when there is none, how to get one.
 
+The catalog is also kept in a file of the signed-in user's own (``cache_path``),
+so the next start lists the tools at once and asks the server behind that; a
+client is told when the answer differs from what it was shown.
+
 The desktop app adds this server to the AI tools on every paired machine,
 allowed or not, so an assistant on a machine that may not act yet is told why
 and where to change it: in the server's instructions, in fleet_status's
@@ -47,6 +51,7 @@ logger = logging.getLogger(__name__)
 
 SESSION_FILE = 'session.json'
 STATE_FILE = 'state.json'
+CACHE_FILE = 'tools.json'
 REQUEST_TIMEOUT_SECONDS = 30
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 IMAGE_CHUNK_BYTES = 64 * 1024
@@ -123,7 +128,8 @@ class NoSession(Exception):
 
 
 class Unreachable(Exception):
-    """A fleet route could not be reached; the message is the error's type."""
+    """A fleet route could not be reached; the message says so for the
+    assistant, naming only the error's type."""
 
 
 def session_path():
@@ -134,6 +140,78 @@ def session_path():
 def state_path():
     """Where the agent writes what the server last said of this machine's grant."""
     return os.path.join(shared_utils.get_data_path('ipc/fleet'), STATE_FILE)
+
+
+def cache_path():
+    """Where the tool catalog is kept between starts, or None when this account
+    has no place for it. A file of the signed-in user's own: the folder the
+    session is in is the agent's to write, and in a place every user could
+    write, one could put tool descriptions before another's assistant."""
+    if sys.platform == 'win32':
+        base, folder = os.environ.get('LOCALAPPDATA'), 'Owlette'
+    elif sys.platform == 'darwin':
+        base, folder = os.path.expanduser('~/Library/Caches'), 'Owlette'
+    else:
+        base, folder = os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'), 'owlette'
+    # expanduser hands back, unexpanded, a path it could not expand
+    if not base or not os.path.isabs(base):
+        return None
+    return os.path.join(base, folder, 'hoot', CACHE_FILE)
+
+
+def kept_key(session):
+    """What a catalog is kept under: the session's server, site and machine,
+    and the grant the agent last recorded. One kept under anything else is not
+    listed, so a machine never shows the tools of another grant."""
+    state = read_state() or {}
+    return {
+        **{field: session[field] for field in ('apiBase', 'siteId', 'machineId')},
+        **{field: state.get(field) for field in ('granted', 'maxTier', 'wholeSite', 'machineIds')},
+    }
+
+
+def read_kept(key):
+    """The catalog kept under `key` (see kept_key), or None when there is none
+    to list: no file, one kept under another key, or anything in it that is
+    not a tool."""
+    path = cache_path()
+    if path is None:
+        return None
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict) or data.get('key') != key or not isinstance(data.get('tools'), list):
+        return None
+    tools = [mcp_stdio.tool(entry) for entry in data['tools']]
+    return None if None in tools else tools
+
+
+def keep(key, tools):
+    """Keep `tools` under `key` for the next start, when they can be: a start
+    without them only asks the server first."""
+    path = cache_path()
+    if path is None:
+        return
+    # a name of this process's own: several starts at once each write theirs,
+    # and the last to rename it into place wins
+    scratch = f'{path}.{os.getpid()}'
+    try:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        with open(scratch, 'w', encoding='utf-8') as f:
+            json.dump({'key': key, 'tools': tools}, f)
+        os.replace(scratch, path)
+    except OSError as e:
+        logger.warning(f"Could not keep the tool catalog: {type(e).__name__}")
+        _remove(scratch)
+
+
+def forget_kept():
+    """Drop the kept catalog: the server no longer gives this machine one."""
+    path = cache_path()
+    if path is not None:
+        _remove(path)
 
 
 def read_state():
@@ -262,7 +340,9 @@ class FleetClient:
     `http` is a requests.Session-like object, made on the first request when
     none is given; `sleep` (async) and `clock` pace the poll of a started
     call. `last_refusal` is the problem text of the last non-2xx answer from
-    any fleet route, cleared by the next 2xx.
+    any fleet route, cleared by the next 2xx; `unreachable` says that the last
+    request could not be made, until one can. `changed` is called when the
+    tools a client was listed are no longer the ones to list.
     """
 
     def __init__(self, http=None, sleep=asyncio.sleep, clock=time.monotonic):
@@ -270,11 +350,17 @@ class FleetClient:
         self.sleep = sleep
         self.clock = clock
         self.last_refusal = None
+        self.unreachable = None
+        self.changed = lambda: None
+        self.kept = None  # the server's catalog as last kept or fetched
+        self.kept_key = None
+        self.asking = None  # the task asking the server behind a list of the kept catalog
 
     def status(self):
         """What fleet_status reports: the session's site, machine, server and
-        expiry, never its token, or why there is no session; and the server's
-        last refusal, which says why the list holds no other tools."""
+        expiry, never its token, or why there is no session; the server's last
+        refusal, which says why the list holds no other tools; and that owlette
+        could not be reached, when the last request found it so."""
         session, why = read_session()
         if session is None:
             lines = [why]
@@ -292,23 +378,90 @@ class FleetClient:
                 lines.append(note)
         if self.last_refusal:
             lines.append(f'the server refused the last request: {self.last_refusal}')
+        if self.unreachable:
+            lines.append(self.unreachable)
         return '\n'.join(lines)
 
     async def list_tools(self):
         """fleet_status, then each well-formed tool of the server's catalog for
-        this machine's grant when there is a session and the server answers."""
-        tools = [FLEET_STATUS_TOOL]
+        this machine's grant.
+
+        A catalog kept for this session and grant is listed at once and the
+        server is asked behind it, so a client's tools do not wait on the
+        network; `changed` is called when the answer differs. With none kept
+        the server is asked first, and whatever keeps it from answering is
+        said in fleet_status's description."""
+        session, why = read_session()
+        if session is None:
+            return [fleet_status_tool(why)]
+        key = kept_key(session)
+        if self.kept_key != key:
+            self.kept, self.kept_key = read_kept(key), key
+        if self.kept is None:
+            return await self._ask(key)
+        if self.asking is None:
+            self.asking = asyncio.ensure_future(self._ask_behind(key))
+        return [FLEET_STATUS_TOOL] + self.kept
+
+    async def _ask(self, key):
+        """Ask the server for the catalog with none kept to list meanwhile,
+        keep its answer, and return what to list: fleet_status alone, saying
+        why, when the server gave no catalog."""
         try:
-            response = await asyncio.to_thread(self._send, 'GET', '/agent/fleet/tools')
+            tools, refusal = await self._catalog()
         except NoSession as e:
             return [fleet_status_tool(str(e))]
         except Unreachable as e:
             logger.warning(f"Could not list the fleet tools: {e}")
-            return [fleet_status_tool(UNREACHABLE.format(error=e))]
+            return [fleet_status_tool(str(e))]
+        if tools is None:
+            return [fleet_status_tool(REFUSED.format(problem=_problem_text(refusal)))]
+        # the session or the grant may have changed while the server was asked
+        if key == self.kept_key:
+            self.kept = tools
+        keep(key, tools)
+        return [FLEET_STATUS_TOOL] + tools
+
+    async def _ask_behind(self, key):
+        """Ask the server for the catalog behind a list of the kept one, and
+        call `changed` when a client should list again. A server that cannot
+        be reached, or cannot answer just now, changes nothing: the kept
+        catalog stays listed, and fleet_status and every call say why."""
+        try:
+            tools, refusal = await self._catalog()
+        except Unreachable as e:
+            logger.warning(f"Could not ask for the fleet tools again: {e}")
+            return
+        except NoSession:
+            # the next list says why there is none
+            self.changed()
+            return
+        finally:
+            self.asking = None
+        if key != self.kept_key:
+            # an answer for a session or grant the lists have since moved on from
+            return
+        if tools is None:
+            if _cannot_answer_now(refusal):
+                return
+            self.kept = None
+            forget_kept()
+        elif tools != self.kept:
+            self.kept = tools
+            keep(key, tools)
+        else:
+            return
+        self.changed()
+
+    async def _catalog(self):
+        """Ask the server for this machine's catalog: (its well-formed tools,
+        None), or (None, the response) when it gave none. Raises NoSession and
+        Unreachable."""
+        response = await asyncio.to_thread(self._send, 'GET', '/agent/fleet/tools')
         if response.status_code != 200:
-            problem = _problem_text(response)
-            logger.warning(f"The fleet tools route refused: {problem}")
-            return [fleet_status_tool(REFUSED.format(problem=problem))]
+            logger.warning(f"The fleet tools route refused: {_problem_text(response)}")
+            return None, response
+        tools = []
         catalog = _json(response).get('tools')
         for entry in catalog if isinstance(catalog, list) else []:
             tool = mcp_stdio.tool(entry)
@@ -317,7 +470,7 @@ class FleetClient:
                 logger.warning(f"Dropping a malformed fleet tool: {name if isinstance(name, str) else '(unnamed)'}")
                 continue
             tools.append(tool)
-        return tools
+        return tools, None
 
     async def call_tool(self, name, arguments):
         """Run one tool and return its result as a wire-shaped CallToolResult."""
@@ -330,10 +483,8 @@ class FleetClient:
                 {'tool': name, 'params': arguments},
                 {'Idempotency-Key': str(uuid.uuid4())},
             )
-        except NoSession as e:
+        except (NoSession, Unreachable) as e:
             return _result(str(e), error=True)
-        except Unreachable as e:
-            return _result(f'could not reach owlette: {e}', error=True)
         if response.status_code == 200:
             return await self._finish(_json(response))
         if response.status_code != 202:
@@ -366,7 +517,7 @@ class FleetClient:
             except Unreachable as e:
                 logger.warning(f"Polling call {call_id} failed, trying again: {e}")
                 continue
-            if response.status_code == 429 or response.status_code >= 500:
+            if _cannot_answer_now(response):
                 logger.warning(f"Polling call {call_id} answered {response.status_code}, trying again")
                 continue
             if response.status_code == 404:
@@ -405,15 +556,21 @@ class FleetClient:
 
     def _send(self, method, path, body=None, headers=None):
         """One request to a fleet route; on a 401, read the session file once
-        more and retry. Keeps the answer's refusal, if any, in last_refusal.
+        more and retry. Keeps the answer's refusal, if any, in last_refusal,
+        and in unreachable that there was no answer.
 
         Raises NoSession when there is no session to send, Unreachable when
         the request could not be made.
         """
-        response = self._request(method, path, body, headers)
-        if response.status_code == 401:
-            # the agent may have rotated the session since this request read it
+        try:
             response = self._request(method, path, body, headers)
+            if response.status_code == 401:
+                # the agent may have rotated the session since this request read it
+                response = self._request(method, path, body, headers)
+        except Unreachable as e:
+            self.unreachable = str(e)
+            raise
+        self.unreachable = None
         self.last_refusal = None if 200 <= response.status_code < 300 else _problem_text(response)
         return response
 
@@ -441,15 +598,17 @@ class FleetClient:
             )
         except requests.RequestException as e:
             # the type only: a requests error's text can quote the token's header
-            raise Unreachable(type(e).__name__) from None
+            raise Unreachable(UNREACHABLE.format(error=type(e).__name__)) from None
 
 
 def build_server(fleet):
     """The MCP server named owlette, serving `fleet`'s tools. Its instructions
     are read once, when the server is built."""
-    return mcp_stdio.Server(
+    server = mcp_stdio.Server(
         'owlette', shared_utils.APP_VERSION, instructions(), fleet.list_tools, fleet.call_tool,
     )
+    fleet.changed = server.tools_changed
+    return server
 
 
 def main():
@@ -474,6 +633,22 @@ def _poll_bound(started):
 def _is_number(value):
     """True for an int or a float, which JSON true and false are not."""
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _cannot_answer_now(response):
+    """True for an answer that says to try again, not that the request is
+    refused: throttled, or the server's own failure."""
+    return response.status_code == 429 or response.status_code >= 500
+
+
+def _remove(path):
+    """Delete one file of this script's; one that is not there is as good."""
+    try:
+        os.remove(path)
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    except OSError as e:
+        logger.warning(f"Could not remove {os.path.basename(path)}: {type(e).__name__}")
 
 
 def _problem_text(response):
