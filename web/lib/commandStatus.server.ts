@@ -111,13 +111,27 @@ export async function lookupCommandStatus(
 /**
  * an agent older than a tool answers `Unknown tool: <name>` as a completed call.
  * say what that is, so no caller reads it as the tool's own answer.
+ *
+ * an agent before 4.2.12 also has a `get_display_layout` of its own, whose
+ * monitors carry no display ids to hand the other display tools. the completed
+ * entry doesn't name its tool, so that answer is known by its shape: a display
+ * profile (`monitors` beside a `signatureHash`) with no `platform`, which every
+ * agent that has the tool as it is now sends.
  */
 export function olderAgentRefusal(result: unknown): unknown {
-  const error = result && typeof result === 'object' ? (result as { error?: unknown }).error : undefined;
-  const tool = typeof error === 'string' ? /^Unknown tool: ([a-z_]+)$/.exec(error)?.[1] : undefined;
-  return tool
-    ? { error: 'agent_lacks_tool', message: `the owlette agent on this machine is older than ${tool}; update the agent to use it` }
-    : result;
+  if (!result || typeof result !== 'object') return result;
+  const answer = result as Record<string, unknown>;
+  const tool = typeof answer.error === 'string' ? /^Unknown tool: ([a-z_]+)$/.exec(answer.error)?.[1] : undefined;
+  if (tool) {
+    return { error: 'agent_lacks_tool', message: `the owlette agent on this machine is older than ${tool}; update the agent to use it` };
+  }
+  if (Array.isArray(answer.monitors) && typeof answer.signatureHash === 'string' && !('platform' in answer)) {
+    return {
+      error: 'agent_lacks_tool',
+      message: 'the owlette agent on this machine answers get_display_layout without display ids; update the agent to use it',
+    };
+  }
+  return result;
 }
 
 /**

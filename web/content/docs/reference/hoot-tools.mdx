@@ -310,6 +310,7 @@ a read that fails answers `error` with a `message`, never an empty list:
 | `displays_disabled` | `displays.enabled` is `false` in the machine's config |
 | `display_enumeration_failed` | the machine could not list its displays: nobody is signed in at the console, or the display driver did not answer in time |
 | `unsupported_on_platform` | macOS and Linux, for now |
+| `agent_lacks_tool` | the machine's agent is older than 4.2.12. it has a `get_display_layout` of its own, whose monitors carry no `displayId`, so its answer is refused rather than passed on. update the agent |
 
 ---
 
@@ -332,7 +333,7 @@ what each connected display supports: every resolution with its refresh rates, a
 
 Windows lists a 59.94 Hz timing as `59` or `60`, so a listed rate and the `refreshHz` a layout reports can differ by under one hertz and still be the same mode. interlaced modes and modes under 24 Hz are left out. mirrored displays list the modes they share.
 
-errors are the three [`get_display_layout`](#get_display_layout) answers, and `agent_lacks_tool` from a machine whose agent is older than this tool.
+errors are the four [`get_display_layout`](#get_display_layout) answers; `agent_lacks_tool` here is a machine whose agent is older than this tool.
 
 ---
 
