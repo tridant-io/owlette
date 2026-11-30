@@ -1,5 +1,5 @@
 # tridant contract adoption — Tasks
-**Progress**: 11/12 complete
+**Progress**: 11/12 complete, shipped in 4.2.5. Task 6.1's box (final checks and review) was not ticked.
 
 Every task: work in `C:\Users\admin\Documents\Git-restored\Owlette-tridant-contract-wt` and assert
 `git branch --show-current` is `feat/tridant-contract` before editing (`|| exit 1` on every `cd`).

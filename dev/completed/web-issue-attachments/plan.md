@@ -1,5 +1,5 @@
 # Web submit issue: attachments, no title — Plan
-**Created**: 2026-10-16 | **Status**: Active | **Branch**: `feat/web-issue-attachments` (worktree `../Owlette-webissue-wt`, from origin/dev; push with `origin feat/web-issue-attachments:feat/web-issue-attachments`)
+**Created**: 2026-10-16 | **Status**: Shipped in 4.1.18 (#398, 2026-10-16) | **Branch**: `feat/web-issue-attachments` (worktree `../Owlette-webissue-wt`, from origin/dev; push with `origin feat/web-issue-attachments:feat/web-issue-attachments`)
 
 ## Summary
 The owner, 2026-10-16: the dashboard's submit issue dialog matches the desktop app's: "category and description and attachments -- no title required. of course, no 'attach logs' ... just remove title, add attachments. keep everything else the same -- make category full width too, like it is on desktop app."
