@@ -5514,7 +5514,19 @@ mod host {
         /// Expected on TEC-B4A, its primary taken from 1080p to 4K: `swoop mode
         /// change: 1 rebuild(s), N frames, \\.\DISPLAY2 ended at (3840, 2160)`
         /// with N in the hundreds.
-        #[cfg(windows)]
+        ///
+        /// On a Mac, with the features and the display awake as `capture::sck`
+        /// says, and the run's Screen Recording and Accessibility grants:
+        ///
+        /// ```text
+        /// CMAKE_POLICY_VERSION_MINIMUM=3.5 cargo test --locked --no-default-features \
+        ///     --features encode-videotoolbox,audio-opus --lib \
+        ///     session::host::tests::a_mode_change -- --ignored --nocapture
+        /// ```
+        ///
+        /// Before the fix a Mac's stream went on at the size it was opened
+        /// at and nothing was rebuilt, so this failed on its rebuild count.
+        #[cfg(any(windows, target_os = "macos"))]
         #[test]
         #[ignore = "captures this box's real desktop, opens its encoder and moves the pointer while its display modes are changed"]
         fn a_mode_change_leaves_the_picture_and_the_pointer_working() {
@@ -5624,6 +5636,7 @@ mod host {
             if failed.is_none() {
                 for point in [(0.25f32, 0.75f32), (0.9, 0.1), (0.5, 0.5)] {
                     let (at, spot) = tap(&input_tx, rect, point);
+                    println!("swoop mode change: tap {point:?} -> {at:?}, wanted {spot:?}");
                     if !within_a_pixel(at, spot) {
                         misses.push(format!("{point:?} -> {at:?}, not {spot:?}"));
                     }
@@ -6015,8 +6028,74 @@ mod host {
             }
         }
 
-        /// One pixel of slack: `SendInput` rounds through 0..65535.
+        /// Where the system pointer is, in the virtual desktop's pixels.
         #[cfg(windows)]
+        fn pointer_pixel() -> (i32, i32) {
+            let mut at = windows::Win32::Foundation::POINT::default();
+            unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut at) }
+                .expect("the pointer's position");
+            (at.x, at.y)
+        }
+
+        #[cfg(target_os = "macos")]
+        struct PointerPutBack(objc2_core_foundation::CGPoint);
+
+        #[cfg(target_os = "macos")]
+        impl PointerPutBack {
+            fn hold() -> Self {
+                Self(mac_pointer())
+            }
+        }
+
+        #[cfg(target_os = "macos")]
+        impl Drop for PointerPutBack {
+            fn drop(&mut self) {
+                use objc2_core_graphics::{CGEvent, CGEventTapLocation, CGEventType, CGMouseButton};
+                if let Some(event) =
+                    CGEvent::new_mouse_event(None, CGEventType::MouseMoved, self.0, CGMouseButton::Left)
+                {
+                    CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&*event));
+                }
+            }
+        }
+
+        /// Where the system pointer is, in global points.
+        #[cfg(target_os = "macos")]
+        fn mac_pointer() -> objc2_core_foundation::CGPoint {
+            use objc2_core_graphics::CGEvent;
+            CGEvent::new(None)
+                .map(|event| CGEvent::location(Some(&*event)))
+                .expect("the pointer's position")
+        }
+
+        /// Where the system pointer is, as a pixel of the display it is on
+        /// (decision 13): the space the rect capture reports is in, whether
+        /// or not that rect is still the display's. Off every display, as a
+        /// pointer left from before a mode change can read until the tap's
+        /// move lands, it is a pixel of the main display, not clamped to it.
+        #[cfg(target_os = "macos")]
+        fn pointer_pixel() -> (i32, i32) {
+            use crate::platform::macos::{display_ids, display_pixel_rect, display_point_rect};
+            let at = mac_pointer();
+            let on = |id: &u32| {
+                let (x, y, width, height) = display_point_rect(*id);
+                (x..x + width).contains(&at.x) && (y..y + height).contains(&at.y)
+            };
+            let id = display_ids()
+                .into_iter()
+                .find(on)
+                .unwrap_or_else(|| objc2_core_graphics::CGMainDisplayID());
+            let (x, y, width, height) = display_point_rect(id);
+            let pixels = display_pixel_rect(id);
+            (
+                pixels.left + ((at.x - x) * f64::from(pixels.width()) / width.max(1.0)).floor() as i32,
+                pixels.top + ((at.y - y) * f64::from(pixels.height()) / height.max(1.0)).floor() as i32,
+            )
+        }
+
+        /// One pixel of slack: `SendInput` rounds through 0..65535, and a Mac
+        /// pointer posted in points reads back in the cell it fell in.
+        #[cfg(any(windows, target_os = "macos"))]
         fn within_a_pixel(at: (i32, i32), want: (i32, i32)) -> bool {
             (at.0 - want.0).abs() <= 1 && (at.1 - want.1).abs() <= 1
         }
@@ -6025,7 +6104,7 @@ mod host {
         /// the system pointer went, and where that point of `rect` is. The
         /// picture is the desktop as displayed, so a viewer point is that
         /// point of the desktop rect. Waits up to a second for the two to meet.
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         fn tap(
             input_tx: &Sender<ToInput>,
             rect: crate::capture::Rect,
@@ -6040,11 +6119,9 @@ mod host {
             );
             let deadline = Instant::now() + Duration::from_secs(1);
             loop {
-                let mut at = windows::Win32::Foundation::POINT::default();
-                unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut at) }
-                    .expect("the pointer's position");
-                if within_a_pixel((at.x, at.y), want) || Instant::now() >= deadline {
-                    return ((at.x, at.y), want);
+                let at = pointer_pixel();
+                if within_a_pixel(at, want) || Instant::now() >= deadline {
+                    return (at, want);
                 }
                 thread::sleep(Duration::from_millis(10));
             }
