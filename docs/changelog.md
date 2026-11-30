@@ -11,27 +11,23 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+## [4.2.10] - 2026-11-29
+
 ### added
 
-- an owner can transfer a site to another member from its members section, and a refused account delete links there. [more](https://owlette.app/docs/dashboard/admin/member-management)
+- an owner can transfer a site to another member from its members section. [more](https://owlette.app/docs/dashboard/admin/member-management)
 
 ### fixed
 
-- sign-ups from one network address are limited to 50 an hour, up from 10, and sign-in and 2FA steps to 120 a minute, up from 10. [more](https://owlette.app/docs/api/rate-limits#buckets)
-- a site timezone that isn't a real zone, or an offset such as `+05:00`, is refused, and one already stored no longer breaks the schedule editor. [more](https://owlette.app/docs/dashboard/timezones)
-- a process's name, paths and arguments have length limits, so one long value can't leave a machine's processes unsaveable. [more](https://owlette.app/docs/dashboard/process-management)
-- pages say "can't reach the server, retrying..." instead of loading forever when the server stops answering, and a stalled sign-in no longer holds up the dashboard.
-- a request your browser can't send says the server can't be reached, not "failed to fetch".
-- a site's billing section says how linking tridant ended, as the plan page does.
-- sign-in, sign-out and account messages read in lowercase.
-- the dashboard's toasts read in lowercase, as the rest of the dashboard does.
+- pages say "can't reach the server, retrying..." instead of loading forever when the server stops answering.
+- a machine named in any alphabet (`Müller-PC`, `展示-01`) reaches every machine route and stays signed in past its first hour. [more](https://owlette.app/docs/reference/authentication)
+- sign-ups from one network are limited to 50 an hour, and sign-in steps to 120 a minute, up from 10. [more](https://owlette.app/docs/api/rate-limits#buckets)
+- a site timezone that isn't a real zone is refused, and one already stored no longer breaks the schedule editor. [more](https://owlette.app/docs/dashboard/timezones)
+- processes, schedules and presets have size limits, so a machine's processes can't outgrow what it can save. [more](https://owlette.app/docs/dashboard/process-management)
+- a site's billing section says how linking tridant ended.
+- messages and toasts across the dashboard read in lowercase.
+- and 3 smaller fixes.
 
-- a page that has loaded shows a strip while the server isn't answering, and /login says it's retrying instead of reloading itself.
-- machine ids may hold letters, marks and digits from any alphabet, so a machine named `Müller-PC` reaches every machine route, and pairing refuses an id those routes would refuse. [more](https://owlette.app/docs/reference/authentication)
-- a machine holds up to 50 processes, and a schedule up to 10 blocks of up to 10 ranges each, so one machine's processes can't outgrow what it can save. [more](https://owlette.app/docs/dashboard/process-management)
-- schedule preset names take up to 80 characters and descriptions up to 500. [more](https://owlette.app/docs/dashboard/admin/schedule-presets)
-- duplicating a process with a long name shortens the copy's name to fit.
-- error reports sent to Sentry go through the same secret scrub as server logs.
 ## [4.2.9] - 2026-11-29
 
 ### added
