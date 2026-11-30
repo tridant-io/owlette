@@ -920,6 +920,122 @@ describe('useSwoopSession — how a session ends', () => {
     });
   });
 
+  /**
+   * a machine that will not start a session says so on its record and nothing
+   * on the wire: its agent refused the spawn, or its streamer died before it
+   * answered. the record is read while the offer waits, so the page leaves on
+   * the machine's word and not twenty seconds on at the peer's answer timer.
+   * tec-b4a, 2026-11-29: a display mode change ended the streamer, the agent
+   * refused the next start for its crash backoff, and the page sat on that
+   * session until "this machine did not answer", 31 s to the next picture.
+   */
+  describe('a machine that ended the session before it answered', () => {
+    it('is left as soon as its record says so, and the next session is asked for on the ladder', async () => {
+      await open();
+      expect(swoop.state).toBe('connecting');
+
+      // the agent's refusal lands on the record a second after the create
+      record = ended('host_exit');
+      await advance(3_000);
+      expect(swoop.state).toBe('error');
+      expect(swoop.error).toBe('this machine could not start the session.');
+      expect(swoop.retryIn).not.toBeNull();
+      expect(mints()).toHaveLength(1);
+
+      await advance(30_000);
+      expect(mints().length).toBeGreaterThan(1);
+    });
+
+    it("a refusal that is final stops there, with the machine's reason and no countdown", async () => {
+      await open();
+      record = ended('spawn_rate_ceiling');
+      await advance(3_000);
+      expect(swoop.state).toBe('error');
+      expect(swoop.error).toMatch(/too many swoop starts/);
+      expect(swoop.refusal).toBe('spawn_rate_ceiling');
+      expect(swoop.retryIn).toBeNull();
+
+      await advance(60_000);
+      expect(mints()).toHaveLength(1);
+    });
+
+    it('a streamer that died at start is retried with its reason, and final the second time in a row', async () => {
+      await open();
+      record = ended('no_capture_source');
+      await advance(3_000);
+      expect(swoop.error).toMatch(/can't capture its screen/);
+      expect(swoop.retryIn).not.toBeNull();
+
+      // the next session's streamer dies the same way
+      await advance(30_000);
+      expect(mints()).toHaveLength(2);
+      await advance(3_000);
+      expect(swoop.refusal).toBe('no_capture_source');
+      expect(swoop.retryIn).toBeNull();
+      await advance(60_000);
+      expect(mints()).toHaveLength(2);
+    });
+
+    it('reads the record three times while a picture is awaited, and no more', async () => {
+      await open();
+      await advance(60_000);
+      expect(recordReads()).toHaveLength(3);
+      expect(swoop.state).toBe('connecting');
+    });
+
+    it('leaves a restart bye that is being settled to say what it was', async () => {
+      await open();
+      // a service stop is recorded as host_exit, and its bye is read off the record first
+      let answer: (reply: Response) => void = () => undefined;
+      fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => (answer = resolve)));
+      act(() => wired.peer!.onClosed!('restart'));
+      record = ended('host_exit');
+      await advance(3_000);
+      expect(swoop.state).toBe('connecting');
+
+      await act(async () => answer({ ok: true, status: 200, json: async () => record.body } as Response));
+      await flush();
+      expect(swoop.restarting).toBe(true);
+      expect(swoop.error).toBeNull();
+    });
+
+    it('leaves an end that was somebody’s decision to its bye', async () => {
+      await open();
+      record = ended('killed');
+      await advance(10_000);
+      expect(swoop.state).toBe('connecting');
+      expect(mints()).toHaveLength(1);
+    });
+
+    it('stops reading once the picture is up', async () => {
+      await open();
+      act(() => wired.peer!.onTrack!({} as MediaStream, { track: { kind: 'video' } } as RTCRtpReceiver));
+      await flush();
+      expect(swoop.state).toBe('connected');
+      const reads = recordReads().length;
+
+      record = ended('host_exit');
+      await advance(10_000);
+      expect(recordReads()).toHaveLength(reads);
+      expect(swoop.state).toBe('connected');
+    });
+
+    it('counts toward the ten minutes a machine may go without a picture', async () => {
+      await open();
+      record = ended('host_exit');
+      await advance(3_000);
+      expect(swoop.retryIn).not.toBeNull();
+
+      // the next session is refused the same way, ten minutes after the first
+      await advance(30_000);
+      expect(mints()).toHaveLength(2);
+      jest.setSystemTime(Date.now() + 10 * 60_000);
+      await advance(3_000);
+      expect(swoop.error).toMatch(/has not answered for ten minutes/);
+      expect(swoop.retryIn).toBeNull();
+    });
+  });
+
   it('tells the peer when an answer can come back over signalling', async () => {
     await open();
 

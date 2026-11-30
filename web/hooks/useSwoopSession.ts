@@ -44,7 +44,7 @@ import type { SwoopFeedbackDiagnostics } from '@/lib/swoop/feedback';
 import { leaseFailure, SwoopLeaseRefused } from '@/lib/swoop/lease';
 import { createSwoopIdentity, createSwoopPeer, type SwoopNoPath, type SwoopPeer } from '@/lib/swoop/peer';
 import { backoffDelayMs, isPlanRefusal, isTransientEnd, isWithdrawal } from '@/lib/swoop/backoff';
-import { machineFailureCopy, machineFailureStops } from '@/lib/swoop/machineFailure';
+import { MACHINE_FAILURE_REASONS, machineFailureCopy, machineFailureStops } from '@/lib/swoop/machineFailure';
 import { controlRefusedForCapability } from '@/lib/swoop/intent';
 import { probeClientCaps } from '@/lib/swoop/clientCaps';
 import { clearThisMachine, markThisMachine } from '@/lib/swoop/thisMachine';
@@ -111,6 +111,29 @@ const RETRY_RESET_MS = 5 * 60 * 1000;
 const HOST_SILENT_LIMIT_MS = 10 * 60 * 1000;
 const HOST_SILENT_FINAL =
   'this machine has not answered for ten minutes, so swoop stopped trying. check that it is on the network; on a Mac, the owlette app must be running and macOS may be asking someone to allow screen recording.';
+
+/**
+ * a machine's own end of a session that never showed a picture, as its record
+ * carries it: its agent refused to start the streamer, or the streamer exited
+ * before it answered. nothing is said on the wire for either, so the record is
+ * read while the picture is awaited. `host_exit` is a refusal or an exit this
+ * page has no sentence for, the agent's start backoff after a crash among
+ * them. every other reason a record ends on reaches the page some other way:
+ * a bye, a refused lease, or this page's own end.
+ */
+const MACHINE_ENDS: ReadonlySet<string> = new Set(['host_exit', 'error', ...MACHINE_FAILURE_REASONS]);
+const MACHINE_DID_NOT_START = 'this machine could not start the session.';
+
+/**
+ * when the record is read while a run waits for its picture, from the moment
+ * it starts connecting. an agent holds its next start back for seconds after
+ * its streamer crashed, which is when the page asks again: the refusal was on
+ * the record within a second, and the page sat out the peer's twenty-second
+ * answer timer on it (tec-b4a, 2026-11-29: a display mode change, 31 s to the
+ * next picture). three reads and no more: the record route allows a person
+ * twenty requests a minute, leases and the other record reads included.
+ */
+const RECORD_WATCH_AT_MS = [2_500, 6_000, 12_000];
 
 /** what someone a revocation was for is told when the api refuses their way back in. */
 const ACCESS_REMOVED = 'your access to this machine was removed.';
@@ -617,6 +640,7 @@ export function useSwoopSession(
     let presenter: SwoopPresenter | null = null;
     let statsTimer: ReturnType<typeof setInterval> | null = null;
     let reattachTimer: ReturnType<typeof setTimeout> | null = null;
+    let recordWatch: ReturnType<typeof setTimeout>[] = [];
     let grant: SessionGrant | null = null;
     let leaseExpiresAt = 0;
     // the create route already minted one, good for 60 s. spend it on the first
@@ -649,6 +673,7 @@ export function useSwoopSession(
       disposed = true;
       if (statsTimer !== null) clearInterval(statsTimer);
       if (reattachTimer !== null) clearTimeout(reattachTimer);
+      for (const timer of recordWatch) clearTimeout(timer);
       setSession(null);
       for (const detach of detachers.reverse()) {
         try {
@@ -924,6 +949,36 @@ export function useSwoopSession(
       const detector = createStallDetector();
       // the picture's first play, not the peer's: until then nothing should move.
       let connected = false;
+
+      // the machine left this session without a picture: the next one is asked
+      // for on the ladder, until `HOST_SILENT_LIMIT_MS` of nothing but this.
+      const unanswered = (message: string) => {
+        silentEnd = true;
+        silentSinceRef.current ??= Date.now();
+        if (Date.now() - silentSinceRef.current >= HOST_SILENT_LIMIT_MS) {
+          fail(HOST_SILENT_FINAL, false);
+        } else {
+          fail(message, true);
+        }
+      };
+      const readRecord = () => {
+        void recordedEnd(sid).then((ended) => {
+          // a bye being settled reads the record itself, and says what it was
+          if (disposed || connected || settling || ended === null || ended === 'refused') return;
+          const reason = ended.reason;
+          if (!MACHINE_ENDS.has(reason)) return;
+          const copy = machineFailureCopy(reason);
+          if (copy !== null && machineFailureStops(reason, lastMachineFailureRef.current)) {
+            // final, as it is when a retry falls due on it: said now, with no countdown first
+            lastMachineFailureRef.current = reason;
+            setRefusal(reason);
+            fail(copy, false);
+          } else {
+            unanswered(copy ?? MACHINE_DID_NOT_START);
+          }
+        });
+      };
+      recordWatch = RECORD_WATCH_AT_MS.map((at) => setTimeout(readRecord, at));
       // the receiver's counters where suspicion began; the declaration reads them again.
       let suspectStats: Promise<InboundVideoStats | null> | null = null;
       let stallEpisode = false;
@@ -1013,6 +1068,7 @@ export function useSwoopSession(
           void receiver?.start().then(() => {
             if (disposed) return;
             connected = true;
+            for (const timer of recordWatch) clearTimeout(timer);
             silentSinceRef.current = null;
             setRestarting(false);
             setState('connected');
@@ -1037,13 +1093,7 @@ export function useSwoopSession(
           } else if (code === 'playout_delay_not_negotiated') {
             fail('this machine did not agree the low-latency terms swoop requires.', false);
           } else if (code === 'host_silent') {
-            silentEnd = true;
-            silentSinceRef.current ??= Date.now();
-            if (Date.now() - silentSinceRef.current >= HOST_SILENT_LIMIT_MS) {
-              fail(HOST_SILENT_FINAL, false);
-            } else {
-              fail('this machine did not answer.', true);
-            }
+            unanswered('this machine did not answer.');
           } else {
             fail('the connection to this machine failed.', true);
           }

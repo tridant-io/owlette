@@ -49,9 +49,11 @@ STATE_STARTING = 'starting'
 STATE_RUNNING = 'running'
 STATE_STOPPING = 'stopping'
 
-# a crash costs one ladder step; a clean exit clears it. base is short because a
-# single transient failure should not cost a viewer a minute, the cap is five
-# minutes because past that the machine needs an operator, not a retry.
+# a crash costs one ladder step; a clean exit clears it, and so does a crash
+# with a viewer in, which is a session that ran and not a start that failed. base
+# is short because a single transient failure should not cost a viewer a minute,
+# the cap is five minutes because past that the machine needs an operator, not a
+# retry.
 BACKOFF_BASE_S = 5
 BACKOFF_MAX_S = 300
 # and above the ladder, a hard ceiling: a streamer that dies fast enough to stay
@@ -153,6 +155,8 @@ class SwoopManager:
         self._state = STATE_IDLE
         self._viewers = set()
         self._controllers = set()
+        # whether the running streamer has had a viewer in: see _apply_backoff.
+        self._had_viewer = False
         self._last_status = {}
         self._last_refusal = None
         self._last_exit = None
@@ -344,6 +348,7 @@ class SwoopManager:
             self._served.append(sid)
             self._viewers = set()
             self._controllers = set()
+            self._had_viewer = False
             self._last_status = {}
             self._last_refusal = None
             self._stop_reason = None
@@ -528,12 +533,21 @@ class SwoopManager:
         self._queue_host_event({'kind': 'session_ended', 'sid': sid, 'reason': reason})
 
     def _apply_backoff(self, code):
-        """Called under the lock. A clean exit clears the ladder; a crash climbs it."""
+        """Called under the lock. A clean exit clears the ladder; a crash climbs
+        it, unless the streamer had a viewer in."""
         if code == swoop_spawn.EXIT_OK:
             self._backoff_s = 0
             self._retry_after = 0.0
             if self._spawn_times:
                 self._spawn_times.pop()
+            return
+        if self._had_viewer:
+            # the viewer's page asks for its next session a second or two after
+            # the streamer dies under it, and a refusal then costs it the answer
+            # timer on top (b4a, 2026-11-29: 31 s to the next picture). the spawn
+            # stays in the window, so the ceiling still stops one that keeps dying.
+            self._backoff_s = 0
+            self._retry_after = 0.0
             return
         self._backoff_s = (
             BACKOFF_BASE_S if not self._backoff_s
@@ -621,6 +635,7 @@ class SwoopManager:
             elif event_type == EVENT_VIEWER_JOINED:
                 viewer = event.get('viewer')
                 self._viewers.add(viewer)
+                self._had_viewer = True
                 if event.get('ctl'):
                     self._controllers.add(viewer)
             elif event_type == EVENT_VIEWER_LEFT:

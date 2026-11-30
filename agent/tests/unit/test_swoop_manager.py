@@ -621,6 +621,38 @@ class TestStdoutEvents:
         assert manager.status()['lastExit']['code'] == 20
         assert manager.status()['retryInS'] > 0  # a crash arms the ladder
 
+    def test_a_crash_with_a_viewer_in_does_not_refuse_the_next_session(self, firebase):
+        # a display mode change ended the streamer under a viewer (exit 12), whose
+        # page asked again two seconds later and was refused for the backoff.
+        proc = FakeProc(
+            lines=[
+                '{"type":"viewer_joined","sid":"sid_1","viewer":"viewer_1","ctl":true}',
+                '{"type":"exiting","sid":"sid_1","code":12}',
+            ],
+            exit_code=12,
+        )
+        backend = FakeSpawn(proc=proc)
+        manager = make_manager(backend, firebase)
+        manager.ensure_streamer('sid_1')
+        assert wait_for(lambda: backend.spawned == 1)
+
+        proc._released.set()
+        assert wait_for(lambda: manager.status()['state'] == swoop_manager.STATE_IDLE)
+        assert manager.status()['lastExit']['code'] == 12
+        assert manager.status()['retryInS'] == 0
+
+        second = FakeProc(lines=['{"type":"exiting","sid":"sid_2","code":12}'], exit_code=12)
+        backend.proc = second
+        manager.ensure_streamer('sid_2')
+        assert wait_for(lambda: backend.spawned == 2)
+        assert manager.status()['lastRefusal'] is None
+        # still a spawn in the window: one that keeps dying late meets the ceiling
+        assert len(manager._spawn_times) == 2
+
+        # the next streamer starts with no viewer in: dying at start climbs the ladder
+        second._released.set()
+        assert wait_for(lambda: manager.status()['retryInS'] > 0)
+
 
 class TestNonBlocking:
     """Nothing here may sit on the service's 5-second loop."""

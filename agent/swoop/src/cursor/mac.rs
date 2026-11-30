@@ -174,13 +174,14 @@ mod appkit {
     use crate::cursor::{
         PointerPosition, PointerSample, PointerSampler, ShapeInfo, ShapeKind, MAX_SHAPE_DIM,
     };
+    use crate::displays::mac::display_id;
     use crate::platform::clock;
-    use crate::platform::macos::{display_for_pixel_rect, display_pixel_rect, display_point_rect};
+    use crate::platform::macos::{display_pixel_rect, display_point_rect};
 
     /// The pointer over one captured display.
     pub struct CursorSampler {
-        /// `None` when no attached display had the output's pixel rect; every
-        /// position is then off the display, so invisible.
+        /// `None` for an output that names no macOS display; every position
+        /// is then off the display, so invisible.
         display: Option<u32>,
         pixels: Rect,
         /// `CGDisplayBounds`: x, y, width, height in global points.
@@ -197,16 +198,22 @@ mod appkit {
         /// A sampler for the display `output` is, which reads the system
         /// cursor once to learn whether shapes are available at all.
         pub fn new(output: &OutputInfo) -> Self {
-            let display = display_for_pixel_rect(&output.desktop_rect);
+            // by id and read fresh, not by the output's rect: a capture opened
+            // after a pause is handed the output as it was before any mode
+            // change since
+            let display = display_id(output);
             if display.is_none() {
                 ::log::warn!(
-                    "swoop: no attached display has the pixel rect {:?}, so the pointer is reported hidden",
-                    output.desktop_rect
+                    "swoop: {} is not a macos display, so the pointer is reported hidden",
+                    output.device_name
                 );
             }
-            let points = display.map_or((0.0, 0.0, 0.0, 0.0), display_point_rect);
+            let (pixels, points) = display.map_or(
+                (output.desktop_rect, (0.0, 0.0, 0.0, 0.0)),
+                |id| (display_pixel_rect(id), display_point_rect(id)),
+            );
             let mut bitmap = Vec::new();
-            let shapes = read_shape(scale(&output.desktop_rect, points), &mut bitmap).is_some();
+            let shapes = read_shape(scale(&pixels, points), &mut bitmap).is_some();
             if shapes {
                 ::log::info!("swoop: the pointer is drawn by the viewer from the system cursor");
             } else {
@@ -216,7 +223,7 @@ mod appkit {
             }
             Self {
                 display,
-                pixels: output.desktop_rect,
+                pixels,
                 points,
                 shapes,
                 gate: ShapeGate::new(),
