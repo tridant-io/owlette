@@ -5,8 +5,9 @@
  *      The successor must exist and be at least admin-role.
  *   2. Revoke every api key: `revokedAt` on `users/{uid}/api_keys/*` AND the top-level
  *      `api_keys/{keyHash}` lookup doc, so cached lookups stop succeeding.
- *   3. Cancel pending commands the user issued — background sweep, so a slow command scan doesn't
- *      gate the response. Bounded to the user's assigned + owned sites.
+ *   3. Delete the hoot share links the user made, as self-delete does. Cancel pending commands
+ *      the user issued — background sweep, so a slow command scan doesn't gate the response.
+ *      Bounded to the user's assigned + owned sites.
  *   4. Set `users/{uid}.deletedAt`. Doc is preserved for audit, excluded from default list reads.
  *      Then unlink the account from its tridant organization, best effort.
  *   5. Revoke Firebase Auth refresh tokens and disable the Auth record. No `deleteUser()` —
@@ -18,6 +19,7 @@ import { getAdminAuth, getAdminDb } from '@/lib/firebase-admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { MIN_SUPERADMINS } from '@/lib/actions/setUserRole.server';
 import { transferSiteOwnership } from '@/lib/actions/transferSiteOwnership.server';
+import { deleteChatShares } from '@/lib/hoot/shareStore.server';
 import { tridantConfigured } from '@/lib/plan.server';
 import { unlinkAccount } from '@/lib/tridantBilling.server';
 
@@ -323,6 +325,18 @@ export async function performUserDeleteCascade(
   } catch (err) {
     console.warn(
       `[userDeleteCascade] failed to delete pending MFA setup for ${uid}: ${
+        (err as Error).message
+      }`,
+    );
+  }
+
+  // The hoot share links the account made go, as they do on a self-delete. Best-effort like
+  // the sweeps above.
+  try {
+    await deleteChatShares(db, 'createdBy', uid);
+  } catch (err) {
+    console.warn(
+      `[userDeleteCascade] failed to delete share links for ${uid}: ${
         (err as Error).message
       }`,
     );

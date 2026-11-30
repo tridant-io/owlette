@@ -75,17 +75,43 @@ function collectionDocs(path: string): Array<Record<string, unknown>> {
   return out;
 }
 
+/** Equality query over the seeded docs; `select` and `limit` as a page read needs them. */
+function makeQuery(path: string, field: string, value: unknown, max: number | null = null): Record<string, unknown> {
+  return {
+    select: () => makeQuery(path, field, value, max),
+    limit: (n: number) => makeQuery(path, field, value, n),
+    get: async () => {
+      const docs = collectionDocs(path).filter(
+        (doc) => ((doc.data as () => Record<string, unknown>)() ?? {})[field] === value,
+      );
+      return { docs: max === null ? docs : docs.slice(0, max) };
+    },
+  };
+}
+
 function makeCollectionRef(path: string): Record<string, unknown> {
   return {
     doc: (id: string) => makeDocRef(`${path}/${id}`),
-    where: () => ({
-      get: async () => {
-        // The cascade's only `where` is sites.where('owner','==',uid). Default
-        // empty; the transfer tests below set `ownedSiteIds` to drive it.
-        return { docs: ownedSiteIds.map((id) => ({ id })) };
-      },
-    }),
+    where: (field: string, _op: string, value: unknown) =>
+      path === 'sites'
+        ? {
+            // sites.where('owner','==',uid). Default empty; the transfer tests below
+            // set `ownedSiteIds` to drive it.
+            get: async () => ({ docs: ownedSiteIds.map((id) => ({ id })) }),
+          }
+        : makeQuery(path, field, value),
     get: async () => ({ docs: collectionDocs(path) }),
+  };
+}
+
+/** A write batch that applies its deletes on commit. */
+function makeBatch(): Record<string, unknown> {
+  const refs: Array<{ delete: () => Promise<void> }> = [];
+  return {
+    delete: (ref: { delete: () => Promise<void> }) => refs.push(ref),
+    commit: async () => {
+      for (const ref of refs) await ref.delete();
+    },
   };
 }
 
@@ -93,6 +119,7 @@ jest.mock('@/lib/firebase-admin', () => ({
   getAdminAuth: () => adminAuthFactory(),
   getAdminDb: () => ({
     collection: (name: string) => makeCollectionRef(name),
+    batch: () => makeBatch(),
   }),
 }));
 
@@ -275,6 +302,27 @@ describe('performUserDeleteCascade — Firebase Auth revoke side-effect', () => 
     expect(deletePaths).toContain('users/uid-td/trustedDevices/hash-2');
     expect(docs.get('users/uid-td/trustedDevices/hash-1')?.exists).toBe(false);
     expect(docs.get('users/uid-td/trustedDevices/hash-2')?.exists).toBe(false);
+  });
+
+  it("deletes the hoot share links the account made and keeps other people's", async () => {
+    docs.set('users/uid-sharer', {
+      exists: true,
+      data: { uid: 'uid-sharer', role: 'member', sites: [] },
+    });
+    docs.set('chat_shares/shr_mine', {
+      exists: true,
+      data: { chatId: 'chat-mine', siteId: 's1', createdBy: 'uid-sharer' },
+    });
+    docs.set('chat_shares/shr_theirs', {
+      exists: true,
+      data: { chatId: 'chat-theirs', siteId: 's1', createdBy: 'uid-bob' },
+    });
+
+    const outcome = await performUserDeleteCascade('uid-sharer');
+
+    expect(outcome.kind).toBe('deleted');
+    expect(docs.get('chat_shares/shr_mine')?.exists).toBe(false);
+    expect(docs.get('chat_shares/shr_theirs')?.exists).toBe(true);
   });
 });
 

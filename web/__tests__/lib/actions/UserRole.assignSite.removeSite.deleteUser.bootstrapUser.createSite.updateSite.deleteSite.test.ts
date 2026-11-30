@@ -236,6 +236,11 @@ class FakeCollection {
     return new FakeCollection(this.db, this.path, this.filters, n);
   }
 
+  /** a field mask changes what a snapshot carries, never which docs match. */
+  select(): FakeCollection {
+    return this;
+  }
+
   async get(): Promise<FakeQuerySnapshot> {
     const prefix = `${this.path}/`;
     let docs = [...this.db.docs.entries()]
@@ -1357,6 +1362,57 @@ describe('site CRUD actions', () => {
       'project-manifests/site-a',
     ]);
     expect(orphan.reclaimed).toBe(false);
+  });
+
+  it("deleteSite removes the site's chats, share links and webhook deliveries, and keeps another site's", async () => {
+    // top-level collections keyed by siteId: the site's own recursive delete never reaches them
+    const db = new FakeDb();
+    db.seed('sites/site-a', { name: 'a', owner: 'alice' });
+    db.seed('chats/chat-a', { siteId: 'site-a', userId: 'alice' });
+    db.seed('chats/chat-a/stream/current', { siteId: 'site-a', status: 'complete' });
+    db.seed('chats/chat-a/approvalRequests/call-1', { toolName: 'kill_process' });
+    db.seed('chats/auto-a', { siteId: 'site-a', source: 'autonomous' });
+    db.seed('chats/chat-other', { siteId: 'site-other', userId: 'alice' });
+    db.seed('chat_shares/shr_a', { siteId: 'site-a', chatId: 'chat-a', createdBy: 'alice' });
+    db.seed('chat_shares/shr_bob', { siteId: 'site-a', chatId: 'chat-b', createdBy: 'bob' });
+    db.seed('chat_shares/shr_other', { siteId: 'site-other', chatId: 'chat-other', createdBy: 'alice' });
+    // more than one page of them
+    for (let i = 0; i < 401; i += 1) {
+      db.seed(`webhook_deliveries/d${i}__wh-a`, { siteId: 'site-a', subscriptionId: 'wh-a', state: 'pending' });
+    }
+    db.seed('webhook_deliveries/d0__wh-other', { siteId: 'site-other', subscriptionId: 'wh-other', state: 'pending' });
+
+    await deleteSite(ctx, { siteId: 'site-a', db: db.asFirestore() });
+
+    const left = [...db.docs.entries()]
+      .filter(([path, data]) => data !== null && /^(chats|chat_shares|webhook_deliveries)\//.test(path))
+      .map(([path]) => path);
+    expect(left.sort()).toEqual(['chat_shares/shr_other', 'chats/chat-other', 'webhook_deliveries/d0__wh-other']);
+  });
+
+  it("deleteSite removes the site's records outside it before the site, so a failure leaves a site to retry on", async () => {
+    const db = new FakeDb();
+    db.seed('sites/site-a', { name: 'a' });
+    db.seed('chats/chat-a', { siteId: 'site-a' });
+    db.seed('chat_shares/shr_a', { siteId: 'site-a' });
+    db.seed('webhook_deliveries/d1__wh-a', { siteId: 'site-a' });
+    const real = db.recursiveDelete.bind(db);
+    db.recursiveDelete = async (ref: FakeDoc) => {
+      if ((ref as unknown as { path: string }).path === 'chats/chat-a') throw new Error('unavailable');
+      return real(ref);
+    };
+
+    await expect(deleteSite(ctx, { siteId: 'site-a', db: db.asFirestore() })).rejects.toThrow('unavailable');
+    expect(db.docs.get('sites/site-a')).toEqual({ name: 'a' });
+
+    db.recursiveDelete = real;
+    await expect(deleteSite(ctx, { siteId: 'site-a', db: db.asFirestore() })).resolves.toEqual({
+      kind: 'deleted',
+      siteId: 'site-a',
+    });
+    expect(db.docs.get('chats/chat-a')).toBeNull();
+    expect(db.docs.get('chat_shares/shr_a')).toBeNull();
+    expect(db.docs.get('webhook_deliveries/d1__wh-a')).toBeNull();
   });
 
   it('deleteSite survives a member row whose user document is gone', async () => {

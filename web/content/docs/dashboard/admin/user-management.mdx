@@ -107,6 +107,7 @@ you cannot reset your own (`403`); remove your own factors from account settings
 - it refuses the last active superadmin (`last_superadmin`)
 - it refuses an account that owns sites unless a successor is given (`orphan_sites`). the successor must exist, not be deleted, and have the account role admin or superadmin (`successor_invalid`). each owned site then moves to them in one transaction, and if any transfer fails the delete stops before anything is changed (`transfer_failed`)
 - it revokes the account's API keys
+- it deletes, best effort, the hoot share links the account made
 - it cancels, best effort, the commands it left pending
 - it sets `users/{uid}.deletedAt` and keeps the document for the audit trail
 - it revokes the account's Firebase Auth sessions and disables the Auth record, without deleting it

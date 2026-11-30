@@ -4,9 +4,10 @@
  *
  * Site handling: sole-owner sites go through `deleteSite`, the delete the site settings page
  * runs, so each goes whole: its billing stopped and its tridant id record removed (ADR 0018),
- * its agent tokens, fleet sessions and calls (ADR 0017), config/{siteId}, the site doc with
- * every subcollection (members, webhooks and their secrets, talons, roosts, settings,
- * machines, deployments, logs), its screenshots, and a platform audit row naming the person.
+ * its agent tokens, fleet sessions and calls (ADR 0017), its hoot chats, share links and
+ * webhook delivery records, config/{siteId}, the site doc with every subcollection (members,
+ * webhooks and their secrets, talons, roosts, settings, machines, deployments, logs), its
+ * screenshots, and a platform audit row naming the person.
  * The site route's SITE_DELETE check resolves through ownership, the same condition the
  * classifier below decides sole_owner by.
  * Member-only sites are left intact; owned-but-shared sites refuse with `needs_successor`
@@ -39,7 +40,7 @@ import { deleteSite } from '@/lib/actions/deleteSite.server';
 import { ALERT_DIGESTS, DIGEST_EVENTS } from '@/lib/alerts/digest.server';
 import type { AuditActor } from '@/lib/auditLog.server';
 import { getAdminAuth, getAdminDb, getAdminStorage } from '@/lib/firebase-admin';
-import { CHAT_SHARES_COLLECTION } from '@/lib/hoot/shareStore.server';
+import { CHAT_SHARES_COLLECTION, deleteChatShares } from '@/lib/hoot/shareStore.server';
 import logger from '@/lib/logger';
 import { switchingMoveForSite } from '@/lib/machineMoves.server';
 import { unlinkTridantAccount } from '@/lib/userDeleteCascade.server';
@@ -326,9 +327,9 @@ async function drainApiKeys(
 }
 
 /**
- * Delete docs matching a query on a top-level collection (chats by `userId`, chat_shares
- * by `createdBy`). Firestore does not cascade subcollections, so callers pass
- * `drainSubcollection='messages'` for chats. Returns docs deleted (or counted).
+ * Delete docs matching a query on a top-level collection (chats by `userId`). Firestore
+ * does not cascade subcollections, so callers pass `drainSubcollection='messages'` for
+ * chats. Returns docs deleted (or counted).
  */
 async function drainQueryWhereEquals(
   ctx: CascadeContext,
@@ -811,9 +812,20 @@ export async function deleteOwnAccount(
   const chats = await drainQueryWhereEquals(ctx, 'chats', 'userId', ctx.userId, {
     drainSubcollection: 'messages',
   });
-  // a share holds its own copy of the conversation, so it goes with the chats. the public
-  // page answers a missing link as it does a revoked one
-  const chatShares = await drainQueryWhereEquals(ctx, CHAT_SHARES_COLLECTION, 'createdBy', ctx.userId);
+  // a share holds its own copy of the conversation, so it goes with the chats, through the
+  // helper the admin delete and the site delete use. the public page answers a missing link
+  // as it does a revoked one
+  let chatShares: number;
+  if (dryRun) {
+    chatShares = await scanQuery(
+      db.collection(CHAT_SHARES_COLLECTION).where('createdBy', '==', ctx.userId),
+      deletedPaths,
+    );
+  } else {
+    const sharePaths = await deleteChatShares(db, 'createdBy', ctx.userId);
+    deletedPaths.push(...sharePaths);
+    chatShares = sharePaths.length;
+  }
   const storageObjects = await drainUserStorage(ctx);
 
   // 6. Delete the user doc
@@ -849,7 +861,7 @@ export async function deleteOwnAccount(
     agentRefreshTokens,
     chats: chats.deleted,
     chatMessages: chats.subDeleted,
-    chatShares: chatShares.deleted,
+    chatShares,
     storageObjects,
   };
 

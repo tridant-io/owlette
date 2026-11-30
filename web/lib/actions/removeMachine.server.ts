@@ -4,7 +4,8 @@
  * row. Capability `MACHINE_REMOVE` (site-scoped).
  *
  * Atomicity: machine + config + its move out of the site (`machine_moves`)
- * delete in one batch; command maps and tokens are
+ * delete in one commit, which makes the target's machine doc when that move is
+ * switching (ADR 0020); command maps and tokens are
  * best-effort follow-ups because they may not exist (a freshly-paired machine
  * has no commands subcollection). Firestore deletes are idempotent on absent
  * docs, so no existence pre-check. The machine's unended swoop sessions are
@@ -33,8 +34,9 @@ import { emitMutation } from '@/lib/auditLogClient';
 import type { Actor } from '@/lib/capabilities';
 import { pruneMachineFromFleet } from '@/lib/fleet/cleanup.server';
 import logger from '@/lib/logger';
-import { moveRef } from '@/lib/machineMoves.server';
+import { moveRef, switchingTarget } from '@/lib/machineMoves.server';
 import { pruneMachineFromMembers } from '@/lib/membership.server';
+import { recordPairing, stampPairing } from '@/lib/pairingPlan.server';
 import { deleteScreenshotsBestEffort } from '@/lib/screenshotStorage.server';
 import { recordSwoopSessionEnded } from '@/lib/swoop/audit.server';
 import { endSwoopSession, listUnendedSwoopSessionsForMachine } from '@/lib/swoop/sessionStore.server';
@@ -123,14 +125,25 @@ export async function removeMachineData(
 
   // Atomic: a failure leaves the machine visible and retryable. the machine's
   // move out of the site goes with it: removing is the way out of a stuck
-  // switch, and a move's confirm from its target is this same commit.
-  const batch = db.batch();
-  batch.delete(machineRef);
-  batch.delete(configRef);
-  batch.delete(moveRef(db, siteId, machineId));
-  await batch.commit();
+  // switch, and a move's confirm from its target is this same commit. a
+  // switching move's agent already holds the target's credentials and only
+  // updates a machine doc the target has, so that doc is made here too and the
+  // move finishes onto the target.
+  const switchedTo = await db.runTransaction(async (transaction) => {
+    const targetSiteId = await switchingTarget(transaction, db, siteId, machineId);
+    const finished = targetSiteId
+      ? { targetSiteId, existed: await stampPairing(transaction, targetSiteId, machineId) }
+      : null;
+    transaction.delete(machineRef);
+    transaction.delete(configRef);
+    transaction.delete(moveRef(db, siteId, machineId));
+    return finished;
+  });
+  if (switchedTo) {
+    await recordPairing(switchedTo.targetSiteId, machineId, switchedTo.existed);
+  }
 
-  // after the batch, so a failed removal leaves its sessions running too.
+  // after the commit, so a failed removal leaves its sessions running too.
   try {
     await endSwoopSessions(siteId, machineId, input.actor);
   } catch (err) {

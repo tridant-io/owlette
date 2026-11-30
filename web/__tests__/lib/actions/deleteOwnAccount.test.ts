@@ -243,6 +243,8 @@ function buildFakeDb(opts: FakeDbOptions = {}): FakeDbResult {
     }) {
       return {
         orderBy: () => query({ ...state, ordered: true }),
+        // a field mask changes what a snapshot carries, never which docs match
+        select: () => query(state),
         limit: (n: number) => query({ ...state, limit: n }),
         startAfter: (doc: { id: string }) =>
           query({ ...state, startAfterId: doc.id }),

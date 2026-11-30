@@ -8,7 +8,7 @@
  *      main suite already builds.
  *   2. Sandbox built and PROVED, before anything is spawned.
  *   3. Agent credential minted (after the reset — it wipes Auth) and encrypted
- *      into the sandbox token store.
+ *      into the sandbox token store, and the machine doc made, as pairing does.
  *   4. Agent started, and awaited until it says it is connected.
  *
  * The emulators and the :3100 web server are NOT started here: `firebase
@@ -71,6 +71,15 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
   const credential = await mintAgentToken(SITE_ID, machineId)
   const tokenFile = writeTokenStore(programData, SITE_ID, credential)
   console.log(`[desktop-sync] token store written: ${tokenFile}`)
+
+  // the pairing this skips also makes the machine doc: firestore.rules let an
+  // agent update its doc but never create it
+  await getAdminDb()
+    .collection('sites')
+    .doc(SITE_ID)
+    .collection('machines')
+    .doc(machineId)
+    .set({ pairedAt: new Date() }, { merge: true })
 
   console.log('[desktop-sync] starting the agent...')
   const startedAt = Date.now()

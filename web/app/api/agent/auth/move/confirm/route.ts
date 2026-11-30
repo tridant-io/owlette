@@ -9,15 +9,16 @@
  * `machine_id` must be `machineId`, and the move must be that machine's, with
  * the token's `site_id` as its target and its status `switching`.
  *
- * 200 `{ moveId, sourceSiteId, targetSiteId, machineId }`: the source is
- * clean, the pairing is recorded on the target, the move is gone.
+ * 200 `{ moveId, sourceSiteId, targetSiteId, machineId }`: the target has the
+ * machine's doc, the source is clean, the move is gone.
  * 404 `move_not_found`: the agent reads it as done. a lost 200, a cancel,
  * removing the machine from the source and deleting either site all end here.
  * 400 bad body, 401 not an agent ID token, 403 `machine_mismatch` or
  * `wrong_site`, 409 `move_not_switching`: the agent retries on its next connect.
  *
  * the move is deleted in removeMachineData's one commit with the source
- * machine doc, so a failed cleanup leaves it switching for the retry. the
+ * machine doc, which also makes the target's machine doc while the move is
+ * switching, so a failed cleanup leaves it switching for the retry. the
  * source's agent auth user stays, as remove machine leaves it. no token is
  * logged or audited.
  */
@@ -32,7 +33,6 @@ import { emitMutation } from '@/lib/auditLogClient';
 import { siteStanding, type UserActor } from '@/lib/capabilities';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { readMoveById } from '@/lib/machineMoves.server';
-import { recordPairing } from '@/lib/pairingPlan.server';
 import { resolveSiteAccess, standingOf } from '@/lib/sitePolicy.server';
 import { withRateLimit } from '@/lib/withRateLimit';
 
@@ -93,7 +93,6 @@ export const POST = withRateLimit(
       };
 
       await removeMachineData({ siteId: move.sourceSiteId, machineId, actor, db });
-      await recordPairing(move.targetSiteId, machineId);
 
       const attributes = {
         endpoint: ENDPOINT,
