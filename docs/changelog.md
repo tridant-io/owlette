@@ -11,6 +11,8 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+## [4.2.11] - 2026-11-30
+
 ### fixed
 
 - changing a display's resolution no longer ends a swoop session on Windows, or leaves the picture at the old size on a Mac, and the pointer follows the new size. [more](https://owlette.app/docs/dashboard/swoop#agent-versions)

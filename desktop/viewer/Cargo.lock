@@ -2431,7 +2431,7 @@ dependencies = [
 
 [[package]]
 name = "owlette-swoop-viewer"
-version = "4.2.10"
+version = "4.2.11"
 dependencies = [
  "block2",
  "log",
