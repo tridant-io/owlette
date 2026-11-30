@@ -240,6 +240,26 @@ fn is_retryable_duplicate_error(hresult: u32) -> bool {
     )
 }
 
+/// What an `AcquireNextFrame` failure asks for: a rebuilt duplication, in the
+/// rebuild line's own words for why, or `None` where the failure ends capture.
+///
+/// DXGI_ERROR_INVALID_CALL is the acquire's answer when the frame before it
+/// was never released. It ended sessions on TEC-B4A with exit 12 inside a
+/// 1080p or 4K mode change (2026-11-29), and the run that logged its releases
+/// showed the `ReleaseFrame` before it fail with ACCESS_LOST: the change had
+/// landed while the frame was held. `Duplication::step` rebuilds on that
+/// release already; this is for a release that fails without saying so.
+#[cfg(any(windows, test))]
+fn lost_duplication(hresult: u32) -> Option<&'static str> {
+    match hresult {
+        // DXGI_ERROR_ACCESS_LOST
+        0x887A_0026 => Some("rebuilt after ACCESS_LOST"),
+        // DXGI_ERROR_INVALID_CALL
+        0x887A_0001 => Some("rebuilt after INVALID_CALL"),
+        _ => None,
+    }
+}
+
 /// Shared "every duplication in this process is stale" counter.
 ///
 /// A mode change on one output killed the duplication on *both* outputs in 6 of
@@ -283,8 +303,8 @@ use windows::{
                 Common::{DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM},
                 CreateDXGIFactory1, IDXGIAdapter1, IDXGIDevice1, IDXGIFactory1, IDXGIOutput,
                 IDXGIOutput1, IDXGIOutput5, IDXGIOutputDuplication, IDXGIResource,
-                DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_NOT_FOUND,
-                DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO, DXGI_OUTPUT_DESC,
+                DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_NOT_FOUND, DXGI_ERROR_WAIT_TIMEOUT,
+                DXGI_OUTDUPL_FRAME_INFO, DXGI_OUTPUT_DESC,
             },
         },
         System::{
@@ -587,13 +607,18 @@ fn open_live(device_name: &str) -> windows::core::Result<(Live, OutputInfo, Mode
     ))
 }
 
+/// The rebuild line's word for a `ReleaseFrame` that failed.
+#[cfg(windows)]
+const FAILED_RELEASE: &str = "rebuilt after a failed release";
+
 /// What one `AcquireNextFrame` produced, before the caller decides what to do
 /// about it.
 #[cfg(windows)]
 enum Step {
     Frame(Frame),
     Nothing,
-    Lost,
+    /// The duplication is gone, with the rebuild line's word for why.
+    Lost(&'static str),
 }
 
 /// Desktop Duplication over one output.
@@ -748,9 +773,9 @@ impl Duplication {
         match self.step(timeout_ms, observer)? {
             Step::Frame(frame) => Ok(Some(frame)),
             Step::Nothing => Ok(None),
-            Step::Lost => {
+            Step::Lost(why) => {
                 self.signal.bump();
-                self.rebuild("rebuilt after ACCESS_LOST")?;
+                self.rebuild(why)?;
                 Ok(None)
             }
         }
@@ -770,7 +795,7 @@ impl Duplication {
             ..
         } = self;
         let Some(live) = live.as_mut() else {
-            return Ok(Step::Lost);
+            return Ok(Step::Lost("rebuilt after ACCESS_LOST"));
         };
         let rotation = output.rotation;
 
@@ -781,8 +806,10 @@ impl Duplication {
                 // Nothing on screen changed. The normal case on a static
                 // desktop, not an error, and the caller loops without sleeping.
                 code if code == DXGI_ERROR_WAIT_TIMEOUT => Ok(Step::Nothing),
-                code if code == DXGI_ERROR_ACCESS_LOST => Ok(Step::Lost),
-                _ => Err(e.into()),
+                code => match lost_duplication(code.0 as u32) {
+                    Some(why) => Ok(Step::Lost(why)),
+                    None => Err(e.into()),
+                },
             };
         }
         // Before anything else and before `ReleaseFrame`: the pointer news on a
@@ -803,8 +830,10 @@ impl Duplication {
         });
 
         let Some(resource) = resource else {
-            let _ = unsafe { live.dup.ReleaseFrame() };
-            return Ok(Step::Nothing);
+            return Ok(match unsafe { live.dup.ReleaseFrame() } {
+                Ok(()) => Step::Nothing,
+                Err(_) => Step::Lost(FAILED_RELEASE),
+            });
         };
 
         let texture: ID3D11Texture2D = resource.cast()?;
@@ -823,7 +852,13 @@ impl Duplication {
         // Back as early as possible: every duplication in the session is
         // serialised behind Desktop Duplication's lock while a frame is held.
         // A rotated output's turn reads only the copy, so it comes after.
-        let _ = unsafe { live.dup.ReleaseFrame() };
+        //
+        // A release that fails is a duplication that died while the frame was
+        // held, which is where a mode change lands: the copy is of a desktop
+        // being torn down, and the next acquire would be refused.
+        if unsafe { live.dup.ReleaseFrame() }.is_err() {
+            return Ok(Step::Lost(FAILED_RELEASE));
+        }
 
         match copied {
             None => Ok(Step::Nothing),
@@ -1052,6 +1087,15 @@ mod tests {
         assert!(is_retryable_duplicate_error(0x887A_0022));
         assert!(is_retryable_duplicate_error(0x887A_0028));
         assert!(is_retryable_duplicate_error(0x887A_0002));
+    }
+
+    #[test]
+    fn an_acquire_refused_for_an_unreleased_frame_rebuilds() {
+        assert_eq!(lost_duplication(0x887A_0026), Some("rebuilt after ACCESS_LOST"));
+        assert_eq!(lost_duplication(0x887A_0001), Some("rebuilt after INVALID_CALL"));
+        // A timeout is not a loss, and a wrong adapter still ends capture.
+        assert_eq!(lost_duplication(0x887A_0027), None);
+        assert_eq!(lost_duplication(0x8007_0057), None);
     }
 
     #[test]
