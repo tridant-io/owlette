@@ -28,9 +28,12 @@
  *      so it has to happen BEFORE they are deleted. Skipping it also strands a
  *      dead site id in the client's union, which reports as `membership_fallback`
  *      drift forever and blocks the wave 6.1 strip.
- *   5. recursively delete `config/{siteId}` (the site's process configs, display
- *      layouts, restart schedules and presets live there, outside the site
- *      document), then the site document and every subcollection under it.
+ *   5. delete the site's records in top-level collections, keyed by `siteId`: its
+ *      hoot share links, its hoot chats, each with everything under it, and its
+ *      webhook delivery records. then recursively delete `config/{siteId}`
+ *      (the site's process configs, display layouts, restart schedules and
+ *      presets live there, outside the site document), then the site document
+ *      and every subcollection under it.
  *      Then, last and best effort, the site's stored screenshots: the images live
  *      in Storage, which no Firestore delete reaches.
  *
@@ -49,7 +52,7 @@
  * This turns "orphaned and undiscoverable" into "orphaned, recorded, reclaimable".
  */
 
-import { FieldValue, type Firestore } from 'firebase-admin/firestore';
+import { FieldValue, type DocumentReference, type Firestore } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { emitMutation } from '@/lib/auditLogClient';
 import {
@@ -58,7 +61,8 @@ import {
   type AuditActor,
 } from '@/lib/auditLog.server';
 import { deleteFleetCalls } from '@/lib/fleet/calls.server';
-import { revokeFleetSessions } from '@/lib/fleet/session.server';
+import { deleteRefsInBatches, revokeFleetSessions } from '@/lib/fleet/session.server';
+import { deleteChatShares } from '@/lib/hoot/shareStore.server';
 import { cancelMovesForSite, switchingMoveForSite } from '@/lib/machineMoves.server';
 import { deleteScreenshotsBestEffort } from '@/lib/screenshotStorage.server';
 import { stopBillingBeforeDelete } from '@/lib/siteBilling.server';
@@ -95,6 +99,29 @@ export type DeleteSiteResult =
   | { kind: 'not_found' }
   | { kind: 'move_switching'; direction: 'into' | 'out of' }
   | { kind: 'deleted'; siteId: string };
+
+/**
+ * Hand every document of a top-level collection that names the site to `remove`, a page
+ * at a time, until none is left. Reads only the refs: a chat runs to about 1 MB.
+ */
+async function drainBySite(
+  db: Firestore,
+  collection: string,
+  siteId: string,
+  remove: (refs: DocumentReference[]) => Promise<unknown>,
+): Promise<void> {
+  for (;;) {
+    const page = await db
+      .collection(collection)
+      .where('siteId', '==', siteId)
+      .select()
+      .limit(CASCADE_BATCH)
+      .get();
+    if (page.docs.length === 0) return;
+    await remove(page.docs.map((doc) => doc.ref));
+    if (page.docs.length < CASCADE_BATCH) return;
+  }
+}
 
 export async function deleteSite(
   ctx: DeleteSiteContext,
@@ -219,10 +246,19 @@ export async function deleteSite(
     reclaimed: false,
   });
 
-  // 5. The site's process configs, display layouts, restart schedules and presets,
-  //    which live outside it under config/{siteId}, then the document and
-  //    everything beneath it. Config goes first: a retry after a failure there
+  // 5. The site's records in top-level collections, which the site's own delete
+  //    never reaches: its share links, its hoot chats with everything under
+  //    each, then its webhook delivery records, last of the three because the
+  //    site's subscriptions queue them until the site goes. Then its process
+  //    configs, display layouts, restart schedules and presets, which live
+  //    outside it under config/{siteId}, then the document and everything
+  //    beneath it. All of it before the document: a retry after a failure here
   //    still finds the site, and a retry after the site is gone would not.
+  await deleteChatShares(db, 'siteId', input.siteId);
+  await drainBySite(db, 'chats', input.siteId, async (refs) => {
+    for (const ref of refs) await db.recursiveDelete(ref);
+  });
+  await drainBySite(db, 'webhook_deliveries', input.siteId, (refs) => deleteRefsInBatches(db, refs));
   await db.recursiveDelete(db.collection('config').doc(input.siteId));
   await db.recursiveDelete(siteRef);
 

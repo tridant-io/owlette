@@ -28,7 +28,7 @@ import { test, expect, type Page } from '../../helpers/test';
 import { Timestamp } from 'firebase-admin/firestore';
 import { MOVE_BUSY, MOVE_EXISTS, MOVE_TOO_OLD, SITE_DELETE_MOVING } from '@/lib/machineMove';
 import { SITE_MOVE_MIN_AGENT_VERSION } from '@/lib/versionUtils';
-import { agentIdToken } from '../../helpers/agentToken';
+import { agentHeartbeat, agentIdToken } from '../../helpers/agentToken';
 import { getAdminDb } from '../../helpers/emulator';
 import { assertNoHorizontalOverflow, expectFullyWithinViewport } from '../../helpers/mobile';
 import { roleState } from '../../helpers/roles';
@@ -63,7 +63,8 @@ const ARRIVING = 'e2e-move-arriving';
 const OFFLINE = 'e2e-move-offline';
 // a move doc only: the machine needs no row for the target's delete to be refused
 const SWITCHING = 'e2e-move-switching';
-const SOURCE_MACHINES = [READY, OLD, CLASH, BUSY, CONFIRM, BOTH, PHONE, REFUSED, ARRIVING, OFFLINE, SWITCHING];
+const UNSTUCK = 'e2e-move-unstuck';
+const SOURCE_MACHINES = [READY, OLD, CLASH, BUSY, CONFIRM, BOTH, PHONE, REFUSED, ARRIVING, OFFLINE, SWITCHING, UNSTUCK];
 
 const SOURCE_TOKEN = 'e2e-move-confirm-source-token';
 const TARGET_TOKEN = 'e2e-move-confirm-target-token';
@@ -181,6 +182,7 @@ test.afterAll(async () => {
     machinePath(TARGET.id, CLASH),
     machinePath(TARGET.id, CONFIRM),
     machinePath(TARGET.id, REFUSED),
+    machinePath(TARGET.id, UNSTUCK),
     `config/${SOURCE.id}/machines/${CONFIRM}`,
     `agent_refresh_tokens/${SOURCE_TOKEN}`,
     `agent_refresh_tokens/${TARGET_TOKEN}`,
@@ -352,14 +354,13 @@ test('the agent confirms from the target: the source copy is gone and the target
   request,
 }) => {
   const db = getAdminDb();
-  // the state after the credential fetch: the move switching, the agent already heartbeating on the target
+  // the state after the credential fetch: the move switching, and no doc on the target yet
   await seedMachine(SOURCE.id, CONFIRM, { siteMove: true, monitorCount: 0 });
   await db.doc(`config/${SOURCE.id}/machines/${CONFIRM}`).set({ processes: [] });
   await db
     .doc(pendingPath(SOURCE.id, CONFIRM))
     .set({ cmd_e2e_site_move: { type: 'site_move', moveId: `${SOURCE.id}:${CONFIRM}`, status: 'pending' } });
   await seedMove(CONFIRM, TARGET.id, 'switching', superadmin.uid);
-  await seedMachine(TARGET.id, CONFIRM, { siteMove: true, monitorCount: 0 });
   const tokenDoc = (siteId: string) => ({
     siteId,
     machineId: CONFIRM,
@@ -384,6 +385,10 @@ test('the agent confirms from the target: the source copy is gone and the target
       data: { machineId: CONFIRM, moveId: `${SOURCE.id}:${CONFIRM}` },
     });
 
+  // the agent holds the target's credentials, but its heartbeat there makes no doc
+  expect(await agentHeartbeat(TARGET.id, CONFIRM)).toBe(403);
+  expect(await readDoc(machinePath(TARGET.id, CONFIRM))).toBeNull();
+
   // the source's token still verifies, but only the target may confirm the arrival
   const fromSource = await confirm(await agentIdToken(SOURCE.id, CONFIRM));
   expect(fromSource.status()).toBe(403);
@@ -406,7 +411,9 @@ test('the agent confirms from the target: the source copy is gone and the target
   expect(await readDoc(`agent_refresh_tokens/${SOURCE_TOKEN}`)).toBeNull();
   expect(await readDoc(movePath(CONFIRM))).toBeNull();
   expect(await readDoc(`agent_refresh_tokens/${TARGET_TOKEN}`)).not.toBeNull();
+  // the confirm made the target's doc, and the agent's heartbeat now lands on it
   expect((await readDoc(machinePath(TARGET.id, CONFIRM)))?.pairedAt).toBeTruthy();
+  expect(await agentHeartbeat(TARGET.id, CONFIRM)).toBe(200);
 
   // a second confirm finds no move, which the agent reads as done
   const again = await confirm(await agentIdToken(TARGET.id, CONFIRM));
@@ -417,6 +424,32 @@ test('the agent confirms from the target: the source copy is gone and the target
   await expect(row(page, CONFIRM)).toHaveCount(0);
   await openMachines(page, TARGET.id);
   await expect(row(page, CONFIRM)).toBeVisible();
+});
+
+// adr 0020: removing the machine from the site it is moving out of is the way out of a switch
+test('removing a switching machine from its source finishes the move onto the target', async ({ page }) => {
+  await seedMachine(SOURCE.id, UNSTUCK, { siteMove: true, monitorCount: 0 });
+  await seedMove(UNSTUCK, TARGET.id, 'switching', superadmin.uid);
+  // the agent holds the target's credentials, but its heartbeat there makes no doc
+  expect(await agentHeartbeat(TARGET.id, UNSTUCK)).toBe(403);
+
+  await openMachines(page);
+  const status = await page.evaluate(
+    async ({ siteId, machineId }) => {
+      const res = await fetch(`/api/sites/${siteId}/machines/${machineId}`, {
+        method: 'DELETE',
+        headers: { 'Idempotency-Key': `e2e-remove-${machineId}-${Date.now()}` },
+      });
+      return res.status;
+    },
+    { siteId: SOURCE.id, machineId: UNSTUCK },
+  );
+  expect(status).toBe(200);
+
+  expect(await readDoc(machinePath(SOURCE.id, UNSTUCK))).toBeNull();
+  expect(await readDoc(movePath(UNSTUCK))).toBeNull();
+  expect((await readDoc(machinePath(TARGET.id, UNSTUCK)))?.pairedAt).toBeTruthy();
+  expect(await agentHeartbeat(TARGET.id, UNSTUCK)).toBe(200);
 });
 
 test.describe('an admin of both sites', () => {

@@ -2,11 +2,13 @@
  * users-api e2e: every verb of the platform-scoped user-management endpoints
  * (list, get, promote, demote, assign-sites, remove-sites, delete) driven by a
  * `user=*:admin` + `user=*:write` superadmin key, plus the 409 last_superadmin
- * and 409 orphan_sites paths. Site membership lives in `site-members.spec.ts`.
+ * and 409 orphan_sites paths, and the hoot share links a delete takes with the
+ * account. Site membership lives in `site-members.spec.ts`.
  */
 import crypto from 'crypto';
 import { test, expect } from '../../helpers/test';
 import { mintApiKey, revokeApiKey, authHeaders, type MintedApiKey } from '../../helpers/apiKey';
+import { seedChatShare } from '../../helpers/coverageSeed';
 import { getAdminDb } from '../../helpers/emulator';
 
 const SUFFIX = crypto.randomBytes(4).toString('hex');
@@ -220,4 +222,35 @@ test('DELETE /api/users/{uid} — 409 orphan_sites when user owns sites without 
   expect(body.code).toBe('orphan_sites');
   expect(Array.isArray(body.ownedSites)).toBe(true);
   expect(body.ownedSites).toContain(ORPHAN_SITE_ID);
+});
+
+test('DELETE /api/users/{uid} — deletes the hoot share links the user made and keeps others', async ({ request }) => {
+  const db = getAdminDb();
+  // `shr_` + 18 random bytes, the shape the public page accepts
+  const mine = await seedChatShare({
+    token: `shr_${crypto.randomBytes(18).toString('base64url')}`,
+    chatId: `e2e-users-chat-${SUFFIX}`,
+    createdBy: TARGET_UID,
+  });
+  const theirs = await seedChatShare({
+    token: `shr_${crypto.randomBytes(18).toString('base64url')}`,
+    chatId: `e2e-users-chat-other-${SUFFIX}`,
+    createdBy: SUCCESSOR_UID,
+  });
+
+  try {
+    expect((await request.get(`/share/${mine}`)).status(), 'the link before the delete').toBe(200);
+
+    const res = await request.delete(`/api/users/${TARGET_UID}`, {
+      headers: authHeaders(superKey, false),
+    });
+    expect(res.status()).toBe(200);
+    expect((await res.json()).alreadyDeleted).toBe(false);
+
+    expect((await db.collection('chat_shares').doc(mine).get()).exists, 'the link the user made').toBe(false);
+    expect((await request.get(`/share/${mine}`)).status(), 'the link after the delete').toBe(404);
+    expect((await db.collection('chat_shares').doc(theirs).get()).exists, "another user's link").toBe(true);
+  } finally {
+    await Promise.all([mine, theirs].map((token) => db.collection('chat_shares').doc(token).delete()));
+  }
 });

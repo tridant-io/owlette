@@ -186,6 +186,8 @@ function makeCollectionRef(parts: string[]): unknown {
       _startAfterId = snap.id;
       return ref;
     },
+    // a field mask changes what a snapshot carries, never which docs match
+    select: () => ref,
     get: jest.fn(async () => {
       let docs = (collectionDocs[path] || []).slice();
       for (const w of wheres) {

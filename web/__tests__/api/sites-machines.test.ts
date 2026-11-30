@@ -192,6 +192,18 @@ jest.mock('@/lib/firebase-admin', () => ({
         },
       };
     },
+    // the removal's one commit: reads go straight through, writes land after the body
+    runTransaction: async (fn: (tx: unknown) => Promise<unknown>) => {
+      const ops: Array<() => Promise<void>> = [];
+      const result = await fn({
+        get: (ref: { get: () => Promise<unknown> }) => ref.get(),
+        delete: (ref: { delete: () => Promise<void> }) => {
+          ops.push(() => ref.delete());
+        },
+      });
+      for (const op of ops) await op();
+      return result;
+    },
   }),
   getAdminAuth: () => ({
     verifyIdToken: jest.fn().mockRejectedValue(new Error('n/a')),

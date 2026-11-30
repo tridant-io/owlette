@@ -61,6 +61,14 @@ jest.mock('@/lib/screenshotStorage.server', () => ({
   deleteScreenshotsBestEffort: (...a: unknown[]) => mockDeleteScreenshots(...a),
 }));
 
+// a switching move's target doc is made with stampPairing in the removal's own commit
+const mockStampPairing = jest.fn(async (..._a: unknown[]) => false);
+const mockRecordPairing = jest.fn(async (..._a: unknown[]) => undefined);
+jest.mock('@/lib/pairingPlan.server', () => ({
+  stampPairing: (...a: unknown[]) => mockStampPairing(...a),
+  recordPairing: (...a: unknown[]) => mockRecordPairing(...a),
+}));
+
 import { removeMachine, removeMachineData } from '@/lib/actions/removeMachine.server';
 
 const AUDIT_ACTOR = 'user:admin-uid';
@@ -101,6 +109,8 @@ interface FakeDbResult {
 
 function buildFakeDb(
   agentRefreshTokens: AgentRefreshTokenDoc[] = [],
+  // docs a transaction reads, by path (a machine's move, say)
+  docs: Record<string, Record<string, unknown>> = {},
 ): FakeDbResult {
   const individualDeletes: RecordedDelete[] = [];
   const batchOps: BatchOp[] = [];
@@ -186,9 +196,31 @@ function buildFakeDb(
     };
   }
 
+  // the removal's one commit: its deletes land with the batch's, under the same counters
+  async function runTransaction(fn: (tx: unknown) => Promise<unknown>): Promise<unknown> {
+    const localOps: BatchOp[] = [];
+    const tx = {
+      get: async (ref: { path: string }) => ({
+        id: ref.path.split('/').pop(),
+        exists: ref.path in docs,
+        data: () => docs[ref.path],
+      }),
+      delete: (ref: { path: string }) => {
+        localOps.push({ op: 'delete', path: ref.path });
+      },
+    };
+    const result = await fn(tx);
+    if (batchFailure) throw batchFailure;
+    batchOps.push(...localOps);
+    batchCommitSizes.push(localOps.length);
+    batchCommitCount += 1;
+    return result;
+  }
+
   const db = {
     collection: (name: string) => makeCollectionRef(name),
     batch: () => makeBatch(),
+    runTransaction,
   };
 
   return {
@@ -543,6 +575,72 @@ describe('removeMachineData — the cleanup without the audit row', () => {
     expect(fake.batchCommitSizes[0]).toBe(3);
     expect(fake.batchOps.slice(0, 3)).toContainEqual({ op: 'delete', path: 'machine_moves/site-a:m1' });
     expect(fake.individualDeletes).not.toContainEqual({ path: 'machine_moves/site-a:m1' });
+  });
+
+  // removing the machine is the way out of a switch: its agent already holds the
+  // target's credentials and updates only a doc the target has, so the removal
+  // makes that doc in its own commit and the move finishes there
+  it('makes the target doc of a switching move in the same commit, and prunes the id there', async () => {
+    const fake = buildFakeDb([], {
+      'machine_moves/site-a:m1': {
+        sourceSiteId: 'site-a',
+        targetSiteId: 'site-b',
+        machineId: 'm1',
+        status: 'switching',
+        requestedBy: 'admin-uid',
+        requestedAt: 1,
+        expiresAt: 2,
+      },
+    });
+
+    await removeMachineData({ siteId: 'site-a', machineId: 'm1', actor: ACTOR, db: fake.db });
+
+    expect(mockStampPairing).toHaveBeenCalledTimes(1);
+    expect(mockStampPairing).toHaveBeenCalledWith(expect.anything(), 'site-b', 'm1');
+    expect(fake.batchCommitSizes[0]).toBe(3);
+    expect(mockRecordPairing).toHaveBeenCalledWith('site-b', 'm1', false);
+  });
+
+  it('makes no target doc for a pending move, which the agent has not followed', async () => {
+    const fake = buildFakeDb([], {
+      'machine_moves/site-a:m1': {
+        sourceSiteId: 'site-a',
+        targetSiteId: 'site-b',
+        machineId: 'm1',
+        status: 'pending',
+        requestedBy: 'admin-uid',
+        requestedAt: 1,
+        expiresAt: Date.now() + 60_000,
+      },
+    });
+
+    await removeMachineData({ siteId: 'site-a', machineId: 'm1', actor: ACTOR, db: fake.db });
+
+    expect(mockStampPairing).not.toHaveBeenCalled();
+    expect(mockRecordPairing).not.toHaveBeenCalled();
+    expect(fake.batchOps).toContainEqual({ op: 'delete', path: 'machine_moves/site-a:m1' });
+  });
+
+  it('makes no target doc when the removal fails, and leaves the move switching', async () => {
+    const fake = buildFakeDb([], {
+      'machine_moves/site-a:m1': {
+        sourceSiteId: 'site-a',
+        targetSiteId: 'site-b',
+        machineId: 'm1',
+        status: 'switching',
+        requestedBy: 'admin-uid',
+        requestedAt: 1,
+        expiresAt: 2,
+      },
+    });
+    fake.setBatchCommitFailure(new Error('batch_blew_up'));
+
+    await expect(removeMachineData({ siteId: 'site-a', machineId: 'm1', actor: ACTOR, db: fake.db })).rejects.toThrow(
+      'batch_blew_up',
+    );
+
+    expect(fake.batchOps).toEqual([]);
+    expect(mockRecordPairing).not.toHaveBeenCalled();
   });
 
   it('leaves the move when the machine cannot be removed', async () => {
