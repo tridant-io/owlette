@@ -6547,6 +6547,17 @@ class OwletteService:
                     self._log_cortex_tool(tool_name, tool_params, user_session_result)
                     return _json.dumps(user_session_result)
 
+                if tool_name == 'set_display_modes':
+                    # the service answers this one itself: a change that took is
+                    # stored as the machine's layout, under whoever queued it
+                    import display_tools
+                    result = display_tools.set_modes(
+                        tool_params, shared_utils.read_config(),
+                        firebase_client=self.firebase_client,
+                        requested_by=cmd_data.get('queuedBy'))
+                    self._log_cortex_tool(tool_name, tool_params, result)
+                    return _json.dumps(result)
+
                 import mcp_tools
                 config = shared_utils.read_config()
                 # command_id lets execute_script register its subprocess so

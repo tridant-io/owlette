@@ -1021,6 +1021,32 @@ describe('executeMachineCommand — plan gate', () => {
     expect(fake.setCalls).toHaveLength(0);
   });
 
+  it('free: a display route still needs owlette.control', async () => {
+    enforce();
+    mockGetSiteEntitlements.mockResolvedValue({ ...CORE, ent: { ...CORE.ent, 'owlette.control': '0' } });
+    const fake = buildFakeDb();
+    await expect(
+      executeMachineCommand(
+        ctxFor(),
+        { type: 'mcp_tool_call', payload: { tool_name: 'get_display_modes', tool_params: {} } },
+        { db: fake.db, displayRoute: true },
+      ),
+    ).rejects.toMatchObject({ status: 402, code: 'plan_required', entitlement: 'owlette.control' });
+    expect(fake.setCalls).toHaveLength(0);
+  });
+
+  it("core: queues a display route's tool call on owlette.control, with no hoot in the plan", async () => {
+    enforce();
+    mockGetSiteEntitlements.mockResolvedValue(CORE);
+    const fake = buildFakeDb();
+    await executeMachineCommand(
+      ctxFor(),
+      { type: 'mcp_tool_call', payload: { tool_name: 'get_display_modes', tool_params: {} } },
+      { db: fake.db, displayRoute: true },
+    );
+    expect(fake.setCalls).toHaveLength(1);
+  });
+
   it('pro: queues a hoot tool call', async () => {
     enforce();
     mockGetSiteEntitlements.mockResolvedValue({ ...CORE, ent: { ...CORE.ent, 'owlette.hoot': '1' } });
@@ -1165,6 +1191,28 @@ describe('executeMachineCommand — update_owlette takes only a published instal
 });
 
 describe("executeMachineCommand — the machine's hoot switch", () => {
+  it('the display routes open the hoot switch for the display tools and no other', async () => {
+    const fake = buildFakeDb({ ...live(), cortexEnabled: false });
+    await expect(
+      executeMachineCommand(
+        ctxFor(),
+        { type: 'mcp_tool_call', payload: { tool_name: 'get_system_info' } },
+        { db: fake.db, displayRoute: true },
+      ),
+    ).rejects.toMatchObject({ status: 423, code: 'hoot_disabled' });
+    expect(fake.setCalls).toHaveLength(0);
+  });
+
+  it("queues a display route's tool call while hoot is off on the machine", async () => {
+    const fake = buildFakeDb({ ...live(), cortexEnabled: false });
+    await executeMachineCommand(
+      ctxFor(),
+      { type: 'mcp_tool_call', payload: { tool_name: 'get_display_layout', tool_params: {} } },
+      { db: fake.db, displayRoute: true },
+    );
+    expect(fake.setCalls).toHaveLength(1);
+  });
+
   it.each(['user:user_42', 'apiKey:key_1', 'system:hoot_autonomous'])(
     'refuses a tool call from %s while hoot is off on the machine',
     async (auditActor) => {

@@ -8,6 +8,12 @@ tocDepth: 2
 
 ## [Unreleased]
 
+### added
+
+- hoot, hoot mcp and the API can read every display a machine has connected (`get_display_layout`) and the resolutions, refresh rates and scales each one supports (`get_display_modes`). Windows for now. [more](https://owlette.app/docs/reference/hoot-tools#get_display_layout)
+- hoot, hoot mcp and the API can set the resolution, refresh rate and scale of several displays in one call (`set_display_modes`). the machine checks the change itself: it keeps and stores it, or puts the previous configuration back and names the display that failed. Windows for now. [more](https://owlette.app/docs/reference/hoot-tools#set_display_modes)
+- the API has routes for a machine's displays that need no hoot: `GET .../displays`, `GET .../displays/modes` and `PUT .../displays/modes`. [more](https://owlette.app/docs/api)
+
 ### fixed
 
 - deleting your account takes you off the sites you only belonged to, cancels your queued commands there, and deletes your hoot conversations and follow-ups. an admin deleting an account takes it off its sites too.
@@ -15,6 +21,7 @@ tocDepth: 2
 - webhook delivery records lose their signing secret once the delivery has ended, and are deleted 30 days after it.
 - pages without the main header (add machine, two-factor and the other sign-in cards, manage alerts, swoop) now say "can't reach the server, retrying..." when the server stops answering.
 - hoot and the commands API refuse a launch schedule the dashboard would refuse: over 10 blocks of 10 ranges, or an unknown day or clock time.
+- the layout editor lists a rotated display's resolutions the right way round.
 
 ## [4.2.11] - 2026-11-30
 

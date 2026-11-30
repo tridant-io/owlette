@@ -7443,6 +7443,21 @@ paths:
         `tool_params_invalid`. Returns 423 `hoot_disabled` while hoot is
         switched off on the machine.
 
+        **Displays.** Three tools work a machine's displays as an
+        `mcp_tool_call`. `get_display_layout` (tier 1, no `tool_params`) answers
+        every connected display and how it is set now, and `get_display_modes`
+        (tier 1, no `tool_params`) the resolutions, refresh rates and scales
+        each display supports, under the same display ids. `set_display_modes`
+        (tier 2) takes `tool_params.displays`, one entry per display with a
+        `display_id` and any of `width` and `height`, `refresh_hz` and
+        `scale_pct`, and sets them as one change that the machine checks and
+        puts back by itself when it did not take. Windows for now. The answer
+        is the JSON string in the command's `result`; its fields and errors are
+        in [hoot tools](/docs/reference/hoot-tools#set_display_modes). The same
+        three are routes of their own, which need no hoot and answer in the
+        response: `GET .../displays`, `GET .../displays/modes` and
+        `PUT .../displays/modes`.
+
         **Updates.** `update_owlette` takes only a published installer, for every
         caller: `installer_url` and `checksum_sha256` must match a file of
         `target_version`, or of the latest version when none is named, else 403
@@ -7681,6 +7696,8 @@ paths:
                               `Reboot deferred until 17:00 (machine time)`
                               or
                               `Reboot scheduled in 60 seconds (not inside active hours)`.
+                              An `mcp_tool_call` answers with the tool's
+                              output as a JSON string.
                       error:
                         type: string
                         description: Present when status=failed.
@@ -8242,6 +8259,237 @@ paths:
         '429': { $ref: '#/components/responses/Problem429' }
         '500': { $ref: '#/components/responses/Problem500' }
         '503': { $ref: '#/components/responses/Problem503' }
+  /api/sites/{siteId}/machines/{machineId}/displays:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - $ref: '#/components/parameters/MachineIdSitePath'
+    get:
+      operationId: getMachineDisplays
+      tags: [Machines]
+      summary: read a machine's displays
+      description: |
+        Every display the machine has connected and how each is set now. The
+        server asks the machine (hoot's `get_display_layout` tool, without
+        needing hoot in the plan or switched on) and waits up to 45 seconds for
+        its answer, so the machine must be online. `monitors` is always a list,
+        also for one display. Windows for now. Requires `machine=<machineId>:read`,
+        or a site member who may view the machine; needs a plan with `owlette.control`.
+      security:
+        - apiKey: []
+        - bearerApiKey: []
+        - firebaseIdToken: []
+      responses:
+        '200':
+          description: The displays, as the machine reports them now.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data]
+                properties:
+                  ok: { type: boolean }
+                  data: { $ref: '#/components/schemas/DisplayLayout' }
+        '202':
+          description: |
+            The machine had not answered within 45 seconds. The command is still
+            queued or running: poll `GET .../commands/{commandId}`, whose `result`
+            is the same answer as a JSON string. Polling takes
+            `machine=<machineId>:read`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DisplayCommandPending' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '402': { $ref: '#/components/responses/PlanRequired' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '409':
+          description: |
+            `machine_offline` (nothing was queued), or the machine's own refusal:
+            `displays_disabled`, `display_enumeration_failed` (nobody is signed in
+            at the console, or the driver did not answer), `agent_lacks_tool` (the
+            agent is older than this), `unsupported_on_platform` (macOS and Linux,
+            for now), `display_tool_failed` (the machine could not answer; the
+            detail says why).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetails' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
+
+  /api/sites/{siteId}/machines/{machineId}/displays/modes:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - $ref: '#/components/parameters/MachineIdSitePath'
+    get:
+      operationId: getMachineDisplayModes
+      tags: [Machines]
+      summary: read the modes a machine's displays support
+      description: |
+        What each connected display supports: every resolution with its refresh
+        rates, and its scaling options, under the display ids
+        `GET .../displays` returns. It is the list `PUT .../displays/modes`
+        checks a change against, read from the display driver on every call
+        (hoot's `get_display_modes` tool). The machine must be online; the
+        server waits up to 45 seconds. Windows for now. Requires
+        `machine=<machineId>:read`, or a site member who may view the machine;
+        needs a plan with `owlette.control`.
+      security:
+        - apiKey: []
+        - bearerApiKey: []
+        - firebaseIdToken: []
+      responses:
+        '200':
+          description: The modes each display lists.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data]
+                properties:
+                  ok: { type: boolean }
+                  data: { $ref: '#/components/schemas/DisplayModes' }
+        '202':
+          description: |
+            The machine had not answered within 45 seconds. The command is still
+            queued or running: poll `GET .../commands/{commandId}`, whose `result`
+            is the same answer as a JSON string. Polling takes
+            `machine=<machineId>:read`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DisplayCommandPending' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '402': { $ref: '#/components/responses/PlanRequired' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '409':
+          description: |
+            `machine_offline` (nothing was queued), or the machine's own refusal:
+            `displays_disabled`, `display_enumeration_failed` (nobody is signed in
+            at the console, or the driver did not answer), `agent_lacks_tool` (the
+            agent is older than this), `unsupported_on_platform` (macOS and Linux,
+            for now), `display_tool_failed` (the machine could not answer; the
+            detail says why).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetails' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
+    put:
+      operationId: setMachineDisplayModes
+      tags: [Machines]
+      summary: set resolution, refresh rate and scale on a machine's displays
+      description: |
+        Sets one or more displays as one change, and has the machine check it
+        (hoot's `set_display_modes` tool). The machine refuses any mode a
+        display does not list before changing anything, applies the whole
+        batch, reads every display back, and then keeps and stores the result
+        as the machine's stored layout, so auto-restore keeps it. If a display
+        did not take its mode the machine puts the previous configuration back
+        by itself, and the `409` names the display (`displayId`) and says
+        whether it was put back (`reverted`). Nobody has to confirm the change.
+        The machine cannot tell that a panel shows "no signal", so use only
+        modes `GET .../displays/modes` lists.
+
+        A field left out of an entry keeps its current value. A size change
+        moves the neighbouring displays to stay edge to edge, which needs the
+        displays in one row or one column. Rotation, position and the primary
+        display are not set here. Windows for now, and display restore has to
+        be on for the machine (`PUT .../display-layout` with
+        `op: set_remote_apply`).
+
+        Requires `machine=<machineId>:write` and an idempotency key; a signed-in
+        caller must be a site admin or owner. Needs a plan with
+        `owlette.control`. An API key also needs `maxToolTier` 2 or higher, as
+        `set_display_modes` needs on the commands route, else 403
+        `max_tool_tier_exceeded`; the two reads are tier 1, which every key has.
+
+        The server holds the request until the machine answers, usually within
+        ten seconds and at most 45, so give the client a longer timeout than
+        that. A retry sent while the first request is still open is a second
+        change, which the machine refuses with `apply_in_progress` or
+        `display_cooldown`: read `GET .../displays` to see where the first one
+        ended rather than retrying blind.
+      security:
+        - apiKey: []
+        - bearerApiKey: []
+        - firebaseIdToken: []
+      parameters:
+        - $ref: '#/components/parameters/RequiredIdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetDisplayModesRequest' }
+            example:
+              displays:
+                - { display_id: 1d7d7cc72281ed07, width: 1920, height: 1080, refresh_hz: 60 }
+                - { display_id: dd0699c841540d53, scale_pct: 125 }
+      responses:
+        '200':
+          description: The change took and was kept. `displays` is each display as read back.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data]
+                properties:
+                  ok: { type: boolean }
+                  data: { $ref: '#/components/schemas/SetDisplayModesResult' }
+        '202':
+          description: |
+            The machine had not answered within 45 seconds. The command is still
+            queued or running: poll `GET .../commands/{commandId}`, whose `result`
+            is the same answer as a JSON string. Polling takes
+            `machine=<machineId>:read`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DisplayCommandPending' }
+        '400':
+          description: |
+            `idempotency_key_required`, `validation_failed` (the body is not a
+            JSON object), or `tool_params_invalid`:
+            `displays` is missing, empty, longer than 16, or an entry carries a
+            field the call does not take. Nothing was queued.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetails' }
+        '422':
+          description: |
+            The request does not fit the displays: `display_not_connected`,
+            `unsupported_mode` (the detail lists the rates the display does list),
+            `unsupported_scale`, `duplicate_display` or `invalid_request`.
+            `displayId` names the display. Nothing was changed, with one
+            exception: a `scale_pct` sent with a new resolution is checked once
+            that resolution is in place, so its `unsupported_scale` comes with
+            `reverted: true`.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetails' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '402': { $ref: '#/components/responses/PlanRequired' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '409':
+          description: |
+            `machine_offline` (nothing was queued), or the machine's own refusal:
+            `displays_disabled`, `display_enumeration_failed` (nobody is signed in
+            at the console, or the driver did not answer), `agent_lacks_tool` (the
+            agent is older than this), `unsupported_on_platform` (macOS and Linux,
+            for now), `display_tool_failed` (the machine could not answer; the
+            detail says why), `restore_off`, `display_mirrored`, `hdr_active`, `layout_ambiguous`,
+            `mosaic_active`, `apply_in_progress`, `display_cooldown`, or a change that
+            did not take and was put back: `verify_failed`, `scale_failed`,
+            `apply_failed`, `commit_failed`, `apply_timeout`, `helper_failed`.
+            `reverted` is present whenever something had been changed.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetails' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
+
   /api/sites/{siteId}/machines/{machineId}/display-layout:
     parameters:
       - $ref: '#/components/parameters/SiteIdPath'
@@ -13488,6 +13736,143 @@ components:
         height: { type: integer, minimum: 0 }
         scale: { type: number }
         orientation: { type: string }
+
+    DisplayCommandPending:
+      type: object
+      required: [ok, data]
+      properties:
+        ok: { type: boolean }
+        data:
+          type: object
+          required: [commandId, status]
+          properties:
+            commandId: { type: string }
+            status: { type: string, enum: [pending] }
+
+    DisplayLayout:
+      type: object
+      required: [platform, monitors]
+      properties:
+        platform: { type: string, enum: [windows] }
+        monitors:
+          type: array
+          description: One entry per display in use; empty only when none is.
+          items:
+            type: object
+            required: [displayId, resolution, refreshHz, scalePct, rotation, position, primary]
+            additionalProperties: true
+            properties:
+              displayId:
+                type: string
+                description: |
+                  The id the modes are listed under. On Windows it is built from
+                  the panel's maker, model and the port it is on, so moving a
+                  cable to another port changes it: read it again before use.
+              friendlyName: { type: string }
+              resolution:
+                type: object
+                description: In the panel's own orientation, whatever its rotation.
+                properties:
+                  width: { type: integer }
+                  height: { type: integer }
+              refreshHz: { type: number }
+              scalePct: { type: integer }
+              rotation: { type: integer, enum: [0, 90, 180, 270] }
+              position:
+                type: object
+                properties:
+                  x: { type: integer }
+                  y: { type: integer }
+              primary: { type: boolean }
+              mirrorOf: { type: string, nullable: true, description: The displayId this display duplicates. }
+              connectionType: { type: string }
+              builtin: { type: boolean }
+        mosaicActive: { type: boolean, description: Windows. NVIDIA Mosaic is on. }
+
+    DisplayModes:
+      type: object
+      required: [platform, displays]
+      properties:
+        platform: { type: string, enum: [windows] }
+        displays:
+          type: array
+          items:
+            type: object
+            required: [displayId, modes, scalePcts]
+            properties:
+              displayId: { type: string }
+              modes:
+                type: array
+                description: One entry per resolution, largest first, in the panel's own orientation.
+                items:
+                  type: object
+                  required: [width, height, refreshHz]
+                  properties:
+                    width: { type: integer }
+                    height: { type: integer }
+                    refreshHz:
+                      type: array
+                      description: Whole hertz, as Windows lists them. 59.94 Hz reads 59.
+                      items: { type: integer }
+              scalePcts:
+                type: array
+                description: The scales offered at the current resolution.
+                items: { type: integer }
+              recommendedScalePct: { type: integer }
+
+    SetDisplayModesRequest:
+      type: object
+      required: [displays]
+      additionalProperties: false
+      properties:
+        displays:
+          type: array
+          minItems: 1
+          maxItems: 16
+          description: One entry per display, each display once. An entry names at least one thing to change.
+          items:
+            type: object
+            required: [display_id]
+            additionalProperties: false
+            properties:
+              display_id: { type: string, description: A displayId from `GET .../displays`. }
+              width: { type: integer, minimum: 1, description: Goes with `height`. }
+              height: { type: integer, minimum: 1, description: Goes with `width`. }
+              refresh_hz:
+                type: number
+                exclusiveMinimum: 0
+                description: A rate listed for that resolution. A whole number has to be listed itself; 59.94 means the rate listed just under it.
+              scale_pct:
+                type: integer
+                minimum: 1
+                description: A scale from the display's `scalePcts`. A new resolution has a range of its own.
+
+    SetDisplayModesResult:
+      type: object
+      required: [platform, displays, layoutStored]
+      properties:
+        platform: { type: string, enum: [windows] }
+        displays:
+          type: array
+          description: Each named display as it reads back after the change.
+          items:
+            type: object
+            required: [displayId, width, height, refreshHz, scalePct, position]
+            properties:
+              displayId: { type: string }
+              width: { type: integer }
+              height: { type: integer }
+              refreshHz: { type: number }
+              scalePct: { type: integer }
+              position:
+                type: object
+                properties:
+                  x: { type: integer }
+                  y: { type: integer }
+        layoutStored:
+          type: boolean
+          description: Whether the change became the machine's stored layout in the cloud.
+        layoutNote: { type: string, description: Why not, when it did not. }
 
     DisplayLayoutOperationResult:
       type: object

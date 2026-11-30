@@ -260,7 +260,7 @@ function inferAuthScopeNotes(path: string, method: string, operation: JsonRecord
     return protectedNotes([`roost=<roostId>:${roostPermission}`], 'Roost access is scoped to the addressed Roost and its owning site.');
   }
 
-  if (path.includes('/machines/{machineId}/commands') || path.includes('/machines/{machineId}/processes') || path.includes('/machines/{machineId}/screenshots') || path.includes('/machines/{machineId}/display-layout') || path.includes('/machines/{machineId}/reboot-schedule') || path.includes('/machines/{machineId}/uninstall')) {
+  if (path.includes('/machines/{machineId}/commands') || path.includes('/machines/{machineId}/processes') || path.includes('/machines/{machineId}/screenshots') || path.includes('/machines/{machineId}/display-layout') || path.includes('/machines/{machineId}/displays') || path.includes('/machines/{machineId}/reboot-schedule') || path.includes('/machines/{machineId}/uninstall')) {
     return protectedNotes([`machine=<machineId>:${permission}`], 'Machine operations are also constrained by site membership and machine capability checks.');
   }
 

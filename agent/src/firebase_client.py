@@ -1445,6 +1445,39 @@ class FirebaseClient:
                 f"Failed to update display autoRestore circuit-breaker state: {e}"
             )
 
+    def save_display_layout(self, assigned: dict, first_layout: bool) -> bool:
+        """Store `displays.assigned` after a display change the agent checked itself.
+
+        The caller holds the display apply lock, so auto-restore cannot compare
+        against the layout the change replaced while this runs. Remote, cache,
+        then config.json, as the breaker's writer does: the config watcher reads
+        a config.json ahead of the cache as a local edit and pushes all of it.
+        A first layout leaves auto-restore off, as storing one from the
+        dashboard does. False when the remote write did not happen: the layout
+        is then in config.json alone, and that same watcher pushes it later.
+        """
+        def patch(captured_at):
+            displays = {'assigned': {**assigned, 'capturedAt': captured_at}}
+            if first_layout:
+                displays['autoRestore'] = {'enabled': False}
+            return {'displays': displays}
+
+        # a server timestamp remotely, as the dashboard writes it; a pull would
+        # land the same field in config.json as this iso string
+        local = patch(time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))
+        stored = False
+        if self.connected and self.db:
+            try:
+                self.db.collection('config').document(self.site_id)\
+                    .collection('machines').document(self.machine_id)\
+                    .set(patch(SERVER_TIMESTAMP), merge=True)
+                self._merge_into_cached_config(local)
+                stored = True
+            except Exception as e:
+                self.logger.warning(f"Failed to store the display layout: {e}")
+        self._mirror_config_patch_to_disk(local)
+        return stored
+
     def _display_drift_count(self) -> int:
         """Live monitors against the assigned layout, on every heartbeat so the
         list and card views draw the drift dot without each opening its own

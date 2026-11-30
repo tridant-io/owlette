@@ -4,6 +4,7 @@ Pytest Configuration and Shared Fixtures
 This file contains shared fixtures and configuration for all tests.
 """
 
+import functools
 import ipaddress
 import os
 import pytest
@@ -269,6 +270,32 @@ def _invalidate_shared_utils_caches():
     except ImportError:
         pass
     yield
+
+
+@pytest.fixture(autouse=True)
+def _no_real_display_change(monkeypatch):
+    """Fail a test that would change the displays of the machine it runs on.
+
+    The suite runs on developer and lab machines whose screens are in use, so
+    the two ways out of display_manager are refused: the in-process
+    SetDisplayConfig, and the helper spawned into the console session. A test
+    of the write path stubs them itself, and its stub replaces this guard.
+    """
+    if sys.platform != 'win32':
+        return
+    import display_manager
+
+    def refusing(name):
+        def refuse(*args, **kwargs):
+            raise AssertionError(f'a test reached the real display_manager.{name}; stub it')
+        return refuse
+
+    monkeypatch.setattr(display_manager, '_SetDisplayConfig', refusing('_SetDisplayConfig'))
+    # wrapped, so the tests that read the helper's source still find it
+    monkeypatch.setattr(
+        display_manager, '_spawn_user_session_helper',
+        functools.wraps(display_manager._spawn_user_session_helper)(
+            refusing('_spawn_user_session_helper')))
 
 
 # Platform-specific markers

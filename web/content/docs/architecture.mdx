@@ -412,7 +412,7 @@ owlette tracks each machine's monitor topology end to end: the agent enumerates 
 |---|---|---|
 | `sites/{siteId}/machines/{machineId}/hardware/display` | agent | live topology snapshot, refreshed every 5 minutes and on topology-change events |
 | `sites/{siteId}/machines/{machineId}/hardware/displayModes` | agent | per-`edidHash` catalogue of supported modes. on demand: the dashboard fires `enumerate_display_modes` when the editor opens, and the agent skips the upload if `signatureHash` is unchanged |
-| `config/{siteId}/machines/{machineId}` (`displays.assigned`) | operator | the stored layout: `{monitors: MonitorInfo[], capturedAt, capturedBy}` |
+| `config/{siteId}/machines/{machineId}` (`displays.assigned`) | operator, and the agent after a `set_display_modes` that took | the stored layout: `{monitors: MonitorInfo[], capturedAt, capturedBy}` |
 | `config/{siteId}/machines/{machineId}` (`displays.autoRestore`) | mixed | `{enabled, enabledBy, enabledAt}` set by the operator; `circuitBreaker.{tripped, failures, lastError, lastSuccessAt, lastFailureAt, trippedAt}` set by the agent (an operator can reset `tripped: false` + `failures: 0`) |
 | `sites/{siteId}/logs` (`action.startsWith('display_')`) | agent | event audit log; each entry has `{action, level, machineId, details (json)}` |
 | `pending_display_alerts/*` | web (`/api/agent/alert`) → cron | digest queue for display alerts off the critical path |

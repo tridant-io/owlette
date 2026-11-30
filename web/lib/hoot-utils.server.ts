@@ -69,6 +69,7 @@ import {
   toolRefusal,
   withoutSecretRegistryValues,
 } from '@/lib/hoot/launchChange';
+import { olderAgentRefusal } from '@/lib/commandStatus.server';
 import { keyedHash, launchChangesForCall, toolCallHash } from '@/lib/hoot/launchAudit.server';
 import { approvedCallMatches, recordApprovalRequest } from '@/lib/hoot/approvalLedger.server';
 import type { TurnOwnership } from '@/lib/hoot/turnStore.server';
@@ -169,6 +170,8 @@ export interface AgentCommandHooks {
 /** Envelope fields only the server sets; never read from a model's params. */
 export interface CommandEnvelopeOptions {
   activeHoursOverride?: ActiveHoursOverride;
+  /** who the turn acts for, as the commands route stamps it: the agent records it on what the call leaves behind. */
+  queuedBy?: string;
 }
 
 const RESERVED_EXISTING_COMMAND_KEYS: ReadonlySet<string> = new Set<string>([
@@ -957,6 +960,7 @@ export async function executeToolOnAgent(
         status: 'pending',
         timeout_seconds: toolTimeout / 1000,
         ...(envelope.activeHoursOverride ? { activeHoursOverride: envelope.activeHoursOverride } : {}),
+        ...(envelope.queuedBy ? { queuedBy: envelope.queuedBy } : {}),
       },
     },
     { merge: true }
@@ -1016,7 +1020,7 @@ export async function executeToolOnAgent(
       const result = cmdResult.result;
       if (typeof result === 'string') {
         try {
-          return JSON.parse(result);
+          return olderAgentRefusal(JSON.parse(result));
         } catch {
           return { result };
         }
@@ -2551,6 +2555,7 @@ export function buildExecutableTools(
           const refusal = heldRestartRefusal(toolName, toolParams, guarded.has(machineId));
           if (refusal) return refusal;
         }
+        const queuedBy = actionContextForHoot(siteId, options).auditActor;
         let envelope: CommandEnvelopeOptions = {};
         if (takesOverride) {
           // refuses any override in a fan-out, so the fan-out below never needs an envelope.
@@ -2635,7 +2640,7 @@ export function buildExecutableTools(
                 }
                 const result = withoutSecretRegistryValues(
                   toolName,
-                  await executeToolOnAgent(db, siteId, mid, toolName, toolParams, chatId, hooksFor(mid)),
+                  await executeToolOnAgent(db, siteId, mid, toolName, toolParams, chatId, hooksFor(mid), { queuedBy }),
                 );
                 return { machine: mid, ...(typeof result === 'object' && result !== null ? result as Record<string, unknown> : { result }) };
               } catch (err) {
@@ -2654,7 +2659,7 @@ export function buildExecutableTools(
 
         return withoutSecretRegistryValues(
           toolName,
-          await executeToolOnAgent(db, siteId, machineId, toolName, toolParams, chatId, hooksFor(machineId), envelope),
+          await executeToolOnAgent(db, siteId, machineId, toolName, toolParams, chatId, hooksFor(machineId), { ...envelope, queuedBy }),
         );
       },
     };
