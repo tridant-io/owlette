@@ -3,6 +3,8 @@
 //! all carry over (an iframe is refused by the site's frame-ancestors, and a
 //! bundled copy would lose all three). no tray: closing the last window quits.
 
+#[cfg(windows)]
+mod edge_windows;
 #[cfg(target_os = "macos")]
 mod keys_macos;
 mod launch;
@@ -42,7 +44,7 @@ const CLOSE_GRACE: Duration = Duration::from_millis(300);
 // waits this long before opening the picker
 const DEEP_LINK_GRACE: Duration = Duration::from_millis(500);
 
-// owlette.app may minimize, maximize, close and drag this app's windows, nothing else
+// owlette.app may minimize, maximize, close, drag and theme this app's windows, nothing else
 // (capabilities/owlette-pages.json). a capability file applies to every build,
 // so the local web dev server gets the same grant at run time, in a debug build
 // only, as `origin::allowed_origin` lets only a debug build load it
@@ -202,6 +204,11 @@ fn on_window_event(window: &Window, event: &WindowEvent) {
         .unwrap_or_else(PoisonError::into_inner)
         .remove(window.label());
     }
+    // the os's theme, or the one the page set for its window
+    #[cfg(windows)]
+    WindowEvent::ThemeChanged(theme) => {
+      edge_windows::paint(window, *theme);
+    }
     _ => {}
   }
 }
@@ -212,14 +219,16 @@ mod tests {
 
   const OWLETTE_PAGES: &str = include_str!("../capabilities/owlette-pages.json");
 
-  // the title bar's calls and nothing more: no fs, no shell, no dialog
-  const TITLE_BAR_PERMISSIONS: [&str; 8] = [
+  // the title bar's calls and the page's theme for the window's edge, nothing
+  // more: no fs, no shell, no dialog
+  const PAGE_PERMISSIONS: [&str; 9] = [
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-internal-toggle-maximize",
     "core:window:allow-close",
     "core:window:allow-start-dragging",
     "core:window:allow-is-maximized",
+    "core:window:allow-set-theme",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
   ];
@@ -235,7 +244,7 @@ mod tests {
   #[test]
   fn owlette_pages_get_only_the_window_commands() {
     let capability: Capability = serde_json::from_str(OWLETTE_PAGES).expect("a capability");
-    assert_eq!(permissions(&capability), TITLE_BAR_PERMISSIONS);
+    assert_eq!(permissions(&capability), PAGE_PERMISSIONS);
     assert_eq!(capability.windows, ["main", "swoop-*"]);
     assert!(!capability.local, "the placeholder page needs no title bar");
     assert_eq!(
@@ -255,7 +264,7 @@ mod tests {
       panic!("one capability, not a list: {json}");
     };
     assert_eq!(capability.identifier, "owlette-pages-dev-server");
-    assert_eq!(permissions(&capability), TITLE_BAR_PERMISSIONS);
+    assert_eq!(permissions(&capability), PAGE_PERMISSIONS);
     assert_eq!(capability.windows, ["main", "swoop-*"]);
     assert!(!capability.local);
     assert_eq!(

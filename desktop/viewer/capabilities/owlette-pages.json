@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "owlette-pages",
-  "description": "owlette.app's own pages draw the title bar: they may minimize, maximize, close and drag this app's windows (tauri's window commands take a label), and nothing else",
+  "description": "owlette.app's own pages draw the title bar: they may minimize, maximize, close and drag this app's windows and set their theme, which colours the window's edge (tauri's window commands take a label), and nothing else",
   "windows": [
     "main",
     "swoop-*"
@@ -20,6 +20,7 @@
     "core:window:allow-close",
     "core:window:allow-start-dragging",
     "core:window:allow-is-maximized",
+    "core:window:allow-set-theme",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]

@@ -19,6 +19,7 @@ export interface ViewerWindow {
   toggleMaximize(): Promise<void>;
   isMaximized(): Promise<boolean>;
   onResized(handler: () => void): Promise<() => void>;
+  setTheme(theme: 'dark' | 'light' | null): Promise<void>;
 }
 
 type TauriGlobal = { window?: { getCurrentWindow?: () => ViewerWindow } };
@@ -52,4 +53,14 @@ export function closeViewerWindow(): boolean {
   if (!appWindow) return false;
   appWindow.close().catch(() => {});
   return true;
+}
+
+/**
+ * tells the app which theme this page shows, so the window's edge takes its
+ * colour (`desktop/viewer/src/edge_windows.rs`); null leaves the window on the
+ * os theme, which is what 'system' shows. an app without the grant refuses it,
+ * and its edge stays as it was.
+ */
+export function setViewerWindowTheme(theme: 'dark' | 'light' | null): void {
+  currentViewerWindow()?.setTheme(theme).catch(() => {});
 }
