@@ -112,10 +112,10 @@ the API key's `expiresAt` has passed; the body carries `expiredAt`. rotate the k
 |---|---|
 | `owlette.machines` | moving a machine to a site whose plan has no room for another machine |
 | `owlette.sites` | creating a site once the caller's free site is taken, without `onPlan: true` from a signed-in session (an API key's is ignored), or at all while a further site of theirs is unpaid; or transferring a site on owlette free to an owner whose free site is taken. a create refusal carries `siteCreation` with the site to upgrade, and a blocked one points `upgradeUrl` at that site's billing section; see [adding a site](/docs/plans#adding-a-site) |
-| `owlette.control` | remote commands other than `update_owlette`, `cancel_reboot`, `dismiss_reboot_pending`, `cancel_mcp_tool` and `mcp_tool_call`; process start, stop, restart and kill; alert rules |
+| `owlette.control` | remote commands other than `update_owlette`, `cancel_reboot`, `dismiss_reboot_pending`, `cancel_mcp_tool` and `mcp_tool_call`; the display routes; process start, stop, restart and kill; alert rules |
 | `owlette.deployments` | creating, retrying and uninstalling deployments |
 | `owlette.swoop` | starting and renewing swoop sessions |
-| `owlette.hoot` | hoot messages and hoot's tool calls (`mcp_tool_call`) |
+| `owlette.hoot` | hoot messages and hoot's tool calls (`mcp_tool_call`). the display routes run the display tools without it |
 | `owlette.roost` | creating and editing roosts, uploading chunks, publishing and editing versions, deploying, resyncing and rolling back |
 | `owlette.talons` | creating, editing, testing and reassigning talons |
 | `owlette.webhooks` | creating a webhook subscription |
@@ -309,6 +309,36 @@ hoot could not start a reply: `503` when the pinned machine is offline or no mac
 | <span id="move_switching" />`move_switching` | 409 | cancelling a move the machine is already carrying out: it has fetched the new site's tokens. remove the machine from the old site to end the move. [deleting a site](/docs/dashboard/admin/sites#danger-zone) answers the same, and deletes nothing, while a machine is switching into or out of it: try again once it has arrived. [deleting your account](/docs/dashboard/account-settings#danger-zone) answers it too, naming the site in `siteId`, when you own that site alone |
 
 ---
+
+### displays
+
+`GET /api/sites/{siteId}/machines/{machineId}/displays`, `GET .../displays/modes` and `PUT .../displays/modes` ask the machine and pass on what it answers. besides the general codes and `machine_offline`, they answer these. a `422` means the request does not fit the displays; a `409` is the machine's state, or a change that did not take. each carries `commandId`, `displayId` when one display is the cause, and `reverted` whenever something had been changed. [hoot tools](/docs/reference/hoot-tools#set_display_modes) says what the machine does.
+
+| code | status | meaning |
+|---|---:|---|
+| <span id="display_not_connected" />`display_not_connected` | 422 | the display is not connected now. read the displays again: an id changes when a cable moves to another port |
+| <span id="unsupported_mode" />`unsupported_mode` | 422 | the display does not list that resolution, or that refresh rate at that resolution. the detail lists the rates it does |
+| <span id="unsupported_scale" />`unsupported_scale` | 422 | the scale is not one the display is offered at that resolution. with a new resolution in the same entry it is found out after the change, which is then put back |
+| <span id="duplicate_display" />`duplicate_display` | 422 | a display is named twice |
+| <span id="invalid_request" />`invalid_request` | 422 | an entry names one side of a resolution, or nothing to change |
+| <span id="restore_off" />`restore_off` | 409 | restore is off for the machine. an admin turns it on in the machine's displays panel, or with `op: set_remote_apply` on `PUT .../display-layout` |
+| <span id="displays_disabled" />`displays_disabled` | 409 | `displays.enabled` is `false` in the machine's config |
+| <span id="display_enumeration_failed" />`display_enumeration_failed` | 409 | the machine could not list its displays: nobody is signed in at the console, or the display driver did not answer |
+| <span id="display_mirrored" />`display_mirrored` | 409 | the display mirrors another one |
+| <span id="hdr_active" />`hdr_active` | 409 | the display has HDR on |
+| <span id="layout_ambiguous" />`layout_ambiguous` | 409 | a size change would move the neighbours, and the displays are neither one row nor one column |
+| <span id="mosaic_active" />`mosaic_active` | 409 | NVIDIA Mosaic is on |
+| <span id="apply_in_progress" />`apply_in_progress` | 409 | another display change is in progress, or a restore is waiting for **keep** |
+| <span id="display_cooldown" />`display_cooldown` | 409 | the displays were changed in the last 10 seconds. the detail says how long to wait |
+| <span id="verify_failed" />`verify_failed` | 409 | a display came up in another mode, or Windows moved one. the detail names it |
+| <span id="scale_failed" />`scale_failed` | 409 | Windows refused the scale, or did not report it back |
+| <span id="apply_failed" />`apply_failed` | 409 | Windows refused the change |
+| <span id="commit_failed" />`commit_failed` | 409 | the change took but Windows would not save it |
+| <span id="apply_timeout" />`apply_timeout` | 409 | Windows did not answer the change in time |
+| <span id="helper_failed" />`helper_failed` | 409 | the agent could not run the change in the signed-in session, or lost touch with it part-way |
+| <span id="agent_lacks_tool" />`agent_lacks_tool` | 409 | the machine's agent is older than this. update it |
+| <span id="unsupported_on_platform" />`unsupported_on_platform` | 409 | macOS and Linux, for now |
+| <span id="display_tool_failed" />`display_tool_failed` | 409 | the machine could not answer, for a reason with no code of its own. the detail says why |
 
 ## swoop codes
 

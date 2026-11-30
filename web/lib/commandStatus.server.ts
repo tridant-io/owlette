@@ -116,7 +116,7 @@ export function olderAgentRefusal(result: unknown): unknown {
   const error = result && typeof result === 'object' ? (result as { error?: unknown }).error : undefined;
   const tool = typeof error === 'string' ? /^Unknown tool: ([a-z_]+)$/.exec(error)?.[1] : undefined;
   return tool
-    ? { error: 'agent_too_old', message: `the owlette agent on this machine is older than ${tool}; update the agent to use it` }
+    ? { error: 'agent_lacks_tool', message: `the owlette agent on this machine is older than ${tool}; update the agent to use it` }
     : result;
 }
 

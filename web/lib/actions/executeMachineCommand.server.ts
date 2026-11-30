@@ -302,7 +302,20 @@ export interface ExecuteMachineCommandOptions {
   now?: () => number;
   /** the caller is a session-only dashboard route, and may queue `DASHBOARD_ONLY_COMMAND_TYPES`. */
   dashboardOnly?: boolean;
+  /**
+   * the caller is one of the display routes, queueing one of `DISPLAY_ROUTE_TOOLS`
+   * as its own, not as hoot: the call needs `owlette.control` rather than
+   * `owlette.hoot`, and runs with hoot switched off on the machine.
+   */
+  displayRoute?: boolean;
 }
+
+/** the tools the display routes may queue without hoot. */
+const DISPLAY_ROUTE_TOOLS: ReadonlySet<string> = new Set<string>([
+  'get_display_layout',
+  'get_display_modes',
+  'set_display_modes',
+]);
 
 export async function executeMachineCommand(
   ctx: ExecuteMachineCommandContext,
@@ -350,6 +363,10 @@ export async function executeMachineCommand(
       'field `payload` must be an object',
     );
   }
+  const ownedByDisplayRoute =
+    options.displayRoute === true &&
+    cmdType === 'mcp_tool_call' &&
+    DISPLAY_ROUTE_TOOLS.has(String(input.payload.tool_name));
   const nonMember = nonMemberCommandRefusal(ctx.actor, ctx.siteId, cmdType, input.payload);
   if (nonMember) throw nonMember;
   const resolvedOverride = resolveActiveHoursOverride(input.activeHoursOverride, ctx.auditActor);
@@ -362,7 +379,7 @@ export async function executeMachineCommand(
   }
   const activeHoursOverride = resolvedOverride.override;
   if (!PLAN_FREE_COMMAND_TYPES.has(cmdType)) {
-    const planKey = commandPlanKey(cmdType);
+    const planKey = ownedByDisplayRoute ? 'owlette.control' : commandPlanKey(cmdType);
     if (await requireEntitlement(ctx.siteId, planKey)) {
       throw new ExecuteMachineCommandError(402, 'plan_required', PLAN_REQUIRED_DETAIL[planKey], planKey);
     }
@@ -404,7 +421,7 @@ export async function executeMachineCommand(
   if (cmdType === 'reboot_machine' && safePayload.when === 'after_active_hours' && !hasActiveHoursGuard(machineData)) {
     throw new ExecuteMachineCommandError(409, 'held_restart_unsupported', HELD_RESTART_UNSUPPORTED_REASON);
   }
-  if (cmdType === 'mcp_tool_call' && machineData.cortexEnabled === false) {
+  if (cmdType === 'mcp_tool_call' && !ownedByDisplayRoute && machineData.cortexEnabled === false) {
     throw new ExecuteMachineCommandError(
       423,
       'hoot_disabled',

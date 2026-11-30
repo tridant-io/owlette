@@ -92,7 +92,7 @@ class DisplayErrorCode(str, enum.Enum):
     # set_display_modes
     RESTORE_OFF = 'restore_off'
     APPLY_IN_PROGRESS = 'apply_in_progress'
-    RATE_LIMITED = 'rate_limited'
+    DISPLAY_COOLDOWN = 'display_cooldown'
     DISPLAY_NOT_CONNECTED = 'display_not_connected'
     DISPLAY_MIRRORED = 'display_mirrored'
     HDR_ACTIVE = 'hdr_active'
@@ -4134,7 +4134,7 @@ def set_display_modes(requests: list, firebase_client=None, requested_by: str = 
     try:
         wait = _APPLY_COOLDOWN_SECONDS - (time.time() - _last_apply_time)
         if wait > 0:
-            return {'success': False, 'code': DisplayErrorCode.RATE_LIMITED,
+            return {'success': False, 'code': DisplayErrorCode.DISPLAY_COOLDOWN,
                     'error': f'the displays were changed a moment ago; try again in {wait:.0f} seconds'}
         if _is_session_0():
             journal_path = os.path.join(_ipc_tempdir(), f'owlette_display_set_{uuid.uuid4().hex}.journal.json')

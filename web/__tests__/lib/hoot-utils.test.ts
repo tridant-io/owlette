@@ -391,7 +391,7 @@ describe('executeToolOnAgent', () => {
     expect(written[Object.keys(written)[0]].queuedBy).toBe('user:u1');
   }, 15000);
 
-  it('reads an older agent that lacks the tool as agent_too_old, not as the tool answering', async () => {
+  it('reads an older agent that lacks the tool as agent_lacks_tool, not as the tool answering', async () => {
     const { db, pendingDoc, completedDoc } = createMockDb();
     completedDoc.get.mockImplementation(async () => {
       const cmdId = getCommandId(pendingDoc);
@@ -404,7 +404,7 @@ describe('executeToolOnAgent', () => {
     const result = await executeToolOnAgent(db, 's1', 'm1', 'get_display_modes', {}, 'c1');
 
     expect(result).toEqual({
-      error: 'agent_too_old',
+      error: 'agent_lacks_tool',
       message: 'the owlette agent on this machine is older than get_display_modes; update the agent to use it',
     });
   }, 15000);

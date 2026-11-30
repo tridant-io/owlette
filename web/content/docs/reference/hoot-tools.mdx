@@ -332,7 +332,7 @@ what each connected display supports: every resolution with its refresh rates, a
 
 Windows lists a 59.94 Hz timing as `59` or `60`, so a listed rate and the `refreshHz` a layout reports can differ by under one hertz and still be the same mode. interlaced modes and modes under 24 Hz are left out. mirrored displays list the modes they share.
 
-errors are the three [`get_display_layout`](#get_display_layout) answers, and `agent_too_old` from a machine whose agent is older than this tool.
+errors are the three [`get_display_layout`](#get_display_layout) answers, and `agent_lacks_tool` from a machine whose agent is older than this tool.
 
 ---
 
@@ -815,14 +815,26 @@ a refusal answers `error` with a `message`, and `displayId` when one display is 
 | `hdr_active` | the display has HDR on, and its resolution and refresh rate are not changed while it is |
 | `layout_ambiguous` | a size change would move the neighbours, and the displays are neither one row nor one column |
 | `mosaic_active` | NVIDIA Mosaic is on |
-| `apply_in_progress`, `rate_limited` | a restore is waiting for **keep**, or a call changed the displays in the last 10 seconds. a refusal that changed nothing starts no wait |
+| `apply_in_progress`, `display_cooldown` | a restore is waiting for **keep**, or a call changed the displays in the last 10 seconds. a refusal that changed nothing starts no wait |
 | `verify_failed` | a display came up in another mode, or Windows moved one somewhere else. put back |
 | `scale_failed` | Windows refused the scale, or did not report it back. put back |
 | `apply_failed`, `commit_failed`, `apply_timeout` | Windows refused the change, would not save it, or did not answer. put back |
 | `helper_failed`, `ipc_failure` | the agent could not run the change in the signed-in session, or lost touch with it part-way. `reverted` says where that left the displays, and is absent when nothing had been changed |
 | `query_failed`, `snapshot_failed`, `post_verify_query_failed`, `bad_request`, `unexpected` | Windows would not report its configuration, or something else went wrong on the machine |
-| `agent_too_old` | the machine's agent is older than this tool |
+| `agent_lacks_tool` | the machine's agent is older than this tool |
 | `unsupported_on_platform` | macOS and Linux, for now |
+
+**from the API.** the same three tools are routes of their own, for a caller with an API key and no hoot. they need a plan with `owlette.control`, not `owlette.hoot`, and work with hoot switched off on the machine. an API key's `maxToolTier` does not apply to them:
+
+| route | tool | key scope | who, signed in |
+|-------|------|-----------|----------------|
+| `GET /api/sites/{siteId}/machines/{machineId}/displays` | `get_display_layout` | `machine=<machineId>:read` | anyone who may view the machine |
+| `GET /api/sites/{siteId}/machines/{machineId}/displays/modes` | `get_display_modes` | `machine=<machineId>:read` | anyone who may view the machine |
+| `PUT /api/sites/{siteId}/machines/{machineId}/displays/modes` | `set_display_modes` | `machine=<machineId>:write` | site admin or owner |
+
+each asks the machine and waits up to 45 seconds. the answer comes back as `data` with a `200`; a machine that has not answered yet gets a `202` with a `commandId` to poll on the [commands route](/docs/reference/agent-commands). the `PUT` takes `{ "displays": [...] }` with the entries above and an `Idempotency-Key`. the machine's refusals come back as problems carrying the same `code`, with `displayId` and `reverted`: `422` when the request does not fit the displays, `409` for the rest, and `display_tool_failed` for an answer with no code of its own. [errors](/docs/api/errors#displays) lists them and the [API reference](/docs/api) has the schemas.
+
+the `PUT` holds the request until the machine answers, so give the client a timeout above 45 seconds. a retry sent while the first request is still open is a second change, which the machine refuses with `apply_in_progress` or `display_cooldown`; read the displays to see where the first one ended. polling a `202` takes a `read` scope on the machine.
 
 rotation, position and which display is primary are not set by this tool; the stored layout and **restore** in the displays panel set those. a caller that stops waiting has not cancelled the change: read the layout to see where it ended.
 

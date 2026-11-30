@@ -10,7 +10,7 @@ import { lookupCommandStatus, olderAgentRefusal } from '@/lib/commandStatus.serv
 describe('olderAgentRefusal', () => {
   it('says what an agent without the tool means', () => {
     expect(olderAgentRefusal({ error: 'Unknown tool: set_display_modes' })).toEqual({
-      error: 'agent_too_old',
+      error: 'agent_lacks_tool',
       message: 'the owlette agent on this machine is older than set_display_modes; update the agent to use it',
     });
   });
@@ -45,6 +45,6 @@ describe('lookupCommandStatus', () => {
     );
 
     expect(lookup?.status).toBe('completed');
-    expect(JSON.parse(lookup?.result as string).error).toBe('agent_too_old');
+    expect(JSON.parse(lookup?.result as string).error).toBe('agent_lacks_tool');
   });
 });

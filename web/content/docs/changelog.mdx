@@ -12,6 +12,7 @@ tocDepth: 2
 
 - hoot, hoot mcp and the API can read every display a machine has connected (`get_display_layout`) and the resolutions, refresh rates and scales each one supports (`get_display_modes`). Windows for now. [more](https://owlette.app/docs/reference/hoot-tools#get_display_layout)
 - hoot, hoot mcp and the API can set the resolution, refresh rate and scale of several displays in one call (`set_display_modes`). the machine checks the change itself: it keeps and stores it, or puts the previous configuration back and names the display that failed. Windows for now. [more](https://owlette.app/docs/reference/hoot-tools#set_display_modes)
+- the API has routes for a machine's displays that need no hoot: `GET .../displays`, `GET .../displays/modes` and `PUT .../displays/modes`. [more](https://owlette.app/docs/api)
 
 ### fixed
 

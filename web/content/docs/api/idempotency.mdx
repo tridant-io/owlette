@@ -62,7 +62,7 @@ these return `400 idempotency_key_required` when the header is missing or blank:
 | area | operations |
 |---|---|
 | machine commands | `POST /api/sites/{siteId}/machines/{machineId}/commands` |
-| machines | `DELETE /api/sites/{siteId}/machines/{machineId}`; `POST` and `DELETE .../machines/{machineId}/uninstall`; `PUT` and `DELETE .../machines/{machineId}/display-layout` |
+| machines | `DELETE /api/sites/{siteId}/machines/{machineId}`; `POST` and `DELETE .../machines/{machineId}/uninstall`; `PUT` and `DELETE .../machines/{machineId}/display-layout`; `PUT .../machines/{machineId}/displays/modes` |
 | processes | `POST .../machines/{machineId}/processes`; `POST .../processes/{processId}/start`, `/stop`, `/restart`, `/kill`, `/schedule`; `PATCH .../processes/{processId}/launch-mode` |
 | installer deployments | `POST /api/sites/{siteId}/deployments`; `DELETE .../deployments/{deploymentId}`; `POST .../deployments/{deploymentId}/retry`, `/cancel`, `/uninstall` |
 | logs | `DELETE /api/sites/{siteId}/logs` |

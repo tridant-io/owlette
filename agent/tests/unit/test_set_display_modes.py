@@ -702,7 +702,7 @@ class TestSetDisplayModes:
 
         result = dm.set_display_modes([req('left', width=1280, height=720)])
 
-        assert result['code'] == 'rate_limited'
+        assert result['code'] == 'display_cooldown'
         assert service.spawned == []
 
     def test_the_service_runs_the_change_in_the_console_session(self, service):
