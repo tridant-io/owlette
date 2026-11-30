@@ -409,6 +409,21 @@ describe('executeToolOnAgent', () => {
     });
   }, 15000);
 
+  it('reads an older agent\'s display layout, which has no display ids, as agent_lacks_tool', async () => {
+    const { db, pendingDoc, completedDoc } = createMockDb();
+    completedDoc.get.mockImplementation(async () => {
+      const cmdId = getCommandId(pendingDoc);
+      return { exists: true, data: () => ({ [cmdId]: { status: 'completed', result: '{"schemaVersion": 1, "signatureHash": "b2df7a334c9f3963c0c2f81abd44ad7c", "capturedAt": 1796048979, "monitors": [{"id": "00000000-000105A9:413957", "edidHash": "1d7d7cc72281ed07", "friendlyName": "DELL P2415Q", "position": {"x": 0, "y": 0}, "resolution": {"width": 3840, "height": 2160}, "refreshHz": 60, "rotation": 0, "scalePct": 150, "primary": true, "connectionType": "dp"}], "mosaicActive": false, "enumerationFailed": false}' } }) };
+    });
+
+    const result = await executeToolOnAgent(db, 's1', 'm1', 'get_display_layout', {}, 'c1');
+
+    expect(result).toEqual({
+      error: 'agent_lacks_tool',
+      message: 'the owlette agent on this machine answers get_display_layout without display ids; update the agent to use it',
+    });
+  }, 15000);
+
   it('fires onCommandQueued synchronously after the pending write with the written commandId', async () => {
     const { db, pendingDoc, completedDoc } = createMockDb();
 
