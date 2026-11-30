@@ -42,8 +42,9 @@
 //! so the source reads the display's pixel and point rects every
 //! [`MODE_POLL`] and rebuilds once a new reading has held for two reads: a
 //! new resolution, a "looks like" size over the same pixels, or another
-//! display's change that moved this one. The rebuild re-reads the display,
-//! and the session takes its new output and size from it.
+//! display's change that moved this one. A sleeping display is not read
+//! until it wakes. The rebuild re-reads the display, and the session takes
+//! its new output and size from it.
 //!
 //! One stop is not rebuilt: the person at the Mac stopping the capture from
 //! the menu bar's capture indicator (-3817, `SCStreamErrorUserStopped`).
@@ -79,7 +80,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, AnyThread, DefinedClass, Message};
 use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained};
-use objc2_core_graphics::{kCGColorSpaceITUR_709, CGPreflightScreenCaptureAccess};
+use objc2_core_graphics::{
+    kCGColorSpaceITUR_709, CGDisplayIsAsleep, CGPreflightScreenCaptureAccess,
+};
 use objc2_core_media::{CMSampleBuffer, CMTime, CMTimeFlags};
 use objc2_core_video::{
     kCVImageBufferYCbCrMatrix_ITU_R_709_2, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
@@ -145,9 +148,10 @@ const STATUS_NAMES: [&str; 7] = [
 pub struct ScreenCapture {
     output: OutputInfo,
     display: u32,
-    /// Where the display was when the stream opened, and its last reading.
+    /// Where the display was when the stream opened.
     opened: Placement,
-    read: Option<Placement>,
+    /// The display's last reading, `None` before the first and while it sleeps.
+    last_read: Option<Placement>,
     next_read: Instant,
     size: (u32, u32),
     rects: FrameRects,
@@ -179,7 +183,7 @@ impl ScreenCapture {
             output: output.clone(),
             display,
             opened: Placement::read(display),
-            read: None,
+            last_read: None,
             next_read: Instant::now(),
             size: (0, 0),
             rects: FrameRects::default(),
@@ -273,9 +277,9 @@ impl ScreenCapture {
             return false;
         }
         self.next_read = now + MODE_POLL;
-        let reading = Placement::read(self.display);
-        let moved = display_moved(&self.opened, self.read.as_ref(), &reading);
-        if moved {
+        let reading = (!CGDisplayIsAsleep(self.display)).then(|| Placement::read(self.display));
+        let moved = display_moved(&self.opened, self.last_read.as_ref(), reading.as_ref());
+        if let (true, Some(reading)) = (moved, reading.as_ref()) {
             ::log::info!(
                 "swoop: {} changed mode: {:?} at {:?} points, opened at {:?} at {:?}",
                 self.output.device_name,
@@ -285,7 +289,7 @@ impl ScreenCapture {
                 self.opened.points
             );
         }
-        self.read = Some(reading);
+        self.last_read = reading;
         moved
     }
 
@@ -373,7 +377,7 @@ impl ScreenCapture {
         );
         self.output = output;
         self.opened = opened;
-        self.read = None;
+        self.last_read = None;
         self.next_read = Instant::now() + MODE_POLL;
         self.size = size;
         self.rects = whole_frame(size);
@@ -489,7 +493,8 @@ impl Ended {
 }
 
 /// Whether the capture thread rebuilds the stream before its next picture:
-/// yes for a stream the system stopped or one the signal marked stale, and
+/// yes for a stream the system stopped or one marked stale, by the signal or
+/// a mode change, and
 /// [`StoppedAtHost`] for one the person at the Mac stopped, because a rebuild
 /// would start it again over them.
 fn must_rebuild(ended: Option<Ended>, stale: bool) -> anyhow::Result<bool> {
@@ -522,9 +527,14 @@ impl Placement {
 /// too: the injector maps a pixel to a point, and the rebuild is what reports
 /// the display again. A reading counts once it holds for two reads, since one
 /// taken mid-change can be half the old mode, and an empty one never does: a
-/// display that is asleep or gone is ScreenCaptureKit's own stop to report.
-fn display_moved(opened: &Placement, before: Option<&Placement>, now: &Placement) -> bool {
-    !now.pixels.is_empty() && now != opened && before == Some(now)
+/// display that has gone is ScreenCaptureKit's own stop to report.
+///
+/// A sleeping display gives no reading (`None`). ScreenCaptureKit lists only
+/// awake displays, so a rebuild then would fail for 10 s and end the session,
+/// and a display's rects can move while it sleeps: another one that drops
+/// off as it sleeps rearranges the rest. It is read again once it wakes.
+fn display_moved(opened: &Placement, before: Option<&Placement>, now: Option<&Placement>) -> bool {
+    now.is_some_and(|now| !now.pixels.is_empty() && now != opened && before == Some(now))
 }
 
 /// What the output handler and the capture thread share for one stream.
@@ -1001,14 +1011,14 @@ mod tests {
     #[test]
     fn a_mode_change_rebuilds_the_stream_once_the_new_mode_holds() {
         let opened = built_in((1710.0, 1107.0), 2.0);
-        assert!(!display_moved(&opened, None, &opened));
-        assert!(!display_moved(&opened, Some(&opened), &opened));
+        assert!(!display_moved(&opened, None, Some(&opened)));
+        assert!(!display_moved(&opened, Some(&opened), Some(&opened)));
 
         // a new size, and the same pixels at other points, which leaves only
         // the injector's point rect stale
         for now in [built_in((1440.0, 932.0), 2.0), built_in((2880.0, 1864.0), 1.0)] {
-            assert!(!display_moved(&opened, Some(&opened), &now), "one read is not a mode");
-            assert!(display_moved(&opened, Some(&now), &now), "{now:?} is rebuilt");
+            assert!(!display_moved(&opened, Some(&opened), Some(&now)), "one read is not a mode");
+            assert!(display_moved(&opened, Some(&now), Some(&now)), "{now:?} is rebuilt");
         }
         assert_eq!(
             built_in((1440.0, 932.0), 2.0).pixels,
@@ -1021,15 +1031,16 @@ mod tests {
             ..opened
         };
         let landed = built_in((1440.0, 932.0), 2.0);
-        assert!(!display_moved(&opened, Some(&between), &landed));
-        assert!(display_moved(&opened, Some(&landed), &landed));
+        assert!(!display_moved(&opened, Some(&between), Some(&landed)));
+        assert!(display_moved(&opened, Some(&landed), Some(&landed)));
     }
 
-    /// Display A, a 2x panel right of the main one, while the main one
-    /// changes mode: A moves with it, or stays where it was.
+    /// Display A, a 2x panel of 1512x982 points, beside the main display
+    /// while the main one goes from 1710 points wide to 1440. Right of it, A
+    /// moves with it and is rebuilt; left of it, A reads as it did and is not.
     #[test]
     fn another_displays_mode_change_rebuilds_this_one_only_when_it_moves_it() {
-        let at = |x: f64| Placement {
+        let a_at = |x: f64| Placement {
             pixels: Rect {
                 left: (x * 2.0) as i32,
                 top: 0,
@@ -1038,17 +1049,32 @@ mod tests {
             },
             points: (x, 0.0, 1512.0, 982.0),
         };
-        let opened = at(1710.0);
-        // the main display went from 1710 points wide to 1440
-        let moved = at(1440.0);
-        assert!(display_moved(&opened, Some(&moved), &moved));
-        // a change that kept its width leaves A where it is
-        assert!(!display_moved(&opened, Some(&opened), &opened));
+        // where A is in a layout whose main display is `main` points wide
+        let right_of = |main: f64| a_at(main);
+        let left_of = |_main: f64| a_at(-1512.0);
+
+        let (opened, now) = (right_of(1710.0), right_of(1440.0));
+        assert!(display_moved(&opened, Some(&now), Some(&now)), "A moved with the main display");
+
+        let (opened, now) = (left_of(1710.0), left_of(1440.0));
+        assert_eq!(now, opened, "the main display's change did not move A");
+        assert!(!display_moved(&opened, Some(&now), Some(&now)), "an unmoved A is rebuilt");
     }
 
-    /// An asleep or vanished display reads back empty: that is the stream's
-    /// own stop to report, and a rebuild would only fail for 10 s and end
-    /// the session.
+    /// A display that moved while it slept is not rebuilt until it wakes,
+    /// and then after two reads like any other ([`display_moved`]).
+    #[test]
+    fn a_sleeping_display_is_not_rebuilt_until_it_wakes() {
+        let opened = built_in((1710.0, 1107.0), 2.0);
+        let moved = built_in((1440.0, 932.0), 2.0);
+        assert!(!display_moved(&opened, Some(&moved), None), "asleep");
+        assert!(!display_moved(&opened, None, Some(&moved)), "the first read awake");
+        assert!(display_moved(&opened, Some(&moved), Some(&moved)));
+    }
+
+    /// A display that has gone reads back empty: that is the stream's own
+    /// stop to report, and a rebuild would only fail for 10 s and end the
+    /// session.
     #[test]
     fn a_display_that_reads_empty_is_not_a_mode_change() {
         let opened = built_in((1710.0, 1107.0), 2.0);
@@ -1061,7 +1087,7 @@ mod tests {
             },
             points: (0.0, 0.0, 0.0, 0.0),
         };
-        assert!(!display_moved(&opened, Some(&gone), &gone));
+        assert!(!display_moved(&opened, Some(&gone), Some(&gone)));
     }
 
     #[test]
