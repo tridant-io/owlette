@@ -62,7 +62,7 @@ export function RemoveMachineDialog({
             <Alert className="border-warning-border bg-warning-surface">
               <AlertTriangle className="h-4 w-4 text-warning" />
               <AlertDescription className="text-warning text-sm ml-2">
-                this machine is currently online. an agent on 4.1.8 or later notices within seconds, stops syncing and drops its credentials. an older agent writes the machine back until its access token expires, within the hour; remove it again then.
+                this machine is currently online. an agent on 4.2.10 or later notices within seconds, stops syncing and drops its credentials. an older agent can take until its access token expires, within the hour, to notice; the machine stays off the dashboard meanwhile.
               </AlertDescription>
             </Alert>
           )}
