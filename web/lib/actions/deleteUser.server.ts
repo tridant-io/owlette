@@ -3,7 +3,8 @@
  * (`web/lib/userDeleteCascade.server.ts`: orphan-sites guard, successor
  * validation, ownership transfer, api-key revocation, command sweep,
  * `users/{uid}.deletedAt`), exposed through the shared action-core shape so the
- * route shim, hoot tools and jobs share one entry point.
+ * route shim, hoot tools and jobs share one entry point. Once it is deleted, the
+ * account is taken off every site it is still a member of (`removeFromEverySite`).
  *
  * Capability USER_DELETE (superadmin), wrapper-enforced. Idempotent: an
  * already-deleted user returns `already_deleted` with the original `deletedAt`.
@@ -19,6 +20,7 @@ import {
   performUserDeleteCascade,
   type UserDeleteOutcome,
 } from '@/lib/userDeleteCascade.server';
+import { removeFromEverySite } from '@/lib/actions/removeSiteFromUser.server';
 import { emitMutation } from '@/lib/auditLogClient';
 import { getAdminDb } from '@/lib/firebase-admin';
 import logger from '@/lib/logger';
@@ -139,6 +141,9 @@ export async function deleteUser(
   // `successor_invalid`, `already_deleted`) shouldn't pay for a query they'd
   // discard, and the soft delete doesn't touch `createdBy`.
   const db = input.db ?? getAdminDb();
+  // the cascade empties sites[] but not the member rows, a transfer's admin row included.
+  // best effort: a re-issued delete answers already_deleted, so a row left here stays
+  await removeFromEverySite(ctx, { uid: input.uid, db });
   const authored = await listTalonsAuthoredByAcrossSites(db, input.uid);
 
   let reassignedTalonIds: string[] = [];

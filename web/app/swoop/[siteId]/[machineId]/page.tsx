@@ -31,6 +31,7 @@ import { closeViewerWindow, isSessionWindow } from '@/lib/swoop/viewerWindow';
 import { useSwoopSession } from '@/hooks/useSwoopSession';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { siteBillingPath } from '@/components/plan/UpgradeGate';
+import { ServerAnsweringBanner } from '@/components/ServerAnsweringBanner';
 import { SwoopStage } from '@/components/swoop/SwoopStage';
 import { SwoopToolbar } from '@/components/swoop/SwoopToolbar';
 import { SwoopStatsOverlay } from '@/components/swoop/SwoopStatsOverlay';
@@ -146,45 +147,49 @@ export default function SwoopPage({
         <SwoopBarPositionMenu position={position} />
       </SwoopToolbar>
 
-      <div className="min-h-0 min-w-0 flex-1">
-        <SwoopStage
-          session={session}
-          state={state}
-          error={error}
-          retryIn={retryIn}
-          restarting={restarting}
-          linkLost={!stats.linkUp}
-          refusal={refusal}
-          settingsHref={isSiteAdmin(siteId) ? SWOOP_SETTINGS_PATH : null}
-          // only the site's owner can change its billing, so only the owner is sent to upgrade it
-          upgradeHref={isSiteOwner(siteId) ? siteBillingPath(siteId) : null}
-          noPath={noPath}
-          // a cancelled step-up is one click from the same confirmation again
-          onTryAgain={stepUp.cancelled ? reconnect : undefined}
-          // and a lapsed sign-in comes back to this machine once signed in
-          signInHref={
-            signedOut
-              ? `/login?redirect=${encodeURIComponent(`/swoop/${encodeURIComponent(siteId)}/${encodeURIComponent(machineId)}`)}`
-              : null
-          }
-          stall={stats.stall.recovery}
-          stageRef={stageRef}
-          videoRef={videoRef}
-          canvasRef={canvasRef}
-          onLeave={leaveStage}
-        >
-          <SwoopCursor session={session} />
-          <SwoopPresence session={session} />
-          <SwoopStatsOverlay
+      {/* under the bar, in the picture column: the strip covers none of the bar and none of the picture */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <ServerAnsweringBanner />
+        <div className="min-h-0 flex-1">
+          <SwoopStage
             session={session}
-            stats={stats}
-            open={statsOpen}
-            onClose={touch ? closeStats : undefined}
-          />
-          <SwoopMagnifier session={session} />
-          <SwoopZoomPill session={session} />
-          <SwoopPhoneKeyboard session={session} osFamily={osFamily} />
-        </SwoopStage>
+            state={state}
+            error={error}
+            retryIn={retryIn}
+            restarting={restarting}
+            linkLost={!stats.linkUp}
+            refusal={refusal}
+            settingsHref={isSiteAdmin(siteId) ? SWOOP_SETTINGS_PATH : null}
+            // only the site's owner can change its billing, so only the owner is sent to upgrade it
+            upgradeHref={isSiteOwner(siteId) ? siteBillingPath(siteId) : null}
+            noPath={noPath}
+            // a cancelled step-up is one click from the same confirmation again
+            onTryAgain={stepUp.cancelled ? reconnect : undefined}
+            // and a lapsed sign-in comes back to this machine once signed in
+            signInHref={
+              signedOut
+                ? `/login?redirect=${encodeURIComponent(`/swoop/${encodeURIComponent(siteId)}/${encodeURIComponent(machineId)}`)}`
+                : null
+            }
+            stall={stats.stall.recovery}
+            stageRef={stageRef}
+            videoRef={videoRef}
+            canvasRef={canvasRef}
+            onLeave={leaveStage}
+          >
+            <SwoopCursor session={session} />
+            <SwoopPresence session={session} />
+            <SwoopStatsOverlay
+              session={session}
+              stats={stats}
+              open={statsOpen}
+              onClose={touch ? closeStats : undefined}
+            />
+            <SwoopMagnifier session={session} />
+            <SwoopZoomPill session={session} />
+            <SwoopPhoneKeyboard session={session} osFamily={osFamily} />
+          </SwoopStage>
+        </div>
       </div>
 
       <SwoopStepUpDialog
