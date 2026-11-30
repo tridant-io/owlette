@@ -286,7 +286,7 @@ const tier1Tools: McpToolDefinition[] = [
   },
   {
     name: 'get_display_layout',
-    description: 'Get every display connected to the machine and how each is set now: its display id, name, resolution, refresh rate, scaling, rotation, position, whether it is the primary, and which display it mirrors, if any. On Windows it also says whether NVIDIA Mosaic or Sync is on. monitors is always a list, also for one display. A display id can change when a cable moves to another port, so read the layout again before using one.',
+    description: 'Get every display connected to the machine and how each is set now: its display id, name, resolution, refresh rate, scaling, rotation, position, whether it is the primary, and which display it mirrors, if any. On Windows it also says whether NVIDIA Mosaic or Sync is on. On macOS resolution and position are in points, with pixelWidth, pixelHeight and hidpi beside them, and asleep says whether the display is asleep. monitors is always a list, also for one display. A display id can change when a cable moves to another port, so read the layout again before using one.',
     tier: 1,
     parameters: {
       type: 'object',
@@ -295,7 +295,7 @@ const tier1Tools: McpToolDefinition[] = [
   },
   {
     name: 'get_display_modes',
-    description: 'Get what each connected display supports: every resolution with its refresh rates, and its scaling options, under the display ids get_display_layout returns. It does not say how a display is set now; get_display_layout does.',
+    description: 'Get what each connected display supports: every resolution with its refresh rates, and its scaling options, under the display ids get_display_layout returns. On macOS HiDPI is part of a mode: each has its size in points, its pixel size and hidpi. It does not say how a display is set now; get_display_layout does.',
     tier: 1,
     parameters: {
       type: 'object',

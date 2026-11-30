@@ -218,8 +218,20 @@ def _windows_set(requests, firebase_client, requested_by) -> dict:
     return answer
 
 
+def _macos_layout() -> dict:
+    import display_macos
+
+    return display_macos.layout()
+
+
+def _macos_modes() -> dict:
+    import display_macos
+
+    return display_macos.modes()
+
+
 _BACKENDS = {
-    'get_display_layout': {'win32': _windows_layout},
-    'get_display_modes': {'win32': _windows_modes},
+    'get_display_layout': {'win32': _windows_layout, 'darwin': _macos_layout},
+    'get_display_modes': {'win32': _windows_modes, 'darwin': _macos_modes},
     'set_display_modes': {'win32': _windows_set},
 }

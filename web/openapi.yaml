@@ -8270,7 +8270,7 @@ paths:
         server asks the machine (hoot's `get_display_layout` tool, without
         needing hoot in the plan or switched on) and waits up to 45 seconds for
         its answer, so the machine must be online. `monitors` is always a list,
-        also for one display. Windows for now. Requires `machine=<machineId>:read`,
+        also for one display. Windows and macOS for now. Requires `machine=<machineId>:read`,
         or a site member who may view the machine; needs a plan with `owlette.control`.
       security:
         - apiKey: []
@@ -8305,8 +8305,8 @@ paths:
             `machine_offline` (nothing was queued), or the machine's own refusal:
             `displays_disabled`, `display_enumeration_failed` (nobody is signed in
             at the console, or the driver did not answer), `agent_lacks_tool` (the
-            agent is older than this), `unsupported_on_platform` (macOS and Linux,
-            for now), `display_tool_failed` (the machine could not answer; the
+            agent is older than this), `unsupported_on_platform` (Linux, for
+            now), `display_tool_failed` (the machine could not answer; the
             detail says why).
           content:
             application/problem+json:
@@ -8329,7 +8329,7 @@ paths:
         `GET .../displays` returns. It is the list `PUT .../displays/modes`
         checks a change against, read from the display driver on every call
         (hoot's `get_display_modes` tool). The machine must be online; the
-        server waits up to 45 seconds. Windows for now. Requires
+        server waits up to 45 seconds. Windows and macOS for now. Requires
         `machine=<machineId>:read`, or a site member who may view the machine;
         needs a plan with `owlette.control`.
       security:
@@ -8365,8 +8365,8 @@ paths:
             `machine_offline` (nothing was queued), or the machine's own refusal:
             `displays_disabled`, `display_enumeration_failed` (nobody is signed in
             at the console, or the driver did not answer), `agent_lacks_tool` (the
-            agent is older than this), `unsupported_on_platform` (macOS and Linux,
-            for now), `display_tool_failed` (the machine could not answer; the
+            agent is older than this), `unsupported_on_platform` (Linux, for
+            now), `display_tool_failed` (the machine could not answer; the
             detail says why).
           content:
             application/problem+json:
@@ -13751,10 +13751,12 @@ components:
       type: object
       required: [platform, monitors]
       properties:
-        platform: { type: string, enum: [windows] }
+        platform: { type: string, enum: [windows, macos] }
         monitors:
           type: array
-          description: One entry per display in use; empty only when none is.
+          description: |
+            One entry per display in use; on macOS per display macOS reports
+            online. Empty only when none is.
           items:
             type: object
             required: [displayId, resolution, refreshHz, scalePct, rotation, position, primary]
@@ -13766,32 +13768,41 @@ components:
                   The id the modes are listed under. On Windows it is built from
                   the panel's maker, model and the port it is on, so moving a
                   cable to another port changes it: read it again before use.
-              friendlyName: { type: string }
+                  On macOS it is the UUID macOS keeps the display's settings under.
+              friendlyName: { type: string, description: Always empty on macOS. }
               resolution:
                 type: object
-                description: In the panel's own orientation, whatever its rotation.
+                description: |
+                  On Windows in pixels, in the panel's own orientation whatever
+                  its rotation. On macOS in points, as macOS lists the mode the
+                  display is in.
                 properties:
                   width: { type: integer }
                   height: { type: integer }
               refreshHz: { type: number }
-              scalePct: { type: integer }
+              scalePct: { type: integer, description: 'On macOS 100, or 200 for a HiDPI mode.' }
               rotation: { type: integer, enum: [0, 90, 180, 270] }
               position:
                 type: object
+                description: In points on macOS.
                 properties:
                   x: { type: integer }
                   y: { type: integer }
               primary: { type: boolean }
               mirrorOf: { type: string, nullable: true, description: The displayId this display duplicates. }
-              connectionType: { type: string }
+              connectionType: { type: string, description: Windows. }
               builtin: { type: boolean }
+              pixelWidth: { type: integer, description: macOS. The pixels the current mode renders across. }
+              pixelHeight: { type: integer, description: macOS. The pixels the current mode renders down. }
+              hidpi: { type: boolean, description: macOS. The mode renders more pixels than its size in points. }
+              asleep: { type: boolean, description: macOS. The display is asleep. }
         mosaicActive: { type: boolean, description: Windows. NVIDIA Mosaic is on. }
 
     DisplayModes:
       type: object
       required: [platform, displays]
       properties:
-        platform: { type: string, enum: [windows] }
+        platform: { type: string, enum: [windows, macos] }
         displays:
           type: array
           items:
@@ -13801,20 +13812,31 @@ components:
               displayId: { type: string }
               modes:
                 type: array
-                description: One entry per resolution, largest first, in the panel's own orientation.
+                description: |
+                  One entry per resolution, largest first; on Windows in the
+                  panel's own orientation. On macOS HiDPI belongs to the mode:
+                  sizes are in points, and a size offered both ways has two
+                  entries.
                 items:
                   type: object
                   required: [width, height, refreshHz]
                   properties:
                     width: { type: integer }
                     height: { type: integer }
+                    pixelWidth: { type: integer, description: macOS. The pixels the mode renders across. }
+                    pixelHeight: { type: integer, description: macOS. The pixels the mode renders down. }
+                    hidpi: { type: boolean, description: macOS. The mode renders more pixels than its size in points. }
                     refreshHz:
                       type: array
-                      description: Whole hertz, as Windows lists them. 59.94 Hz reads 59.
-                      items: { type: integer }
+                      description: |
+                        Whole hertz on Windows, as it lists them: 59.94 Hz reads
+                        59. On macOS a rate that is not whole keeps two decimals.
+                      items: { type: number }
               scalePcts:
                 type: array
-                description: The scales offered at the current resolution.
+                description: |
+                  On Windows the scales offered at the current resolution. On
+                  macOS the scales the display's modes come in, 100 and 200.
                 items: { type: integer }
               recommendedScalePct: { type: integer }
 
