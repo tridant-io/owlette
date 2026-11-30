@@ -33,6 +33,8 @@ import uuid
 from collections import namedtuple
 from collections.abc import Iterator
 
+from agent_basics import default_data_root
+
 from . import keep_exit_code, resolve_data_root
 
 logger = logging.getLogger(__name__)
@@ -41,13 +43,12 @@ logger = logging.getLogger(__name__)
 # carry a copy: where the tree lives, and the dedicated group that owns it. The
 # group is what lets the console user reach the seam — never `staff` or `wheel`,
 # which are every logged-in user and root's own.
+DATA_ROOT = default_data_root()
 if sys.platform == 'darwin':
-    DATA_ROOT = '/Library/Application Support/Owlette'
     GROUP = '_owlette'
     # How an account joins it, which is per-OS as well: macOS has no usermod.
     GROUP_ADD = f'dseditgroup -o edit -a USER -t user {GROUP}'
 else:
-    DATA_ROOT = '/var/lib/owlette'
     GROUP = 'owlette'
     GROUP_ADD = f'usermod -aG {GROUP} USER'
 

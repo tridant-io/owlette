@@ -12,7 +12,6 @@ Windows call site routes through them.
 from __future__ import annotations
 
 import logging
-import os
 import subprocess
 import threading
 import uuid
@@ -27,6 +26,8 @@ import win32service
 import win32serviceutil
 import win32ts
 import winerror
+
+from agent_basics import default_data_root
 
 from . import NotSupportedHere, keep_exit_code, resolve_data_root
 
@@ -47,10 +48,7 @@ _watch_lock = threading.Lock()
 
 def data_root(sub: str | None = None) -> str:
     """The data tree under %PROGRAMDATA%, or `sub` inside it."""
-    return resolve_data_root(
-        os.path.join(os.environ.get('PROGRAMDATA', 'C:\\ProgramData'), 'Owlette'),
-        sub,
-    )
+    return resolve_data_root(default_data_root(), sub)
 
 
 def console_user() -> str | None:
