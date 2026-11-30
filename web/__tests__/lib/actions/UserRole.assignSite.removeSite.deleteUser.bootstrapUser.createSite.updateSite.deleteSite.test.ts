@@ -692,6 +692,33 @@ describe('deleteUser', () => {
     expect(db.docs.get('sites/site-b/talons/t3')?.createdBy).toBe('alice');
     expect(db.docs.get('sites/site-a/talons/t1')?.createdBy).toBe('bob');
   });
+
+  it('takes the deleted account off every site it still has a member row on, and keeps the others', async () => {
+    mockDeleteCascade.mockResolvedValue({
+      kind: 'deleted',
+      deletedAt: 123,
+      transferredSites: ['site-c'],
+      revokedKeyIds: [],
+    });
+    const db = talonDb();
+    // the cascade has stamped the account deleted and emptied its sites[]
+    db.seed('users/alice', { role: 'member', sites: [], deletedAt: 123 });
+    db.seed('sites/site-a', { name: 'a', owner: 'carol' });
+    db.seed('sites/site-c', { name: 'c', owner: 'bob' });
+    const row = { status: 'active', addedAt: new Date(0), addedBy: 'system:test' };
+    db.seed('sites/site-a/members/alice', { ...row, uid: 'alice', role: 'member' });
+    // the row a transfer leaves the outgoing owner, as an admin
+    db.seed('sites/site-c/members/alice', { ...row, uid: 'alice', role: 'admin' });
+    db.seed('sites/site-c/members/bob', { ...row, uid: 'bob', role: 'owner' });
+
+    const result = await deleteUser(ctx, { uid: 'alice', successorUid: 'bob', db: db.asFirestore() });
+
+    expect(result.kind).toBe('deleted');
+    expect(db.docs.get('sites/site-a/members/alice')).toBeNull();
+    expect(db.docs.get('sites/site-c/members/alice')).toBeNull();
+    expect(db.docs.get('sites/site-a/members/bob')).toMatchObject({ uid: 'bob', role: 'admin' });
+    expect(db.docs.get('sites/site-c/members/bob')).toMatchObject({ uid: 'bob', role: 'owner' });
+  });
 });
 
 describe('bootstrapUser', () => {
@@ -1364,7 +1391,7 @@ describe('site CRUD actions', () => {
     expect(orphan.reclaimed).toBe(false);
   });
 
-  it("deleteSite removes the site's chats, share links and webhook deliveries, and keeps another site's", async () => {
+  it("deleteSite removes the site's chats, conversations, follow-ups, share links and webhook deliveries, and keeps another site's", async () => {
     // top-level collections keyed by siteId: the site's own recursive delete never reaches them
     const db = new FakeDb();
     db.seed('sites/site-a', { name: 'a', owner: 'alice' });
@@ -1373,6 +1400,12 @@ describe('site CRUD actions', () => {
     db.seed('chats/chat-a/approvalRequests/call-1', { toolName: 'kill_process' });
     db.seed('chats/auto-a', { siteId: 'site-a', source: 'autonomous' });
     db.seed('chats/chat-other', { siteId: 'site-other', userId: 'alice' });
+    // the chat api's conversations, with the older messages they spilled
+    db.seed('chat_conversations/conv_a', { siteId: 'site-a', ownerUid: 'alice' });
+    db.seed('chat_conversations/conv_a/chat_messages/msg_1', { role: 'user', content: 'restart it' });
+    db.seed('chat_conversations/conv_other', { siteId: 'site-other', ownerUid: 'alice' });
+    db.seed('cortex-followups/fu_a', { siteId: 'site-a', chatId: 'chat-a', userId: 'alice', status: 'scheduled' });
+    db.seed('cortex-followups/fu_other', { siteId: 'site-other', chatId: 'chat-other', userId: 'alice', status: 'scheduled' });
     db.seed('chat_shares/shr_a', { siteId: 'site-a', chatId: 'chat-a', createdBy: 'alice' });
     db.seed('chat_shares/shr_bob', { siteId: 'site-a', chatId: 'chat-b', createdBy: 'bob' });
     db.seed('chat_shares/shr_other', { siteId: 'site-other', chatId: 'chat-other', createdBy: 'alice' });
@@ -1385,9 +1418,18 @@ describe('site CRUD actions', () => {
     await deleteSite(ctx, { siteId: 'site-a', db: db.asFirestore() });
 
     const left = [...db.docs.entries()]
-      .filter(([path, data]) => data !== null && /^(chats|chat_shares|webhook_deliveries)\//.test(path))
+      .filter(
+        ([path, data]) =>
+          data !== null && /^(chats|chat_conversations|cortex-followups|chat_shares|webhook_deliveries)\//.test(path),
+      )
       .map(([path]) => path);
-    expect(left.sort()).toEqual(['chat_shares/shr_other', 'chats/chat-other', 'webhook_deliveries/d0__wh-other']);
+    expect(left.sort()).toEqual([
+      'chat_conversations/conv_other',
+      'chat_shares/shr_other',
+      'chats/chat-other',
+      'cortex-followups/fu_other',
+      'webhook_deliveries/d0__wh-other',
+    ]);
   });
 
   it("deleteSite removes the site's records outside it before the site, so a failure leaves a site to retry on", async () => {

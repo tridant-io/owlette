@@ -419,7 +419,7 @@ curl -fsS "$OWLETTE_API_URL/api/webhooks/wh_3f9c2a7e1b8d4c6a0e/deliveries?siteId
   -H "Authorization: Bearer $OWLETTE_API_KEY"
 ```
 
-the list answers `{ deliveries, next_page_token, nextPageToken }` for the last 30 days, newest first; `page_size` defaults to 20 with a maximum of 100. each delivery has `id`, `event`, `state`, `attempt`, `lastStatus`, `lastError`, `createdAt`, `completedAt` and `nextAttemptAt` (set only while `pending`). a delivery `id` is `<Roost-Delivery>__<webhookId>`, with `__retry_<8 hex>` appended for a manual retry.
+the list answers `{ deliveries, next_page_token, nextPageToken }` for the last 30 days, newest first; `page_size` defaults to 20 with a maximum of 100. each delivery has `id`, `event`, `state`, `attempt`, `lastStatus`, `lastError`, `createdAt`, `completedAt` and `nextAttemptAt` (set only while `pending`). a delivery `id` is `<Roost-Delivery>__<webhookId>`, with `__retry_<8 hex>` appended for a manual retry. a delivery that has succeeded or failed is deleted 30 days after it was created; a pending one stays until it ends.
 
 `GET /api/webhooks/{webhookId}/deliveries/{deliveryId}?siteId=...` adds the request and response:
 

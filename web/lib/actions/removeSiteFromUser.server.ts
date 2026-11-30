@@ -4,12 +4,15 @@
  * a failed cancel sweep does not roll back membership.
  *
  * Capability `SITE_MEMBER_MANAGE`, enforced by the wrapper.
+ *
+ * Also `removeFromEverySite`, which both account deletes run to take the
+ * account off the sites that outlive it.
  */
 
 import type { Firestore } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { emitMutation } from '@/lib/auditLogClient';
-import { removeMember } from '@/lib/membership.server';
+import { removeMember, type MembershipResult } from '@/lib/membership.server';
 import { revokeSwoopSessionsForUser } from '@/lib/swoop/revokeViewerSessions.server';
 import type { Actor } from '@/lib/capabilities';
 import { cancelUserCommandsOnSites } from '@/lib/userDeleteCascade.server';
@@ -101,22 +104,9 @@ export async function removeSiteFromUser(
   // owner guard above cannot do — that guard reads its snapshot before this
   // loop, so a transfer landing in between would slip past it.
   for (const siteId of validatedSiteIds) {
-    const result = await removeMember({ siteId, uid: input.uid, db: input.db });
+    const result = await removeAndEndSwoop(ctx, siteId, input.uid, input.db);
     if (!result.ok && result.failure.kind !== 'site_not_found') {
       return { kind: 'remove_failed', siteId, reason: result.failure.kind };
-    }
-    // After the membership write and only when it landed, never awaited into
-    // the response: the lease ends their sessions within five minutes on its
-    // own (PROTOCOL.md §10) and this only closes that window to the kill path's
-    // two seconds.
-    if (result.ok) {
-      void revokeSwoopSessionsForUser({
-        siteId,
-        uid: input.uid,
-        actor: ctx.actor,
-        auditActor: ctx.auditActor,
-        reason: 'member_removed',
-      });
     }
   }
 
@@ -155,4 +145,93 @@ export async function removeSiteFromUser(
     removedSiteIds: validatedSiteIds,
     cancelledCommandCount,
   };
+}
+
+/**
+ * The membership write, then, only when it landed, an end to the person's swoop
+ * sessions on the site, never awaited: the lease ends them within five minutes on
+ * its own (PROTOCOL.md §10) and this only closes that window to the kill path's
+ * two seconds.
+ */
+async function removeAndEndSwoop(
+  ctx: RemoveSiteFromUserContext,
+  siteId: string,
+  uid: string,
+  db: Firestore | undefined,
+): Promise<MembershipResult> {
+  const result = await removeMember({ siteId, uid, db });
+  if (result.ok) {
+    void revokeSwoopSessionsForUser({
+      siteId,
+      uid,
+      actor: ctx.actor,
+      auditActor: ctx.auditActor,
+      reason: 'member_removed',
+    });
+  }
+  return result;
+}
+
+/**
+ * The sites holding a member row for `uid`, of any status: the query
+ * `listUserStanding` runs (sitePolicy.server.ts), on `db`.
+ */
+export async function memberRowSiteIds(db: Firestore, uid: string): Promise<string[]> {
+  const rows = await db.collectionGroup('members').where('uid', '==', uid).get();
+  return rows.docs.flatMap((row) => {
+    const siteId = row.ref.parent.parent?.id;
+    return siteId ? [siteId] : [];
+  });
+}
+
+/**
+ * Takes an account that is being deleted off every site it still has a member row
+ * on, one site at a time, as removing a member does: the row and its `sites[]`
+ * entry through `removeMember`, then their swoop sessions there. Their swoop mode
+ * and machine scope are fields of the row, so they go with it. Returns the sites
+ * it took them off. No `member_removed` row per site: the delete has its own audit
+ * row, and five of those within 15 minutes raise a destructive-burst finding
+ * (lib/activity/rules.ts).
+ *
+ * Never throws: a site that refuses or fails is logged, and the rest go on. The
+ * account is deleted either way, and a row left behind grants nothing to an
+ * account that is gone (`resolveSiteAccess` refuses a missing or deleted user,
+ * and the members list skips one). Failing the delete over it would keep an
+ * account its owner asked to delete, half deleted.
+ */
+export async function removeFromEverySite(
+  ctx: RemoveSiteFromUserContext,
+  input: { uid: string; db?: Firestore },
+): Promise<string[]> {
+  const db = input.db ?? getAdminDb();
+  const removed: string[] = [];
+  let siteIds: string[];
+  try {
+    siteIds = await memberRowSiteIds(db, input.uid);
+  } catch (err) {
+    logger.warn('removeFromEverySite: member rows could not be listed; they stay', {
+      context: 'actions/removeSiteFromUser',
+      data: { uid: input.uid, err: err instanceof Error ? err.message : String(err) },
+    });
+    return removed;
+  }
+
+  for (const siteId of siteIds) {
+    let failure: string;
+    try {
+      const result = await removeAndEndSwoop(ctx, siteId, input.uid, db);
+      if (result.ok) {
+        removed.push(siteId);
+        continue;
+      }
+      failure = result.failure.kind;
+    } catch (err) {
+      failure = err instanceof Error ? err.message : String(err);
+    }
+    logger.warn('removeFromEverySite: a member row could not be removed; it stays', {
+      context: 'actions/removeSiteFromUser',
+      data: { uid: input.uid, siteId, failure },
+    });
+  }
+  return removed;
 }

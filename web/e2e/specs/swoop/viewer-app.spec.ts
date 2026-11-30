@@ -60,19 +60,26 @@ test.afterAll(async () => {
   await machineDoc().delete();
 });
 
-/** the app's `window.__TAURI__`, as far as the title bar uses it, recording each call. */
+/**
+ * the app's `window.__TAURI__`, as far as the pages use it, recording each call:
+ * the title bar's in `__tauriCalls`, the window themes the page hands over (for
+ * its edge) apart in `__tauriThemes`, so neither list hides the other.
+ */
 async function fakeBridge(page: Page): Promise<void> {
   await page.addInitScript(() => {
     const calls: string[] = [];
+    const themes: (string | null)[] = [];
     const appWindow = {
       minimize: async () => void calls.push('minimize'),
       toggleMaximize: async () => void calls.push('toggleMaximize'),
       close: async () => void calls.push('close'),
       isMaximized: async () => false,
       onResized: async () => () => {},
+      setTheme: async (theme: string | null) => void themes.push(theme),
     };
     Object.assign(window, {
       __tauriCalls: calls,
+      __tauriThemes: themes,
       __TAURI__: { window: { getCurrentWindow: () => appWindow } },
     });
   });
@@ -95,6 +102,9 @@ const dragsAt = (page: Page, x: number, y: number) =>
 
 const bridgeCalls = (page: Page) =>
   page.evaluate(() => (window as unknown as { __tauriCalls: string[] }).__tauriCalls);
+
+const bridgeThemes = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __tauriThemes: (string | null)[] }).__tauriThemes);
 
 const barAt = (page: Page, position: 'top' | 'left' | 'right') =>
   page.addInitScript((p) => localStorage.setItem('owlette.swoop.barPosition', p), position);
@@ -257,12 +267,27 @@ test.describe('inside owlette swoop — admin on site-A', () => {
     await expect(mark.locator('svg')).toHaveCount(0);
     await test.info().attach('picker header', { body: await header.screenshot(), contentType: 'image/png' });
   });
+
+  test("the page hands its window the theme it shows, for the window's edge", async ({ page }) => {
+    // each load gets a fresh stand-in, so each check reads that load's calls
+    await page.goto('/swoop');
+    await page.evaluate(() => localStorage.setItem('owlette_theme', 'dark'));
+    await page.reload();
+    await expect(page.getByTestId('swoop-picker')).toBeVisible();
+    await expect.poll(() => bridgeThemes(page)).toContain('dark');
+    // 'system' hands back none, so the window follows the os as the page does
+    await page.evaluate(() => localStorage.setItem('owlette_theme', 'system'));
+    await page.reload();
+    await expect(page.getByTestId('swoop-picker')).toBeVisible();
+    await expect.poll(() => bridgeThemes(page)).toContain(null);
+  });
 });
 
 test.describe('inside owlette swoop on a mac — admin on site-A', () => {
   test.use({ ...roleState('admin'), userAgent: MAC_APP_UA });
 
   test('the picker has no header: the site row is the top bar, beside the traffic lights', async ({ page }) => {
+    await fakeBridge(page);
     await page.goto('/swoop');
     const picker = page.getByTestId('swoop-picker');
     // the menu bar already names the app
@@ -273,6 +298,8 @@ test.describe('inside owlette swoop on a mac — admin on site-A', () => {
     await expect(top).toHaveCSS('padding-left', '86px');
     await expect(top).toHaveCSS('height', '48px');
     await expect(top.getByTestId('swoop-picker-site')).toBeVisible();
+    // a mac window has no such edge, and its theme is app-wide
+    expect(await bridgeThemes(page)).toEqual([]);
     await test.info().attach('mac picker top', { body: await page.screenshot({ clip: { x: 0, y: 0, width: 640, height: 160 } }), contentType: 'image/png' });
   });
 });

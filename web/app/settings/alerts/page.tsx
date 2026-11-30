@@ -15,6 +15,7 @@ import Link from 'next/link';
 import { useAuth } from '@/contexts/AuthContext';
 import { AlertEmailToggles } from '@/components/AlertEmailToggles';
 import { OwletteEyeIcon } from '@/components/landing/OwletteEye';
+import { ServerAnsweringBanner } from '@/components/ServerAnsweringBanner';
 import { ChevronLeft, Loader2 } from 'lucide-react';
 
 export default function ManageAlertsPage() {
@@ -29,16 +30,21 @@ export default function ManageAlertsPage() {
     }
   }, [authLoading, user, router]);
 
+  // the strip goes in both: this page has no header, and its spinner has no word to say it
   if (authLoading || !user) {
     return (
-      <div className="flex min-h-screen items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+      <div className="flex min-h-screen flex-col">
+        <ServerAnsweringBanner />
+        <div className="flex flex-1 items-center justify-center">
+          <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+        </div>
       </div>
     );
   }
 
   return (
     <div className="min-h-screen bg-background">
+      <ServerAnsweringBanner />
       <div className="mx-auto w-full max-w-2xl px-4 py-10">
         <Link
           href="/dashboard"

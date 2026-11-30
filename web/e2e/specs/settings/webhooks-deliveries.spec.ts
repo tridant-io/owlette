@@ -5,6 +5,9 @@
  *    attempt number, http status, and relative timestamp.
  * B. the retry icon POSTs .../deliveries/{id}/retry and a new pending row
  *    appears with `retryOf` pointing at the original.
+ * C. the daily retention job deletes ended deliveries past 30 days and clears the
+ *    signing secret from younger ended ones, and a retry of one still signs, with
+ *    the subscription's secret.
  *
  * Deliveries are seeded straight into the top-level `webhook_deliveries`
  * collection (the dispatcher's store) via the Admin SDK.
@@ -14,6 +17,7 @@ import { test, expect, type Page } from '../../helpers/test';
 import { FieldValue } from 'firebase-admin/firestore';
 import { roleState } from '../../helpers/roles';
 import { getAdminDb } from '../../helpers/emulator';
+import { E2E_CRON_SECRET } from '../../helpers/cron';
 import { clippedFocusRings } from '../../helpers/focusRing';
 import { recordSlides, slideSettled } from '../../helpers/slide';
 
@@ -327,4 +331,43 @@ test('retrying a failed delivery posts /retry and seeds a pending delivery with 
   await expect
     .poll(async () => deliveryRows(page).count(), { timeout: 5_000 })
     .toBe(4);
+});
+
+test('the retention job deletes old ended deliveries, clears the secret from the others, and a retry still signs', async ({
+  page,
+  request,
+}) => {
+  const db = getAdminDb();
+  const secretOf = async (id: string) =>
+    (await db.collection('webhook_deliveries').doc(id).get()).data()?.secret;
+  const exists = async (id: string) => (await db.collection('webhook_deliveries').doc(id).get()).exists;
+  const longAgo = Date.now() - 40 * 86_400_000;
+  await seedDelivery({ id: 'dlv_e2e_old_failed', state: 'failed', attempt: 10, lastStatus: 500, createdAtMs: longAgo, completedAtMs: longAgo });
+  await seedDelivery({ id: 'dlv_e2e_old_pending', state: 'pending', attempt: 9, lastStatus: 503, createdAtMs: longAgo });
+
+  const sweep = await request.get('/api/cron/retention', { headers: { 'x-cron-secret': E2E_CRON_SECRET } });
+  expect(sweep.status()).toBe(200);
+  expect(await exists('dlv_e2e_old_failed'), 'a delivery that ended 40 days ago').toBe(false);
+  expect(await exists('dlv_e2e_old_pending'), 'a delivery still being sent, however old').toBe(true);
+  expect(await secretOf(DELIVERY_SUCCEEDED_ID), 'a delivery that succeeded').toBeUndefined();
+  expect(await secretOf(DELIVERY_FAILED_ID), 'a delivery that failed').toBeUndefined();
+  // the dispatcher signs each retry of a pending one with it
+  expect(await secretOf(DELIVERY_PENDING_ID), 'a delivery still being sent').toBe(SIGNING_SECRET);
+  expect((await db.collection('webhook_deliveries').doc(DELIVERY_FAILED_ID).get()).data()?.state).toBe('failed');
+
+  await gotoExpandedWebhook(page);
+  const retryResponsePromise = page.waitForResponse(
+    (res) =>
+      res.url().includes(`/api/webhooks/${WEBHOOK_ID}/deliveries/${DELIVERY_FAILED_ID}/retry`) &&
+      res.request().method() === 'POST',
+    { timeout: 10_000 },
+  );
+  await deliveryRows(page).nth(1).locator('button:has(svg.lucide-rotate-ccw)').click();
+  const retryResponse = await retryResponsePromise;
+  expect(retryResponse.status()).toBe(202);
+
+  const { id } = (await retryResponse.json()) as { id: string };
+  const retry = (await db.collection('webhook_deliveries').doc(id).get()).data()!;
+  expect(retry.secret, "the retry carries the subscription's secret").toBe(SIGNING_SECRET);
+  expect(retry.headers['Roost-Signature']).toMatch(/^t=\d+,v1=[0-9a-f]{64}$/);
 });

@@ -14,6 +14,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { BAR_POSITION_BOOT_SCRIPT } from '@/lib/swoop/barPosition';
 import { viewerAppHasNativeKeys, viewerAppPlatform, viewerAppVersion } from '@/lib/swoop/viewerApp';
 import { ViewerAppProvider } from '@/contexts/ViewerAppContext';
+import { ViewerWindowTheme } from '@/components/swoop/ViewerWindowTheme';
 
 const geist = Geist({
   variable: "--font-geist",
@@ -99,6 +100,7 @@ export default async function RootLayout({
   // owlette swoop is told apart here, from its ua token, so its pages are the
   // app's in the server's html instead of turning into them after hydration
   const userAgent = requestHeaders.get('user-agent') ?? '';
+  const viewerPlatform = viewerAppPlatform(userAgent);
 
   // the theme script swaps the server's fallback class before first paint, so
   // <html> never matches what was rendered
@@ -150,8 +152,12 @@ export default async function RootLayout({
         <ThemeProvider nonce={nonce}>
           <SentryInit />
           <SecurityVersionBanner />
+          {/* owlette swoop on windows colours its window's edge to the page's
+              theme. not elsewhere: there is no edge, and on linux a window
+              theme of none clears gtk's dark preference for the whole app */}
+          {viewerPlatform === 'windows' && <ViewerWindowTheme />}
           <ViewerAppProvider
-            platform={viewerAppPlatform(userAgent)}
+            platform={viewerPlatform}
             nativeKeys={viewerAppHasNativeKeys(userAgent)}
             version={viewerAppVersion(userAgent)}
           >

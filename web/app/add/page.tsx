@@ -15,6 +15,7 @@ import { Loader2, CheckCircle2 } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import { useDeviceCodeAuthorize } from '@/hooks/useDeviceCodeAuthorize';
 import { AddYourselfLink } from '@/components/MemberLock';
+import { ServerAnsweringNotice } from '@/components/ServerAnsweringBanner';
 
 interface Site {
   id: string;
@@ -171,6 +172,7 @@ export default function AddMachinePage() {
         brandTitle="machine authorized"
         brandDescription="pairing complete"
       >
+        <ServerAnsweringNotice />
         <div className="space-y-6 text-center">
           <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-success/20">
             <CheckCircle2 className="h-10 w-10 text-success" />
@@ -229,6 +231,8 @@ export default function AddMachinePage() {
       brandMeta={host ? `authorizing on ${host}` : undefined}
       footer={<>logged in as <span className="break-all">{user.email}</span></>}
     >
+      <ServerAnsweringNotice />
+
       {/* Pairing Phrase Input */}
       <div className="space-y-2">
         <Label htmlFor="pair-phrase" className="text-foreground">pairing phrase</Label>

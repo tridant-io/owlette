@@ -6,29 +6,12 @@
  * strip under its header saying the same.
  */
 
-import { test, expect, type Page } from '../../helpers/test';
+import { test, expect } from '../../helpers/test';
 import { roleState } from '../../helpers/roles';
-import { FIRESTORE_EMULATOR_URL } from '../../helpers/emulator';
+import { UNREACHABLE, cutFirestore, dropFirestore, isFirestore } from '../../helpers/firestoreOutage';
 import { shootBothThemesAndSizes } from '../../helpers/themeShots';
 
 test.use(roleState('admin'));
-
-const UNREACHABLE = "can't reach the server, retrying...";
-const FIRESTORE_HOST = new URL(FIRESTORE_EMULATOR_URL).host;
-const isFirestore = (url: URL) => url.host === FIRESTORE_HOST;
-
-/** the app answers, its database does not. */
-async function cutFirestore(page: Page) {
-  await page.route(isFirestore, (route) => route.abort());
-}
-
-/** firestore stops answering a page that has it open: new requests fail, and the listen stream it holds drops. */
-async function dropFirestore(page: Page) {
-  await cutFirestore(page);
-  // a moment offline ends the stream already open, which a route never sees
-  await page.context().setOffline(true);
-  await page.context().setOffline(false);
-}
 
 test('a session request that never answers still opens the dashboard, signed in', async ({ page }) => {
   let release!: () => void;

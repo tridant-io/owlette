@@ -1327,6 +1327,11 @@ mod host {
         /// The source's frame size changed under a rebuild; the session
         /// re-plans and re-sends [`ToCapture::Encode`].
         SourceSize { width: u32, height: u32 },
+        /// A duplication was opened or rebuilt, and this is the output as it
+        /// stands now. A mode change moves and resizes outputs, and moves the
+        /// virtual desktop under every one of them whichever display it was
+        /// made on, so the session sets the pointer space again from this.
+        Output(OutputInfo),
         /// Which backend the selection chain actually opened on. Sent when it
         /// changes, which on a machine with one compiled backend is once.
         Backend(&'static str),
@@ -1379,8 +1384,8 @@ mod host {
     /// session thread ([`SharedInput`]). This thread injects and nothing else.
     enum ToInput {
         Inject(Vec<InputEvent>),
-        /// Normalise absolute coordinates against this display instead, after
-        /// a capture retarget.
+        /// Normalise absolute coordinates against this display as it stands
+        /// now: after a capture retarget, and after every rebuild.
         Space(PointerSpace),
         Stop,
     }
@@ -1608,6 +1613,7 @@ mod host {
             Wiring {
                 clock,
                 started,
+                output,
                 source,
                 codecs,
                 codec_caps,
@@ -1766,6 +1772,7 @@ mod host {
     struct Wiring {
         clock: HostClock,
         started: Instant,
+        output: OutputInfo,
         source: (u32, u32),
         codecs: Vec<Codec>,
         codec_caps: Vec<CodecCaps>,
@@ -1885,6 +1892,7 @@ mod host {
             window: Window::new(w.started),
             encoder: None,
             display: 0,
+            captured: w.output,
             sas: SasSlot::default(),
             sas_viewer: None,
             control_viewer: None,
@@ -2034,6 +2042,9 @@ mod host {
         /// Which output is being captured, in the numbering `hello-host`
         /// advertises. Zero until a feature picks another one.
         display: u32,
+        /// The output capture was last pointed at, as it stood then: what a
+        /// rebuilt duplication's [`FromWorker::Output`] is checked against.
+        captured: OutputInfo,
         /// The feature whose [`FeatureRequest::Sas`] is outstanding, by name,
         /// and the viewer it was asked for. `sas_result` goes to that feature
         /// and to nothing else, and §5's `sas-result` to that viewer alone.
@@ -2674,6 +2685,19 @@ mod host {
             self.inject_release(events);
         }
 
+        /// Point the injector at `output` as it stands now. When the pointer
+        /// space `moved`, everything held is released first: the ups belong
+        /// on the coordinate space the keys went down on.
+        fn point_input_at(&mut self, output: OutputInfo, moved: bool) {
+            if moved {
+                let held = self.input.release_all();
+                self.inject_release(held);
+            }
+            let space = PointerSpace::from_output(&output);
+            let _ = self.input_tx.try_send(ToInput::Space(space));
+            self.captured = output;
+        }
+
         /// A release is the one thing on the input channel that may not be
         /// dropped: `SendInput` resets no keyboard state, so an up that does not
         /// fit is a key held down on the machine forever. The channel is 256
@@ -2708,6 +2732,16 @@ mod host {
                         // otherwise leave that pass with no encoder at all.
                         self.tiers_sent.clear();
                         self.retier();
+                    }
+                    // One from the output capture has since been pointed away
+                    // from is stale: the retarget set the space already.
+                    Ok(FromWorker::Output(output)) => {
+                        if output.device_name == self.captured.device_name {
+                            // Sent for an unmoved output too: it is what has the
+                            // injector re-read the virtual desktop's bounds.
+                            let moved = output.desktop_rect != self.captured.desktop_rect;
+                            self.point_input_at(output, moved);
+                        }
                     }
                     Ok(FromWorker::Backend(backend)) => self.encoder = Some(backend),
                     // A viewer already on a codec no rung left encodes gets no
@@ -3244,8 +3278,7 @@ mod host {
                     self.emit(&event);
                 }
                 FeatureRequest::SelectOutput { index, output } => {
-                    let space = PointerSpace::from_output(&output);
-                    if self.capture_tx.try_send(ToCapture::Output(output)).is_err() {
+                    if self.capture_tx.try_send(ToCapture::Output(output.clone())).is_err() {
                         // Eight deep and drained every pass: a full channel is
                         // a wedged capture thread, not a busy one.
                         ::log::warn!(
@@ -3253,11 +3286,7 @@ mod host {
                         );
                         return;
                     }
-                    // The ups belong on the coordinate space the keys went down
-                    // on, so everything held is released before the space moves.
-                    let held = self.input.release_all();
-                    self.inject_release(held);
-                    let _ = self.input_tx.try_send(ToInput::Space(space));
+                    self.point_input_at(output, true);
                     self.display = index;
                     // The retarget ends the capture pass, and a new pass has no
                     // encoders until it is asked for them again. `retier` sends
@@ -4582,6 +4611,11 @@ mod host {
                     tier.rebuild();
                 }
                 last_source = None;
+                // The rebuild re-read the output, and a mode change can have
+                // moved it without resizing it: the pointer is tracked, and
+                // injected, in the rect it has now.
+                geometry = OutputGeometry::for_output(source.output(), source.size());
+                let _ = ctx.tx.try_send(FromWorker::Output(source.output().clone()));
             }
             if source.size() != size {
                 size = source.size();
@@ -4795,9 +4829,9 @@ mod host {
                     }
                 }
                 // A new display is a new coordinate space, and a mode change may
-                // have moved the virtual desktop with it. The session releases
-                // everything held before it sends this — the ups belong on the
-                // desktop the keys went down on.
+                // have moved the virtual desktop with it. When the space itself
+                // moved, the session released everything held before it sent
+                // this — the ups belong on the desktop the keys went down on.
                 Ok(ToInput::Space(space)) => {
                     injector.set_space(space);
                     injector.refresh_bounds();
@@ -5457,6 +5491,191 @@ mod host {
             assert!(positions > 0, "the injected pointer moves produced no cpos");
         }
 
+        /// A display mode changed under the real capture and input threads:
+        /// duplication, cursor, encoder and injector, everything a session
+        /// runs but the network. Start it, then change display modes from
+        /// another process while it runs, and leave the last change in place
+        /// until it ends. `SWOOP_SOAK_S` is how long it runs (30 by default)
+        /// and `SWOOP_SOAK_OUTPUT` the output it captures (the primary by
+        /// default). It answers `SourceSize` and `Output` the way the session
+        /// does, and wants frames still arriving at the end at the size the
+        /// output ended on, and a tap landing where it was tapped. It moves
+        /// the real pointer, and puts it back.
+        ///
+        /// Before the fix a change that landed while a frame was held ended
+        /// capture with exit 12, about one change in two on TEC-B4A, and a tap
+        /// after any change landed in the old rect.
+        ///
+        /// ```text
+        /// cd agent/swoop
+        /// cargo test --lib session::host::tests::a_mode_change -- --ignored --nocapture
+        /// ```
+        ///
+        /// Expected on TEC-B4A, its primary taken from 1080p to 4K: `swoop mode
+        /// change: 1 rebuild(s), N frames, \\.\DISPLAY2 ended at (3840, 2160)`
+        /// with N in the hundreds.
+        ///
+        /// On a Mac, with the features and the display awake as `capture::sck`
+        /// says, and the run's Screen Recording and Accessibility grants:
+        ///
+        /// ```text
+        /// CMAKE_POLICY_VERSION_MINIMUM=3.5 cargo test --locked --no-default-features \
+        ///     --features encode-videotoolbox,audio-opus --lib \
+        ///     session::host::tests::a_mode_change -- --ignored --nocapture
+        /// ```
+        ///
+        /// Before the fix a Mac's stream went on at the size it was opened
+        /// at and nothing was rebuilt, so this failed on its rebuild count.
+        #[cfg(any(windows, target_os = "macos"))]
+        #[test]
+        #[ignore = "captures this box's real desktop, opens its encoder and moves the pointer while its display modes are changed"]
+        fn a_mode_change_leaves_the_picture_and_the_pointer_working() {
+            let outputs = platform::enumerate_outputs().expect("the platform enumerates its outputs");
+            let output = match std::env::var("SWOOP_SOAK_OUTPUT") {
+                Ok(name) => outputs
+                    .iter()
+                    .find(|output| output.device_name == name)
+                    .expect("no such attached output"),
+                Err(_) => primary(&outputs),
+            }
+            .clone();
+            let name = output.device_name.clone();
+            let mut rect = output.desktop_rect;
+            let soak = Duration::from_secs(
+                std::env::var("SWOOP_SOAK_S")
+                    .ok()
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(30),
+            );
+
+            let backends = select::probe_chain();
+            let caps: Vec<CodecCaps> = backends
+                .iter()
+                .flat_map(|backend| backend.codecs.iter().cloned())
+                .collect();
+            assert!(!caps.is_empty(), "no encoder backend on this machine");
+            let codec = caps[0].codec;
+            let limits = limits_for(&caps, codec).expect("the codec it just reported");
+            let tier = |source: (u32, u32)| match scale::plan(source, limits) {
+                Plan::AsIs => one_tier(codec, source),
+                Plan::Downscale { width, height } => one_tier(codec, (width, height)),
+                Plan::Refuse => panic!("{source:?} has no legal encode size"),
+            };
+
+            let clock = HostClock::new(
+                platform::clock::hz().expect("a host clock"),
+                crate::bundle::TimeAnchor::new(0),
+                0,
+            );
+            let stop = Arc::new(AtomicBool::new(false));
+            let (tx, rx) = bounded::<FromWorker>(WORKER_QUEUE);
+            let (capture_tx, capture_rx) = bounded::<ToCapture>(8);
+            let (input_tx, input_rx) = bounded::<ToInput>(8);
+            let input_handle = {
+                let (tx, stop) = (tx.clone(), Arc::clone(&stop));
+                let space = PointerSpace::from_output(&output);
+                thread::spawn(move || input_thread(space, tx, input_rx, stop))
+            };
+            let handle = {
+                let stop = Arc::clone(&stop);
+                thread::spawn(move || {
+                    capture_thread(output, backends, clock, tx, capture_rx, stop, Arc::default())
+                })
+            };
+
+            let mut source = match rx.recv_timeout(CAPTURE_OPEN_TIMEOUT) {
+                Ok(FromWorker::Opened { width, height }) => (width, height),
+                _ => {
+                    stop.store(true, Ordering::Relaxed);
+                    panic!("capture did not open within {CAPTURE_OPEN_TIMEOUT:?}");
+                }
+            };
+            let mut want = tier(source);
+            capture_tx
+                .send(ToCapture::Tiers(vec![want]))
+                .expect("the capture thread is running");
+            let _pointer = PointerPutBack::hold();
+
+            let started = Instant::now();
+            // every duplication reports its output, the first one included
+            let mut reports = 0u32;
+            let mut frames = 0u32;
+            let mut last: Option<(Instant, (u32, u32))> = None;
+            let mut failed = None;
+            while started.elapsed() < soak {
+                match rx.recv_timeout(Duration::from_millis(100)) {
+                    Ok(FromWorker::Frame(frame)) => {
+                        frames += 1;
+                        last = Some((Instant::now(), (frame.width, frame.height)));
+                    }
+                    Ok(FromWorker::SourceSize { width, height }) => {
+                        source = (width, height);
+                        want = tier(source);
+                        capture_tx
+                            .send(ToCapture::Tiers(vec![want]))
+                            .expect("the capture thread is running");
+                    }
+                    Ok(FromWorker::Output(output)) => {
+                        reports += 1;
+                        rect = output.desktop_rect;
+                        input_tx
+                            .send(ToInput::Space(PointerSpace::from_output(&output)))
+                            .expect("the input thread is running");
+                    }
+                    Ok(FromWorker::Failed(exit)) => {
+                        failed = Some((started.elapsed(), exit.code()));
+                        break;
+                    }
+                    Ok(_) => {}
+                    Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+                    Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+                }
+            }
+
+            let mut misses = Vec::new();
+            if failed.is_none() {
+                for point in [(0.25f32, 0.75f32), (0.9, 0.1), (0.5, 0.5)] {
+                    let (at, spot) = tap(&input_tx, rect, point);
+                    println!("swoop mode change: tap {point:?} -> {at:?}, wanted {spot:?}");
+                    if !within_a_pixel(at, spot) {
+                        misses.push(format!("{point:?} -> {at:?}, not {spot:?}"));
+                    }
+                }
+            }
+            stop.store(true, Ordering::Relaxed);
+            let _ = capture_tx.send(ToCapture::Stop);
+            let _ = input_tx.send(ToInput::Stop);
+            let _ = handle.join();
+            let _ = input_handle.join();
+
+            let rebuilds = reports.saturating_sub(1);
+            println!("swoop mode change: {rebuilds} rebuild(s), {frames} frames, {name} ended at {source:?}");
+            if let Some((at, code)) = failed {
+                panic!("capture ended {} ms in at {source:?}: exit {code}", at.as_millis());
+            }
+            assert!(rebuilds > 0, "no display mode changed while this ran");
+            // what capture said the output is, against what the system says now
+            let now = platform::enumerate_outputs().expect("the platform enumerates its outputs");
+            let now = now
+                .iter()
+                .find(|output| output.device_name == name)
+                .expect("the output is still attached");
+            assert_eq!(rect, now.desktop_rect, "capture reported another rect than {name} has");
+            assert_eq!(
+                source,
+                (rect.width() as u32, rect.height() as u32),
+                "the source is not the output's size"
+            );
+            let (at, size) = last.expect("no encoded frame at all");
+            assert!(
+                at.elapsed() < Duration::from_secs(5),
+                "the last encoded frame is {} ms old",
+                at.elapsed().as_millis()
+            );
+            assert_eq!(size, (want.width, want.height), "the last frame is not the tier's size");
+            assert!(misses.is_empty(), "taps landed off {name}'s rect {rect:?}: {misses:?}");
+        }
+
         /// The two things Task 5.1 added to the capture thread, on the real
         /// duplication: a pause actually closes it, and a resume opens the next
         /// one — plus the floor, which is the only reason frames keep arriving
@@ -5786,6 +6005,128 @@ mod host {
             }
         }
 
+        /// The system pointer, put back where a hardware test found it.
+        #[cfg(windows)]
+        struct PointerPutBack(windows::Win32::Foundation::POINT);
+
+        #[cfg(windows)]
+        impl PointerPutBack {
+            fn hold() -> Self {
+                let mut was = windows::Win32::Foundation::POINT::default();
+                unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut was) }
+                    .expect("the pointer's position");
+                Self(was)
+            }
+        }
+
+        #[cfg(windows)]
+        impl Drop for PointerPutBack {
+            fn drop(&mut self) {
+                let _ = unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::SetCursorPos(self.0.x, self.0.y)
+                };
+            }
+        }
+
+        /// Where the system pointer is, in the virtual desktop's pixels.
+        #[cfg(windows)]
+        fn pointer_pixel() -> (i32, i32) {
+            let mut at = windows::Win32::Foundation::POINT::default();
+            unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut at) }
+                .expect("the pointer's position");
+            (at.x, at.y)
+        }
+
+        #[cfg(target_os = "macos")]
+        struct PointerPutBack(objc2_core_foundation::CGPoint);
+
+        #[cfg(target_os = "macos")]
+        impl PointerPutBack {
+            fn hold() -> Self {
+                Self(mac_pointer())
+            }
+        }
+
+        #[cfg(target_os = "macos")]
+        impl Drop for PointerPutBack {
+            fn drop(&mut self) {
+                use objc2_core_graphics::{CGEvent, CGEventTapLocation, CGEventType, CGMouseButton};
+                if let Some(event) =
+                    CGEvent::new_mouse_event(None, CGEventType::MouseMoved, self.0, CGMouseButton::Left)
+                {
+                    CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&*event));
+                }
+            }
+        }
+
+        /// Where the system pointer is, in global points.
+        #[cfg(target_os = "macos")]
+        fn mac_pointer() -> objc2_core_foundation::CGPoint {
+            use objc2_core_graphics::CGEvent;
+            CGEvent::new(None)
+                .map(|event| CGEvent::location(Some(&*event)))
+                .expect("the pointer's position")
+        }
+
+        /// Where the system pointer is, as a pixel of the display it is on
+        /// (decision 13): the space the rect capture reports is in, whether
+        /// or not that rect is still the display's. Off every display, as a
+        /// pointer left from before a mode change can read until the tap's
+        /// move lands, it is a pixel of the main display, not clamped to it.
+        #[cfg(target_os = "macos")]
+        fn pointer_pixel() -> (i32, i32) {
+            use crate::platform::macos::{display_ids, display_pixel_rect, display_point_rect};
+            let at = mac_pointer();
+            let on = |id: &u32| {
+                let (x, y, width, height) = display_point_rect(*id);
+                (x..x + width).contains(&at.x) && (y..y + height).contains(&at.y)
+            };
+            let id = display_ids()
+                .into_iter()
+                .find(on)
+                .unwrap_or_else(|| objc2_core_graphics::CGMainDisplayID());
+            let (x, y, width, height) = display_point_rect(id);
+            let pixels = display_pixel_rect(id);
+            (
+                pixels.left + ((at.x - x) * f64::from(pixels.width()) / width.max(1.0)).floor() as i32,
+                pixels.top + ((at.y - y) * f64::from(pixels.height()) / height.max(1.0)).floor() as i32,
+            )
+        }
+
+        /// One pixel of slack: `SendInput` rounds through 0..65535, and a Mac
+        /// pointer posted in points reads back in the cell it fell in.
+        #[cfg(any(windows, target_os = "macos"))]
+        fn within_a_pixel(at: (i32, i32), want: (i32, i32)) -> bool {
+            (at.0 - want.0).abs() <= 1 && (at.1 - want.1).abs() <= 1
+        }
+
+        /// Move the pointer to a viewer point through the input thread: where
+        /// the system pointer went, and where that point of `rect` is. The
+        /// picture is the desktop as displayed, so a viewer point is that
+        /// point of the desktop rect. Waits up to a second for the two to meet.
+        #[cfg(any(windows, target_os = "macos"))]
+        fn tap(
+            input_tx: &Sender<ToInput>,
+            rect: crate::capture::Rect,
+            (x, y): (f32, f32),
+        ) -> ((i32, i32), (i32, i32)) {
+            input_tx
+                .send(ToInput::Inject(vec![InputEvent::MouseMove { x, y }]))
+                .expect("the input thread is running");
+            let want = (
+                rect.left + (f64::from(x) * f64::from(rect.width() - 1)).round() as i32,
+                rect.top + (f64::from(y) * f64::from(rect.height() - 1)).round() as i32,
+            );
+            let deadline = Instant::now() + Duration::from_secs(1);
+            loop {
+                let at = pointer_pixel();
+                if within_a_pixel(at, want) || Instant::now() >= deadline {
+                    return (at, want);
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+
         /// Every attached output that is rotated. With none, a rotation test
         /// would pass having proved nothing, so it fails and says what is owed.
         #[cfg(windows)]
@@ -5913,20 +6254,8 @@ mod host {
         #[test]
         #[ignore = "moves the real mouse pointer on this box's rotated display"]
         fn a_tap_on_a_rotated_display_lands_where_it_was_tapped() {
-            use windows::Win32::Foundation::POINT;
-            use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, SetCursorPos};
-
-            struct PutBack(POINT);
-            impl Drop for PutBack {
-                fn drop(&mut self) {
-                    let _ = unsafe { SetCursorPos(self.0.x, self.0.y) };
-                }
-            }
-
             let outputs = rotated_outputs("the tap's proof");
-            let mut was = POINT::default();
-            unsafe { GetCursorPos(&mut was) }.expect("the pointer's position");
-            let _put_back = PutBack(was);
+            let _pointer = PointerPutBack::hold();
 
             for output in outputs {
                 let rect = output.desktop_rect;
@@ -5939,36 +6268,16 @@ mod host {
                     thread::spawn(move || input_thread(space, tx, input_rx, stop))
                 };
                 for (x, y) in [(0.25f32, 0.75f32), (0.9, 0.1)] {
-                    input_tx
-                        .send(ToInput::Inject(vec![InputEvent::MouseMove { x, y }]))
-                        .expect("the input thread is running");
-                    // the picture is the desktop as displayed, so a viewer
-                    // point is that point of the desktop rect
-                    let want = (
-                        rect.left + (f64::from(x) * f64::from(rect.width() - 1)).round() as i32,
-                        rect.top + (f64::from(y) * f64::from(rect.height() - 1)).round() as i32,
+                    let (at, want) = tap(&input_tx, rect, (x, y));
+                    assert!(
+                        within_a_pixel(at, want),
+                        "{} {:?}: ({x}, {y}) put the pointer at {at:?}, not {want:?}",
+                        output.device_name,
+                        output.rotation
                     );
-                    let deadline = Instant::now() + Duration::from_secs(1);
-                    let mut at = POINT::default();
-                    loop {
-                        unsafe { GetCursorPos(&mut at) }.expect("the pointer's position");
-                        // one pixel of slack: SendInput rounds through 0..65535
-                        if (at.x - want.0).abs() <= 1 && (at.y - want.1).abs() <= 1 {
-                            break;
-                        }
-                        assert!(
-                            Instant::now() < deadline,
-                            "{} {:?}: ({x}, {y}) put the pointer at ({}, {}), not {want:?}",
-                            output.device_name,
-                            output.rotation,
-                            at.x,
-                            at.y
-                        );
-                        thread::sleep(Duration::from_millis(10));
-                    }
                     println!(
                         "swoop rotation: {} {:?}, ({x}, {y}) -> ({}, {})",
-                        output.device_name, output.rotation, at.x, at.y
+                        output.device_name, output.rotation, at.0, at.1
                     );
                 }
                 stop.store(true, Ordering::Relaxed);

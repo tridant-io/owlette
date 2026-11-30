@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { AuthShell, authFooterLinkClass } from '@/components/auth/AuthShell';
 import { BackupCodesPanel } from '@/components/BackupCodesPanel';
+import { ServerAnsweringNotice } from '@/components/ServerAnsweringBanner';
 import { toast } from '@/lib/toast';
 /* eslint-disable @next/next/no-img-element */
 
@@ -384,6 +385,8 @@ export default function Setup2FAPage() {
       brandDescription="secure your account with two-factor authentication (2FA)"
       footer={cancelButton}
     >
+      <ServerAnsweringNotice />
+
       {step === 'choose' && (
         <div className="space-y-6">
           <div className="text-sm text-muted-foreground space-y-2">

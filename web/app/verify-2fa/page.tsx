@@ -8,6 +8,7 @@ import { db } from '@/lib/firebase';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { AuthShell, AuthDivider, authFooterLinkClass } from '@/components/auth/AuthShell';
+import { ServerAnsweringNotice } from '@/components/ServerAnsweringBanner';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { Fingerprint } from 'lucide-react';
@@ -285,6 +286,8 @@ function Verify2FAContent() {
         </Button>
       }
     >
+      <ServerAnsweringNotice />
+
       {/* Passkey sits ABOVE the code form, mirroring /login's ordering, so
           the "trust this device" checkbox reads as belonging to the code
           path it actually applies to. Hidden for an account without one, and
