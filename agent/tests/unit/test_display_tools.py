@@ -62,6 +62,8 @@ def windows(monkeypatch):
         detect_mosaic=lambda: box.mosaic,
         detect_sync=lambda: box.sync,
     ))
+    # execute_tool reads the windows arm of the tool table, which imports winreg
+    monkeypatch.setitem(sys.modules, 'tools_windows', SimpleNamespace(HANDLERS={}))
     return box
 
 
