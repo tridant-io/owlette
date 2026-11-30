@@ -11,10 +11,13 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+## [4.2.11] - 2026-11-30
+
 ### fixed
 
 - changing a display's resolution no longer ends a swoop session on Windows, or leaves the picture at the old size on a Mac, and the pointer follows the new size. [more](https://owlette.app/docs/dashboard/swoop#agent-versions)
 - a swoop session whose streamer stopped reconnects sooner: the viewer no longer waits out "this machine did not answer" on a start its machine refused.
+- on Windows 11, owlette swoop's window edge matches its theme instead of Windows' grey.
 
 ## [4.2.10] - 2026-11-29
 
