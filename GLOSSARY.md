@@ -135,7 +135,7 @@ One email per person per period (hourly, daily or weekly) carrying the alert ema
 _Avoid_: summary, roundup, newsletter
 
 **API key**:
-A scoped, expiring `owk_live_` key whose scopes each name a resource, an ID and exact permissions. A key never grants more than its owner holds. Its `maxToolTier` caps the tool tier it can run through the commands route; missing means 1.
+A scoped, expiring `owk_live_` key whose scopes each name a resource, an ID and exact permissions. A key never grants more than its owner holds. Its `maxToolTier` caps the tool tier it can run through the commands route and the display routes; missing means 1.
 _Avoid_: token, secret, credential
 
 **Step-up**:

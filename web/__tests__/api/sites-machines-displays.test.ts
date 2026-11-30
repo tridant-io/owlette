@@ -6,7 +6,7 @@ import { createMockRequest } from './helpers/utils';
 // backing store available when route modules invoke authorizedSiteHandler.
 // eslint-disable-next-line no-var
 var mockAuthorizedOptions: Array<Record<string, unknown>> | undefined;
-let mockKeyContext: { keyId: string; environment: 'live' | 'test' } | null;
+let mockKeyContext: { keyId: string; environment: 'live' | 'test'; maxToolTier?: 1 | 2 | 3 } | null;
 const mockRunDisplayTool = jest.fn();
 
 jest.mock('@sentry/nextjs', () => ({ captureException: jest.fn(), captureMessage: jest.fn() }));
@@ -77,7 +77,7 @@ function put(body: unknown, headers: Record<string, string> = { 'Idempotency-Key
 }
 
 beforeEach(() => {
-  mockKeyContext = { keyId: 'key_1', environment: 'live' };
+  mockKeyContext = { keyId: 'key_1', environment: 'live', maxToolTier: 2 };
   mockRunDisplayTool.mockReset().mockResolvedValue({
     status: 'answered',
     commandId: 'cmd_1',
@@ -149,6 +149,44 @@ describe('what the machine words never becomes a code', () => {
     expect(body.status).toBe(409);
     expect(['display_tool_failed', 'verify_failed']).toContain(body.code);
     expect(body.code === 'verify_failed').toBe(refusal.error === 'verify_failed');
+  });
+});
+
+describe("an api key's tool tier cap", () => {
+  it.each([[1 as const], [undefined]])('a write key capped at tier %s is refused the set', async (maxToolTier) => {
+    mockKeyContext = { keyId: 'key_1', environment: 'live', maxToolTier };
+
+    const res = await put({ displays: DISPLAYS });
+
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe('max_tool_tier_exceeded');
+    expect(mockRunDisplayTool).not.toHaveBeenCalled();
+  });
+
+  it.each([[2 as const], [3 as const]])('a write key at tier %i sets', async (maxToolTier) => {
+    mockKeyContext = { keyId: 'key_1', environment: 'live', maxToolTier };
+
+    const res = await put({ displays: DISPLAYS });
+
+    expect(res.status).toBe(200);
+    expect(mockRunDisplayTool).toHaveBeenCalledTimes(1);
+  });
+
+  it('a key capped at tier 1 still reads: both reads are tier 1', async () => {
+    mockKeyContext = { keyId: 'key_1', environment: 'live' };
+
+    const layout = await getLayout(createMockRequest(BASE), routeContext());
+    const modes = await getModes(createMockRequest(`${BASE}/modes`), routeContext());
+
+    expect([layout.status, modes.status]).toEqual([200, 200]);
+  });
+
+  it('a signed-in admin has no cap to meet', async () => {
+    mockKeyContext = null;
+
+    const res = await put({ displays: DISPLAYS });
+
+    expect(res.status).toBe(200);
   });
 });
 

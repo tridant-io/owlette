@@ -824,13 +824,13 @@ a refusal answers `error` with a `message`, and `displayId` when one display is 
 | `agent_lacks_tool` | the machine's agent is older than this tool |
 | `unsupported_on_platform` | macOS and Linux, for now |
 
-**from the API.** the same three tools are routes of their own, for a caller with an API key and no hoot. they need a plan with `owlette.control`, not `owlette.hoot`, and work with hoot switched off on the machine. an API key's `maxToolTier` does not apply to them:
+**from the API.** the same three tools are routes of their own, for a caller with an API key and no hoot. they need a plan with `owlette.control`, not `owlette.hoot`, and work with hoot switched off on the machine. an API key's [`maxToolTier`](/docs/api/authentication#tool-tiers) applies as it does to the tools, so the `PUT` needs a key at tier 2 or higher, else `403 max_tool_tier_exceeded`:
 
 | route | tool | key scope | who, signed in |
 |-------|------|-----------|----------------|
 | `GET /api/sites/{siteId}/machines/{machineId}/displays` | `get_display_layout` | `machine=<machineId>:read` | anyone who may view the machine |
 | `GET /api/sites/{siteId}/machines/{machineId}/displays/modes` | `get_display_modes` | `machine=<machineId>:read` | anyone who may view the machine |
-| `PUT /api/sites/{siteId}/machines/{machineId}/displays/modes` | `set_display_modes` | `machine=<machineId>:write` | site admin or owner |
+| `PUT /api/sites/{siteId}/machines/{machineId}/displays/modes` | `set_display_modes` | `machine=<machineId>:write`, `maxToolTier` 2 or higher | site admin or owner |
 
 each asks the machine and waits up to 45 seconds. the answer comes back as `data` with a `200`; a machine that has not answered yet gets a `202` with a `commandId` to poll on the [commands route](/docs/reference/agent-commands). the `PUT` takes `{ "displays": [...] }` with the entries above and an `Idempotency-Key`. the machine's refusals come back as problems carrying the same `code`, with `displayId` and `reverted`: `422` when the request does not fit the displays, `409` for the rest, and `display_tool_failed` for an answer with no code of its own. [errors](/docs/api/errors#displays) lists them and the [API reference](/docs/api) has the schemas.
 

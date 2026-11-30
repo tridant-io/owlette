@@ -9,11 +9,13 @@ import { NextResponse } from 'next/server';
 import { problem, problemFromError, ProblemType } from '@/lib/apiErrors';
 import { applyAuthDeprecations } from '@/app/api/_shared';
 import type { SiteHandlerContext, SiteRouteHandler } from '@/lib/authorizedHandler.server';
+import { normalizeMaxToolTier } from '@/lib/apiKeyTypes';
 import { Capability } from '@/lib/capabilities';
 import { withIdempotency } from '@/lib/idempotency';
 import { commandErrorToProblem } from '@/lib/machineCommandProblem';
 import { ExecuteMachineCommandError } from '@/lib/actions/executeMachineCommand.server';
 import { runDisplayTool, type DisplayTool, type DisplayToolOutcome } from '@/lib/actions/displayTools.server';
+import { toolTierOf } from '@/lib/mcp-tools';
 
 export interface DisplayRouteParams {
   [key: string]: string | undefined;
@@ -96,9 +98,30 @@ function outcomeResponse(outcome: DisplayToolOutcome, ctx: SiteHandlerContext): 
   });
 }
 
+/**
+ * a key runs a display tool up to its `maxToolTier`, as on the commands route:
+ * a route of its own must not open what the key's cap refuses there.
+ */
+function tierRefusal(tool: DisplayTool, ctx: SiteHandlerContext): NextResponse | null {
+  const key = ctx.auth.keyContext;
+  if (!key) return null;
+  const tier = toolTierOf(tool);
+  const maxToolTier = normalizeMaxToolTier(key.maxToolTier);
+  if (tier <= maxToolTier) return null;
+  return problem({
+    type: ProblemType.Forbidden,
+    title: 'forbidden',
+    status: 403,
+    detail: `this call is tier ${tier} and this api key's maxToolTier is ${maxToolTier}. the key's owner can raise it on the api keys page.`,
+    code: 'max_tool_tier_exceeded',
+  });
+}
+
 export function displayRoute(tool: DisplayTool, method: Method, path: string): SiteRouteHandler<DisplayRouteParams> {
   return async (request, ctx, routeContext) => {
     try {
+      const refusal = tierRefusal(tool, ctx);
+      if (refusal) return refusal;
       const { machineId } = await routeContext.params;
       const run = async (toolParams: Record<string, unknown>) => {
         try {

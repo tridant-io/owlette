@@ -8399,8 +8399,9 @@ paths:
 
         Requires `machine=<machineId>:write` and an idempotency key; a signed-in
         caller must be a site admin or owner. Needs a plan with
-        `owlette.control`. An API key's `maxToolTier` does not apply here; it
-        limits the commands route only.
+        `owlette.control`. An API key also needs `maxToolTier` 2 or higher, as
+        `set_display_modes` needs on the commands route, else 403
+        `max_tool_tier_exceeded`; the two reads are tier 1, which every key has.
 
         The server holds the request until the machine answers, usually within
         ten seconds and at most 45, so give the client a longer timeout than
