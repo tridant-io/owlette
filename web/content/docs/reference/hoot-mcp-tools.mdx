@@ -73,7 +73,7 @@ the process tools that run on the machine itself, such as `restart_process` and 
 |---|---|---|---|
 | `get_display_layout` | 1 | one machine | asks the machine for every display connected now and how each is set: resolution, refresh rate, scaling, rotation, position, primary and what it mirrors. always a list. the machine must be online |
 | `get_display_modes` | 1 | one machine | asks the machine what each connected display supports: every resolution with its refresh rates, and its scaling options, under the display ids `get_display_layout` returns. the machine must be online |
-| `set_display_modes` | 2 | one machine | sets resolution, refresh rate and scale on one or more displays as one change. the machine checks every display took its mode, keeps and stores the result, or puts the previous configuration back and names the display that failed. needs restore turned on for the machine |
+| `set_display_modes` | 2 | one machine | sets resolution, refresh rate and scale on one or more displays as one change. the machine checks every display took its mode, keeps the result (a Windows machine also stores it as its layout), or puts the previous configuration back and names the display that failed. needs restore turned on for the machine |
 | `get_saved_display_layout` | 1 | one machine | reads the layout owlette restores the machine's displays to, and whether auto-restore is on or paused. it is not the monitors connected now. shows at most 32 monitors |
 | `get_site_display_settings` | 1 | nothing | reads whether the site's machines keep their screen and lock awake. a site setting, so only a machine allowed on every machine of the site can read it |
 

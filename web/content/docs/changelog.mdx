@@ -12,7 +12,8 @@ tocDepth: 2
 
 - hoot, hoot mcp and the API can read every display a machine has connected (`get_display_layout`) and the resolutions, refresh rates and scales each one supports (`get_display_modes`). Windows and macOS for now. [more](https://owlette.app/docs/reference/hoot-tools#get_display_layout)
 - on a Mac, `get_display_layout` and `get_display_modes` give sizes in points with the pixel size beside them, and say which modes are HiDPI and whether a display is asleep. [more](https://owlette.app/docs/reference/hoot-tools#get_display_layout)
-- hoot, hoot mcp and the API can set the resolution, refresh rate and scale of several displays in one call (`set_display_modes`). the machine checks the change itself: it keeps and stores it, or puts the previous configuration back and names the display that failed. Windows for now. [more](https://owlette.app/docs/reference/hoot-tools#set_display_modes)
+- hoot, hoot mcp and the API can set the resolution, refresh rate and scale of several displays in one call (`set_display_modes`). the machine checks the change itself: it keeps and stores it, or puts the previous configuration back and names the display that failed. Windows and macOS for now. [more](https://owlette.app/docs/reference/hoot-tools#set_display_modes)
+- on a Mac, `set_display_modes` takes sizes in points and a scale of 100 or 200, and leaves the arrangement and the keeping of the mode to macOS; owlette stores no layout for a Mac. [more](https://owlette.app/docs/reference/hoot-tools#set_display_modes)
 - the API has routes for a machine's displays that need no hoot: `GET .../displays`, `GET .../displays/modes` and `PUT .../displays/modes`. [more](https://owlette.app/docs/api)
 
 ### fixed

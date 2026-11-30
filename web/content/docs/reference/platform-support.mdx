@@ -48,7 +48,7 @@ how to install each one is in [installation](/docs/agent/installation). the dash
 | **[software deployments](/docs/dashboard/deployments)** | yes | no | no |
 | **installed software list** | yes | yes (application bundles) | yes (`dpkg` packages) |
 | **uninstall** | yes | yes (removes the application bundle) | no |
-| **[hoot](/docs/dashboard/hoot) tools** | all 55 | 13 refused, plus `run_python` and `set_display_modes` | 13 refused, plus `run_python` and the three display tools |
+| **[hoot](/docs/dashboard/hoot) tools** | all 55 | 13 refused, plus `run_python` | 13 refused, plus `run_python` and the three display tools |
 | **[hoot mcp](/docs/agent/hoot-mcp)** (an AI agent here acting on other machines) | yes | yes | no — it can still be acted on |
 | **on-screen notifications** | yes | through the owlette app | through the owlette app |
 
@@ -110,7 +110,7 @@ a threshold [alert rule](/docs/dashboard/admin/email-alerts#threshold-alert-rule
 
 **keep screens awake** works on all three. the agent's service holds off sleep — system sleep through a power request on Windows, display and system idle sleep through power assertions on macOS, sleep and idle through a systemd inhibitor on Linux — and the owlette app holds the signed-in session's half: the display and the screensaver on Windows, a display assertion on macOS, the GNOME session's idle inhibit on Linux. the session half needs the app running.
 
-**displays.** the display panel's layout, drift detection, auto-restore and remote apply are Windows only. a Mac or Linux machine reports no layout, and an apply sent to one fails. hoot and the API can still read a Mac's displays and the modes each supports, with [`get_display_layout`](/docs/reference/hoot-tools#get_display_layout) and [`get_display_modes`](/docs/reference/hoot-tools#get_display_modes); setting them is Windows only for now.
+**displays.** the display panel's layout, drift detection, auto-restore and remote apply are Windows only. a Mac or Linux machine reports no layout, and an apply sent to one fails. hoot and the API can still read a Mac's displays and the modes each supports, and set them, with [`get_display_layout`](/docs/reference/hoot-tools#get_display_layout), [`get_display_modes`](/docs/reference/hoot-tools#get_display_modes) and [`set_display_modes`](/docs/reference/hoot-tools#set_display_modes); macOS is asked to keep the mode, and owlette stores no layout for a Mac.
 
 ---
 
@@ -156,7 +156,7 @@ the model is offered every tool on every machine, and the agent refuses what its
 
 `configure_gpu_tdr`, `manage_windows_update`, `suppress_setup_screens`, `manage_notifications`, `configure_power_plan`, `manage_scheduled_task`, `network_reset`, `registry_operation`, `clean_disk_space`, `get_event_logs_filtered`, `manage_windows_feature`, `run_powershell`, `execute_script`
 
-`run_python`, and `run_command` with `user_session: true`, are refused too. the read tools, process control, files, `run_command` with its own allow-list, service control through `systemctl` and `launchctl`, and the system log through `journalctl` and `log show` all work. with nobody signed in, hoot still works, because its tools run in the service; only the tools the owlette app carries out — `show_notification`, and `capture_screenshot` on a Mac — need someone's session, and so do the two display reads, which answer `display_enumeration_failed` without one. the [hoot tools reference](/docs/reference/hoot-tools#platforms) has the per-tool detail.
+`run_python`, and `run_command` with `user_session: true`, are refused too. the read tools, process control, files, `run_command` with its own allow-list, service control through `systemctl` and `launchctl`, and the system log through `journalctl` and `log show` all work. with nobody signed in, hoot still works, because its tools run in the service; only the tools the owlette app carries out — `show_notification`, and `capture_screenshot` on a Mac — need someone's session, and so do the display tools: without one the two reads answer `display_enumeration_failed`, and so does the set on a Mac. the [hoot tools reference](/docs/reference/hoot-tools#platforms) has the per-tool detail.
 
 **[hoot mcp](/docs/agent/hoot-mcp)**, which lets an AI agent on one machine use hoot's tools on the site's other machines, runs on the acting machine on Windows and macOS. a Linux machine cannot act through it yet, and the desktop app there has no **hoot mcp** page in **settings**, but it can be one of the machines acted on.
 

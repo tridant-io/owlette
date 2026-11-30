@@ -7451,7 +7451,7 @@ paths:
         (tier 2) takes `tool_params.displays`, one entry per display with a
         `display_id` and any of `width` and `height`, `refresh_hz` and
         `scale_pct`, and sets them as one change that the machine checks and
-        puts back by itself when it did not take. Windows for now. The answer
+        puts back by itself when it did not take. Windows and macOS for now. The answer
         is the JSON string in the command's `result`; its fields and errors are
         in [hoot tools](/docs/reference/hoot-tools#set_display_modes). The same
         three are routes of their own, which need no hoot and answer in the
@@ -8382,20 +8382,25 @@ paths:
         Sets one or more displays as one change, and has the machine check it
         (hoot's `set_display_modes` tool). The machine refuses any mode a
         display does not list before changing anything, applies the whole
-        batch, reads every display back, and then keeps and stores the result
-        as the machine's stored layout, so auto-restore keeps it. If a display
+        batch, reads every display back, and then keeps the result; a Windows
+        machine also stores it as its stored layout, so auto-restore keeps it. If a display
         did not take its mode the machine puts the previous configuration back
         by itself, and the `409` names the display (`displayId`) and says
         whether it was put back (`reverted`). Nobody has to confirm the change.
         The machine cannot tell that a panel shows "no signal", so use only
         modes `GET .../displays/modes` lists.
 
-        A field left out of an entry keeps its current value. A size change
-        moves the neighbouring displays to stay edge to edge, which needs the
-        displays in one row or one column. Rotation, position and the primary
-        display are not set here. Windows for now, and display restore has to
-        be on for the machine (`PUT .../display-layout` with
+        A field left out of an entry keeps its current value. On Windows a size
+        change moves the neighbouring displays to stay edge to edge, which needs
+        the displays in one row or one column. Rotation, position and the primary
+        display are not set here. Windows and macOS for now, and display restore
+        has to be on for the machine (`PUT .../display-layout` with
         `op: set_remote_apply`).
+
+        On macOS sizes are in points and `scale_pct` is 100 or 200, the 1x or
+        the HiDPI mode of the size. Everything is checked before the change,
+        macOS keeps the arrangement and is asked to keep the mode, and no layout
+        is stored: `layoutStored` is always false.
 
         Requires `machine=<machineId>:write` and an idempotency key; a signed-in
         caller must be a site admin or owner. Needs a plan with
@@ -8459,9 +8464,9 @@ paths:
             `unsupported_mode` (the detail lists the rates the display does list),
             `unsupported_scale`, `duplicate_display` or `invalid_request`.
             `displayId` names the display. Nothing was changed, with one
-            exception: a `scale_pct` sent with a new resolution is checked once
-            that resolution is in place, so its `unsupported_scale` comes with
-            `reverted: true`.
+            exception on Windows: a `scale_pct` sent with a new resolution is
+            checked once that resolution is in place, so its `unsupported_scale`
+            comes with `reverted: true`.
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/ProblemDetails' }
@@ -8474,9 +8479,10 @@ paths:
             `machine_offline` (nothing was queued), or the machine's own refusal:
             `displays_disabled`, `display_enumeration_failed` (nobody is signed in
             at the console, or the driver did not answer), `agent_lacks_tool` (the
-            agent is older than this), `unsupported_on_platform` (macOS and Linux,
-            for now), `display_tool_failed` (the machine could not answer; the
-            detail says why), `restore_off`, `display_mirrored`, `hdr_active`, `layout_ambiguous`,
+            agent is older than this), `unsupported_on_platform` (Linux, for
+            now), `display_tool_failed` (the machine could not answer; the
+            detail says why), `restore_off`, `display_mirrored`, `display_asleep`
+            (macOS), `hdr_active`, `layout_ambiguous`,
             `mosaic_active`, `apply_in_progress`, `display_cooldown`, or a change that
             did not take and was put back: `verify_failed`, `scale_failed`,
             `apply_failed`, `commit_failed`, `apply_timeout`, `helper_failed`.
@@ -13856,8 +13862,8 @@ components:
             additionalProperties: false
             properties:
               display_id: { type: string, description: A displayId from `GET .../displays`. }
-              width: { type: integer, minimum: 1, description: Goes with `height`. }
-              height: { type: integer, minimum: 1, description: Goes with `width`. }
+              width: { type: integer, minimum: 1, description: Goes with `height`. In points on macOS. }
+              height: { type: integer, minimum: 1, description: Goes with `width`. In points on macOS. }
               refresh_hz:
                 type: number
                 exclusiveMinimum: 0
@@ -13865,13 +13871,13 @@ components:
               scale_pct:
                 type: integer
                 minimum: 1
-                description: A scale from the display's `scalePcts`. A new resolution has a range of its own.
+                description: A scale from the display's `scalePcts`. On Windows a new resolution has a range of its own. On macOS 100 or 200.
 
     SetDisplayModesResult:
       type: object
       required: [platform, displays, layoutStored]
       properties:
-        platform: { type: string, enum: [windows] }
+        platform: { type: string, enum: [windows, macos] }
         displays:
           type: array
           description: Each named display as it reads back after the change.
@@ -13889,9 +13895,12 @@ components:
                 properties:
                   x: { type: integer }
                   y: { type: integer }
+              pixelWidth: { type: integer, description: macOS. The pixels the mode renders across. }
+              pixelHeight: { type: integer, description: macOS. The pixels the mode renders down. }
+              hidpi: { type: boolean, description: macOS. The mode renders more pixels than its size in points. }
         layoutStored:
           type: boolean
-          description: Whether the change became the machine's stored layout in the cloud.
+          description: Whether the change became the machine's stored layout in the cloud. Always false on macOS.
         layoutNote: { type: string, description: Why not, when it did not. }
 
     DisplayLayoutOperationResult:

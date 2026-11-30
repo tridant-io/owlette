@@ -318,13 +318,14 @@ hoot could not start a reply: `503` when the pinned machine is offline or no mac
 |---|---:|---|
 | <span id="display_not_connected" />`display_not_connected` | 422 | the display is not connected now. read the displays again: an id changes when a cable moves to another port |
 | <span id="unsupported_mode" />`unsupported_mode` | 422 | the display does not list that resolution, or that refresh rate at that resolution. the detail lists the rates it does |
-| <span id="unsupported_scale" />`unsupported_scale` | 422 | the scale is not one the display is offered at that resolution. with a new resolution in the same entry it is found out after the change, which is then put back |
+| <span id="unsupported_scale" />`unsupported_scale` | 422 | the scale is not one the display is offered at that resolution. with a new resolution in the same entry it is found out after the change, which is then put back; on macOS it is refused before anything changes |
 | <span id="duplicate_display" />`duplicate_display` | 422 | a display is named twice |
 | <span id="invalid_request" />`invalid_request` | 422 | an entry names one side of a resolution, or nothing to change |
-| <span id="restore_off" />`restore_off` | 409 | restore is off for the machine. an admin turns it on in the machine's displays panel, or with `op: set_remote_apply` on `PUT .../display-layout` |
+| <span id="restore_off" />`restore_off` | 409 | restore is off for the machine. an admin turns it on in the machine's displays panel, or with `op: set_remote_apply` on `PUT .../display-layout`. on a Mac the panel's test does not run, so restore is turned on without it |
 | <span id="displays_disabled" />`displays_disabled` | 409 | `displays.enabled` is `false` in the machine's config |
 | <span id="display_enumeration_failed" />`display_enumeration_failed` | 409 | the machine could not list its displays: nobody is signed in at the console, or the display driver did not answer. on macOS, nobody signed in or an error from CoreGraphics |
-| <span id="display_mirrored" />`display_mirrored` | 409 | the display mirrors another one |
+| <span id="display_mirrored" />`display_mirrored` | 409 | the display mirrors another one, or on macOS is in a mirror set |
+| <span id="display_asleep" />`display_asleep` | 409 | macOS. the display is asleep |
 | <span id="hdr_active" />`hdr_active` | 409 | the display has HDR on |
 | <span id="layout_ambiguous" />`layout_ambiguous` | 409 | a size change would move the neighbours, and the displays are neither one row nor one column |
 | <span id="mosaic_active" />`mosaic_active` | 409 | NVIDIA Mosaic is on |
@@ -332,12 +333,12 @@ hoot could not start a reply: `503` when the pinned machine is offline or no mac
 | <span id="display_cooldown" />`display_cooldown` | 409 | the displays were changed in the last 10 seconds. the detail says how long to wait |
 | <span id="verify_failed" />`verify_failed` | 409 | a display came up in another mode, or Windows moved one. the detail names it |
 | <span id="scale_failed" />`scale_failed` | 409 | Windows refused the scale, or did not report it back |
-| <span id="apply_failed" />`apply_failed` | 409 | Windows refused the change |
-| <span id="commit_failed" />`commit_failed` | 409 | the change took but Windows would not save it |
+| <span id="apply_failed" />`apply_failed` | 409 | Windows or macOS refused the change |
+| <span id="commit_failed" />`commit_failed` | 409 | the change took but Windows or macOS would not save it |
 | <span id="apply_timeout" />`apply_timeout` | 409 | Windows did not answer the change in time |
 | <span id="helper_failed" />`helper_failed` | 409 | the agent could not run the change in the signed-in session, or lost touch with it part-way |
 | <span id="agent_lacks_tool" />`agent_lacks_tool` | 409 | the machine's agent is older than this. update it |
-| <span id="unsupported_on_platform" />`unsupported_on_platform` | 409 | Linux, for now, and macOS for `PUT .../displays/modes` |
+| <span id="unsupported_on_platform" />`unsupported_on_platform` | 409 | Linux, for now |
 | <span id="display_tool_failed" />`display_tool_failed` | 409 | the machine could not answer, for a reason with no code of its own. the detail says why |
 
 ## swoop codes

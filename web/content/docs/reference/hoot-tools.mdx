@@ -56,7 +56,7 @@ the tool list is not filtered by operating system. a call to a tool the machine'
 
 two more paths need the Windows user-session runner and are refused off Windows with an error that starts `unsupported_on_platform: user-session execution`: `run_python`, and `run_command` or `run_powershell` with `user_session: true`.
 
-the display tools are not on every platform yet. `get_display_layout` and `get_display_modes` work on Windows and macOS and answer `unsupported_on_platform` on Linux. `set_display_modes` works on Windows only and answers `unsupported_on_platform` on macOS and Linux.
+the three display tools, `get_display_layout`, `get_display_modes` and `set_display_modes`, work on Windows and macOS for now and answer `unsupported_on_platform` on Linux.
 
 **on macOS and Linux, differently.** these run on all three platforms, with a macOS or Linux backend that behaves differently from Windows:
 
@@ -73,6 +73,7 @@ the display tools are not on every platform yet. `get_display_layout` and `get_d
 | `manage_process` | its own never-kill list, see [tier 2 blocklists](#tier-2-blocklists) | same as macOS |
 | `get_display_layout` | sizes and positions in points, with the pixel size, `hidpi` and `asleep` beside them, see [`get_display_layout`](#get_display_layout) | not available yet |
 | `get_display_modes` | HiDPI is part of each mode, see [`get_display_modes`](#get_display_modes) | not available yet |
+| `set_display_modes` | sizes in points and a scale of `100` or `200`; macOS keeps the arrangement and is asked to keep the mode, and owlette stores no layout, see [`set_display_modes`](#set_display_modes) | not available yet |
 
 on macOS and Linux the agent runs as root with no display of its own, so `show_notification` and, on macOS, `capture_screenshot` are jobs for the owlette app running in the signed-in session. when the app is not running they return `desktop_not_running`. the [platform support](/docs/reference/platform-support) page covers the rest of the agent.
 
@@ -125,7 +126,7 @@ web hoot chooses an execution path by tool name in `web/lib/hoot-utils.server.ts
 | `get_event_logs_filtered` | 2 | Firestore `mcp_tool_call` | not exposed | Windows only |
 | `manage_windows_feature` | 2 | Firestore `mcp_tool_call` | not exposed | Windows only |
 | `show_notification` | 2 | Firestore `mcp_tool_call` | not exposed | differs |
-| `set_display_modes` | 2 | Firestore `mcp_tool_call` | not exposed | Windows only for now |
+| `set_display_modes` | 2 | Firestore `mcp_tool_call` | not exposed | Windows and macOS for now |
 | `create_talon` | 2 | server-side | not exposed | n/a (server) |
 | `set_talon_enabled` | 2 | server-side | not exposed | n/a (server) |
 | `run_command` | 3 | Firestore `mcp_tool_call` | not exposed | differs; `user_session` Windows only |
@@ -773,7 +774,7 @@ on Windows, `toast` is a subtle corner notification and `modal` uses `msg.exe` t
 
 ### set_display_modes
 
-sets the resolution, refresh rate and scale of one or more displays as one change, and checks the result itself. nobody has to confirm it, so it works on a machine nobody is looking at. Windows only for now.
+sets the resolution, refresh rate and scale of one or more displays as one change, and checks the result itself. nobody has to confirm it, so it works on a machine nobody is looking at. Windows and macOS for now; the steps below are Windows', and **on macOS** further down says what a Mac does differently.
 
 | parameter | type | required | description |
 |-----------|------|----------|-------------|
@@ -784,9 +785,9 @@ each entry:
 | field | type | required | description |
 |-------|------|----------|-------------|
 | `display_id` | string | **yes** | the `displayId` [`get_display_layout`](#get_display_layout) gives the display |
-| `width`, `height` | number | no | a resolution [`get_display_modes`](#get_display_modes) lists for it, in the panel's own orientation. both or neither |
+| `width`, `height` | number | no | a resolution [`get_display_modes`](#get_display_modes) lists for it, in the panel's own orientation; in points on macOS. both or neither |
 | `refresh_hz` | number | no | a refresh rate listed for that resolution. a whole number has to be listed itself; `59.94` means the rate listed just under it |
-| `scale_pct` | number | no | a scale from the display's `scalePcts`. a new resolution has a scale range of its own, read once the resolution is in place |
+| `scale_pct` | number | no | a scale from the display's `scalePcts`. on Windows a new resolution has a scale range of its own, read once the resolution is in place. on macOS `100` or `200` |
 
 a field left out keeps its current value, and an entry has to name at least one. a resolution without a `refresh_hz` keeps the current rate, and is refused when the display does not list that rate at the new size.
 
@@ -806,30 +807,44 @@ the machine cannot tell that a panel shows "no signal": Windows reports a mode a
 
 **the stored layout.** a display the call named is stored as it reads back afterwards, not as it was asked for. every other stored display keeps its stored mode, and takes a new position only when the change moved it. with no layout stored yet, the whole arrangement is stored and auto-restore is left off, as storing one from the dashboard leaves it. `capturedBy` is who queued the call, as the audit log names them: `apiKey:<keyId>` or `user:<uid>` through the API, `machine:<machineId>` through hoot mcp, `cortex:user_<uid>` from a hoot chat, and `system:<name>` from a talon or a follow-up. nothing is stored when the change did not take, and a first layout is not stored while two displays mirror each other. when the machine could not reach the cloud, the layout is saved on the machine and synced later. `layoutNote` says which.
 
-**returns**: `platform`, `displays` (one per entry, as read back: `displayId`, `width`, `height`, `refreshHz`, `scalePct`, `position`), `layoutStored`, and `layoutNote` when the layout was not stored.
+**on macOS.** the contract is the same and the mechanics are macOS's own:
+
+- `width` and `height` are in points, as [`get_display_modes`](#get_display_modes) lists them there, and `scale_pct` is `100` or `200`: it picks the 1x or the HiDPI mode of that size. a field left out keeps its current value, so a size that is not offered at the display's current scale is refused with `unsupported_scale`, and the message says which scales it is offered at. a `refresh_hz` has to be a rate listed for that size and scale, written as it is listed, e.g. `60` or `59.94`.
+- every entry is checked against the display's mode list before anything changes, the scale too: on macOS a scale is part of a listed mode, so nothing is found out after the change.
+- the whole batch goes to macOS as one display configuration for the login session. the agent then reads every named display back, and only when each reads the mode asked for does it ask macOS to keep the configuration permanently. a display that came up in another mode, or a configuration macOS would not keep, puts the previous modes back in one configuration and the error says so.
+- macOS keeps the arrangement, as it does when a resolution is picked in System Settings. the agent places nothing, so there is no `layout_ambiguous` on a Mac.
+- owlette stores no layout for a Mac and has no auto-restore there: `layoutStored` is always `false` and `layoutNote` says so. the agent asks macOS to keep the mode as a permanent configuration.
+- a display that is asleep is refused with `display_asleep`, and a display in a mirror set with `display_mirrored`, whichever side of the set it is. with nobody signed in at the console the call answers `display_enumeration_failed`, as the reads do.
+- the switch is the same one, `displays.remoteApplyEnabled`, off by default. on a Mac it is turned on with **enable restore** in the machine's [displays panel](/docs/dashboard/displays) or with `op: set_remote_apply` on `PUT .../display-layout`. the panel's **test** only runs on Windows, so there is nothing to pass first, and `restore_off` says so.
+
+what has been checked on hardware is narrow. the display configuration this is built on was run on one Mac, on its built-in panel, from the agent's own context: the mode took, and outlived the process that made it. the tool itself has not yet changed a real display. an external display, a mirror set, a display that is asleep, a panel that cannot show a mode, and what macOS brings back for the signed-in user after a logout or a restart have not been checked.
+
+**returns**: `platform`, `displays` (one per entry, as read back: `displayId`, `width`, `height`, `refreshHz`, `scalePct`, `position`, and on macOS `pixelWidth`, `pixelHeight` and `hidpi`), `layoutStored`, and `layoutNote` when the layout was not stored.
 
 a refusal answers `error` with a `message`, and `displayId` when one display is the cause:
 
 | error | when |
 |-------|------|
-| `restore_off` | restore is not turned on for the machine. an admin runs **test** and turns restore on in the machine's displays panel, or sends `set_remote_apply` to the display-layout route |
+| `restore_off` | restore is not turned on for the machine. an admin runs **test** and turns restore on in the machine's displays panel, or sends `set_remote_apply` to the display-layout route. on a Mac the test does not run, so restore is turned on without it |
 | `displays_disabled` | `displays.enabled` is `false` in the machine's config |
 | `invalid_request`, `duplicate_display` | the call is malformed, or names a display twice |
 | `display_not_connected` | the display is not connected now |
 | `unsupported_mode` | the display does not list that resolution, or that refresh rate at that resolution. the message lists the rates it does |
-| `unsupported_scale` | the scale is not one Windows offers the display at that resolution. the message lists the ones it does |
-| `display_mirrored` | the display mirrors another one |
+| `unsupported_scale` | the scale is not one Windows offers the display at that resolution, or on macOS the size is not offered at that scale. the message lists the ones it does |
+| `display_mirrored` | the display mirrors another one, or on macOS is in a mirror set |
+| `display_asleep` | macOS. the display is asleep |
+| `display_enumeration_failed` | macOS. nobody is signed in at the console, or macOS did not list its displays |
 | `hdr_active` | the display has HDR on, and its resolution and refresh rate are not changed while it is |
 | `layout_ambiguous` | a size change would move the neighbours, and the displays are neither one row nor one column |
 | `mosaic_active` | NVIDIA Mosaic is on |
 | `apply_in_progress`, `display_cooldown` | a restore is waiting for **keep**, or a call changed the displays in the last 10 seconds. a refusal that changed nothing starts no wait |
 | `verify_failed` | a display came up in another mode, or Windows moved one somewhere else. put back |
 | `scale_failed` | Windows refused the scale, or did not report it back. put back |
-| `apply_failed`, `commit_failed`, `apply_timeout` | Windows refused the change, would not save it, or did not answer. put back |
+| `apply_failed`, `commit_failed`, `apply_timeout` | Windows or macOS refused the change or would not save it, or Windows did not answer. put back |
 | `helper_failed`, `ipc_failure` | the agent could not run the change in the signed-in session, or lost touch with it part-way. `reverted` says where that left the displays, and is absent when nothing had been changed |
 | `query_failed`, `snapshot_failed`, `post_verify_query_failed`, `bad_request`, `unexpected` | Windows would not report its configuration, or something else went wrong on the machine |
 | `agent_lacks_tool` | the machine's agent is older than this tool |
-| `unsupported_on_platform` | macOS and Linux, for now |
+| `unsupported_on_platform` | Linux, for now |
 
 **from the API.** the same three tools are routes of their own, for a caller with an API key and no hoot. they need a plan with `owlette.control`, not `owlette.hoot`, and work with hoot switched off on the machine. an API key's [`maxToolTier`](/docs/api/authentication#tool-tiers) applies as it does to the tools, so the `PUT` needs a key at tier 2 or higher, else `403 max_tool_tier_exceeded`:
 

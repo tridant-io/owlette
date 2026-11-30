@@ -1,13 +1,15 @@
-"""hoot's two display reads on macos.
+"""hoot's display tools on macos: the two reads, and the set.
 
 coregraphics is a stand-in that answers the calls display_macos makes, so
 every test here runs on all three ci legs and none of them reads a real
-display. the stand-in keeps every reference it hands out until that same
-reference is released: a read that leaks one, or releases one it was only
-lent, fails, since the agent that makes these calls runs for weeks.
+display, and none changes one: the stand-in's displays are its own. it keeps
+every reference it hands out until that same reference is released: a call
+that leaks one, or releases one it was only lent, fails, since the agent that
+makes these calls runs for weeks.
 """
 
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -16,10 +18,13 @@ import display_macos
 import display_tools
 import mcp_tools
 import osadapter
+import shared_utils
 
 BUILT_IN = '37D8832A-2D66-02CA-B9F7-8F30A301B230'
 EXTERNAL = '5B0A6F1E-93C4-4D7A-8E21-0C6D2F4A9B17'
 LIST_CALL = 'CGGetOnlineDisplayList'
+BEGIN_CALL = 'CGBeginDisplayConfiguration'
+FOR_SESSION, PERMANENTLY = 1, 2
 
 
 def mode(width, height, hz=60.0, scale=1, usable=True):
@@ -50,6 +55,14 @@ class Quartz:
         self.mode_options = object()
         self.calls = []
         self.held = []
+        self.remote_apply = True
+        self.completed = []        # (option, {display: its mode}) for every complete call
+        self.complete_errors = []  # what each complete call answers or raises, in order; 0 once spent
+        self.configure_error = 0
+        self.lands = None          # (display, mode) -> the mode it comes up in instead
+        self.changes_on_error = False  # a complete call that errors and changes the displays anyway
+        self.stale_reads = 0       # how many reads after a change still answer the old mode
+        self._stale, self._old = 0, {}
 
     def _display(self, number):
         return next(d for d in self.displays if d.id == number)
@@ -100,6 +113,9 @@ class Quartz:
         self._release(reference)
 
     def _CGDisplayCopyDisplayMode(self, number):
+        if self._stale and number in self._old:
+            self._stale -= 1
+            return self._hold(self._old[number])
         return self._hold(self._display(number).mode)
 
     def _CGDisplayCopyAllDisplayModes(self, number, options):
@@ -151,6 +167,42 @@ class Quartz:
     def _CGDisplayIsAsleep(self, number):
         return int(self._display(number).asleep)
 
+    def _CGDisplayIsInMirrorSet(self, number):
+        return int(bool(self._display(number).mirrors)
+                   or any(d.mirrors == number for d in self.displays))
+
+    def _CGBeginDisplayConfiguration(self, config):
+        self.pending = {}
+        config._obj.value = 1
+        return 0
+
+    def _CGConfigureDisplayWithDisplayMode(self, config, number, m, options):
+        # a mode read out of a list is only lent, and dies with the list
+        assert any(m is kept or (type(kept) is list and any(m is lent for lent in kept))
+                   for kept in self.held), 'configured a mode whose list was already released'
+        if self.configure_error:
+            return self.configure_error
+        self.pending[number] = m
+        return 0
+
+    def _CGCancelDisplayConfiguration(self, config):
+        self.pending = None
+        return 0
+
+    def _CGCompleteDisplayConfiguration(self, config, option):
+        self.completed.append((option, {
+            number: (m.width, m.height, m.pixel_width // m.width * 100, m.hz)
+            for number, m in self.pending.items()}))
+        error = self.complete_errors.pop(0) if self.complete_errors else 0
+        if isinstance(error, Exception):
+            raise error
+        if not error or self.changes_on_error:
+            self._old = {number: self._display(number).mode for number in self.pending}
+            self._stale = self.stale_reads
+            for number, m in self.pending.items():
+                self._display(number).mode = self.lands(number, m) if self.lands else m
+        return error
+
     def _CGDisplayMirrorsDisplay(self, number):
         return self._display(number).mirrors
 
@@ -164,6 +216,12 @@ def mac(monkeypatch):
     monkeypatch.setattr(osadapter, 'console_user', lambda: quartz.user)
     monkeypatch.setattr(sys, 'platform', 'darwin')
     monkeypatch.setattr(display_macos, '_frameworks', lambda: quartz)
+    monkeypatch.setattr(display_macos, '_SETTLE_SECONDS', 0)
+    monkeypatch.setattr(display_macos, '_last_change', float('-inf'))
+    monkeypatch.setattr(
+        shared_utils, 'read_config',
+        lambda keys=None, *args, **kwargs:
+        quartz.remote_apply if keys == ['displays', 'remoteApplyEnabled'] else None)
     yield quartz
     assert quartz.held == [], 'a coregraphics reference was copied and never released'
 
@@ -393,6 +451,409 @@ def test_both_reads_are_dispatched_by_name_on_a_mac(mac):
 
     assert layout['monitors'][0]['displayId'] == BUILT_IN
     assert modes['displays'][0]['displayId'] == BUILT_IN
+
+
+# ─── set_display_modes ──────────────────────────────────────────────────────
+
+
+def panel(**over):
+    """The built-in panel with the modes a change can pick between."""
+    is_in = mode(1710, 1107, scale=2)
+    return display(1, BUILT_IN, is_in, builtin=True, **{'modes': [
+        mode(2880, 1864), mode(1920, 1200, scale=2), mode(1920, 1200), is_in,
+        mode(1440, 932, scale=2), mode(640, 480, usable=False),
+    ], **over})
+
+
+def external(**over):
+    is_in = mode(2560, 1440)
+    return display(2, EXTERNAL, is_in, x=1710, **{'modes': [
+        mode(2560, 1440, hz=144.0), is_in, mode(2560, 1440, hz=59.94005994),
+        mode(1920, 1080, hz=60.0), mode(1920, 1080, hz=50.0),
+    ], **over})
+
+
+@pytest.fixture
+def audit():
+    """A firebase client that keeps what it was asked to log."""
+    logged = []
+    client = SimpleNamespace(
+        logged=logged,
+        log_event=lambda **event: logged.append(event),
+        send_display_alert=lambda action, data: None)
+    return client
+
+
+def set_modes(*entries, **kwargs):
+    return display_tools.set_modes({'displays': list(entries)}, **kwargs)
+
+
+def test_one_display_is_set_for_the_session_read_back_and_only_then_kept(mac):
+    mac.displays = [panel()]
+
+    result = set_modes({'display_id': BUILT_IN, 'width': 1920, 'height': 1200})
+
+    assert result == {
+        'platform': 'macos',
+        'displays': [{
+            'displayId': BUILT_IN, 'width': 1920, 'height': 1200, 'refreshHz': 60,
+            'scalePct': 200, 'position': {'x': 0, 'y': 0},
+            'pixelWidth': 3840, 'pixelHeight': 2400, 'hidpi': True,
+        }],
+        'layoutStored': False,
+        'layoutNote': 'macos is asked to keep the mode itself; owlette stores no layout '
+                      'for a mac and has no auto-restore there',
+    }
+    assert mac.completed == [
+        (FOR_SESSION, {1: (1920, 1200, 200, 60.0)}),
+        (PERMANENTLY, {1: (1920, 1200, 200, 60.0)}),
+    ]
+
+
+def test_two_displays_change_in_one_transaction(mac):
+    mac.displays = [panel(), external()]
+
+    result = set_modes(
+        {'display_id': EXTERNAL, 'width': 1920, 'height': 1080},
+        {'display_id': BUILT_IN, 'width': 1440, 'height': 932})
+
+    both = {2: (1920, 1080, 100, 60.0), 1: (1440, 932, 200, 60.0)}
+    assert mac.completed == [(FOR_SESSION, both), (PERMANENTLY, both)]
+    assert [(d['displayId'], d['width'], d['position']) for d in result['displays']] == [
+        (EXTERNAL, 1920, {'x': 1710, 'y': 0}), (BUILT_IN, 1440, {'x': 0, 'y': 0}),
+    ]
+
+
+def test_a_refresh_rate_alone_keeps_the_size_and_scale(mac):
+    mac.displays = [panel(), external()]
+
+    (changed,) = set_modes({'display_id': EXTERNAL, 'refresh_hz': 144})['displays']
+
+    assert (changed['width'], changed['height'], changed['refreshHz']) == (2560, 1440, 144)
+    assert mac.completed[0] == (FOR_SESSION, {2: (2560, 1440, 100, 144.0)})
+
+
+@pytest.mark.parametrize('was,asked', [(200, 100), (100, 200)])
+def test_a_scale_alone_picks_the_other_variant_of_the_same_size(mac, was, asked):
+    mac.displays = [panel()]
+    mac.displays[0].mode = next(
+        m for m in mac.displays[0].modes
+        if (m.width, m.pixel_width) == (1920, 1920 * was // 100))
+
+    (changed,) = set_modes({'display_id': BUILT_IN, 'scale_pct': asked})['displays']
+
+    assert (changed['width'], changed['height']) == (1920, 1200)
+    assert (changed['scalePct'], changed['pixelWidth'], changed['hidpi']) == (
+        asked, 1920 * asked // 100, asked == 200)
+
+
+def test_a_request_for_the_mode_already_set_changes_nothing(mac):
+    mac.displays = [panel()]
+
+    result = set_modes({'display_id': BUILT_IN, 'width': 1710, 'height': 1107, 'scale_pct': 200})
+
+    assert result['displays'][0]['width'] == 1710
+    assert BEGIN_CALL not in mac.calls
+
+
+def test_one_bad_entry_refuses_the_whole_call_before_anything_changes(mac):
+    mac.displays = [panel(), external()]
+
+    result = set_modes(
+        {'display_id': BUILT_IN, 'width': 1920, 'height': 1200},
+        {'display_id': EXTERNAL, 'width': 3840, 'height': 2160})
+
+    assert result['error'] == 'unsupported_mode'
+    assert result['displayId'] == EXTERNAL
+    assert '2560x1440, 1920x1080' in result['message']
+    assert 'reverted' not in result
+    assert BEGIN_CALL not in mac.calls
+
+
+def test_a_display_that_is_not_connected_is_refused_by_name(mac):
+    mac.displays = [panel()]
+
+    result = set_modes({'display_id': EXTERNAL, 'scale_pct': 100})
+
+    assert (result['error'], result['displayId']) == ('display_not_connected', EXTERNAL)
+    assert BEGIN_CALL not in mac.calls
+
+
+def test_a_rate_the_display_does_not_list_at_that_size_is_refused_with_the_ones_it_does(mac):
+    mac.displays = [external()]
+
+    result = set_modes({'display_id': EXTERNAL, 'refresh_hz': 75})
+
+    assert (result['error'], result['displayId']) == ('unsupported_mode', EXTERNAL)
+    assert '144, 60, 59.94 hz' in result['message']
+
+
+def test_a_size_alone_keeps_the_current_rate_only_where_it_is_listed(mac):
+    mac.displays = [external()]
+    mac.displays[0].mode = mac.displays[0].modes[0]
+
+    result = set_modes({'display_id': EXTERNAL, 'width': 1920, 'height': 1080})
+
+    assert result['error'] == 'unsupported_mode'
+    assert 'its current refresh rate, 144 hz' in result['message']
+    assert '60, 50 hz' in result['message']
+
+
+@pytest.mark.parametrize('entry,said', [
+    ({'width': 2880, 'height': 1864}, 'its current scale, 200%'),
+    ({'scale_pct': 150}, '150% scale'),
+])
+def test_a_scale_the_size_is_not_offered_at_is_refused_with_the_ones_it_is(mac, entry, said):
+    mac.displays = [panel()]
+
+    result = set_modes(dict(entry, display_id=BUILT_IN))
+
+    assert (result['error'], result['displayId']) == ('unsupported_scale', BUILT_IN)
+    assert said in result['message']
+    assert BEGIN_CALL not in mac.calls
+
+
+def test_a_display_whose_modes_macos_will_not_list_is_refused(mac):
+    mac.displays = [panel(modes=None)]
+
+    result = set_modes({'display_id': BUILT_IN, 'width': 1920, 'height': 1200})
+
+    assert result['error'] == 'unsupported_mode'
+    assert 'did not list the modes' in result['message']
+
+
+def test_a_display_that_comes_up_in_another_mode_is_put_back_and_named(mac):
+    mac.displays = [panel(), external()]
+    wrong = mac.displays[1].modes[3]
+    mac.lands = lambda number, m: wrong if (number, m.hz) == (2, 144.0) else m
+
+    result = set_modes(
+        {'display_id': BUILT_IN, 'width': 1920, 'height': 1200},
+        {'display_id': EXTERNAL, 'refresh_hz': 144})
+
+    assert result == {
+        'error': 'verify_failed', 'displayId': EXTERNAL, 'reverted': True,
+        'message': f'display {EXTERNAL} came up at 1920x1080 at 100% 60 hz, '
+                   'not 2560x1440 at 100% 144 hz',
+    }
+    assert mac.completed == [
+        (FOR_SESSION, {1: (1920, 1200, 200, 60.0), 2: (2560, 1440, 100, 144.0)}),
+        (FOR_SESSION, {1: (1710, 1107, 200, 60.0), 2: (2560, 1440, 100, 60.0)}),
+    ]
+    assert [(d.mode.width, d.mode.hz) for d in mac.displays] == [(1710, 60.0), (2560, 60.0)]
+
+
+def test_a_named_display_the_call_did_not_change_is_read_back_too(mac):
+    mac.displays = [panel(), external()]
+    moved = mac.displays[1].modes[3]
+    mac.lands = lambda number, m: (setattr(mac.displays[1], 'mode', moved), m)[1]
+
+    result = set_modes(
+        {'display_id': BUILT_IN, 'width': 1920, 'height': 1200},
+        {'display_id': EXTERNAL, 'refresh_hz': 60})
+
+    assert (result['error'], result['displayId'], result['reverted']) == (
+        'verify_failed', EXTERNAL, True)
+    assert mac.completed[-1] == (
+        FOR_SESSION, {1: (1710, 1107, 200, 60.0), 2: (2560, 1440, 100, 60.0)})
+
+
+def test_a_display_that_takes_a_moment_to_read_its_new_mode_is_waited_for(mac, monkeypatch):
+    mac.displays = [panel()]
+    mac.stale_reads = 2
+    monkeypatch.setattr(display_macos, '_SETTLE_SECONDS', 5)
+    monkeypatch.setattr(display_macos, '_SETTLE_POLL_SECONDS', 0)
+
+    result = set_modes({'display_id': BUILT_IN, 'width': 1920, 'height': 1200})
+
+    assert result['displays'][0]['width'] == 1920
+    assert [option for option, _ in mac.completed] == [FOR_SESSION, PERMANENTLY]
+
+
+def test_a_put_back_macos_refuses_is_said_not_hidden(mac):
+    mac.displays = [panel()]
+    mac.lands = lambda number, m: mac.displays[0].modes[4]
+    mac.complete_errors = [0, 1004]
+
+    result = set_modes({'display_id': BUILT_IN, 'width': 1920, 'height': 1200})
+
+    assert (result['error'], result['reverted']) == ('verify_failed', False)
+
+
+def test_a_change_macos_refuses_leaves_the_displays_as_they_were(mac):
+    mac.displays = [panel()]
+    mac.complete_errors = [1004]
+
+    result = set_modes({'display_id': BUILT_IN, 'width': 1920, 'height': 1200})
+
+    assert (result['error'], result['displayId']) == ('apply_failed', BUILT_IN)
+    assert '1004' in result['message']
+    assert 'reverted' not in result
+    assert mac.displays[0].mode.width == 1710
+    assert [option for option, _ in mac.completed] == [FOR_SESSION]
+
+
+def test_a_change_macos_refused_and_made_anyway_is_put_back(mac):
+    mac.displays = [panel()]
+    mac.complete_errors = [1004]
+    mac.changes_on_error = True
+
+    result = set_modes({'display_id': BUILT_IN, 'width': 1920, 'height': 1200})
+
+    assert (result['error'], result['reverted']) == ('apply_failed', True)
+    assert mac.displays[0].mode.width == 1710
+
+
+def test_anything_going_wrong_after_the_change_still_puts_the_displays_back(mac, audit):
+    mac.displays = [panel()]
+    mac.complete_errors = [0, RuntimeError('boom')]
+
+    result = set_modes({'display_id': BUILT_IN, 'width': 1920, 'height': 1200},
+                       firebase_client=audit)
+
+    assert (result['error'], result['reverted']) == ('unexpected', True)
+    assert 'RuntimeError: boom' in result['message']
+    assert mac.displays[0].mode.width == 1710
+    assert audit.logged[0]['extra_fields']['code'] == 'unexpected'
+
+
+def test_a_mode_macos_will_not_take_into_the_transaction_cancels_it(mac):
+    mac.displays = [panel()]
+    mac.configure_error = 1001
+
+    result = set_modes({'display_id': BUILT_IN, 'width': 1920, 'height': 1200})
+
+    assert result['error'] == 'apply_failed'
+    assert 'reverted' not in result
+    assert mac.calls.count('CGCancelDisplayConfiguration') == 1
+    assert mac.completed == []
+
+
+def test_a_change_that_took_and_would_not_be_kept_is_put_back(mac):
+    mac.displays = [panel()]
+    mac.complete_errors = [0, 1004]
+
+    result = set_modes({'display_id': BUILT_IN, 'width': 1920, 'height': 1200})
+
+    assert (result['error'], result['reverted']) == ('commit_failed', True)
+    assert mac.completed == [
+        (FOR_SESSION, {1: (1920, 1200, 200, 60.0)}),
+        (PERMANENTLY, {1: (1920, 1200, 200, 60.0)}),
+        (FOR_SESSION, {1: (1710, 1107, 200, 60.0)}),
+    ]
+    assert mac.displays[0].mode.width == 1710
+
+
+def test_an_asleep_display_is_not_changed(mac):
+    mac.displays = [panel(asleep=True)]
+
+    result = set_modes({'display_id': BUILT_IN, 'width': 1920, 'height': 1200})
+
+    assert (result['error'], result['displayId']) == ('display_asleep', BUILT_IN)
+    assert BEGIN_CALL not in mac.calls
+
+
+@pytest.mark.parametrize('named', [BUILT_IN, EXTERNAL])
+def test_neither_display_of_a_mirror_set_is_changed_on_its_own(mac, named):
+    mac.displays = [panel(), external(mirrors=1)]
+
+    result = set_modes({'display_id': named, 'refresh_hz': 60})
+
+    assert (result['error'], result['displayId']) == ('display_mirrored', named)
+    assert BEGIN_CALL not in mac.calls
+
+
+def test_the_switch_being_off_refuses_in_words_that_are_true_of_a_mac(mac, audit):
+    mac.displays = [panel()]
+    mac.remote_apply = False
+
+    result = set_modes({'display_id': BUILT_IN, 'width': 1920, 'height': 1200}, firebase_client=audit)
+
+    assert result['error'] == 'restore_off'
+    assert 'set_remote_apply' in result['message']
+    # a mac's panel has the switch, and a test that only runs on windows
+    assert 'in its displays panel' in result['message'] and 'run test' not in result['message']
+    assert mac.calls == [] and audit.logged == []
+
+
+def test_nobody_signed_in_refuses_a_set_as_it_does_a_read(mac):
+    mac.displays = [panel()]
+    mac.user = None
+
+    result = set_modes({'display_id': BUILT_IN, 'width': 1920, 'height': 1200})
+
+    assert result['error'] == 'display_enumeration_failed'
+    assert mac.calls == []
+
+
+def test_a_second_change_does_not_race_one_in_progress(mac):
+    mac.displays = [panel()]
+
+    with display_macos._set_lock:
+        result = set_modes({'display_id': BUILT_IN, 'width': 1920, 'height': 1200})
+
+    assert result['error'] == 'apply_in_progress'
+    assert mac.calls == []
+    assert 'error' not in set_modes({'display_id': BUILT_IN, 'width': 1920, 'height': 1200})
+
+
+def test_a_second_change_inside_the_gap_waits(mac, monkeypatch, audit):
+    mac.displays = [panel()]
+    assert 'error' not in set_modes({'display_id': BUILT_IN, 'width': 1920, 'height': 1200})
+    calls = list(mac.calls)
+
+    result = set_modes({'display_id': BUILT_IN, 'width': 1440, 'height': 932}, firebase_client=audit)
+
+    assert result['error'] == 'display_cooldown'
+    assert result['message'] == 'the displays were changed a moment ago; try again in 10 seconds'
+    assert mac.calls == calls and audit.logged == []
+    monkeypatch.setattr(display_macos, '_last_change', time.monotonic() - 10)
+    assert 'error' not in set_modes({'display_id': BUILT_IN, 'width': 1440, 'height': 932})
+
+
+def test_a_refusal_that_changed_nothing_starts_no_gap(mac):
+    mac.displays = [panel()]
+    assert set_modes({'display_id': BUILT_IN, 'width': 3000, 'height': 2000})['error'] == 'unsupported_mode'
+
+    assert 'error' not in set_modes({'display_id': BUILT_IN, 'width': 1920, 'height': 1200})
+
+
+def test_a_change_that_was_put_back_starts_the_gap_too(mac):
+    mac.displays = [panel()]
+    mac.complete_errors = [0, 1004]
+    assert set_modes({'display_id': BUILT_IN, 'width': 1920, 'height': 1200})['reverted'] is True
+
+    assert set_modes({'display_id': BUILT_IN, 'width': 1920, 'height': 1200})['error'] == 'display_cooldown'
+
+
+def test_a_change_that_took_is_audited_with_who_asked(mac, audit):
+    mac.displays = [panel()]
+
+    result = set_modes({'display_id': BUILT_IN, 'width': 1920, 'height': 1200},
+                       firebase_client=audit, requested_by='apiKey:k1')
+
+    (event,) = audit.logged
+    assert (event['action'], event['level']) == ('display_apply_succeeded', 'info')
+    assert event['extra_fields'] == {
+        'eventType': 'display_apply_succeeded', 'severity': 'info', 'via': 'set_display_modes',
+        'displays': result['displays'], 'layoutStored': False, 'requestedBy': 'apiKey:k1',
+    }
+
+
+def test_a_change_that_did_not_take_is_audited_with_its_code_and_who_asked(mac, audit):
+    mac.displays = [panel()]
+    mac.complete_errors = [1004]
+
+    result = set_modes({'display_id': BUILT_IN, 'width': 1920, 'height': 1200},
+                       firebase_client=audit, requested_by='user:u1')
+
+    (event,) = audit.logged
+    assert (event['action'], event['level'], event['details']) == (
+        'display_apply_failed', 'warning', result['message'])
+    assert event['extra_fields'] == {
+        'eventType': 'display_apply_failed', 'severity': 'warning', 'via': 'set_display_modes',
+        'error': result['message'], 'code': 'apply_failed', 'requestedBy': 'user:u1',
+    }
 
 
 # ─── the real frameworks ────────────────────────────────────────────────────

@@ -2818,7 +2818,7 @@ class FirebaseClient:
     def send_display_alert(self, event_type: str, data: dict):
         """Route a display event to ``POST /api/agent/alert`` for email/webhook.
 
-        Callers (``display_manager._emit_audit``, ``owlette_service._emit_display_event``)
+        Callers (``display_tools.emit_audit``, ``owlette_service._emit_display_event``)
         also write the event to ``sites/{siteId}/logs``, which drives the feed and
         the talon bridge — neither write replaces the other.
 

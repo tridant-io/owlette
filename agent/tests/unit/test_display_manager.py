@@ -2038,70 +2038,11 @@ class TestIndirectDisplayFilter:
         assert monitor['builtin'] is builtin
 
 
-# Display alert dispatch: the log write and the alert POST are two sinks, not one.
-# `send_display_alert` had zero call sites from v2.11.0 onward, which left every routed
-# display email and webhook dormant fleet-wide.
+def test_the_audit_emitter_is_the_one_display_tools_shares_with_the_mac():
+    # its own tests are in test_display_tools.py, which runs on every platform
+    import display_tools
 
-
-class TestEmitAuditAlertDispatch:
-    """`_emit_audit` must reach BOTH sinks: `log_event` (dashboard feed + talon log
-    bridge) and `send_display_alert` (email + webhook routing)."""
-
-    def test_emits_log_and_alert(self):
-        fb = MagicMock()
-        dm._emit_audit(
-            fb, 'display_apply_failed', 'warning', 'validate rejected',
-            {'eventType': 'display_apply_failed', 'error': 'boom'},
-        )
-
-        fb.log_event.assert_called_once_with(
-            action='display_apply_failed',
-            level='warning',
-            details='validate rejected',
-            extra_fields={'eventType': 'display_apply_failed', 'error': 'boom'},
-        )
-        fb.send_display_alert.assert_called_once_with(
-            'display_apply_failed',
-            {
-                'details': 'validate rejected',
-                'eventType': 'display_apply_failed',
-                'error': 'boom',
-            },
-        )
-
-    def test_extras_win_over_the_merged_details_key(self):
-        # `details` is merged in for webhook rendering, but an explicit extras key is
-        # the caller's intent and must not be clobbered.
-        fb = MagicMock()
-        dm._emit_audit(
-            fb, 'display_sync_lost', 'warning', 'positional detail',
-            {'details': 'explicit detail'},
-        )
-        assert fb.send_display_alert.call_args[0][1]['details'] == 'explicit detail'
-
-    def test_no_extras_still_sends_details(self):
-        fb = MagicMock()
-        dm._emit_audit(fb, 'display_monitor_removed', 'critical', 'panel gone')
-        fb.send_display_alert.assert_called_once_with(
-            'display_monitor_removed', {'details': 'panel gone'},
-        )
-
-    def test_none_client_is_a_no_op(self):
-        # The user-session helper runs display_manager without a firebase client.
-        dm._emit_audit(None, 'display_apply_failed', 'warning', 'x', {})
-
-    def test_alert_failure_does_not_break_the_caller(self):
-        fb = MagicMock()
-        fb.send_display_alert.side_effect = RuntimeError('no thread for you')
-        dm._emit_audit(fb, 'display_drift', 'warning', 'drifted', {})
-        fb.log_event.assert_called_once()
-
-    def test_log_failure_still_sends_the_alert(self):
-        # A Firestore write failure must not swallow the alert — the sinks fail apart.
-        fb = MagicMock()
-        fb.log_event.side_effect = RuntimeError('firestore down')
-        dm._emit_audit(fb, 'display_auto_revert_fired', 'error', 'reverted', {})
-        fb.send_display_alert.assert_called_once()
+    assert dm._emit_audit is display_tools.emit_audit
 
 
 class TestEmitDisplayEventAlertDispatch:

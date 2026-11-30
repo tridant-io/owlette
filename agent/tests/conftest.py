@@ -4,6 +4,7 @@ Pytest Configuration and Shared Fixtures
 This file contains shared fixtures and configuration for all tests.
 """
 
+import copy
 import functools
 import ipaddress
 import os
@@ -279,23 +280,37 @@ def _no_real_display_change(monkeypatch):
     The suite runs on developer and lab machines whose screens are in use, so
     the two ways out of display_manager are refused: the in-process
     SetDisplayConfig, and the helper spawned into the console session. A test
-    of the write path stubs them itself, and its stub replaces this guard.
+    of the write path stubs them itself, and its stub replaces this guard. On
+    a Mac the way out is a CoreGraphics display configuration, which starts
+    with CGBeginDisplayConfiguration.
     """
+    def refusing(name):
+        def refuse(*args, **kwargs):
+            raise AssertionError(f'a test reached the real {name}; stub it')
+        return refuse
+
+    if sys.platform == 'darwin':
+        import display_macos
+
+        frameworks = display_macos._frameworks
+
+        def guarded():
+            quartz = copy.copy(frameworks())
+            quartz.CGBeginDisplayConfiguration = refusing('CGBeginDisplayConfiguration')
+            return quartz
+
+        monkeypatch.setattr(display_macos, '_frameworks', guarded)
     if sys.platform != 'win32':
         return
     import display_manager
 
-    def refusing(name):
-        def refuse(*args, **kwargs):
-            raise AssertionError(f'a test reached the real display_manager.{name}; stub it')
-        return refuse
-
-    monkeypatch.setattr(display_manager, '_SetDisplayConfig', refusing('_SetDisplayConfig'))
+    monkeypatch.setattr(
+        display_manager, '_SetDisplayConfig', refusing('display_manager._SetDisplayConfig'))
     # wrapped, so the tests that read the helper's source still find it
     monkeypatch.setattr(
         display_manager, '_spawn_user_session_helper',
         functools.wraps(display_manager._spawn_user_session_helper)(
-            refusing('_spawn_user_session_helper')))
+            refusing('display_manager._spawn_user_session_helper')))
 
 
 # Platform-specific markers
