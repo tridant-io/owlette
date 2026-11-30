@@ -5,8 +5,10 @@
  *
  * A site the person owns alone goes whole, through the site delete: its members, webhooks,
  * settings and `config/{siteId}` as well as its machines, and outside it its fleet sessions,
- * hoot chats, share links and webhook deliveries.
- * A site they only belong to keeps all of that. While a machine is switching into the site, the
+ * hoot chats and follow-ups, chat api conversations, share links and webhook deliveries.
+ * A site they only belong to keeps all of that, without the person: their member row goes, and
+ * so do their own chat api conversations and follow-ups there.
+ * While a machine is switching into the site, the
  * delete answers 409 `move_switching` and keeps everything. A machine someone paired on a site
  * they don't own belongs to that site, so its token keeps working after they delete their
  * account: a fielded agent refused a refresh unpairs. The tokens of a site the deletion takes
@@ -132,6 +134,9 @@ async function seedSiteRecords(siteId: string): Promise<string[]> {
     `fleet_sessions/e2e-selfdelete-${siteId}`,
     `chats/e2e-selfdelete-chat-${siteId}`,
     `chats/e2e-selfdelete-chat-${siteId}/stream/current`,
+    `chat_conversations/e2e-selfdelete-conv-${siteId}`,
+    `chat_conversations/e2e-selfdelete-conv-${siteId}/chat_messages/e2e-selfdelete-msg`,
+    `cortex-followups/e2e-selfdelete-followup-${siteId}`,
     `chat_shares/e2e-selfdelete-share-${siteId}`,
     `webhook_deliveries/e2e-selfdelete-${siteId}__e2e-webhook`,
   ];
@@ -164,7 +169,7 @@ async function deleteAccount(request: APIRequestContext, email: string, password
   return body;
 }
 
-test('deleting your account removes the site you own alone and keeps the one you belong to', async ({ request }) => {
+test('deleting your account removes the site you own alone and keeps the one you belong to, without you', async ({ request }) => {
   const db = getAdminDb();
   const tokens = db.collection('agent_refresh_tokens');
   const user = dedicatedUser('member', `selfdelete-${RUN}`);
@@ -181,10 +186,20 @@ test('deleting your account removes the site you own alone and keeps the one you
     `sites/${MEMBER_SITE}/members/e2e-selfdelete-owner`,
     ...(await seedSiteRecords(MEMBER_SITE)),
   ];
+  const myMemberRow = `sites/${MEMBER_SITE}/members/${user.uid}`;
+  // the person's own chat api conversation and follow-up on the site they only belong to
+  const myChatPaths = [
+    `chat_conversations/e2e-selfdelete-myconv-${RUN}`,
+    `chat_conversations/e2e-selfdelete-myconv-${RUN}/chat_messages/e2e-selfdelete-msg`,
+    `cortex-followups/e2e-selfdelete-myfollowup-${RUN}`,
+  ];
+  await db.doc(myChatPaths[0]).set({ siteId: MEMBER_SITE, ownerUid: user.uid });
+  await db.doc(myChatPaths[1]).set({ role: 'user', content: 'restart the wall' });
+  await db.doc(myChatPaths[2]).set({ siteId: MEMBER_SITE, userId: user.uid, status: 'scheduled' });
   const move = await seedSwitchingMove(OWN_SITE, user.uid);
 
   try {
-    const all = [...ownPaths, ...memberPaths, `users/${user.uid}`];
+    const all = [...ownPaths, ...memberPaths, myMemberRow, ...myChatPaths, `users/${user.uid}`];
     expect(await existing(all), 'seeded').toEqual(all);
 
     const refused = await requestAccountDelete(request, user.email, user.password);
@@ -198,6 +213,8 @@ test('deleting your account removes the site you own alone and keeps the one you
 
     expect(await existing(ownPaths), 'what is left of the site they owned alone').toEqual([]);
     expect(await existing(memberPaths), 'the site they belong to').toEqual(memberPaths);
+    expect(await existing([myMemberRow]), 'their member row on the site they belong to').toEqual([]);
+    expect(await existing(myChatPaths), 'their own conversation and follow-up there').toEqual([]);
 
     expect((await tokens.doc(kept.hash).get()).exists, "the token on the site they don't own").toBe(true);
     expect((await tokens.doc(gone.hash).get()).exists, 'the token on the site the deletion took').toBe(false);
@@ -215,9 +232,13 @@ test('deleting your account removes the site you own alone and keeps the one you
       ...[MEMBER_SITE, OWN_SITE].flatMap((site) => [
         db.doc(`fleet_sessions/e2e-selfdelete-${site}`).delete(),
         db.recursiveDelete(db.doc(`chats/e2e-selfdelete-chat-${site}`)),
+        db.recursiveDelete(db.doc(`chat_conversations/e2e-selfdelete-conv-${site}`)),
+        db.doc(`cortex-followups/e2e-selfdelete-followup-${site}`).delete(),
         db.doc(`chat_shares/e2e-selfdelete-share-${site}`).delete(),
         db.doc(`webhook_deliveries/e2e-selfdelete-${site}__e2e-webhook`).delete(),
       ]),
+      db.recursiveDelete(db.doc(myChatPaths[0])),
+      db.doc(myChatPaths[2]).delete(),
       db.collection('site_ids').doc(OWN_SITE).delete(),
       db.collection('deleted_sites').doc(OWN_SITE).delete(),
       db.recursiveDelete(db.collection('users').doc(user.uid)),

@@ -140,7 +140,7 @@
         "dev": "https://dev.owlette.app/api/cron/retention",
         "prod": "https://owlette.app/api/cron/retention"
       },
-      "purpose": "Deletes metrics_history buckets by document-id range and site logs by indexed timestamp, past a 400-day window (METRICS_RETENTION_DAYS / LOGS_RETENTION_DAYS). Bounded at MAX_DELETES_PER_RUN = 2000 documents per invocation (route.ts:59), oldest-first so progress is monotonic across runs.",
+      "purpose": "Deletes metrics_history buckets by document-id range and site logs by indexed timestamp, past a 400-day window (METRICS_RETENTION_DAYS / LOGS_RETENTION_DAYS). Bounded at MAX_DELETES_PER_RUN = 2000 documents per invocation (route.ts:57), oldest-first so progress is monotonic across runs. Also deletes ended (succeeded or failed) webhook_deliveries records 30 days after creation (WEBHOOK_DELIVERIES_RETENTION_DAYS) from the same budget, and clears the signing secret from the ended ones still inside that window, at most MAX_SECRET_CLEARS_PER_RUN = 2000 per invocation.",
       "failureMode": {
         "silent": true,
         "description": "Nothing errors, but data past 400 days is retained forever, which contradicts the retention commitment in the privacy policy section 6 — the route's own header comment states this job is the only thing enforcing that claim. Deliberately not a Firestore TTL policy, so there is no fallback mechanism."

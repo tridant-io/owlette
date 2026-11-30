@@ -12,6 +12,7 @@
  */
 
 import { createMockRequest } from './helpers/utils';
+import { SCHEDULE_LIMITS } from '@/lib/processPayloadValidation';
 import {
   mocks,
   mockDbFactory,
@@ -699,6 +700,50 @@ describe('POST /api/sites/{siteId}/machines/{machineId}/commands', () => {
     expect(cmd.mode).toBe('scheduled');
     expect(cmd.schedules).toEqual(schedules);
     expect(cmd.schedulePresetId).toBe('preset-1');
+  });
+
+  describe("set_launch_mode's schedules are held to the dashboard's rules, since the agent stores them as sent", () => {
+    function postLaunchMode(idem: string, schedules: unknown) {
+      const req = createMockRequest(
+        `http://localhost/api/sites/${SITE}/machines/${MACHINE}/commands`,
+        {
+          method: 'POST',
+          headers: { 'Idempotency-Key': idem },
+          body: { type: 'set_launch_mode', params: { process_name: 'show', mode: 'scheduled', schedules } },
+        },
+      );
+      return commandsPOST(req, { params: Promise.resolve({ siteId: SITE, machineId: MACHINE }) });
+    }
+    const block = (ranges = 1) => ({
+      days: ['mon'],
+      ranges: Array.from({ length: ranges }, () => ({ start: '09:00', stop: '17:00' })),
+    });
+
+    it.each([
+      ['one block past the cap', Array.from({ length: SCHEDULE_LIMITS.blocks + 1 }, () => block()), '`schedules` may hold at most 10 blocks.'],
+      ['one range past the cap', [block(SCHEDULE_LIMITS.ranges + 1)], '`schedules[0].ranges` may hold at most 10 ranges.'],
+      ['a name past the cap', [{ ...block(), name: 'n'.repeat(SCHEDULE_LIMITS.blockName + 1) }], '`schedules[0].name` must be 64 characters or fewer.'],
+      ['a time no clock has', [{ days: ['mon'], ranges: [{ start: '25:00', stop: '17:00' }] }], 'Field `schedules[0].ranges[0]` must include start and stop as 24-hour `HH:MM`.'],
+      ['a day the agent never matches', [{ days: ['someday'], ranges: [{ start: '09:00', stop: '17:00' }] }], 'Field `schedules[0].days` must be an array of `mon` … `sun`.'],
+    ])('400 refuses %s and queues nothing', async (_label, schedules, detail) => {
+      queueIdemOnly();
+      const res = await postLaunchMode(`idem-launch-bad-${_label}`, schedules);
+      expect(res.status).toBe(400);
+      const body = await res.json();
+      expect(body.code).toBe('validation_failed');
+      expect(body.detail).toBe(detail);
+      expect(body.errors).toHaveProperty(['body.params.schedules']);
+      expect(mocks.set).not.toHaveBeenCalled();
+    });
+
+    it('202 queues the schedule as the dashboard stores it', async () => {
+      queueIdemAndMachine({ online: true, lastHeartbeat: new Date() });
+      const res = await postLaunchMode('idem-launch-clean', [
+        { days: ['Monday', 'mon'], ranges: [{ start: '9:00', stop: '17:5' }] },
+      ]);
+      expect(res.status).toBe(202);
+      expect(lastMergedCommand().schedules).toEqual([{ days: ['mon'], ranges: [{ start: '09:00', stop: '17:05' }] }]);
+    });
   });
 
   it('202 happy path: apply_display_topology forwards layout and applyId', async () => {

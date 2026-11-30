@@ -19,9 +19,20 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ### fixed
 
+- deleting your account takes you off the sites you only belonged to, cancels your queued commands there, and deletes your hoot conversations and follow-ups. an admin deleting an account takes it off its sites too.
+- deleting a site also deletes its chat conversations and hoot follow-ups.
+- webhook delivery records lose their signing secret once the delivery has ended, and are deleted 30 days after it.
+- pages without the main header (add machine, two-factor and the other sign-in cards, manage alerts, swoop) now say "can't reach the server, retrying..." when the server stops answering.
+- hoot and the commands API refuse a launch schedule the dashboard would refuse: over 10 blocks of 10 ranges, or an unknown day or clock time.
+- the layout editor lists a rotated display's resolutions the right way round.
+
+## [4.2.11] - 2026-11-30
+
+### fixed
+
 - changing a display's resolution no longer ends a swoop session on Windows, or leaves the picture at the old size on a Mac, and the pointer follows the new size. [more](https://owlette.app/docs/dashboard/swoop#agent-versions)
 - a swoop session whose streamer stopped reconnects sooner: the viewer no longer waits out "this machine did not answer" on a start its machine refused.
-- the layout editor lists a rotated display's resolutions the right way round.
+- on Windows 11, owlette swoop's window edge matches its theme instead of Windows' grey.
 
 ## [4.2.10] - 2026-11-29
 

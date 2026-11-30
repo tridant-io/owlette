@@ -23,6 +23,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useMachines, useSites, type Machine } from '@/hooks/useFirestore';
 import { useSwoopSettings } from '@/hooks/useSwoopSettings';
 import { LoadingWord } from '@/components/LoadingWord';
+import { ServerAnsweringBanner } from '@/components/ServerAnsweringBanner';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
@@ -96,15 +97,17 @@ export function SwoopPicker() {
 
   const openInApp = (machineId: string) => openInViewerApp(siteId, machineId);
 
+  // the loading word says it while the server isn't answering, so the strip waits for it to go
+  const waiting =
+    loading || (!!user && (sitesLoading || (sites.length > 0 && (machinesLoading || swoopLoading))));
+
   let body: React.ReactNode;
-  if (loading || (user && sitesLoading)) {
+  if (waiting) {
     body = <Notice busy><LoadingWord /></Notice>;
   } else if (!user) {
     body = null;
   } else if (sites.length === 0) {
     body = <Notice>you&apos;re not a member of any site yet</Notice>;
-  } else if (machinesLoading || swoopLoading) {
-    body = <Notice busy><LoadingWord /></Notice>;
   } else if (machines.length === 0) {
     body = <Notice>no machines in this site yet</Notice>;
   } else if (filtered.length === 0) {
@@ -190,6 +193,7 @@ export function SwoopPicker() {
           <SwoopWindowControls className="absolute inset-y-0 right-0" />
         </header>
       )}
+      {!waiting && <ServerAnsweringBanner />}
 
       <main
         className={cn(

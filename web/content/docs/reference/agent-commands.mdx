@@ -302,7 +302,7 @@ the route copies only these `params` into the command:
 | `cancel_reboot`, `enumerate_display_modes`, `test_display_apply` | none |
 | `dismiss_reboot_pending` | `process_name` |
 | `restart_process`, `start_process`, `stop_process`, `kill_process` | `process_name` and `process_id`, one of them required. `processId` is dropped |
-| `set_launch_mode` | `process_name` and `mode`, both required; `schedules`, an array; `schedulePresetId`, which the agent does not read |
+| `set_launch_mode` | `process_name` and `mode`, both required; `schedules`, an array held to the dashboard's rules and caps (up to 10 blocks of 10 ranges, clock times, `mon` … `sun`) and copied as the dashboard stores it, else `400`; leave it out to keep the current one. `schedulePresetId`, which the agent does not read |
 | `apply_display_topology` | `layout`, an object, and `applyId`, both required |
 | `ack_display_topology` | `applyId`, required |
 | `mcp_tool_call` | `tool_name`, required; `tool_params`, an object, minus the override names; `chat_id`. no override is accepted. the caller's [tool tier](/docs/api/authentication#tool-tiers) has to cover the call, where a launch change counts as tier 3, and hoot has to be on for the machine (`423 hoot_disabled`). `tool_params` has to match the tool's definition, else `400 tool_params_invalid`. the audit row records the tool name, its parameter names and a hash of the call, never the values |
