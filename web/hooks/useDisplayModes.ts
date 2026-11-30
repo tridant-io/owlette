@@ -27,7 +27,7 @@ export interface DisplayModesEntry {
    * (`_enum_modes_for_monitor`). */
   modes: DisplayModeEntry[];
   /** Integer DPI scale percents Windows offers this monitor. An agent before
-   * 4.2.11 sends its whole static table instead. */
+   * 4.2.12 sends its whole static table instead. */
   dpiScales: number[];
 }
 
@@ -39,7 +39,7 @@ export interface DisplayModesEntry {
 export const CATALOGUE_SCHEMA_VERSION = 2;
 
 export interface DisplayModesCatalogue {
-  /** Catalogue schema version; an agent before 4.2.11 writes 1. */
+  /** Catalogue schema version; an agent before 4.2.12 writes 1. */
   schemaVersion: number;
   /** Topology hash when the catalogue was built; compared against the live
    * profile's hash to detect staleness. */

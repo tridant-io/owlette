@@ -1117,6 +1117,32 @@ const tier2Tools: McpToolDefinition[] = [
     },
   },
   {
+    name: 'set_display_modes',
+    description: 'Set the resolution, refresh rate and scaling of one or more displays as one change. Each entry of displays names a display by the display_id get_display_layout returns and a mode get_display_modes lists for it; a field left out keeps its current value. The machine applies the whole batch, checks that every display took its mode, keeps it and stores it as the layout it restores to. If a display did not take its mode, the machine puts the previous configuration back by itself and the error names the display and the reason. One entry naming a display or a mode the display does not list refuses the whole call before anything changes; a scale is checked against the range of the new resolution once that resolution is in place, and one it does not offer puts everything back. The machine cannot tell that a panel shows no signal, so only use modes the display lists. A size change moves the neighbouring displays to stay edge to edge, so it needs the displays in one row or one column. Windows only for now, and display restore has to be on for the machine.',
+    tier: 2,
+    parameters: {
+      type: 'object',
+      properties: {
+        displays: {
+          type: 'array',
+          description: 'One entry per display to change, at most 16, each display once. An entry names at least one of a resolution, a refresh rate or a scale.',
+          items: {
+            type: 'object',
+            properties: {
+              display_id: { type: 'string', description: 'The displayId from get_display_layout.' },
+              width: { type: 'number', description: 'Width in pixels, in the orientation get_display_modes lists. Goes with height.' },
+              height: { type: 'number', description: 'Height in pixels. Goes with width.' },
+              refresh_hz: { type: 'number', description: 'A refresh rate get_display_modes lists for that resolution, e.g. 60 or 59.' },
+              scale_pct: { type: 'number', description: 'Scale in percent from the display\'s scalePcts, e.g. 150. A new resolution has its own scale range.' },
+            },
+            required: ['display_id'],
+          },
+        },
+      },
+      required: ['displays'],
+    },
+  },
+  {
     name: 'create_talon',
     description: `Create a talon on this site. A talon is a saved automation: a trigger fires, an optional condition gates it, and one or more outputs run.
 

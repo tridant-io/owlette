@@ -298,6 +298,158 @@ def test_the_dispatched_tools_honour_the_kill_switch(windows):
     assert mcp_tools.execute_tool('get_display_layout', {}, config)['error'] == 'displays_disabled'
 
 
+# ─── set_display_modes ──────────────────────────────────────────────────────
+
+SET = {'displayId': 'aaaa', 'width': 1280, 'height': 720, 'refreshHz': 60.0,
+       'scalePct': 100, 'position': {'x': 0, 'y': 0}}
+
+
+@pytest.fixture
+def setter(windows, monkeypatch):
+    """What reached windows, and `windows.set_result` to answer with."""
+    calls = []
+    windows.set_result = {'success': True, 'displays': [SET], 'layoutStored': True}
+
+    def set_display_modes(requests, firebase_client=None, requested_by=None):
+        calls.append((requests, firebase_client, requested_by))
+        return windows.set_result
+
+    monkeypatch.setattr(sys.modules['display_manager'], 'set_display_modes',
+                        set_display_modes, raising=False)
+    return calls
+
+
+def test_a_batch_reaches_windows_as_one_change(setter):
+    result = display_tools.set_modes({'displays': [
+        {'display_id': 'aaaa', 'width': 1280, 'height': 720, 'refresh_hz': 60},
+        {'display_id': 'bbbb', 'scale_pct': 150},
+    ]}, firebase_client='client', requested_by='apiKey:k1')
+
+    assert setter == [([
+        {'displayId': 'aaaa', 'width': 1280, 'height': 720, 'refreshHz': 60},
+        {'displayId': 'bbbb', 'scalePct': 150},
+    ], 'client', 'apiKey:k1')]
+    assert result == {'platform': 'windows', 'displays': [SET], 'layoutStored': True}
+
+
+@pytest.mark.parametrize('params,word', [
+    ({}, 'displays'),
+    ({'displays': []}, 'displays'),
+    ({'displays': 'aaaa'}, 'displays'),
+    ({'displays': [{'display_id': 'a', 'width': 1280}] * 17}, '16'),
+    ({'displays': ['aaaa']}, 'displays[0]'),
+    ({'displays': [{'width': 1280, 'height': 720}]}, 'display_id'),
+    ({'displays': [{'display_id': '', 'width': 1280, 'height': 720}]}, 'display_id'),
+    ({'displays': [{'display_id': 'aaaa'}]}, 'nothing to change'),
+    ({'displays': [{'display_id': 'aaaa', 'width': 1280}]}, 'height'),
+    ({'displays': [{'display_id': 'aaaa', 'height': 720}]}, 'width'),
+    ({'displays': [{'display_id': 'aaaa', 'width': '1280', 'height': 720}]}, 'width'),
+    ({'displays': [{'display_id': 'aaaa', 'width': 1280.5, 'height': 720}]}, 'width'),
+    ({'displays': [{'display_id': 'aaaa', 'width': True, 'height': 720}]}, 'width'),
+    ({'displays': [{'display_id': 'aaaa', 'width': 0, 'height': 720}]}, 'width'),
+    ({'displays': [{'display_id': 'aaaa', 'refresh_hz': 0}]}, 'refresh_hz'),
+    ({'displays': [{'display_id': 'aaaa', 'refresh_hz': '60'}]}, 'refresh_hz'),
+    ({'displays': [{'display_id': 'aaaa', 'scale_pct': 150.5}]}, 'scale_pct'),
+    ({'displays': [{'display_id': 'aaaa', 'scale_pct': 150, 'rotation': 90}]}, 'rotation'),
+    ({'displays': [{'display_id': 'aaaa', 'width': 1280, 'height': 720}], 'apply': True}, 'apply'),
+])
+def test_a_malformed_request_is_refused_before_windows_hears_of_it(setter, params, word):
+    result = display_tools.set_modes(params)
+
+    assert result['error'] == 'invalid_request'
+    assert word in result['message']
+    assert setter == []
+
+
+def test_one_display_named_twice_refuses_the_whole_call(setter):
+    result = display_tools.set_modes({'displays': [
+        {'display_id': 'aaaa', 'width': 1280, 'height': 720},
+        {'display_id': 'bbbb', 'scale_pct': 150},
+        {'display_id': 'aaaa', 'refresh_hz': 60},
+    ]})
+
+    assert result['error'] == 'duplicate_display'
+    assert result['displayId'] == 'aaaa'
+    assert setter == []
+
+
+def test_a_refusal_names_the_display_and_says_whether_it_was_put_back(setter, windows):
+    windows.set_result = {'success': False, 'code': 'verify_failed', 'displayId': 'aaaa',
+                          'error': 'display aaaa came up at 1920x1080 60 hz, not 1280x720 60 hz',
+                          'reverted': True}
+
+    result = display_tools.set_modes({'displays': [{'display_id': 'aaaa', 'width': 1280, 'height': 720}]})
+
+    assert result == {
+        'error': 'verify_failed', 'displayId': 'aaaa', 'reverted': True,
+        'message': 'display aaaa came up at 1920x1080 60 hz, not 1280x720 60 hz',
+    }
+
+
+def test_a_change_that_took_without_a_stored_layout_says_why(setter, windows):
+    windows.set_result = {'success': True, 'displays': [SET], 'layoutStored': False,
+                          'layoutNote': 'two displays mirror each other, so no layout was stored'}
+
+    result = display_tools.set_modes({'displays': [{'display_id': 'aaaa', 'scale_pct': 100}]})
+
+    assert result['layoutStored'] is False
+    assert 'mirror' in result['layoutNote']
+
+
+def test_set_honours_the_displays_kill_switch(setter):
+    result = display_tools.set_modes(
+        {'displays': [{'display_id': 'aaaa', 'scale_pct': 150}]}, {'displays': {'enabled': False}})
+
+    assert result['error'] == 'displays_disabled'
+    assert setter == []
+
+
+@pytest.mark.parametrize('platform', ['darwin', 'linux'])
+def test_set_says_plainly_where_it_is_not_supported_yet(monkeypatch, platform):
+    monkeypatch.setattr(sys, 'platform', platform)
+
+    result = display_tools.set_modes({'displays': [{'display_id': 'aaaa', 'scale_pct': 150}]})
+
+    assert result['error'] == 'unsupported_on_platform'
+    assert result['tool'] == 'set_display_modes'
+    assert result['message'] == 'set_display_modes is not supported on this os yet'
+
+
+def test_the_service_answers_a_set_itself_with_its_client_and_who_asked(monkeypatch):
+    import json
+    import owlette_service
+    import shared_utils
+
+    seen = {}
+
+    def set_modes(params, config=None, firebase_client=None, requested_by=None):
+        seen.update(params=params, client=firebase_client, by=requested_by)
+        return {'platform': 'windows', 'displays': []}
+
+    monkeypatch.setattr(display_tools, 'set_modes', set_modes)
+    monkeypatch.setattr(shared_utils, 'read_config', lambda *a, **kw: {})
+    service = object.__new__(owlette_service.OwletteService)
+    service.firebase_client = client = object()
+    service._shutting_down = False
+    service._command_rate_limits = {}
+    service._command_router = SimpleNamespace(has_handler=lambda cmd_type: False)
+    service._log_cortex_tool = lambda *args: None
+
+    answer = service.handle_firebase_command('cmd-1', {
+        'type': 'mcp_tool_call', 'tool_name': 'set_display_modes',
+        'tool_params': {'displays': []}, 'queuedBy': 'apiKey:k1'})
+
+    assert json.loads(answer) == {'platform': 'windows', 'displays': []}
+    assert seen == {'params': {'displays': []}, 'client': client, 'by': 'apiKey:k1'}
+
+
+def test_the_tool_table_no_longer_applies_a_layout_nobody_can_keep():
+    # the old handler armed a 30 s revert that no tool could acknowledge
+    assert mcp_tools.execute_tool('apply_display_topology', {'layout': {'monitors': []}}) == {
+        'error': 'Unknown tool: apply_display_topology',
+    }
+
+
 # ─── over the real display_manager ──────────────────────────────────────────
 
 

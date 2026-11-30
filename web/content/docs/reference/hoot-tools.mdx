@@ -1,10 +1,10 @@
 ---
 title: "hoot tools reference"
-description: "every tool hoot can call — all 54 in web/lib/mcp-tools.ts — with its tier, parameters, how it executes, and which ones are Windows only."
-keywords: ["mcp tools", "ai tools", "tool list", "tool permissions", "approval tiers", "windows only tools", "unsupported_on_platform", "get_display_layout", "get_display_modes", "display resolution", "refresh rate", "display scaling", "supported resolutions", "mac tools", "linux tools", "active hours", "windows update", "stop windows restarting", "automatic updates", "update restart", "restart deadline", "override"]
+description: "every tool hoot can call — all 55 in web/lib/mcp-tools.ts — with its tier, parameters, how it executes, and which ones are Windows only."
+keywords: ["mcp tools", "ai tools", "tool list", "tool permissions", "approval tiers", "windows only tools", "unsupported_on_platform", "get_display_layout", "get_display_modes", "set_display_modes", "set resolution", "change refresh rate", "display resolution", "refresh rate", "display scaling", "supported resolutions", "mac tools", "linux tools", "active hours", "windows update", "stop windows restarting", "automatic updates", "update restart", "restart deadline", "override"]
 ---
 
-hoot offers the model the same 54 tools on every machine. the tier decides whether a call needs your approval; the machine's agent decides whether it can run there. for how chats use these tools, see [hoot](/docs/dashboard/hoot).
+hoot offers the model the same 55 tools on every machine. the tier decides whether a call needs your approval; the machine's agent decides whether it can run there. for how chats use these tools, see [hoot](/docs/dashboard/hoot).
 
 ---
 
@@ -13,7 +13,7 @@ hoot offers the model the same 54 tools on every machine. the tier decides wheth
 | tier | type | approval | count |
 |------|------|----------|-------|
 | **1** | read-only | auto-approved | 19 |
-| **2** | process and machine management | auto-approved, except a call that [changes what a machine launches](/docs/dashboard/hoot#changing-what-a-machine-launches), which always asks | 24 |
+| **2** | process and machine management | auto-approved, except a call that [changes what a machine launches](/docs/dashboard/hoot#changing-what-a-machine-launches), which always asks | 25 |
 | **3** | privileged | in-chat approval. the tools that run code always ask; the rest ask while the site's approval gate is on (the default) | 11 |
 
 members and chat-scoped API keys are capped at tier 1. on the API's machine commands route, a key runs a tool as `mcp_tool_call` up to its own `maxToolTier`, where a call that changes what a machine launches counts as tier 3 (see [tool tiers](/docs/api/authentication#tool-tiers)). someone [limited to some machines](/docs/dashboard/admin/member-management#machine-scope) of a site keeps their role's tier on those machines, without the site-level tools below. see [approving privileged (tier-3) actions](/docs/dashboard/hoot#approving-privileged-tier-3-actions).
@@ -56,7 +56,7 @@ the tool list is not filtered by operating system. a call to a tool the machine'
 
 two more paths need the Windows user-session runner and are refused off Windows with an error that starts `unsupported_on_platform: user-session execution`: `run_python`, and `run_command` or `run_powershell` with `user_session: true`.
 
-the two display tools, `get_display_layout` and `get_display_modes`, read displays on Windows only for now and answer `unsupported_on_platform` on macOS and Linux.
+the three display tools, `get_display_layout`, `get_display_modes` and `set_display_modes`, work on Windows only for now and answer `unsupported_on_platform` on macOS and Linux.
 
 **on macOS and Linux, differently.** these run on all three platforms, with a macOS or Linux backend that behaves differently from Windows:
 
@@ -123,6 +123,7 @@ web hoot chooses an execution path by tool name in `web/lib/hoot-utils.server.ts
 | `get_event_logs_filtered` | 2 | Firestore `mcp_tool_call` | not exposed | Windows only |
 | `manage_windows_feature` | 2 | Firestore `mcp_tool_call` | not exposed | Windows only |
 | `show_notification` | 2 | Firestore `mcp_tool_call` | not exposed | differs |
+| `set_display_modes` | 2 | Firestore `mcp_tool_call` | not exposed | Windows only for now |
 | `create_talon` | 2 | server-side | not exposed | n/a (server) |
 | `set_talon_enabled` | 2 | server-side | not exposed | n/a (server) |
 | `run_command` | 3 | Firestore `mcp_tool_call` | not exposed | differs; `user_session` Windows only |
@@ -331,7 +332,7 @@ what each connected display supports: every resolution with its refresh rates, a
 
 Windows lists a 59.94 Hz timing as `59` or `60`, so a listed rate and the `refreshHz` a layout reports can differ by under one hertz and still be the same mode. interlaced modes and modes under 24 Hz are left out. mirrored displays list the modes they share.
 
-errors are the three [`get_display_layout`](#get_display_layout) answers.
+errors are the three [`get_display_layout`](#get_display_layout) answers, and `agent_too_old` from a machine whose agent is older than this tool.
 
 ---
 
@@ -760,6 +761,70 @@ on Windows, `toast` is a subtle corner notification and `modal` uses `msg.exe` t
 | `title` | string | no | notification title |
 | `style` | string | no | `toast` (default, subtle corner) or `modal` (blocking `msg.exe` box). Windows only |
 | `duration_seconds` | number | no | for `modal`: how long the box stays up (default: 5). Windows only |
+
+---
+
+### set_display_modes
+
+sets the resolution, refresh rate and scale of one or more displays as one change, and checks the result itself. nobody has to confirm it, so it works on a machine nobody is looking at. Windows only for now.
+
+| parameter | type | required | description |
+|-----------|------|----------|-------------|
+| `displays` | array | **yes** | one entry per display to change, at most 16, each display once |
+
+each entry:
+
+| field | type | required | description |
+|-------|------|----------|-------------|
+| `display_id` | string | **yes** | the `displayId` [`get_display_layout`](#get_display_layout) gives the display |
+| `width`, `height` | number | no | a resolution [`get_display_modes`](#get_display_modes) lists for it, in the panel's own orientation. both or neither |
+| `refresh_hz` | number | no | a refresh rate listed for that resolution. a whole number has to be listed itself; `59.94` means the rate listed just under it |
+| `scale_pct` | number | no | a scale from the display's `scalePcts`. a new resolution has a scale range of its own, read once the resolution is in place |
+
+a field left out keeps its current value, and an entry has to name at least one. a resolution without a `refresh_hz` keeps the current rate, and is refused when the display does not list that rate at the new size.
+
+**what the machine does**
+
+1. checks every entry against the display's own mode list. one entry that fails refuses the whole call before anything changes. a `scale_pct` that comes with a new resolution is the exception: its range is only known once the resolution is in place, so it is checked at step 4.
+2. applies the whole batch in one call to Windows, without saving it. a size change also places the neighbouring displays, packed edge to edge as the Settings app packs them.
+3. waits for the configuration to settle, then checks that every display reports the mode asked for, that every display sits where it was placed, and that the displays not named are as they were.
+4. sets each `scale_pct`, and reads it back.
+5. saves the configuration and stores it as the machine's [stored layout](/docs/dashboard/displays), so [auto-restore](/docs/dashboard/displays#auto-restore) keeps the change instead of undoing it.
+
+if any step after the first fails, the machine puts the previous configuration back by itself and the error names the display and the reason. `reverted` is there whenever something had been changed: `true` when it was put back, `false` when it could not be.
+
+a change is made the way picking a resolution in Windows' Settings app makes it: the desktop takes the new size, and Windows and the graphics driver decide what signal the panel is fed. on a driver that scales on the GPU the panel keeps its own timing.
+
+the machine cannot tell that a panel shows "no signal": Windows reports a mode as set whether or not the panel can show it. the mode list is the protection, which is why a mode a display does not list is always refused.
+
+**the stored layout.** a display the call named is stored as it reads back afterwards, not as it was asked for. every other stored display keeps its stored mode, and takes a new position only when the change moved it. with no layout stored yet, the whole arrangement is stored and auto-restore is left off, as storing one from the dashboard leaves it. `capturedBy` is who queued the call, as the audit log names them: `apiKey:<keyId>` or `user:<uid>` through the API, `machine:<machineId>` through hoot mcp, `cortex:user_<uid>` from a hoot chat, and `system:<name>` from a talon or a follow-up. nothing is stored when the change did not take, and a first layout is not stored while two displays mirror each other. when the machine could not reach the cloud, the layout is saved on the machine and synced later. `layoutNote` says which.
+
+**returns**: `platform`, `displays` (one per entry, as read back: `displayId`, `width`, `height`, `refreshHz`, `scalePct`, `position`), `layoutStored`, and `layoutNote` when the layout was not stored.
+
+a refusal answers `error` with a `message`, and `displayId` when one display is the cause:
+
+| error | when |
+|-------|------|
+| `restore_off` | restore is not turned on for the machine. an admin runs **test** and turns restore on in the machine's displays panel, or sends `set_remote_apply` to the display-layout route |
+| `displays_disabled` | `displays.enabled` is `false` in the machine's config |
+| `invalid_request`, `duplicate_display` | the call is malformed, or names a display twice |
+| `display_not_connected` | the display is not connected now |
+| `unsupported_mode` | the display does not list that resolution, or that refresh rate at that resolution. the message lists the rates it does |
+| `unsupported_scale` | the scale is not one Windows offers the display at that resolution. the message lists the ones it does |
+| `display_mirrored` | the display mirrors another one |
+| `hdr_active` | the display has HDR on, and its resolution and refresh rate are not changed while it is |
+| `layout_ambiguous` | a size change would move the neighbours, and the displays are neither one row nor one column |
+| `mosaic_active` | NVIDIA Mosaic is on |
+| `apply_in_progress`, `rate_limited` | a restore is waiting for **keep**, or a call changed the displays in the last 10 seconds. a refusal that changed nothing starts no wait |
+| `verify_failed` | a display came up in another mode, or Windows moved one somewhere else. put back |
+| `scale_failed` | Windows refused the scale, or did not report it back. put back |
+| `apply_failed`, `commit_failed`, `apply_timeout` | Windows refused the change, would not save it, or did not answer. put back |
+| `helper_failed`, `ipc_failure` | the agent could not run the change in the signed-in session, or lost touch with it part-way. `reverted` says where that left the displays, and is absent when nothing had been changed |
+| `query_failed`, `snapshot_failed`, `post_verify_query_failed`, `bad_request`, `unexpected` | Windows would not report its configuration, or something else went wrong on the machine |
+| `agent_too_old` | the machine's agent is older than this tool |
+| `unsupported_on_platform` | macOS and Linux, for now |
+
+rotation, position and which display is primary are not set by this tool; the stored layout and **restore** in the displays panel set those. a caller that stops waiting has not cancelled the change: read the layout to see where it ended.
 
 ---
 

@@ -64,6 +64,7 @@ const EXPECTED_TIER2 = [
   'get_event_logs_filtered',
   'manage_windows_feature',
   'show_notification',
+  'set_display_modes',
   // Talons (wave 3) — site-level automations, executed server-side.
   'create_talon',
   'set_talon_enabled',

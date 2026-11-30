@@ -56,6 +56,7 @@ const TOOLS_THAT_KEEP_WHAT_RUNS: ReadonlySet<string> = new Set([
   'suppress_setup_screens',
   'manage_notifications',
   'configure_power_plan',
+  'set_display_modes',
   'network_reset',
   'clean_disk_space',
   'show_notification',

@@ -28,7 +28,7 @@ besides `type`, `status: "pending"` and the command's own fields, an entry carri
 | `timestamp` | most writers | a server timestamp, or epoch milliseconds from hoot. the only field the agent ages pending entries by |
 | `createdAt`, `expiresAt` | writers that go through `stampCommand` | a server timestamp and a time 24 hours later. the agent reads neither, and nothing deletes an entry when `expiresAt` passes |
 | `auditCorrelationId` | `stampCommand`, when the caller has one | ties the agent's write-back to the request's audit row |
-| `siteId`, `machineId`, `queuedBy` | the public endpoint and the swoop writer | `queuedBy` is `user:<uid>`, `apiKey:<keyId>` or `system:<name>` |
+| `siteId`, `machineId`, `queuedBy` | the public endpoint and the swoop writer; a hoot chat's tool calls carry `queuedBy` alone | `queuedBy` is `user:<uid>`, `apiKey:<keyId>`, `machine:<machineId>`, `system:<name>` or, from a hoot chat, `cortex:user_<uid>` |
 | `timeout_seconds` | the public endpoint, on every command | see [queuing through the API](#queuing-through-the-api) |
 | `queued_at` | roost writers, in place of `timestamp` | |
 | `activeHoursOverride` | the server, only for a call a person approved | `{ reason, approvedBy }`: lets a reboot, shutdown or install run inside active hours. see [active hours](#active-hours) |

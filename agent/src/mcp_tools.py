@@ -313,7 +313,6 @@ def execute_tool(tool_name, tool_params, config=None, command_id=None, active_ho
         'get_display_modes': _get_display_modes,
         # Tier 2: purpose-built admin (validated params, no raw shell)
         'manage_process': _manage_process,
-        'apply_display_topology': _apply_display_topology,
         # Tier 3: privileged (shell, file I/O, scripts)
         'run_command': _run_command,
         'run_powershell': _run_powershell,
@@ -1037,28 +1036,3 @@ def _manage_process(params, config):
         'failed': failed,
         'skipped_critical': skipped_critical,
     }
-
-
-# Provisioning & maintenance
-
-
-def _apply_display_topology(params, config):
-    """Apply a display layout (Tier 2 admin)."""
-    if config and config.get('displays', {}).get('enabled') is False:
-        return {'error': 'display management is disabled (config.displays.enabled=false)'}
-    try:
-        layout = params.get('layout')
-        if not isinstance(layout, dict) or 'monitors' not in layout:
-            return {'error': 'layout parameter must be a dict with a monitors list'}
-        if not isinstance(layout.get('monitors'), list):
-            return {'error': 'layout.monitors must be a list'}
-        monitor_count = len(layout.get('monitors', []))
-        logger.info(f"[MCP-AUDIT] apply_display_topology: monitors={monitor_count}")
-        import display_manager
-        result = display_manager.apply_topology(layout)
-        return result
-    except NotImplementedError:
-        return {'error': 'apply_topology not yet implemented (Wave 5)'}
-    except Exception as e:
-        logger.error(f"apply_display_topology failed: {e}")
-        return {'error': str(e)}

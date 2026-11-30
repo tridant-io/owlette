@@ -13,9 +13,11 @@ logger = logging.getLogger(__name__)
 class DisplayToolError(Exception):
     """A refusal the caller can act on: a stable code and a sentence."""
 
-    def __init__(self, code, message):
+    def __init__(self, code, message, display_id=None):
         super().__init__(message)
         self.result = {'error': code, 'message': message}
+        if display_id is not None:
+            self.result['displayId'] = display_id
 
 
 def get_layout(config=None) -> dict:
@@ -28,14 +30,25 @@ def get_modes(config=None) -> dict:
     return _read('get_display_modes', config)
 
 
+def set_modes(params, config=None, firebase_client=None, requested_by=None) -> dict:
+    """Set resolution, refresh rate and scale on one or more displays as one
+    change. `requested_by` is who the stored layout it leaves is put under."""
+    return _run('set_display_modes', config,
+                lambda setter: setter(_set_requests(params), firebase_client, requested_by))
+
+
 def _read(tool, config):
+    return _run(tool, config, lambda reader: reader())
+
+
+def _run(tool, config, call):
     if config and (config.get('displays') or {}).get('enabled') is False:
         return {
             'error': 'displays_disabled',
             'message': 'display management is turned off on this machine (displays.enabled is false)',
         }
-    reader = _READERS[tool].get(sys.platform)
-    if reader is None:
+    backend = _BACKENDS[tool].get(sys.platform)
+    if backend is None:
         return {
             'error': 'unsupported_on_platform',
             'tool': tool,
@@ -43,9 +56,65 @@ def _read(tool, config):
             'message': f'{tool} is not supported on this os yet',
         }
     try:
-        return reader()
+        return call(backend)
     except DisplayToolError as e:
         return e.result
+
+
+# a wall is a few dozen outputs at most; past this a call is a mistake
+MAX_SET_DISPLAYS = 16
+_SET_FIELDS = {'display_id': 'displayId', 'width': 'width', 'height': 'height',
+               'refresh_hz': 'refreshHz', 'scale_pct': 'scalePct'}
+
+
+def _whole(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _set_requests(params) -> list:
+    """The tool's `displays` list as the platform setters take it, or a refusal
+    for the first thing wrong with it: one bad entry refuses the whole call."""
+    def bad(message, display_id=None, code='invalid_request'):
+        return DisplayToolError(code, message, display_id)
+
+    params = params if isinstance(params, dict) else {}
+    unknown = sorted(set(params) - {'displays'})
+    if unknown:
+        raise bad(f'set_display_modes takes no parameter named {unknown[0]}')
+    displays = params.get('displays')
+    if not isinstance(displays, list) or not displays:
+        raise bad('displays must be a list with one entry per display to change')
+    if len(displays) > MAX_SET_DISPLAYS:
+        raise bad(f'displays takes at most {MAX_SET_DISPLAYS} entries')
+    requests, seen = [], set()
+    for i, entry in enumerate(displays):
+        where = f'displays[{i}]'
+        if not isinstance(entry, dict):
+            raise bad(f'{where} must be an object with a display_id and a mode')
+        unknown = sorted(set(entry) - set(_SET_FIELDS))
+        if unknown:
+            raise bad(f'{where} takes no field named {unknown[0]}')
+        display_id = entry.get('display_id')
+        if not isinstance(display_id, str) or not display_id:
+            raise bad(f'{where}.display_id must be a display id from get_display_layout')
+        if display_id in seen:
+            raise bad(f'display {display_id} is named more than once', display_id, 'duplicate_display')
+        seen.add(display_id)
+        if ('width' in entry) != ('height' in entry):
+            missing = 'height' if 'width' in entry else 'width'
+            raise bad(f'{where} names one side of a resolution; {missing} is needed too', display_id)
+        for side in ('width', 'height'):
+            if side in entry and not _whole(entry[side]):
+                raise bad(f'{where}.{side} must be a whole number of pixels', display_id)
+        hz = entry.get('refresh_hz')
+        if 'refresh_hz' in entry and (isinstance(hz, bool) or not isinstance(hz, (int, float)) or hz <= 0):
+            raise bad(f'{where}.refresh_hz must be a refresh rate in hertz', display_id)
+        if 'scale_pct' in entry and not _whole(entry['scale_pct']):
+            raise bad(f'{where}.scale_pct must be a whole percentage', display_id)
+        if len(entry) == 1:
+            raise bad(f'{where} names nothing to change', display_id)
+        requests.append({_SET_FIELDS[name]: value for name, value in entry.items()})
+    return requests
 
 
 def mark_mirrors(monitors) -> None:
@@ -132,7 +201,25 @@ def _windows_modes() -> dict:
     return {'platform': 'windows', 'displays': displays}
 
 
-_READERS = {
+def _windows_set(requests, firebase_client, requested_by) -> dict:
+    import display_manager
+
+    result = display_manager.set_display_modes(
+        requests, firebase_client=firebase_client, requested_by=requested_by,
+    )
+    if not result.get('success'):
+        refusal = {'error': result.get('code') or 'apply_failed', 'message': result.get('error')}
+        refusal.update({k: result[k] for k in ('displayId', 'reverted') if k in result})
+        return refusal
+    answer = {'platform': 'windows', 'displays': result.get('displays') or [],
+              'layoutStored': bool(result.get('layoutStored'))}
+    if result.get('layoutNote'):
+        answer['layoutNote'] = result['layoutNote']
+    return answer
+
+
+_BACKENDS = {
     'get_display_layout': {'win32': _windows_layout},
     'get_display_modes': {'win32': _windows_modes},
+    'set_display_modes': {'win32': _windows_set},
 }

@@ -109,6 +109,18 @@ export async function lookupCommandStatus(
 }
 
 /**
+ * an agent older than a tool answers `Unknown tool: <name>` as a completed call.
+ * say what that is, so no caller reads it as the tool's own answer.
+ */
+export function olderAgentRefusal(result: unknown): unknown {
+  const error = result && typeof result === 'object' ? (result as { error?: unknown }).error : undefined;
+  const tool = typeof error === 'string' ? /^Unknown tool: ([a-z_]+)$/.exec(error)?.[1] : undefined;
+  return tool
+    ? { error: 'agent_too_old', message: `the owlette agent on this machine is older than ${tool}; update the agent to use it` }
+    : result;
+}
+
+/**
  * a fielded agent lists a registry key's values, secrets included. the
  * completed entry doesn't name its tool, and `values` is only ever a registry
  * read's, so a tool call's json is read as one.
@@ -120,7 +132,7 @@ function withoutSecretValues(json: string): string {
   } catch {
     return json;
   }
-  const kept = withoutSecretRegistryValues('registry_operation', parsed);
+  const kept = olderAgentRefusal(withoutSecretRegistryValues('registry_operation', parsed));
   return kept === parsed ? json : JSON.stringify(kept);
 }
 

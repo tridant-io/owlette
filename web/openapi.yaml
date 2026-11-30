@@ -7443,13 +7443,17 @@ paths:
         `tool_params_invalid`. Returns 423 `hoot_disabled` while hoot is
         switched off on the machine.
 
-        **Displays.** Two tier-1 tools read a machine's displays as an
-        `mcp_tool_call`, neither taking `tool_params`: `get_display_layout`
-        answers every connected display and how it is set now, and
-        `get_display_modes` the resolutions, refresh rates and scales each
-        display supports, under the same display ids. Windows for now. The
-        answer is the JSON string in the command's `result`; its fields are in
-        [hoot tools](/docs/reference/hoot-tools#get_display_layout).
+        **Displays.** Three tools work a machine's displays as an
+        `mcp_tool_call`. `get_display_layout` (tier 1, no `tool_params`) answers
+        every connected display and how it is set now, and `get_display_modes`
+        (tier 1, no `tool_params`) the resolutions, refresh rates and scales
+        each display supports, under the same display ids. `set_display_modes`
+        (tier 2) takes `tool_params.displays`, one entry per display with a
+        `display_id` and any of `width` and `height`, `refresh_hz` and
+        `scale_pct`, and sets them as one change that the machine checks and
+        puts back by itself when it did not take. Windows for now. The answer
+        is the JSON string in the command's `result`; its fields and errors are
+        in [hoot tools](/docs/reference/hoot-tools#set_display_modes).
 
         **Updates.** `update_owlette` takes only a published installer, for every
         caller: `installer_url` and `checksum_sha256` must match a file of

@@ -375,6 +375,40 @@ describe('executeToolOnAgent', () => {
     expect(entry.tool_params).toEqual({ action: 'set_active_hours', start_hour: 9 });
   }, 15000);
 
+  it('stamps who the turn acts for, so the agent can record it on what the call leaves', async () => {
+    const { db, pendingDoc, completedDoc } = createMockDb();
+    completedDoc.get.mockImplementation(async () => {
+      const cmdId = getCommandId(pendingDoc);
+      return { exists: true, data: () => ({ [cmdId]: { status: 'success', result: {} } }) };
+    });
+
+    await executeToolOnAgent(
+      db, 's1', 'm1', 'set_display_modes', { displays: [{ display_id: 'a', scale_pct: 150 }] }, 'c1',
+      undefined, { queuedBy: 'user:u1' },
+    );
+
+    const written = pendingDoc.set.mock.calls[0][0] as Record<string, Record<string, unknown>>;
+    expect(written[Object.keys(written)[0]].queuedBy).toBe('user:u1');
+  }, 15000);
+
+  it('reads an older agent that lacks the tool as agent_too_old, not as the tool answering', async () => {
+    const { db, pendingDoc, completedDoc } = createMockDb();
+    completedDoc.get.mockImplementation(async () => {
+      const cmdId = getCommandId(pendingDoc);
+      return {
+        exists: true,
+        data: () => ({ [cmdId]: { status: 'completed', result: '{"error": "Unknown tool: get_display_modes"}' } }),
+      };
+    });
+
+    const result = await executeToolOnAgent(db, 's1', 'm1', 'get_display_modes', {}, 'c1');
+
+    expect(result).toEqual({
+      error: 'agent_too_old',
+      message: 'the owlette agent on this machine is older than get_display_modes; update the agent to use it',
+    });
+  }, 15000);
+
   it('fires onCommandQueued synchronously after the pending write with the written commandId', async () => {
     const { db, pendingDoc, completedDoc } = createMockDb();
 

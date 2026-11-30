@@ -23,7 +23,7 @@ import pytest
 import config_sync
 from firebase_client import FirebaseClient
 from connection_manager import ConnectionState
-from firestore_rest_client import FirestoreRestClient
+from firestore_rest_client import FirestoreRestClient, SERVER_TIMESTAMP
 
 
 def _hash(doc):
@@ -144,6 +144,78 @@ class TestAutoRestoreStateMirroring:
         with patch('firebase_client.shared_utils') as su:
             su.read_config.side_effect = OSError('config.json is locked')
             client.update_display_autorestore_state({'failures': 1})  # must not raise
+
+
+# the layout a checked display change leaves behind
+
+class TestSaveDisplayLayout:
+    ASSIGNED = {'monitors': [{'edidHash': 'aaaa'}], 'capturedBy': 'apiKey:k1'}
+
+    def _save(self, client, first_layout, local):
+        written = {}
+        with patch('firebase_client.shared_utils') as su:
+            su.CONFIG_PATH = 'config.json'
+            su.read_config.return_value = local
+            su.write_json_to_file.side_effect = (
+                lambda data, path: written.update(data=data) if path == 'config.json' else None)
+            stored = client.save_display_layout(dict(self.ASSIGNED), first_layout)
+        return stored, written.get('data')
+
+    def test_config_json_is_written_last_so_the_watcher_sees_no_local_edit(self, client, rest_client):
+        # a config.json ahead of the cache reads as a local edit, and the
+        # watcher would push the whole config over the dashboard's
+        order = []
+        ref = _config_ref(rest_client)
+        ref.set.side_effect = lambda *a, **kw: order.append('remote')
+        with patch('firebase_client.shared_utils') as su:
+            su.CONFIG_PATH = 'config.json'
+            su.read_config.return_value = {'processes': [], 'displays': {'remoteApplyEnabled': True}}
+            su.write_json_to_file.side_effect = lambda data, path: order.append(
+                'config.json' if path == 'config.json' else 'cache')
+            assert client.save_display_layout(dict(self.ASSIGNED), False) is True
+        assert order == ['remote', 'cache', 'config.json']
+
+    def test_the_layout_reaches_the_document_the_cache_and_config_json(self, client, rest_client):
+        ref = _config_ref(rest_client)
+        client.cached_config = {'processes': [], 'displays': {'remoteApplyEnabled': True}}
+
+        stored, on_disk = self._save(
+            client, False, {'processes': [], 'displays': {'remoteApplyEnabled': True}})
+
+        assert stored is True
+        patch_sent, = ref.set.call_args.args
+        # the time is the server's, as when the dashboard stores a layout
+        assert patch_sent == {'displays': {'assigned': {**self.ASSIGNED, 'capturedAt': SERVER_TIMESTAMP}}}
+        assert ref.set.call_args.kwargs == {'merge': True}
+        local = on_disk['displays']['assigned']
+        assert {k: local[k] for k in self.ASSIGNED} == self.ASSIGNED
+        assert local['capturedAt'].endswith('Z')
+        assert on_disk['displays']['remoteApplyEnabled'] is True
+        assert client.cached_config['displays']['assigned'] == local
+
+    def test_a_first_layout_leaves_auto_restore_off_as_storing_one_does(self, client, rest_client):
+        ref = _config_ref(rest_client)
+
+        self._save(client, True, {'processes': [], 'displays': {'autoRestore': {'enabled': True}}})
+
+        patch_sent, = ref.set.call_args.args
+        assert patch_sent['displays']['autoRestore'] == {'enabled': False}
+
+    def test_a_layout_replacing_another_leaves_auto_restore_as_it_is(self, client, rest_client):
+        ref = _config_ref(rest_client)
+
+        self._save(client, False, {'processes': []})
+
+        patch_sent, = ref.set.call_args.args
+        assert 'autoRestore' not in patch_sent['displays']
+
+    def test_a_remote_write_that_fails_is_reported_and_config_json_keeps_the_layout(self, client, rest_client):
+        _config_ref(rest_client).set.side_effect = OSError('offline')
+
+        stored, on_disk = self._save(client, False, {'processes': []})
+
+        assert stored is False
+        assert on_disk['displays']['assigned']['monitors'] == self.ASSIGNED['monitors']
 
 
 # a dashboard edit racing the push must not be swallowed

@@ -157,6 +157,21 @@ const RULES: Record<string, Record<string, z.ZodType>> = {
   add_process: PROCESS_CONFIG,
   delete_process: allCheckedByItsHandler('process_name'),
   capture_screenshot: { monitor: integer(0, 64) },
+  // the agent checks each entry against the display's own mode list
+  set_display_modes: {
+    displays: z
+      .array(
+        z.strictObject({
+          display_id: line(128),
+          width: integer(1, 32768).optional(),
+          height: integer(1, 32768).optional(),
+          refresh_hz: z.number().positive().max(1000).optional(),
+          scale_pct: integer(1, 1000).optional(),
+        }),
+      )
+      .min(1)
+      .max(16),
+  },
   manage_process: { name_pattern: line(256) },
   manage_windows_service: {
     service_name: SERVICE_NAME,
@@ -228,11 +243,6 @@ const RULES: Record<string, Record<string, z.ZodType>> = {
   shutdown_machine: { reason: OVERRIDE_REASON },
 };
 
-/** Tools the agent answers that hoot isn't offered, for the api callers that name them. */
-const AGENT_ONLY_TOOLS: Record<string, z.ZodType> = {
-  apply_display_topology: z.strictObject({ layout: z.looseObject({ monitors: z.array(z.unknown()) }) }),
-};
-
 type ToolProperty = { type: string | string[]; enum?: string[] };
 
 /** The rule a definition's own fields already state, when they state one. */
@@ -256,7 +266,7 @@ function schemaOf(
 }
 
 function buildSchemas(): Map<string, z.ZodType> {
-  const schemas = new Map<string, z.ZodType>(Object.entries(AGENT_ONLY_TOOLS));
+  const schemas = new Map<string, z.ZodType>();
   for (const definition of allTools) {
     // a parameter with no rule refuses every value until it gets one.
     schemas.set(
