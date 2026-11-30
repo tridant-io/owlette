@@ -13,6 +13,7 @@ import { applyActionCode } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
 import { Button } from '@/components/ui/button';
 import { AuthShell } from '@/components/auth/AuthShell';
+import { ServerAnsweringNotice } from '@/components/ServerAnsweringBanner';
 
 type Result = 'verified' | 'invalid';
 
@@ -47,6 +48,7 @@ function VerifyEmail() {
       brandDescription={brandDescription}
       loading={status === 'verifying'}
     >
+      <ServerAnsweringNotice />
       {status === 'invalid' && (
         <p className="text-center text-sm text-muted-foreground">
           verification links can only be used once. if your email still isn&apos;t verified, sign in and choose send verification email on the banner.

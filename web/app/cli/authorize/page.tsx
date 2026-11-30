@@ -5,6 +5,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { AuthShell, authFooterLinkClass } from '@/components/auth/AuthShell';
+import { ServerAnsweringNotice } from '@/components/ServerAnsweringBanner';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
@@ -102,6 +103,7 @@ function CliAuthorizeInner() {
         </>
       }
     >
+      <ServerAnsweringNotice />
       {done ? (
         <div className="space-y-3 rounded-lg border border-success-border bg-success-surface p-6 text-center">
           <CheckCircle2 className="mx-auto h-8 w-8 text-success" />

@@ -21,6 +21,7 @@ import { CheckCircle2, Fingerprint } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
 import { AuthShell, AuthSignedInAs } from '@/components/auth/AuthShell';
+import { ServerAnsweringNotice } from '@/components/ServerAnsweringBanner';
 import { Button } from '@/components/ui/button';
 import {
   BackupCodeLink,
@@ -89,6 +90,7 @@ export default function SwoopVerifyPage({
         brandDescription="for owlette swoop on this computer. continue only if you just clicked verify."
         footer={footer}
       >
+        <ServerAnsweringNotice />
         {done ? (
           <div className="space-y-3 text-center" role="status">
             <CheckCircle2 className="mx-auto h-8 w-8 text-success" />
