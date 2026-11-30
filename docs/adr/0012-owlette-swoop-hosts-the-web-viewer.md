@@ -4,11 +4,13 @@ swoop in a browser tab cannot take the OS shortcuts a remote desktop needs outsi
 
 Amended 2026-11-27. The app's step-up prompt now offers only the factors the account holds, so an account with no passkey is no longer offered "verify in your browser": the hand-off exists because the app cannot run a passkey prompt, and such an account has none to run. It enters its authenticator or backup code in the app, as every account could before. That code goes to `swoop/sessions` and the browser page's to `swoop/step-up`; both are checked by the same `openStepUpFromProof` and open the same 7-day window, so keeping the code in the app trusts nothing the browser page did not.
 
+Amended 2026-11-29. The page's capability now also sets its window's theme, so the window's Windows 11 edge takes the page's colours, as the desktop app's does. Only the Windows app's pages call it. On macOS and Linux Tauri's theme is app-wide, so a page could set the whole app's light or dark there; that changes how the app looks and nothing else.
+
 ## Consequences
 
 - Windows gets H.264 only in the app: WebView2, like Edge, cannot decode HEVC over WebRTC, while Chrome on the same box can.
 - Auth lives in the webview's own cookie jar, not the browser's, so sign-in and a passkey step-up hand off to the system browser (a single-use code in the deep link, "sign in with your browser", "verify in your browser"); Google and passkeys do not run inside the webview. An authenticator or backup code is entered in the app.
-- owlette.app pages get one Tauri capability, limited to their own window (minimize, maximize, close, drag, is-maximized, its resize event); host to page is `eval` only. Widening it widens what any owlette.app page can do on an operator's computer.
+- owlette.app pages get one Tauri capability, limited to their own window (minimize, maximize, close, drag, is-maximized, its resize event, its theme); host to page is `eval` only. Widening it widens what any owlette.app page can do on an operator's computer.
 - The scheme is received-only: the app rebuilds an https URL on an allowlisted host from it, and itself opens nothing but http(s).
 - macOS cannot forward Cmd+Tab: with app switching off, macOS swallows the key, so it stays on the special-keys menu.
 - No pointer lock on macOS: WebKit grants it only through a private UI-delegate hook that wry does not implement and the app will not call.

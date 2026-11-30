@@ -192,7 +192,7 @@ session (`/swoop/<site>/<machine>`) on an allowed origin opens a swoop window,
 whatever the main window holds; any other target opens in the system browser, http(s) only (the desktop app's
 guard in `shell_open.rs`), through `ShellExecuteW` on Windows as the desktop
 app does: `explorer.exe` opens File Explorer for any URL with a query. The
-pages get one narrow grant of Tauri IPC, the title bar's window commands (below);
+pages get one narrow grant of Tauri IPC, the title bar's window commands and its theme (below);
 the host-to-page channel is still `eval` only. Every
 webview's user agent ends in `owlette-swoop-viewer/<version>`, which is how
 owlette.app knows it is inside the app, followed by ` (keys)` where the app
@@ -222,14 +222,29 @@ your browser" button, and the email form behind an "or use your email and
 password" link. The site footer (docs, privacy, terms) shows on no page in the
 app.
 
+On Windows 11 the 1 px edge DWM draws round each frameless window, grey by
+default, takes the `--border` of the theme its page shows (`edge_windows.rs`,
+`DWMWA_BORDER_COLOR`): the desktop app's two colours, `#143C62` dark and
+`#D0D9E2` light, from the same tokens, which owlette.app's palette shares. A
+window starts on the OS theme and is painted when it is built. Its page
+(`web/components/swoop/ViewerWindowTheme.tsx`, mounted only in the Windows app:
+on Linux a window theme of none would clear GTK's dark preference) then
+sets the window's theme to the one it shows: `dark` or `light` for a pinned
+appearance, none for `system`, which leaves the window on the OS theme as the
+page is. Every `ThemeChanged`, from the OS or from that call, repaints the edge,
+and Tauri hands the same theme to WebView2, so a page on `system` follows it
+(measured on the e2e VM, 2026-11-29: `prefers-color-scheme` follows both the
+page's call and its reset to none).
+Windows 10 refuses the attribute and keeps its own edge.
+
 The page reaches its window through `window.__TAURI__` (`app.withGlobalTauri`,
 so owlette.app needs no Tauri package), and `capabilities/owlette-pages.json`
 grants exactly that: windows `main` and `swoop-*`, remote URLs
 `https://owlette.app/*` and `https://dev.owlette.app/*` only (`local: false`),
 and permissions for minimize, toggle-maximize, close, start-dragging,
 is-maximized, `internal-toggle-maximize` (what Tauri's drag script calls on a
-double press) and event listen/unlisten (the resize event that swaps the
-maximize and restore icons). Nothing else: no fs, shell, dialog, webview or
+double press), set-theme (the edge, above) and event listen/unlisten (the
+resize event that swaps the maximize and restore icons). Nothing else: no fs, shell, dialog, webview or
 deep-link command, no other window command (measured from the page: `setTitle`,
 `unminimize`, `plugin:deep-link|get_current` and
 `plugin:webview|create_webview_window` come back "not allowed"; fs and shell
