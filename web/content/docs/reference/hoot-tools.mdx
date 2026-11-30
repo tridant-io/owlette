@@ -1,10 +1,10 @@
 ---
 title: "hoot tools reference"
-description: "every tool hoot can call — all 52 in web/lib/mcp-tools.ts — with its tier, parameters, how it executes, and which ones are Windows only."
-keywords: ["mcp tools", "ai tools", "tool list", "tool permissions", "approval tiers", "windows only tools", "unsupported_on_platform", "mac tools", "linux tools", "active hours", "windows update", "stop windows restarting", "automatic updates", "update restart", "restart deadline", "override"]
+description: "every tool hoot can call — all 54 in web/lib/mcp-tools.ts — with its tier, parameters, how it executes, and which ones are Windows only."
+keywords: ["mcp tools", "ai tools", "tool list", "tool permissions", "approval tiers", "windows only tools", "unsupported_on_platform", "get_display_layout", "get_display_modes", "display resolution", "refresh rate", "display scaling", "supported resolutions", "mac tools", "linux tools", "active hours", "windows update", "stop windows restarting", "automatic updates", "update restart", "restart deadline", "override"]
 ---
 
-hoot offers the model the same 52 tools on every machine. the tier decides whether a call needs your approval; the machine's agent decides whether it can run there. for how chats use these tools, see [hoot](/docs/dashboard/hoot).
+hoot offers the model the same 54 tools on every machine. the tier decides whether a call needs your approval; the machine's agent decides whether it can run there. for how chats use these tools, see [hoot](/docs/dashboard/hoot).
 
 ---
 
@@ -12,7 +12,7 @@ hoot offers the model the same 52 tools on every machine. the tier decides wheth
 
 | tier | type | approval | count |
 |------|------|----------|-------|
-| **1** | read-only | auto-approved | 17 |
+| **1** | read-only | auto-approved | 19 |
 | **2** | process and machine management | auto-approved, except a call that [changes what a machine launches](/docs/dashboard/hoot#changing-what-a-machine-launches), which always asks | 24 |
 | **3** | privileged | in-chat approval. the tools that run code always ask; the rest ask while the site's approval gate is on (the default) | 11 |
 
@@ -56,6 +56,8 @@ the tool list is not filtered by operating system. a call to a tool the machine'
 
 two more paths need the Windows user-session runner and are refused off Windows with an error that starts `unsupported_on_platform: user-session execution`: `run_python`, and `run_command` or `run_powershell` with `user_session: true`.
 
+the two display tools, `get_display_layout` and `get_display_modes`, read displays on Windows only for now and answer `unsupported_on_platform` on macOS and Linux.
+
 **on macOS and Linux, differently.** these run on all three platforms, with a macOS or Linux backend that behaves differently from Windows:
 
 | tool | macOS | Linux |
@@ -92,6 +94,8 @@ web hoot chooses an execution path by tool name in `web/lib/hoot-utils.server.ts
 | `get_agent_config` | 1 | Firestore `mcp_tool_call` | yes, direct | yes |
 | `get_agent_logs` | 1 | Firestore `mcp_tool_call` | yes, direct | yes |
 | `get_agent_health` | 1 | Firestore `mcp_tool_call` | yes, direct | yes |
+| `get_display_layout` | 1 | Firestore `mcp_tool_call` | not exposed | Windows only for now |
+| `get_display_modes` | 1 | Firestore `mcp_tool_call` | not exposed | Windows only for now |
 | `get_system_presets` | 1 | server-side | not exposed | n/a (server) |
 | `check_pending_reboot` | 1 | Firestore `mcp_tool_call` | not exposed | differs |
 | `schedule_followup` | 1 | server-side | not exposed | n/a (server) |
@@ -267,6 +271,67 @@ agent health, including connection state and health probe results.
 | parameter | type | required | description |
 |-----------|------|----------|-------------|
 | _(none)_ | | | |
+
+---
+
+### get_display_layout
+
+every display connected to the machine and how each is set now. `monitors` is always a list, also for one display, and is empty only when none is in use. this is the one tool that reports current state; [`get_display_modes`](#get_display_modes) lists what each display supports.
+
+| parameter | type | required | description |
+|-----------|------|----------|-------------|
+| _(none)_ | | | |
+
+**returns**: `platform` and `monitors`. on Windows also `mosaicActive`, with `mosaicGrids` while NVIDIA Mosaic is on, `syncDevices` when the driver reports a sync board, and the `schemaVersion`, `signatureHash` and `capturedAt` of the display profile the dashboard stores; the hash changes when any display's settings do. a grid's `members` carry NVIDIA's own numeric `displayId`, which is not a monitor's `displayId`. each monitor carries:
+
+| field | meaning |
+|-------|---------|
+| `displayId` | the id `get_display_modes` lists the display under. on Windows it is the hash a [stored layout](/docs/dashboard/displays) uses, built from the panel's maker, its model and the port it is plugged into, so two identical panels get two ids and moving a cable to another port changes one. read the layout again before using an id |
+| `friendlyName` | the name the panel reports; empty for some laptop panels |
+| `resolution` | `{width, height}` in the panel's own orientation: a 4K panel turned to portrait still reads 3840 by 2160 |
+| `refreshHz` | the refresh rate, e.g. `60` or `59.94` |
+| `scalePct` | the display scale in percent, e.g. `150` |
+| `rotation` | `0`, `90`, `180` or `270` |
+| `position` | `{x, y}` of its top-left corner on the desktop. the primary display sits at `0, 0` |
+| `primary` | whether it is the primary display |
+| `mirrorOf` | the `displayId` of the display this one duplicates, or `null`. mirrored displays share one resolution |
+| `connectionType` | `hdmi`, `dp`, `dvi`, `vga`, `internal`, `udi` or `unknown` |
+| `builtin` | `true` for a laptop's own panel |
+
+Windows monitors also carry the fields the dashboard uses (`edidHash`, which equals `displayId`, `id`, `manufacturerId`, `productCode`, `serialNumber`, `adapterLuid`, `targetId`).
+
+a display that is connected but switched off in the operating system's display settings is not listed, and neither is a virtual one: a Miracast or remote-desktop display, or one a virtual display driver adds. a display that is unplugged, or asleep in a way that drops its connection, is not listed either.
+
+a read that fails answers `error` with a `message`, never an empty list:
+
+| error | when |
+|-------|------|
+| `displays_disabled` | `displays.enabled` is `false` in the machine's config |
+| `display_enumeration_failed` | the machine could not list its displays: nobody is signed in at the console, or the display driver did not answer in time |
+| `unsupported_on_platform` | macOS and Linux, for now |
+
+---
+
+### get_display_modes
+
+what each connected display supports: every resolution with its refresh rates, and its scaling options. it says nothing about how a display is set now; [`get_display_layout`](#get_display_layout) does. the agent reads the list from the display driver on every call, so it is the list a change is checked against.
+
+| parameter | type | required | description |
+|-----------|------|----------|-------------|
+| _(none)_ | | | |
+
+**returns**: `platform` and `displays`, one entry per display:
+
+| field | meaning |
+|-------|---------|
+| `displayId` | the same id `get_display_layout` gives the display |
+| `modes` | one `{width, height, refreshHz: [...]}` per resolution, largest first, in the panel's own orientation as `resolution` is. empty when the driver would not list them |
+| `scalePcts` | the scales Windows offers that display at its current resolution, e.g. `[100, 125, 150, 175]`. empty when Windows would not say |
+| `recommendedScalePct` | the scale Windows recommends for it; left out when Windows does not say |
+
+Windows lists a 59.94 Hz timing as `59` or `60`, so a listed rate and the `refreshHz` a layout reports can differ by under one hertz and still be the same mode. interlaced modes and modes under 24 Hz are left out. mirrored displays list the modes they share.
+
+errors are the three [`get_display_layout`](#get_display_layout) answers.
 
 ---
 

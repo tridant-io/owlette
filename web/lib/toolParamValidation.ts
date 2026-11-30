@@ -230,7 +230,6 @@ const RULES: Record<string, Record<string, z.ZodType>> = {
 
 /** Tools the agent answers that hoot isn't offered, for the api callers that name them. */
 const AGENT_ONLY_TOOLS: Record<string, z.ZodType> = {
-  get_display_layout: z.strictObject({}),
   apply_display_topology: z.strictObject({ layout: z.looseObject({ monitors: z.array(z.unknown()) }) }),
 };
 

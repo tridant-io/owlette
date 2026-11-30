@@ -34,6 +34,9 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
+# 2: a turned display's modes are listed unturned and dpiScales is the
+# display's own range. the dashboard asks again for an older catalogue.
+MODES_CATALOGUE_VERSION = 2
 
 
 class DisplayEnumerationError(Exception):
@@ -161,6 +164,12 @@ _CONNECTION_TYPE_MAP = {
 # dummy-plug drivers, churning the topology signature with phantom
 # added/removed monitors. 18 (DISPLAYPORT_USB_TUNNEL) is real USB-C — kept.
 _INDIRECT_OUTPUT_TECHS = frozenset({15, 16, 17})
+
+# a machine's own panel. connectionType cannot say: embedded displayport reads 'dp'
+_BUILTIN_OUTPUT_TECHS = frozenset({
+    _OUTPUT_TECH_LVDS, _OUTPUT_TECH_DP_EMBEDDED, _OUTPUT_TECH_UDI_EMBEDDED,
+    _OUTPUT_TECH_INTERNAL,
+})
 
 ERROR_SUCCESS = 0
 ERROR_INSUFFICIENT_BUFFER = 122
@@ -1020,9 +1029,9 @@ def _enum_modes_for_monitor(device_name: str) -> list:
         return []
 
 
-def _get_dpi_scale_percent(adapter_id: LUID, source_id: int) -> int:
-    """Resolve the current DPI scale percent for a source via the undocumented
-    DISPLAYCONFIG_DEVICE_INFO_GET_DPI_SCALE query. Defaults to 100 on failure.
+def _dpi_scale_reply(adapter_id: LUID, source_id: int):
+    """The undocumented DISPLAYCONFIG_DEVICE_INFO_GET_DPI_SCALE reply for a
+    source, or None when Windows refuses the query.
     """
     try:
         req = _DISPLAYCONFIG_GET_DPI_SCALE()
@@ -1033,17 +1042,47 @@ def _get_dpi_scale_percent(adapter_id: LUID, source_id: int) -> int:
         rc = _DisplayConfigGetDeviceInfo(
             ctypes.cast(ctypes.byref(req), ctypes.POINTER(DISPLAYCONFIG_DEVICE_INFO_HEADER))
         )
-        if rc != ERROR_SUCCESS:
-            return 100
-        # curScaleRel is signed; the 100% entry sits at index -minScaleRel.
-        # Clamp to table bounds so a bogus value can't crash.
-        idx = req.curScaleRel - req.minScaleRel
-        if idx < 0 or idx >= len(_DPI_SCALE_TABLE):
-            return 100
-        return int(_DPI_SCALE_TABLE[idx])
+        return req if rc == ERROR_SUCCESS else None
     except Exception as e:  # pragma: no cover — defensive
         logger.debug('DPI scale query failed: %s', e)
+        return None
+
+
+def _get_dpi_scale_percent(adapter_id: LUID, source_id: int) -> int:
+    """The current DPI scale percent for a source. Defaults to 100 on failure."""
+    req = _dpi_scale_reply(adapter_id, source_id)
+    if req is None:
         return 100
+    # curScaleRel is signed; the 100% entry sits at index -minScaleRel.
+    # Clamp to table bounds so a bogus value can't crash.
+    idx = req.curScaleRel - req.minScaleRel
+    if idx < 0 or idx >= len(_DPI_SCALE_TABLE):
+        return 100
+    return int(_DPI_SCALE_TABLE[idx])
+
+
+def _dpi_scales_offered(min_rel: int, max_rel: int):
+    """``(scales, recommended)`` from a source's relative scale range.
+
+    Both ends count table steps from the scale Windows recommends: 100% is
+    ``-min_rel`` steps below it and the largest offered scale ``max_rel`` above.
+    A range that does not fit the table yields no scales and no recommendation
+    rather than a guess.
+    """
+    recommended_idx = -min_rel
+    last_idx = max_rel - min_rel
+    if recommended_idx < 0 or not recommended_idx <= last_idx < len(_DPI_SCALE_TABLE):
+        return [], None
+    return list(_DPI_SCALE_TABLE[:last_idx + 1]), int(_DPI_SCALE_TABLE[recommended_idx])
+
+
+def _get_dpi_scales(adapter_id: LUID, source_id: int):
+    """``(scales, recommended)`` Windows offers a source at its current mode;
+    no scales when it would not say."""
+    req = _dpi_scale_reply(adapter_id, source_id)
+    if req is None:
+        return [], None
+    return _dpi_scales_offered(req.minScaleRel, req.maxScaleRel)
 
 
 # Helpers
@@ -1680,6 +1719,7 @@ def _enumerate_monitors_ccd() -> list:
             'scalePct': scale_pct,
             'primary': (x == 0 and y == 0),
             'connectionType': _connection_type(target.outputTechnology),
+            'builtin': int(target.outputTechnology) in _BUILTIN_OUTPUT_TECHS,
             'adapterLuid': adapter_str,
             'targetId': target_id,
         })
@@ -1786,11 +1826,12 @@ def _build_display_modes_catalogue() -> dict:
     Shape::
 
         {
-          'schemaVersion': 1,
+          'schemaVersion': 2,
           'signatureHash': '<32-char md5>',
           'capturedAt': <unix seconds>,
           'byEdidHash': {
-            '<edid>': {'modes': [{'w', 'h', 'hz'}, ...], 'dpiScales': [...]},
+            '<edid>': {'modes': [{'w', 'h', 'hz'}, ...], 'dpiScales': [...],
+                       'recommendedDpiScale': <optional: int>},
           },
           'enumerationFailed': <optional: bool>,
         }
@@ -1801,7 +1842,7 @@ def _build_display_modes_catalogue() -> dict:
     profile = build_display_profile()
     captured_at = int(time.time())
     base = {
-        'schemaVersion': SCHEMA_VERSION,
+        'schemaVersion': MODES_CATALOGUE_VERSION,
         'signatureHash': profile['signatureHash'],
         'capturedAt': captured_at,
         'byEdidHash': {},
@@ -1847,12 +1888,29 @@ def _build_display_modes_catalogue() -> dict:
 
         gdi_name = _get_source_device_name(source.adapterId, source.id)
         modes = _enum_modes_for_monitor(gdi_name) if gdi_name else []
-        by_edid[edid_hash] = {
-            'modes': modes,
-            'dpiScales': list(_DPI_SCALE_TABLE),
-        }
+        if _rotation_degrees(target.rotation) in (90, 270):
+            # windows lists a turned display's modes already turned (2160x3840)
+            # but reports and takes its resolution unturned (3840x2160)
+            modes = sorted(
+                ({'w': m['h'], 'h': m['w'], 'hz': m['hz']} for m in modes),
+                key=lambda m: (m['w'], m['h'], m['hz']), reverse=True,
+            )
+        scales, recommended = _get_dpi_scales(source.adapterId, source.id)
+        by_edid[edid_hash] = {'modes': modes, 'dpiScales': scales}
+        if recommended is not None:
+            by_edid[edid_hash]['recommendedDpiScale'] = recommended
 
     return base
+
+
+def display_modes_catalogue() -> dict:
+    """The modes catalogue from whichever session can read it, shaped as
+    ``enumerate_modes_via_user_session`` answers: the service asks the console
+    session's helper, a process already in that session reads CCD itself.
+    """
+    if _is_session_0():
+        return enumerate_modes_via_user_session()
+    return {'ok': True, **_build_display_modes_catalogue()}
 
 
 # Drift-detection fields. Mirrors DRIFT_FIELDS in web/hooks/useDisplayState.ts —

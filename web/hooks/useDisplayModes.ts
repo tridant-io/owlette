@@ -26,13 +26,20 @@ export interface DisplayModesEntry {
   /** `{w, h, hz}` triples, pre-filtered and sorted descending by the agent
    * (`_enum_modes_for_monitor`). */
   modes: DisplayModeEntry[];
-  /** Integer DPI scale percents, from the agent's static `_DPI_SCALE_TABLE`
-   * (not yet per-monitor). */
+  /** Integer DPI scale percents Windows offers this monitor. An agent before
+   * 4.2.11 sends its whole static table instead. */
   dpiScales: number[];
 }
 
+/**
+ * The catalogue shape this dashboard reads (`MODES_CATALOGUE_VERSION` in the
+ * agent's display_manager.py). An older one lists a rotated display's modes
+ * turned, so it is asked for again.
+ */
+export const CATALOGUE_SCHEMA_VERSION = 2;
+
 export interface DisplayModesCatalogue {
-  /** Catalogue schema version (currently 1). */
+  /** Catalogue schema version; an agent before 4.2.11 writes 1. */
   schemaVersion: number;
   /** Topology hash when the catalogue was built; compared against the live
    * profile's hash to detect staleness. */
@@ -69,6 +76,17 @@ interface InternalState {
   catalogue: DisplayModesCatalogue | null;
   loaded: boolean;
   error: string | null;
+}
+
+/** Whether the stored catalogue answers for this topology in the shape this dashboard reads. */
+export function catalogueIsCurrent(
+  catalogue: DisplayModesCatalogue | null,
+  signatureHash: string,
+): boolean {
+  return (
+    catalogue?.signatureHash === signatureHash &&
+    catalogue.schemaVersion >= CATALOGUE_SCHEMA_VERSION
+  );
 }
 
 const INITIAL_STATE: InternalState = {
@@ -191,7 +209,7 @@ export function useDisplayModes(
     if (!state.loaded) return;
     if (state.siteId !== siteId || state.machineId !== machineId) return;
     if (triggeredForHashRef.current === triggerForHash) return;
-    if (state.catalogue?.signatureHash === triggerForHash) {
+    if (catalogueIsCurrent(state.catalogue, triggerForHash)) {
       // Already matches: record the dedup, don't dispatch.
       triggeredForHashRef.current = triggerForHash;
       return;
@@ -208,7 +226,7 @@ export function useDisplayModes(
     enabled,
     triggerForHash,
     state.loaded,
-    state.catalogue?.signatureHash,
+    state.catalogue,
     state.siteId,
     state.machineId,
     siteId,

@@ -28,6 +28,7 @@ from datetime import datetime
 
 import psutil
 
+import display_tools
 import shared_utils
 
 logger = logging.getLogger(__name__)
@@ -309,6 +310,7 @@ def execute_tool(tool_name, tool_params, config=None, command_id=None, active_ho
         'get_agent_logs': _get_agent_logs,
         'get_agent_health': _get_agent_health,
         'get_display_layout': _get_display_layout,
+        'get_display_modes': _get_display_modes,
         # Tier 2: purpose-built admin (validated params, no raw shell)
         'manage_process': _manage_process,
         'apply_display_topology': _apply_display_topology,
@@ -615,27 +617,13 @@ def _get_agent_health(params, config):
 
 
 def _get_display_layout(params, config):
-    """Get current display topology (Tier 1 read-only)."""
-    if config and config.get('displays', {}).get('enabled') is False:
-        return {'error': 'display management is disabled (config.displays.enabled=false)'}
-    try:
-        import display_manager
-        import nvapi_display
-        profile = display_manager.build_display_profile()
-        try:
-            mosaic = nvapi_display.detect_mosaic()
-            if mosaic:
-                profile['mosaicActive'] = True
-                profile['mosaicGrids'] = mosaic.get('grids', [])
-            sync = nvapi_display.detect_sync()
-            if sync:
-                profile['syncDevices'] = sync.get('devices', [])
-        except Exception:
-            pass
-        return profile
-    except Exception as e:
-        logger.error(f"get_display_layout failed: {e}")
-        return {'error': str(e)}
+    """Every connected display and how it is set now (Tier 1 read-only)."""
+    return display_tools.get_layout(config)
+
+
+def _get_display_modes(params, config):
+    """What each connected display supports (Tier 1 read-only)."""
+    return display_tools.get_modes(config)
 
 
 # Tier 3: privileged tools

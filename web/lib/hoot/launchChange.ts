@@ -39,6 +39,8 @@ const TOOLS_THAT_KEEP_WHAT_RUNS: ReadonlySet<string> = new Set([
   'get_agent_config',
   'get_agent_logs',
   'get_agent_health',
+  'get_display_layout',
+  'get_display_modes',
   'get_system_presets',
   'check_pending_reboot',
   'schedule_followup',

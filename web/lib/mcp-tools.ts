@@ -285,6 +285,24 @@ const tier1Tools: McpToolDefinition[] = [
     },
   },
   {
+    name: 'get_display_layout',
+    description: 'Get every display connected to the machine and how each is set now: its display id, name, resolution, refresh rate, scaling, rotation, position, whether it is the primary, and which display it mirrors, if any. On Windows it also says whether NVIDIA Mosaic or Sync is on. monitors is always a list, also for one display. A display id can change when a cable moves to another port, so read the layout again before using one.',
+    tier: 1,
+    parameters: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
+    name: 'get_display_modes',
+    description: 'Get what each connected display supports: every resolution with its refresh rates, and its scaling options, under the display ids get_display_layout returns. It does not say how a display is set now; get_display_layout does.',
+    tier: 1,
+    parameters: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
     name: 'get_system_presets',
     description: 'Get available software deployment presets managed by the site admin. Returns installer URLs, silent install flags, verification paths, and other deployment parameters for software like TouchDesigner, Unreal Engine, media players, etc. Use this BEFORE deploy_software to find the correct preset and parameters for a software package.',
     tier: 1,

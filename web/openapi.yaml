@@ -7443,6 +7443,14 @@ paths:
         `tool_params_invalid`. Returns 423 `hoot_disabled` while hoot is
         switched off on the machine.
 
+        **Displays.** Two tier-1 tools read a machine's displays as an
+        `mcp_tool_call`, neither taking `tool_params`: `get_display_layout`
+        answers every connected display and how it is set now, and
+        `get_display_modes` the resolutions, refresh rates and scales each
+        display supports, under the same display ids. Windows for now. The
+        answer is the JSON string in the command's `result`; its fields are in
+        [hoot tools](/docs/reference/hoot-tools#get_display_layout).
+
         **Updates.** `update_owlette` takes only a published installer, for every
         caller: `installer_url` and `checksum_sha256` must match a file of
         `target_version`, or of the latest version when none is named, else 403
@@ -7679,6 +7687,8 @@ paths:
                               `Reboot deferred until 17:00 (machine time)`
                               or
                               `Reboot scheduled in 60 seconds (not inside active hours)`.
+                              An `mcp_tool_call` answers with the tool's
+                              output as a JSON string.
                       error:
                         type: string
                         description: Present when status=failed.

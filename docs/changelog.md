@@ -11,6 +11,14 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+### added
+
+- hoot, hoot mcp and the API can read every display a machine has connected (`get_display_layout`) and the resolutions, refresh rates and scales each one supports (`get_display_modes`). Windows for now. [more](https://owlette.app/docs/reference/hoot-tools#get_display_layout)
+
+### fixed
+
+- the layout editor lists a rotated display's resolutions the right way round.
+
 ## [4.2.10] - 2026-11-29
 
 ### added

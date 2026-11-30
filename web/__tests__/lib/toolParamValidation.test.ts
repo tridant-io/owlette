@@ -50,6 +50,7 @@ describe('every tool has a schema', () => {
 
   it('a parameter no definition names is refused', () => {
     expect(toolParamRefusal('get_system_info', { verbose: true })).toContain('verbose');
+    expect(toolParamRefusal('get_display_modes', { display_id: 'a' })).toContain('display_id');
     expect(toolParamRefusal('get_event_logs', { log_name: 'System', ComputerName: 'x' })).toContain('ComputerName');
   });
 
@@ -156,6 +157,7 @@ describe('still allowed', () => {
     ['capture_screenshot', { monitor: 0 }],
     ['reboot_machine', { when: 'after_active_hours' }],
     ['get_display_layout', {}],
+    ['get_display_modes', {}],
     ['apply_display_topology', { layout: { monitors: [{ id: 'm' }] } }],
   ];
 

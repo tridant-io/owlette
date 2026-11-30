@@ -1,7 +1,7 @@
 ---
 title: "hoot mcp tools reference"
 description: "every tool an AI agent gets through hoot mcp: its tier, what it acts on and what it does, from list_machines and get_site_logs to ask_hoot and hoot's machine tools."
-keywords: ["hoot mcp", "mcp tools", "tool list", "fleet_status", "list_machines", "get_site_logs", "ask_hoot", "get_metrics_history", "list_installed_software", "list_alert_rules", "get_audit_log", "list_recent_screenshots", "capture_screenshot", "get_saved_display_layout", "get_reboot_schedule", "set_reboot_schedule", "create_deployment", "cancel_deployment", "update_owlette_agent", "update_process", "add_process", "delete_process", "tool tier", "tool_not_allowed", "machine_not_granted", "max_tool_tier_exceeded", "claude code tools", "which tools can an ai agent use"]
+keywords: ["hoot mcp", "mcp tools", "tool list", "fleet_status", "list_machines", "get_site_logs", "ask_hoot", "get_metrics_history", "list_installed_software", "list_alert_rules", "get_audit_log", "list_recent_screenshots", "capture_screenshot", "get_saved_display_layout", "get_display_layout", "get_display_modes", "display resolution", "get_reboot_schedule", "set_reboot_schedule", "create_deployment", "cancel_deployment", "update_owlette_agent", "update_process", "add_process", "delete_process", "tool tier", "tool_not_allowed", "machine_not_granted", "max_tool_tier_exceeded", "claude code tools", "which tools can an ai agent use"]
 ---
 
 every tool an AI agent gets through [hoot mcp](/docs/agent/hoot-mcp), with the tier it needs and what it acts on. a machine is offered only the tools at or below the tier it was given, so the list a client shows is shorter on a machine set to **read** than on one set to **privileged**. how to turn a machine on, set its tier and connect a client is in the [guide](/docs/agent/hoot-mcp); this page is the list.
@@ -71,6 +71,8 @@ the process tools that run on the machine itself, such as `restart_process` and 
 
 | tool | tier | acts on | what it does |
 |---|---|---|---|
+| `get_display_layout` | 1 | one machine | asks the machine for every display connected now and how each is set: resolution, refresh rate, scaling, rotation, position, primary and what it mirrors. always a list. the machine must be online |
+| `get_display_modes` | 1 | one machine | asks the machine what each connected display supports: every resolution with its refresh rates, and its scaling options, under the display ids `get_display_layout` returns. the machine must be online |
 | `get_saved_display_layout` | 1 | one machine | reads the layout owlette restores the machine's displays to, and whether auto-restore is on or paused. it is not the monitors connected now. shows at most 32 monitors |
 | `get_site_display_settings` | 1 | nothing | reads whether the site's machines keep their screen and lock awake. a site setting, so only a machine allowed on every machine of the site can read it |
 
