@@ -59,8 +59,11 @@ export function closeViewerWindow(): boolean {
  * tells the app which theme this page shows, so the window's edge takes its
  * colour (`desktop/viewer/src/edge_windows.rs`); null leaves the window on the
  * os theme, which is what 'system' shows. an app without the grant refuses it,
- * and its edge stays as it was.
+ * and its edge stays as it was. a bridge without the call is skipped: it runs
+ * in an effect, where a throw would take down the page.
  */
 export function setViewerWindowTheme(theme: 'dark' | 'light' | null): void {
-  currentViewerWindow()?.setTheme(theme).catch(() => {});
+  const appWindow = currentViewerWindow();
+  if (typeof appWindow?.setTheme !== 'function') return;
+  appWindow.setTheme(theme).catch(() => {});
 }

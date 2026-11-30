@@ -94,4 +94,9 @@ describe('viewerWindow', () => {
   it('sets no theme in a browser', () => {
     expect(() => setViewerWindowTheme('dark')).not.toThrow();
   });
+
+  it('sets no theme through a bridge without the call, and does not throw', () => {
+    fakeBridge('main', { close: jest.fn(() => Promise.resolve()) });
+    expect(() => setViewerWindowTheme('dark')).not.toThrow();
+  });
 });
