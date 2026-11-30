@@ -4,7 +4,8 @@
  * When the delete is refused, the dialog says why and names the site.
  *
  * A site the person owns alone goes whole, through the site delete: its members, webhooks,
- * settings and `config/{siteId}` as well as its machines, and its fleet sessions outside it.
+ * settings and `config/{siteId}` as well as its machines, and outside it its fleet sessions,
+ * hoot chats, share links and webhook deliveries.
  * A site they only belong to keeps all of that. While a machine is switching into the site, the
  * delete answers 409 `move_switching` and keeps everything. A machine someone paired on a site
  * they don't own belongs to that site, so its token keeps working after they delete their
@@ -129,6 +130,10 @@ async function seedSiteRecords(siteId: string): Promise<string[]> {
     `config/${siteId}`,
     `config/${siteId}/machines/${MACHINE_ID}`,
     `fleet_sessions/e2e-selfdelete-${siteId}`,
+    `chats/e2e-selfdelete-chat-${siteId}`,
+    `chats/e2e-selfdelete-chat-${siteId}/stream/current`,
+    `chat_shares/e2e-selfdelete-share-${siteId}`,
+    `webhook_deliveries/e2e-selfdelete-${siteId}__e2e-webhook`,
   ];
   await Promise.all(paths.map((path) => db.doc(path).set({ siteId, machineId: MACHINE_ID })));
   return paths;
@@ -207,8 +212,12 @@ test('deleting your account removes the site you own alone and keeps the one you
       db.recursiveDelete(db.collection('sites').doc(OWN_SITE)),
       db.recursiveDelete(db.collection('config').doc(MEMBER_SITE)),
       db.recursiveDelete(db.collection('config').doc(OWN_SITE)),
-      db.doc(`fleet_sessions/e2e-selfdelete-${MEMBER_SITE}`).delete(),
-      db.doc(`fleet_sessions/e2e-selfdelete-${OWN_SITE}`).delete(),
+      ...[MEMBER_SITE, OWN_SITE].flatMap((site) => [
+        db.doc(`fleet_sessions/e2e-selfdelete-${site}`).delete(),
+        db.recursiveDelete(db.doc(`chats/e2e-selfdelete-chat-${site}`)),
+        db.doc(`chat_shares/e2e-selfdelete-share-${site}`).delete(),
+        db.doc(`webhook_deliveries/e2e-selfdelete-${site}__e2e-webhook`).delete(),
+      ]),
       db.collection('site_ids').doc(OWN_SITE).delete(),
       db.collection('deleted_sites').doc(OWN_SITE).delete(),
       db.recursiveDelete(db.collection('users').doc(user.uid)),

@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { gitCalls, segments, words } from '../../.claude/hooks/lib/push-target.mjs';
@@ -233,6 +233,23 @@ test('a release\'s version bump is not a dependency change; a dependency change 
   assert.notDeepEqual(plan(), { full: true });
   put('web/package.json', pkg('1.0.1', '2'));
   assert.deepEqual(plan(), { full: true });
+});
+
+test('a same-size edit from the second the index was written is seen, as git sees it', () => {
+  // git rereads a file only when its stat is no older than the index: pin both to one past instant,
+  // so the stat alone cannot show the edit (ctime is off, as utimes moves it). late in its second, so
+  // a copy stamped a hair later, rounded up to the next second, misses the edit too
+  const { dir, put } = repo();
+  sh(dir, 'config', 'core.trustctime', 'false');
+  const past = Math.floor(Date.now() / 1000) - 60 + 0.9996;
+  const edit = (s) => { put('web/lib/a.ts', s); utimesSync(join(dir, 'web/lib/a.ts'), past, past); };
+  edit('export const a = 4\n');
+  sh(dir, 'add', '-A');
+  sh(dir, 'commit', '-q', '-m', 'a');
+  utimesSync(join(dir, '.git', 'index'), past, past);
+  edit('export const a = 5\n');
+  assert.equal(sh(dir, 'diff-files', '--name-only'), 'web/lib/a.ts');
+  assert.deepEqual(paths(targetsOf(dir, 'git commit -am x').targets[0]), ['web/lib/a.ts']);
 });
 
 test('a commit in a folder that does not exist yet is refused', () => {

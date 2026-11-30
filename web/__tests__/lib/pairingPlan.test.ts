@@ -1,11 +1,13 @@
 /** @jest-environment node */
 
 /**
- * `recordPairing` (web/lib/pairingPlan.server.ts): every pairing stamps `pairedAt`
- * once, and a machine whose doc did not exist leaves every machine scope on its
- * site. machine ids start as hostnames and get reused, and the desktop app's own
- * leave-site deletes the doc without reaching `removeMachine`, so a machine that
- * pairs anew must start with no member's grant. one still on the site keeps them.
+ * `stampPairing` and `recordPairing` (web/lib/pairingPlan.server.ts): every
+ * pairing makes the machine doc and stamps `pairedAt` once, in the transaction
+ * that hands over the credentials, and a machine whose doc did not exist leaves
+ * every machine scope on its site. machine ids start as hostnames and get reused,
+ * and the desktop app's own leave-site deletes the doc without reaching
+ * `removeMachine`, so a machine that pairs anew must start with no member's
+ * grant. one still on the site keeps them.
  * the site's fleet grant (ADR 0017) is pruned in the same case, for the same reason.
  */
 
@@ -49,9 +51,15 @@ jest.mock('@/lib/firebase-admin', () => ({
 }));
 
 import logger from '@/lib/logger';
-import { recordPairing } from '@/lib/pairingPlan.server';
+import type { Transaction } from 'firebase-admin/firestore';
+import { recordPairing, stampPairing } from '@/lib/pairingPlan.server';
 
 const MACHINE = 'sites/site-1/machines/kiosk-01';
+
+/** stampPairing inside the fake transaction, as each handover runs it. */
+function stamp(machineId = 'kiosk-01'): Promise<boolean> {
+  return mockRunTransaction((tx: Transaction) => stampPairing(tx, 'site-1', machineId));
+}
 
 beforeEach(() => {
   mockDocs = {};
@@ -66,48 +74,78 @@ beforeEach(() => {
   );
 });
 
-describe('recordPairing', () => {
-  it('stamps pairedAt on a machine doc that did not exist, and prunes its id from every scope once', async () => {
-    await recordPairing('site-1', 'kiosk-01');
+describe('stampPairing', () => {
+  it('makes the machine doc with pairedAt when the site has none, and says it was not there', async () => {
+    await expect(stamp()).resolves.toBe(false);
 
     expect(mockTxSet).toHaveBeenCalledWith(MACHINE, { pairedAt: 'SERVER_TIMESTAMP' }, { merge: true });
+  });
+
+  it('keeps the first pairedAt of a machine still on the site', async () => {
+    mockDocs[MACHINE] = { pairedAt: 'FIRST' };
+
+    await expect(stamp()).resolves.toBe(true);
+
+    expect(mockTxSet).not.toHaveBeenCalled();
+  });
+
+  it('stamps a legacy machine doc with no pairedAt', async () => {
+    mockDocs[MACHINE] = { online: true };
+
+    await expect(stamp()).resolves.toBe(true);
+
+    expect(mockTxSet).toHaveBeenCalledWith(MACHINE, { pairedAt: 'SERVER_TIMESTAMP' }, { merge: true });
+  });
+
+  it('throws a failed read, so the handover it is part of fails with it', async () => {
+    mockRunTransaction.mockImplementationOnce(async (fn: (tx: unknown) => Promise<unknown>) =>
+      fn({
+        get: async () => {
+          throw new Error('contention');
+        },
+        set: mockTxSet,
+      }),
+    );
+
+    await expect(stamp()).rejects.toThrow('contention');
+
+    expect(mockTxSet).not.toHaveBeenCalled();
+  });
+
+  it('touches no doc for a machine id with a slash', async () => {
+    await expect(stamp('pc/commands/pending')).resolves.toBe(true);
+
+    expect(mockTxSet).not.toHaveBeenCalled();
+  });
+});
+
+describe('recordPairing', () => {
+  it('prunes the id of a machine whose doc was not there from every scope once', async () => {
+    await recordPairing('site-1', 'kiosk-01', false);
+
     expect(mockPrune).toHaveBeenCalledTimes(1);
     expect(mockPrune).toHaveBeenCalledWith({ siteId: 'site-1', machineId: 'kiosk-01' });
   });
 
-  it('takes a machine whose doc did not exist out of the fleet grant too, once', async () => {
-    await recordPairing('site-1', 'kiosk-01');
+  it('takes a machine whose doc was not there out of the fleet grant too, once', async () => {
+    await recordPairing('site-1', 'kiosk-01', false);
 
     expect(mockFleetPrune).toHaveBeenCalledTimes(1);
     expect(mockFleetPrune).toHaveBeenCalledWith({ siteId: 'site-1', machineId: 'kiosk-01' });
   });
 
-  it('keeps the grants and the first pairedAt of a machine still on the site', async () => {
-    mockDocs[MACHINE] = { pairedAt: 'FIRST' };
+  it('keeps the grants of a machine still on the site', async () => {
+    await recordPairing('site-1', 'kiosk-01', true);
 
-    await recordPairing('site-1', 'kiosk-01');
-
-    expect(mockTxSet).not.toHaveBeenCalled();
     expect(mockPrune).not.toHaveBeenCalled();
     expect(mockFleetPrune).not.toHaveBeenCalled();
   });
 
-  it('stamps a legacy machine doc with no pairedAt, and keeps its grants', async () => {
-    mockDocs[MACHINE] = { online: true };
-
-    await recordPairing('site-1', 'kiosk-01');
-
-    expect(mockTxSet).toHaveBeenCalledWith(MACHINE, { pairedAt: 'SERVER_TIMESTAMP' }, { merge: true });
-    expect(mockPrune).not.toHaveBeenCalled();
-    expect(mockFleetPrune).not.toHaveBeenCalled();
-  });
-
-  it('logs a failed prune and still resolves, with pairedAt stamped and the fleet grant pruned', async () => {
+  it('logs a failed prune and still resolves, with the fleet grant pruned', async () => {
     mockPrune.mockRejectedValueOnce(new Error('members query down'));
 
-    await expect(recordPairing('site-1', 'kiosk-01')).resolves.toBeUndefined();
+    await expect(recordPairing('site-1', 'kiosk-01', false)).resolves.toBeUndefined();
 
-    expect(mockTxSet).toHaveBeenCalledWith(MACHINE, { pairedAt: 'SERVER_TIMESTAMP' }, { merge: true });
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining('machine scopes not pruned'),
       expect.objectContaining({ context: 'pairing', data: { error: 'members query down' } }),
@@ -118,34 +156,12 @@ describe('recordPairing', () => {
   it('logs a failed fleet prune and still resolves', async () => {
     mockFleetPrune.mockRejectedValueOnce(new Error('settings transaction down'));
 
-    await expect(recordPairing('site-1', 'kiosk-01')).resolves.toBeUndefined();
+    await expect(recordPairing('site-1', 'kiosk-01', false)).resolves.toBeUndefined();
 
     expect(mockPrune).toHaveBeenCalledTimes(1);
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining('fleet grant not pruned'),
       expect.objectContaining({ context: 'pairing', data: { error: 'settings transaction down' } }),
     );
-  });
-
-  it('prunes nothing when the machine doc could not be read, which proves nothing', async () => {
-    mockRunTransaction.mockRejectedValueOnce(new Error('contention'));
-
-    await expect(recordPairing('site-1', 'kiosk-01')).resolves.toBeUndefined();
-
-    expect(mockPrune).not.toHaveBeenCalled();
-    expect(mockFleetPrune).not.toHaveBeenCalled();
-    expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('pairedAt not stamped'),
-      expect.objectContaining({ context: 'pairing' }),
-    );
-  });
-
-  it('returns early for a machine id with a slash, touching no doc and no scope', async () => {
-    await recordPairing('site-1', 'pc/commands/pending');
-
-    expect(mockRunTransaction).not.toHaveBeenCalled();
-    expect(mockTxSet).not.toHaveBeenCalled();
-    expect(mockPrune).not.toHaveBeenCalled();
-    expect(mockFleetPrune).not.toHaveBeenCalled();
   });
 });

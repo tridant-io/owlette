@@ -5,8 +5,9 @@ import type { MemberCandidate } from '@/lib/memberCandidates';
 import type { SwoopMode } from '@/lib/swoopMode';
 
 /**
- * the single owner of every `/api/sites/{siteId}/members*` and
- * `/api/sites/{siteId}/member-candidates` request.
+ * the single owner of every `/api/sites/{siteId}/members*`,
+ * `/api/sites/{siteId}/member-candidates` and
+ * `/api/sites/{siteId}/transfer-ownership` request.
  *
  * fetch-based, never a firestore listener: the rules let a user read only their
  * own member row, so a site's roster is readable only through the route.
@@ -85,6 +86,13 @@ export interface RemoveSiteMemberResult {
   reassignedTalonIds: string[];
 }
 
+/** the outgoing owner stays on the site as an admin. */
+export interface TransferSiteOwnershipResult {
+  siteId: string;
+  previousOwnerUid: string;
+  newOwnerUid: string;
+}
+
 interface ApiProblem {
   detail?: string;
   title?: string;
@@ -155,6 +163,7 @@ export interface UseSiteMembersResult {
     uid: string,
     talonSuccessorUid?: string,
   ) => Promise<RemoveSiteMemberResult>;
+  transferOwnership: (successorUid: string) => Promise<TransferSiteOwnershipResult>;
 }
 
 export function useSiteMembers(
@@ -288,6 +297,29 @@ export function useSiteMembers(
     [siteId, refresh],
   );
 
+  const transferOwnership = useCallback(
+    async (successorUid: string): Promise<TransferSiteOwnershipResult> => {
+      if (!siteId) throw new Error('no site selected');
+      const res = await fetch(
+        `/api/sites/${encodeURIComponent(siteId)}/transfer-ownership`,
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'Idempotency-Key': makeIdempotencyKey(`site-transfer-ownership-${successorUid}`),
+          },
+          body: JSON.stringify({ successorUid }),
+        },
+      );
+      if (!res.ok) throw await problemError(res, 'failed to transfer ownership');
+      const transferred = (await res.json()) as TransferSiteOwnershipResult;
+      // both rows change: the successor's to owner, the outgoing owner's to admin
+      await refresh();
+      return transferred;
+    },
+    [siteId, refresh],
+  );
+
   const matches = !!siteId && state.loadedSiteId === siteId;
 
   return {
@@ -298,6 +330,7 @@ export function useSiteMembers(
     addMember,
     updateMember,
     removeMember,
+    transferOwnership,
   };
 }
 

@@ -23,6 +23,8 @@
  *   and never dispatched.
  */
 
+import { MACHINE_ID_RE } from '@/lib/machineAccess';
+
 /** Sentinel `machineId` for a site-wide chat — the one definition in `web/`. */
 export const SITE_TARGET_ID = '__site__';
 
@@ -34,20 +36,12 @@ export const SITE_TARGET_ID = '__site__';
 export const MAX_TARGET_MACHINES = 64;
 
 /**
- * Windows hostname charset: a `machineId` is `socket.gethostname()`
- * (`agent/src/shared_utils.py`) and doubles as a Firestore document id under
- * `sites/{siteId}/machines`, so `/` and path traversal are out.
+ * The api's machine id rule (`lib/machineAccess.ts`), so hoot reaches every
+ * machine the api serves. It refuses `__x__`, which keeps the site sentinel
+ * from validating as a machine.
  */
-export const MACHINE_ID_RE = /^[A-Za-z0-9_.-]{1,64}$/;
-
-/** Firestore reserves `__…__` document ids — and `SITE_TARGET_ID` is one. */
-const RESERVED_ID_RE = /^__.*__$/;
-
 export function isValidMachineId(value: unknown): value is string {
-  if (typeof value !== 'string' || !MACHINE_ID_RE.test(value)) return false;
-  // `.`, `..` and `__x__` can't be document ids, so no machine is named them.
-  // Rejecting them here also stops the site sentinel validating as a machine.
-  return value !== '.' && value !== '..' && !RESERVED_ID_RE.test(value);
+  return typeof value === 'string' && MACHINE_ID_RE.test(value);
 }
 
 /** `null` = every machine in the site, dynamically. `[]` is never valid. */

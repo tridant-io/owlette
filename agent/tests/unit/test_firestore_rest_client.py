@@ -1,6 +1,7 @@
 """Tests for firestore_rest_client.py — Firestore REST API value conversion and CRUD."""
 
 import pytest
+import requests
 from unittest.mock import MagicMock, patch
 import logging
 import json
@@ -200,15 +201,35 @@ class TestCRUD:
         assert result["status"] == "online"
         assert result["uptime"] == 3600
 
-    def test_get_document_404_returns_none(self, client):
-        """404 response should return None."""
-        mock_response = MagicMock()
-        mock_response.status_code = 404
+    @staticmethod
+    def _not_found(body: bytes):
+        response = requests.Response()
+        response.status_code = 404
+        response._content = body
+        response.url = 'https://firestore.googleapis.com/v1/projects/test-project/databases/(default)/documents/test/doc1'
+        return response
 
-        client.session.get = MagicMock(return_value=mock_response)
+    def test_get_document_404_returns_none(self, client):
+        """Firestore's 404 for a document that does not exist reads as None."""
+        client.session.get = MagicMock(return_value=self._not_found(json.dumps({'error': {
+            'code': 404, 'message': 'Document "test/nonexistent" not found.', 'status': 'NOT_FOUND',
+        }}).encode()))
 
         result = client.get_document("test/nonexistent")
         assert result is None
+
+    @pytest.mark.parametrize('body', [
+        b'<html><body>404 Not Found</body></html>',
+        json.dumps({'error': {'code': 404, 'message': 'no route', 'status': 'UNKNOWN'}}).encode(),
+        b'',
+    ])
+    def test_a_404_that_is_not_firestore_saying_not_found_raises(self, client, body):
+        # a proxy's or a load balancer's 404 says nothing about the document:
+        # read as None, it was a removal
+        client.session.get = MagicMock(return_value=self._not_found(body))
+
+        with pytest.raises(requests.exceptions.HTTPError):
+            client.get_document("test/doc1")
 
     def test_set_document_sends_patch(self, client):
         """set_document should PATCH with Firestore-formatted data."""

@@ -14,6 +14,7 @@ import threading
 import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from urllib.parse import quote
 
 import pytest
 import requests
@@ -251,6 +252,37 @@ def test_the_request_carries_the_stored_credential_machine_and_move(calls, confi
     assert post.call_args.kwargs['headers']['User-Agent'].startswith('Owlette-Agent/')
 
 
+def test_the_request_sends_the_machine_id_percent_encoded(
+    calls, config, non_ascii_machine_id, http_client_sends,
+):
+    # http.client sends header values as latin-1: a raw `展示-01` never left
+    service = _service(FakeStorage(calls), calls)
+    service.firebase_client.auth_manager.machine_id = non_ascii_machine_id
+
+    with patch('site_move_commands.requests.post', return_value=_response(200, MOVED)) as post:
+        follow_move(service, MOVE_ID)
+
+    headers = post.call_args.kwargs['headers']
+    http_client_sends(headers)
+    assert headers['User-Agent'].endswith(f"; {quote(non_ascii_machine_id, safe='')})")
+
+
+def test_a_follow_is_in_progress_until_it_returns(calls, config):
+    # the cloud client holds removal back meanwhile: between the server's
+    # switch and the token store write, a removal from the old site reads
+    # like one
+    seen = []
+    service = _service(FakeStorage(calls), calls)
+    service.end_hoot = lambda why, wait=False: seen.append(site_move_commands.follow_in_progress())
+
+    assert site_move_commands.follow_in_progress() is False
+    with patch('site_move_commands.requests.post', return_value=_response(200, MOVED)):
+        follow_move(service, MOVE_ID)
+
+    assert seen == [True]
+    assert site_move_commands.follow_in_progress() is False
+
+
 def test_hoot_and_the_fleet_session_end_before_the_credentials_are_written(calls, config):
     # off windows hoot answers its end with an `offline` write on the old
     # site's token, which must go out before the switch
@@ -451,10 +483,31 @@ def test_a_confirm_the_server_has_no_move_for_counts_as_done(calls):
     # a lost 200, a cancel, or a removal
     client = _switched_client(calls)
 
-    with patch('site_move_commands.requests.post', return_value=_response(404)):
+    with patch('site_move_commands.requests.post',
+               return_value=_response(404, {'code': 'move_not_found'})):
         confirm_if_switched(client)
 
     assert client.auth_manager.storage.get_move() is None
+
+
+def _page_not_found():
+    """A 404 from something in front of the route: an html page."""
+    response = _response(404)
+    response.json.side_effect = ValueError('not json')
+    return response
+
+
+@pytest.mark.parametrize('response', [
+    _response(404), _response(404, {'code': 'not_found'}), _page_not_found(),
+])
+def test_any_other_404_keeps_the_move_for_the_next_connect(calls, response):
+    client = _switched_client(calls)
+
+    with patch('site_move_commands.requests.post', return_value=response):
+        confirm_if_switched(client)
+
+    assert client.auth_manager.storage.get_move() == SWITCHED
+    assert 'clear_move' not in calls
 
 
 @pytest.mark.parametrize('status', [400, 401, 403, 409, 500])

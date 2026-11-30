@@ -1,7 +1,8 @@
 /**
  * owlette free's machine limit where agent credentials are minted (adr 0018):
- * device-code authorize and the deferred `/ADD=` mint at poll. the agent writes
- * its own machine doc, so minting is the only place the limit can hold.
+ * device-code authorize and the deferred `/ADD=` mint at poll. the machine doc is
+ * made where those credentials are handed over, so minting is the only place the
+ * limit can hold.
  *
  * a refusal is 402 `{ error }`, never 401/403: every fielded agent shows only
  * `error`, and a 401/403 on an agent auth route reads as a dead credential.
@@ -15,6 +16,7 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { pruneMachineFromFleet } from '@/lib/fleet/cleanup.server';
 import { FLEET_SETTINGS_DOC, parseFleetSettings } from '@/lib/fleet/policy.server';
 import logger from '@/lib/logger';
+import { MACHINE_ID_RE, MACHINE_ID_RULE } from '@/lib/machineAccess';
 import { pruneMachineFromMembers } from '@/lib/membership.server';
 import { machineSlotAvailable } from '@/lib/plan.server';
 import { MACHINE_LIMIT_ERROR } from '@/lib/planResponse';
@@ -28,7 +30,13 @@ export async function machineLimitRefusal(
   return (await machineSlotAvailable(siteId, machineId, siteData)) ? null : MACHINE_LIMIT_ERROR;
 }
 
-/** a machine id as the agent sends it, trimmed; null when absent, not ok when unusable as a doc id. */
+/** what the installer and the agent's poll show for an id pairing refuses. */
+export const MACHINE_ID_REFUSAL = `this machine's id can't pair: it ${MACHINE_ID_RULE}`;
+
+/**
+ * a machine id as the agent sends it, trimmed; null when absent, not ok when the
+ * machine routes would refuse it, so no machine pairs under an id it can't use.
+ */
 export function sanitizeMachineId(value: unknown): { ok: true; machineId: string | null } | { ok: false } {
   if (value === undefined || value === null) {
     return { ok: true, machineId: null };
@@ -39,16 +47,7 @@ export function sanitizeMachineId(value: unknown): { ok: true; machineId: string
   }
 
   const machineId = value.trim();
-  if (
-    machineId.length < 1 ||
-    machineId.length > 128 ||
-    machineId.includes('/') ||
-    /[\x00-\x1F]/.test(machineId)
-  ) {
-    return { ok: false };
-  }
-
-  return { ok: true, machineId };
+  return MACHINE_ID_RE.test(machineId) ? { ok: true, machineId } : { ok: false };
 }
 
 /**
@@ -105,40 +104,43 @@ export async function ensureAgentAuthUser(adminAuth: Auth, uid: string): Promise
 }
 
 /**
- * what a pairing records once the credentials are minted. best effort: failing
- * the pairing over either step would strand those credentials.
+ * makes the machine's doc in `transaction`: the one that hands over its
+ * credentials, or the source's cleanup that finishes its move onto this site
+ * (`removeMachineData`). firestore.rules let an agent update its doc but never
+ * create it.
+ * stamps `pairedAt` unless the doc has one, so a re-pair keeps the original date
+ * the lapse ui orders machines by. it reads, so call it before the transaction's
+ * writes. resolves whether the doc was there, which `recordPairing` takes.
+ */
+export async function stampPairing(
+  transaction: Transaction,
+  siteId: string,
+  machineId: string,
+): Promise<boolean> {
+  const ref = siteMachineRef(siteId, machineId);
+  if (!ref) return true;
+  const snap = await transaction.get(ref);
+  if (snap.data()?.pairedAt == null) {
+    transaction.set(ref, { pairedAt: FieldValue.serverTimestamp() }, { merge: true });
+  }
+  return snap.exists;
+}
+
+/**
+ * what a pairing records once `stampPairing` has made the machine's doc. best
+ * effort: the credentials are already handed over.
  *
- * - stamps `pairedAt` on the machine doc unless it already has one, so a re-pair
- *   keeps the original date the lapse ui orders machines by.
  * - when the machine doc did not exist, takes the id out of every machine scope
  *   on the site. missing means an id new to the site, or one whose doc a leave
  *   deleted: dashboard removal, or the desktop app's leave-site, which deletes it
  *   through the agent's rest client and never reaches `removeMachine`. machine
  *   ids start as hostnames and get reused, so a machine that pairs anew starts
  *   with no member's grant. a re-pair of a machine still on the site, a legacy
- *   doc with no `pairedAt` included, keeps its grants, and so does a failed read,
- *   which proves nothing.
+ *   doc with no `pairedAt` included, keeps its grants.
  * - in the same case, takes the id out of the site's fleet grant, with any fleet
  *   session and call record left under it (ADR 0017), for the same reason.
  */
-export async function recordPairing(siteId: string, machineId: string): Promise<void> {
-  let existed = true;
-  try {
-    const ref = siteMachineRef(siteId, machineId);
-    if (!ref) return;
-    existed = await getAdminDb().runTransaction(async (transaction) => {
-      const snap = await transaction.get(ref);
-      if (snap.data()?.pairedAt == null) {
-        transaction.set(ref, { pairedAt: FieldValue.serverTimestamp() }, { merge: true });
-      }
-      return snap.exists;
-    });
-  } catch (error: unknown) {
-    logger.warn(`pairedAt not stamped: site=${siteId}, machine=${machineId}`, {
-      context: 'pairing',
-      data: { error: error instanceof Error ? error.message : String(error) },
-    });
-  }
+export async function recordPairing(siteId: string, machineId: string, existed: boolean): Promise<void> {
   if (existed) return;
 
   try {

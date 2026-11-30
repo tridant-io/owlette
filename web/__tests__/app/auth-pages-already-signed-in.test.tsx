@@ -33,10 +33,12 @@ const signUp = jest.fn();
 const signIn = jest.fn();
 const signInWithGoogle = jest.fn();
 let authUser: { uid: string } | null = null;
+let sessionRetrying = false;
 jest.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({
     user: authUser,
     loading: false,
+    sessionRetrying,
     signUp,
     signIn,
     signInWithGoogle,
@@ -66,6 +68,7 @@ import LoginPage from '@/app/login/page';
 beforeEach(() => {
   jest.clearAllMocks();
   authUser = null;
+  sessionRetrying = false;
   search = '';
   resolvePostSignInPath.mockResolvedValue('/setup-2fa');
 });
@@ -138,6 +141,23 @@ describe('/login', () => {
     render(<LoginPage />);
 
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/dashboard'));
+  });
+
+  // with no session cookie yet the proxy sends /dashboard straight back here, reloading the page
+  it('holds a signed-in visitor whose session request went unanswered, says so, and goes once it answers', async () => {
+    authUser = { uid: 'signed-in' };
+    sessionRetrying = true;
+
+    const { rerender } = render(<LoginPage />);
+
+    expect(await screen.findByTestId('login-server-retrying')).toHaveTextContent("can't reach the server, retrying...");
+    expect(replace).not.toHaveBeenCalled();
+
+    sessionRetrying = false;
+    rerender(<LoginPage />);
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/dashboard'));
+    expect(screen.queryByTestId('login-server-retrying')).not.toBeInTheDocument();
   });
 
   it('does not pre-empt a sign-in it is running itself', async () => {

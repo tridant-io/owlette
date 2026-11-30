@@ -133,10 +133,24 @@ const UNRESOLVED_MEMBERSHIP: { sites: undefined; fallbacks: readonly string[] } 
  * sign-out.
  */
 export const SESSION_REQUEST_TIMEOUT_MS = 10_000;
+/**
+ * The pause before the session request is sent again after one that didn't settle, doubled
+ * after each to SESSION_RETRY_MAX_MS, so a long outage doesn't have every open tab asking
+ * every few seconds.
+ */
+export const SESSION_RETRY_MS = 5_000;
+export const SESSION_RETRY_MAX_MS = 60_000;
 
-const createSessionCookie = async (userId: string, idToken: string): Promise<void> => {
+/**
+ * True once the server has settled it: made the session, or refused it (a 4xx), which asking
+ * again won't change. False when it never answered (the timeout, a network failure) or
+ * failed (a 5xx, or the rate limit's 429): those are worth sending again. `signal` ends it early.
+ */
+const createSessionCookie = async (userId: string, idToken: string, signal: AbortSignal): Promise<boolean> => {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), SESSION_REQUEST_TIMEOUT_MS);
+  const stop = () => controller.abort();
+  const timeout = setTimeout(stop, SESSION_REQUEST_TIMEOUT_MS);
+  signal.addEventListener('abort', stop);
   try {
     const response = await fetch('/api/auth/session', {
       method: 'POST',
@@ -148,12 +162,28 @@ const createSessionCookie = async (userId: string, idToken: string): Promise<voi
     if (!response.ok) {
       console.error('[Session] Failed to create session:', await response.text());
     }
+    return response.status < 500 && response.status !== 429;
   } catch (error) {
     console.error('[Session] Failed to create session:', error);
+    return false;
   } finally {
     clearTimeout(timeout);
+    signal.removeEventListener('abort', stop);
   }
 };
+
+/** Resolves after `ms`, or as soon as `signal` aborts. */
+const pause = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    if (signal.aborted) return resolve();
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener('abort', done);
+  });
 
 /** False when the server did not confirm it ended the session; the browser's cookie is gone either way. */
 const destroySessionCookie = async (): Promise<boolean> => {
@@ -171,15 +201,6 @@ const destroySessionCookie = async (): Promise<boolean> => {
     return false;
   }
 };
-
-async function readApiError(response: Response, fallback: string): Promise<string> {
-  try {
-    const body = await response.json();
-    return body.detail ?? body.title ?? `${fallback} (${response.status})`;
-  } catch {
-    return `${fallback} (${response.status})`;
-  }
-}
 
 const bootstrapUserDocument = async (
   user: User,
@@ -460,6 +481,12 @@ export interface GoogleSignInResult {
 interface AuthContextType {
   user: User | null;
   loading: boolean;
+  /**
+   * The signed-in user's session request went unanswered or failed, and is being sent
+   * again. A browser that has just signed in holds no session cookie until one succeeds,
+   * so the proxy turns its protected pages back to /login.
+   */
+  sessionRetrying: boolean;
   /** User's role from Firestore; null until the user doc loads (pre-auth, missing doc, or listener error). */
   role: UserRole | null;
   /** role === 'superadmin'. Installer uploads, role management, cross-site admining. */
@@ -531,6 +558,7 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType>({
   user: null,
   loading: true,
+  sessionRetrying: false,
   role: null,
   isSuperadmin: false,
   isSiteAdmin: () => false,
@@ -573,6 +601,7 @@ export const useAuth = () => {
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [sessionRetrying, setSessionRetrying] = useState(false);
   const [role, setRole] = useState<UserRole | null>(null);
   // The LEGACY `users/{uid}.sites[]` array. No longer the source of site access —
   // it is unioned with membership below for one release, and the gap between the
@@ -655,6 +684,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     let userDocUnsubscribe: (() => void) | null = null;
+    // the session requests for the user the listener last saw; they end with that user
+    let sessionRun: AbortController | null = null;
 
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setUser(user);
@@ -670,14 +701,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         userDocUnsubscribe = null;
       }
 
+      sessionRun?.abort();
+      sessionRun = null;
+      setSessionRetrying(false);
+
       if (user) {
         hadUserRef.current = true;
+        const run = new AbortController();
+        sessionRun = run;
         // Mint the HTTPOnly session cookie.
-        try {
-          const idToken = await user.getIdToken();
-          await createSessionCookie(user.uid, idToken);
-        } catch (error) {
-          console.error('[Session] Failed to get ID token:', error);
+        const mintSession = async (): Promise<boolean> => {
+          try {
+            return await createSessionCookie(user.uid, await user.getIdToken(), run.signal);
+          } catch (error) {
+            console.error('[Session] Failed to get ID token:', error);
+            return false;
+          }
+        };
+
+        const settled = await mintSession();
+        // a sign-in, a sign-out or an unmount took over while it waited
+        if (run.signal.aborted) return;
+        if (!settled) {
+          setSessionRetrying(true);
+          // sent again in the background, so the app goes on to the user document meanwhile
+          void (async () => {
+            let wait = SESSION_RETRY_MS;
+            do {
+              await pause(wait, run.signal);
+              wait = Math.min(wait * 2, SESSION_RETRY_MAX_MS);
+            } while (!run.signal.aborted && !(await mintSession()));
+            if (!run.signal.aborted) setSessionRetrying(false);
+          })();
         }
 
         if (db) {
@@ -866,6 +921,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     return () => {
       unsubscribe();
+      sessionRun?.abort();
       if (userDocUnsubscribe) {
         userDocUnsubscribe();
       }
@@ -1298,9 +1354,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         headers: { 'idempotency-key': `account-delete-${userId}` },
       });
       if (!response.ok) {
-        const message = await readApiError(response, 'Failed to delete account data');
-        // a 409 is a refusal the server words for the person: it says why and names the site
-        throw Object.assign(new Error(message), { refused: response.status === 409 });
+        const body = ((await response.json().catch(() => null)) ?? {}) as {
+          detail?: string;
+          title?: string;
+          ownedSharedSites?: unknown;
+        };
+        const message = body.detail ?? body.title ?? `Failed to delete account data (${response.status})`;
+        // a 409 is a refusal the server words for the person: it says why and names the site.
+        // a needs_successor one also carries the sites' ids, so the dialog can link to their members
+        const ownedSharedSites = Array.isArray(body.ownedSharedSites)
+          ? body.ownedSharedSites.filter((siteId): siteId is string => typeof siteId === 'string')
+          : [];
+        throw Object.assign(new Error(message), { refused: response.status === 409, ownedSharedSites });
       }
 
       // No client-side auth.deleteUser(): deleteOwnAccount.server.ts already
@@ -1415,6 +1480,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo(() => ({
     user,
     loading,
+    sessionRetrying,
     role,
     isSuperadmin,
     isSiteAdmin,
@@ -1444,7 +1510,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     updateLastSite,
     updateLastMachine,
     deleteAccount,
-  }), [user, loading, role, isSuperadmin, isSiteAdmin, administersAnySite, isSiteOwner, machineScope, isMachineAdmin, siteRole, isSiteMember, swoopMode, userSites, lastSiteId, lastMachineIds, requiresMfaSetup, mfaFactors, storedTimezone, userPreferences, signIn, signUp, signInWithGoogle, signOut, updateUserProfile, updateUserPhoto, updatePassword, sendPasswordReset, updateUserPreferences, updateLastSite, updateLastMachine, deleteAccount]);
+  }), [user, loading, sessionRetrying, role, isSuperadmin, isSiteAdmin, administersAnySite, isSiteOwner, machineScope, isMachineAdmin, siteRole, isSiteMember, swoopMode, userSites, lastSiteId, lastMachineIds, requiresMfaSetup, mfaFactors, storedTimezone, userPreferences, signIn, signUp, signInWithGoogle, signOut, updateUserProfile, updateUserPhoto, updatePassword, sendPasswordReset, updateUserPreferences, updateLastSite, updateLastMachine, deleteAccount]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

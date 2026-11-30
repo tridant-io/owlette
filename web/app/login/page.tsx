@@ -29,6 +29,8 @@ import {
   startAuthentication,
 } from '@simplewebauthn/browser';
 import { FormError } from '@/components/ui/form-error';
+import { InlineNotice } from '@/components/ui/inline-notice';
+import { SERVER_RETRYING_MESSAGE } from '@/contexts/ServerAnsweringContext';
 import { InAppBrowserNotice } from '@/components/InAppBrowserNotice';
 import { useFieldError } from '@/hooks/useFieldError';
 import { useInAppBrowser } from '@/hooks/useInAppBrowser';
@@ -180,7 +182,7 @@ function LoginForm() {
    * cancel, or the run settling happens first.
    */
   const conditionalRun = useRef<symbol | null>(null);
-  const { signIn, signInWithGoogle } = useAuth();
+  const { signIn, signInWithGoogle, sessionRetrying } = useAuth();
   const inApp = useInAppBrowser();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -226,9 +228,11 @@ function LoginForm() {
   // Mirrors the proxy rule, which a client-side history pop never reaches. Reads the param directly
   // rather than `redirectUrl`: effects flush in declaration order, so the guard would fire against
   // the '/dashboard' default before setRedirectUrl landed and strand ?redirect=%2Froost visitors.
+  // Held while the session request goes unanswered or fails: with no cookie yet the proxy would
+  // only send the page back here, reloading it, so it waits for the auth context's retry to land.
   useRedirectIfAuthenticated({
     target: safeNextPath(searchParams.get('redirect'), '/dashboard'),
-    skip: authInFlight.current,
+    skip: authInFlight.current || sessionRetrying,
   });
 
   const handleEmailLogin = async (e: React.FormEvent) => {
@@ -558,6 +562,12 @@ function LoginForm() {
         )
       }
     >
+      {sessionRetrying && (
+        <InlineNotice data-testid="login-server-retrying">
+          <p className="text-sm leading-snug text-foreground">{SERVER_RETRYING_MESSAGE}</p>
+        </InlineNotice>
+      )}
+
       {/* Passwordless first: google + passkey are one group, space-y-6 splits off email. In
           owlette swoop the browser button stands in for both. */}
       <div className="space-y-2">

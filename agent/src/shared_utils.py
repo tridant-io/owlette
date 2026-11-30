@@ -17,6 +17,7 @@ from collections import namedtuple
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 import osadapter
 import acl_hardening
@@ -298,6 +299,13 @@ def get_os_family_arch():
         arch = raw_arch
 
     return family, arch
+
+
+def agent_user_agent(machine_id):
+    """The User-Agent the agent sends to the owlette API. The machine id is
+    percent-encoded: http.client sends header values as latin-1, and an id
+    may hold any letter, mark or digit."""
+    return f'Owlette-Agent/{APP_VERSION} ({get_os_family_arch()[0]}; {quote(machine_id, safe="")})'
 
 
 # ProductName still reads 'Windows 10 …' on Windows 11 — Microsoft never

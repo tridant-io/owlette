@@ -156,8 +156,8 @@ export const POST = withRateLimit(async (request: NextRequest) => {
     }
 
     // the target has no machine with this id, so any scope or fleet grant naming it is
-    // left from an earlier machine of that name: recordPairing prunes them only for a
-    // machine doc it does not find, and by the confirm the agent has written one.
+    // left from an earlier machine of that name: the confirm prunes them too, but the
+    // agent holds the target's credentials from this mint on.
     // before the mint, a failure strands nothing and the agent asks again.
     await pruneMachineFromMembers({ siteId: targetSiteId, machineId });
     await pruneMachineFromFleet({ siteId: targetSiteId, machineId });

@@ -212,6 +212,29 @@ Before `dev` is merged into `main` for 4.2.0:
 
 Never deploy rules older than 2.13.0 to a project that has it (see [hotfix-rollback.md](hotfix-rollback.md)).
 
+### machine documents (rules 2.14.0)
+
+Rules 2.14.0 let an agent's token update and delete its machine document but never create it.
+The server creates it where it hands a machine its credentials: the device-code poll, and a move's confirm on the target, before the source is cleaned.
+The web that does so ships first: before it, a failed stamp at pairing left the document to the agent's first heartbeat, and a move's confirm created it only after cleaning the source.
+No agent has to update first, but an agent older than 4.2.10 behaves differently in two places under 2.14.0:
+- removed while online, it can keep retrying refused writes until its access token expires (up to an hour) before it unpairs; it stays off the dashboard meanwhile. 4.2.10 notices within seconds.
+- moved, its writes to the new site are refused for the 15-30 s before its confirm, and its installed-software list there stays empty until the agent next restarts.
+
+The owner accepted both on 2026-11-29.
+
+1. In `web`, run `npm run test:rules`, and the e2e specs `api-sprint/agent-machine-doc.spec.ts` and `sites/move-machine.spec.ts`.
+2. Once that web is live on dev, deploy the rules to dev:
+
+   ```bash
+   firebase deploy --only firestore:rules --project dev
+   ```
+
+3. On dev, check that every online machine's `lastHeartbeat` keeps moving for ten minutes, and pair one machine and confirm it shows up.
+4. Deploy the same file to prod (the same deploy with `--project prod`), and repeat step 3's heartbeat check on prod.
+
+To go back, deploy 2.13.0 (`git checkout <commit before 2.14.0> -- firestore.rules`, then the same deploy): the web that creates the document works under either.
+
 The repo has no automated post-merge smoke job today.
 Do not assume a green push to `main` means every production surface is healthy.
 

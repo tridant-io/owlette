@@ -12,7 +12,7 @@
  */
 
 import crypto from 'crypto';
-import { Timestamp } from 'firebase-admin/firestore';
+import { Timestamp, type Firestore } from 'firebase-admin/firestore';
 import type { UIMessage } from 'ai';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { UNTITLED_CHAT_TITLE } from '@/lib/hoot/untitledChat';
@@ -31,6 +31,9 @@ export const CHAT_SHARES_COLLECTION = 'chat_shares';
 
 /** Upper bound on the owner-side list; a chat with more active links than this is misuse. */
 const MAX_LISTED_SHARES = 50;
+
+/** Shares deleted per page, under Firestore's 500-write batch limit. */
+const DELETE_PAGE_SIZE = 400;
 
 const DAY_MS = 86_400_000;
 
@@ -204,6 +207,37 @@ export async function revokeChatShare(
   if (data.chatId !== chatId) return 'not_found';
   if (!data.revokedAt) await ref.update({ revokedAt: Timestamp.fromDate(now) });
   return 'revoked';
+}
+
+/**
+ * Delete every share of a site (`siteId`) or every share a person made (`createdBy`): a share
+ * holds its own copy of the conversation, so it goes with its site, and with its author's
+ * account on either delete. A page at a time, reading only the refs, since a share runs to
+ * about 1 MB. Answers the paths deleted.
+ */
+export async function deleteChatShares(
+  db: Firestore,
+  field: 'siteId' | 'createdBy',
+  value: string,
+): Promise<string[]> {
+  const deleted: string[] = [];
+  for (;;) {
+    const page = await db
+      .collection(CHAT_SHARES_COLLECTION)
+      .where(field, '==', value)
+      .select()
+      .limit(DELETE_PAGE_SIZE)
+      .get();
+    if (page.docs.length === 0) break;
+    const batch = db.batch();
+    for (const doc of page.docs) {
+      batch.delete(doc.ref);
+      deleted.push(`${CHAT_SHARES_COLLECTION}/${doc.id}`);
+    }
+    await batch.commit();
+    if (page.docs.length < DELETE_PAGE_SIZE) break;
+  }
+  return deleted;
 }
 
 /** The public read. Null for missing, expired and revoked alike. */

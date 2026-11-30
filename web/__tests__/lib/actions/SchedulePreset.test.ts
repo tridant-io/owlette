@@ -118,7 +118,8 @@ describe('createSchedulePreset', () => {
 
   it('mints an id its own delete accepts, however long the name', async () => {
     const { presetId } = await createSchedulePreset(ctx, {
-      name: 'late shift '.repeat(20),
+      // 76 characters once trimmed: inside the name cap, past the id's 64-character slug
+      name: 'late shift '.repeat(7),
       blocks: [],
       isBuiltIn: false,
       order: 0,
@@ -301,5 +302,63 @@ describe('schedule preset audit emission', () => {
         }),
       }),
     );
+  });
+});
+
+// a preset's name and description take the caps a talon's do
+describe('schedule preset name and description', () => {
+  const preset = (extra: Record<string, unknown>) => ({
+    name: 'Shifts',
+    blocks: [],
+    isBuiltIn: false,
+    order: 0,
+    createdBy: 'uid_alice',
+    ...extra,
+  });
+
+  it('takes an 80-character name and a 500-character description', async () => {
+    await expect(
+      createSchedulePreset(ctx, preset({ name: 'n'.repeat(80), description: 'd'.repeat(500) })),
+    ).resolves.toMatchObject({ siteId: 'site-a' });
+  });
+
+  it.each([
+    ['an 81-character name', { name: 'n'.repeat(81) }, 'name', 'name must be 80 characters or fewer'],
+    ['a 501-character description', { description: 'd'.repeat(501) }, 'description', 'description must be 500 characters or fewer'],
+  ])('refuses %s on create and update, naming the field and its limit', async (_label, extra, field, message) => {
+    await expect(createSchedulePreset(ctx, preset(extra))).rejects.toMatchObject({ field, message });
+    await expect(updateSchedulePreset(ctx, 'builtin-x', extra)).rejects.toMatchObject({ field, message });
+    expect(setCalls).toHaveLength(0);
+  });
+});
+
+// a preset's blocks are copied onto processes, so they take the caps a process's schedule does
+describe('schedule preset size', () => {
+  const range = { start: '09:00', stop: '17:00' };
+  const preset = (blocks: unknown[]) => ({
+    name: 'Shifts',
+    blocks: blocks as never,
+    isBuiltIn: false,
+    order: 0,
+    createdBy: 'uid_alice',
+  });
+  const block = (extra: Record<string, unknown> = {}) => ({ days: ['mon'], ranges: [range], ...extra });
+
+  it('takes 10 blocks of 10 ranges, each named in 64 characters', async () => {
+    const blocks = Array.from({ length: 10 }, () =>
+      block({ name: 'n'.repeat(64), ranges: Array.from({ length: 10 }, () => range) }),
+    );
+    await expect(createSchedulePreset(ctx, preset(blocks))).resolves.toMatchObject({ siteId: 'site-a' });
+  });
+
+  it.each([
+    ['11 blocks', Array.from({ length: 11 }, () => block()), 'blocks'],
+    ['11 ranges in a block', [block({ ranges: Array.from({ length: 11 }, () => range) })], 'blocks[0].ranges'],
+    ['a 65-character block name', [block({ name: 'n'.repeat(65) })], 'blocks[0].name'],
+    ['8 days in a block', [block({ days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun', 'mon'] })], 'blocks[0].days'],
+  ])('refuses %s on create and update, naming the field', async (_label, blocks, field) => {
+    await expect(createSchedulePreset(ctx, preset(blocks))).rejects.toMatchObject({ field });
+    await expect(updateSchedulePreset(ctx, 'builtin-x', { blocks: blocks as never })).rejects.toMatchObject({ field });
+    expect(setCalls).toHaveLength(0);
   });
 });

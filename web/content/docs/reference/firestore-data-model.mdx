@@ -215,7 +215,7 @@ deliveries are queued in the top-level `webhook_deliveries/{deliveryId}__{subscr
 
 presence, status, metrics, process state, reboot state and capability flags all live on the machine document; there are no `presence` or `status` child documents. the document ID is the machine ID: its hostname when first paired, kept from then on.
 
-**access**: members whose access covers the machine read; the agent reads and writes its own machine; control-plane writes from the web go through API routes.
+**access**: members whose access covers the machine read; the agent reads, updates and deletes its own machine, and the server creates the document when it hands the machine its credentials (pairing, and a move's confirm); control-plane writes from the web go through API routes.
 
 | field | type | notes |
 | --- | --- | --- |

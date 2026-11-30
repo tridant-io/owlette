@@ -9,7 +9,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, readFileSync, unlinkSync } from 'node:fs'
+import { copyFileSync, existsSync, readFileSync, statSync, unlinkSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { expands, gitCalls, repoSlug } from './push-target.mjs'
@@ -209,7 +209,14 @@ function startIndex(repo, tempFiles) {
   if (repo.index) return repo.index
   const path = tempIndex(tempFiles)
   const real = resolve(repo.top, git(repo.top, ['rev-parse', '--git-path', 'index']))
-  if (existsSync(real)) copyFileSync(real, path)
+  if (existsSync(real)) {
+    copyFileSync(real, path)
+    // git rereads a file whose stat is no older than the index. linux stamps a copy with now, so a
+    // same-size edit from the index's own second looked clean. whole seconds, cut from the exact
+    // time, keep the copy never newer than the index; at worst git rereads that second's files.
+    const sec = Number(statSync(real, { bigint: true }).mtimeNs / 1_000_000_000n)
+    utimesSync(path, sec, sec)
+  }
   repo.index = path
   return path
 }

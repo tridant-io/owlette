@@ -270,6 +270,26 @@ class TestStartupSyncReadFailure:
             assert client.sync_config_on_startup() == 'offline'
 
 
+# the disk cache survives a save that is cut off
+
+class TestConfigCacheWrite:
+    def test_a_save_cut_off_mid_write_leaves_the_last_whole_cache(self, client, tmp_path):
+        # an update's stop can land mid-save: 4.2.9's first start on the kiosk read a
+        # half-written firebase_cache.json and logged "Failed to load cached config"
+        cache = tmp_path / 'firebase_cache.json'
+        old = {'processes': [{'id': 'p1', 'name': 'old'}]}
+        client._save_cached_config(old)
+
+        def cut_off(obj, f, *args, **kwargs):
+            f.write('{"processes": [')
+            raise RuntimeError('stopped mid-write')
+
+        with patch('json.dump', side_effect=cut_off):
+            client._save_cached_config({'processes': [{'id': 'p1', 'name': 'new'}]})
+
+        assert json.loads(cache.read_text()) == old
+
+
 # the main loop's detector: retry pacing for a push that keeps failing
 
 class FakePushClient:

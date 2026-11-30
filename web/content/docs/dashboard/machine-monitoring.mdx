@@ -235,7 +235,7 @@ this is the per-machine version of the [token management](/docs/dashboard/admin/
 removal is permanent: it deletes the machine's data, process configuration, command history and screenshots, and revokes the agent's token. a [swoop](/docs/dashboard/swoop) session on the machine ends, and everyone in it is told the machine has left the site.
 
 - **a machine with deployments in progress cannot be removed.** the dialog blocks confirmation until they finish.
-- **an online machine can be removed.** an agent on 4.1.8 or later notices within seconds, stops syncing, drops its credentials and offers **join site** in the app. an older agent keeps writing on its access token, so the machine comes back and stays until that token expires, within the hour; remove it again then, or update the agent first.
+- **an online machine can be removed.** an agent on 4.2.10 or later notices within seconds, stops syncing, drops its credentials and offers **join site** in the app. an older agent can take until its access token expires, within the hour, to notice; the machine stays off the dashboard meanwhile.
 - getting it back means pairing again from the app on that machine, or running the installer again, with a fresh three-word phrase.
 
 ### move machine

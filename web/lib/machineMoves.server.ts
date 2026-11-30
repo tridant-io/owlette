@@ -16,6 +16,7 @@ import {
   type DocumentReference,
   type Firestore,
   type QueryDocumentSnapshot,
+  type Transaction,
 } from 'firebase-admin/firestore';
 import { deleteRefsInBatches } from '@/lib/fleet/session.server';
 import logger from '@/lib/logger';
@@ -85,6 +86,18 @@ function parseMove(moveId: string, data: Record<string, unknown> | undefined): M
     expiresAt,
     ...(typeof mintedTokenHash === 'string' ? { mintedTokenHash } : {}),
   };
+}
+
+/** the site the machine is switching to, read in `transaction`, or null when its move is not switching. */
+export async function switchingTarget(
+  transaction: Transaction,
+  db: Firestore,
+  sourceSiteId: string,
+  machineId: string,
+): Promise<string | null> {
+  const snap = await transaction.get(moveRef(db, sourceSiteId, machineId));
+  const move = snap.exists ? parseMove(snap.id, snap.data()) : null;
+  return move?.status === 'switching' ? move.targetSiteId : null;
 }
 
 function pendingCommandsRef(db: Firestore, siteId: string, machineId: string): DocumentReference {

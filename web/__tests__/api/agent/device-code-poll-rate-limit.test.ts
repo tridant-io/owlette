@@ -63,6 +63,7 @@ jest.mock('@/lib/pairingPlan.server', () => ({
   machineOnSite: async () => false,
   fleetSenderOnSite: async () => false,
   ensureAgentAuthUser: async () => undefined,
+  stampPairing: async () => true,
   recordPairing: async () => undefined,
 }));
 jest.mock('@/lib/agentCredentials.server', () => ({

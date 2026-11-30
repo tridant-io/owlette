@@ -145,3 +145,39 @@ describe('validateScheduleBlocks', () => {
     }
   });
 });
+
+// a machine's processes and their schedules share its one config document, which
+// tops out at 1 MiB, so a schedule's size and its preset id are capped like the text fields.
+describe("a new process's schedule", () => {
+  const range = { start: '09:00', stop: '17:00' };
+  const ranges = (count: number) => Array.from({ length: count }, () => range);
+  const blocks = (count: number, extra: Record<string, unknown> = {}) =>
+    Array.from({ length: count }, () => ({ days: ['mon'], ranges: [range], ...extra }));
+  const created = (schedules: unknown, extra: Record<string, unknown> = {}) =>
+    validateCreateProcessFields({ name: 'app', exe_path: 'C:\app.exe', launch_mode: 'scheduled', schedules, ...extra });
+
+  it('takes 10 blocks of 10 ranges, each named in 64 characters', () => {
+    expect(created(blocks(10, { ranges: ranges(10), name: 'n'.repeat(64) })).ok).toBe(true);
+  });
+
+  it.each([
+    ['11 blocks', blocks(11), '`schedules` may hold at most 10 blocks.'],
+    ['11 ranges in a block', blocks(1, { ranges: ranges(11) }), '`schedules[0].ranges` may hold at most 10 ranges.'],
+    ['a 65-character block name', blocks(1, { name: 'n'.repeat(65) }), '`schedules[0].name` must be 64 characters or fewer.'],
+  ])('refuses %s, naming the field and its limit', (_label, schedules, detail) => {
+    expect(created(schedules)).toEqual({ ok: false, error: { status: 400, code: 'invalid_field', detail } });
+  });
+
+  it('stores a day named twice once', () => {
+    const result = created([{ days: ['mon', 'Monday', 'tue'], ranges: [range] }]);
+    expect(result.ok && result.value.schedules?.[0].days).toEqual(['mon', 'tue']);
+  });
+
+  it('takes a 128-character schedulePresetId and refuses 129', () => {
+    expect(created(blocks(1), { schedulePresetId: 'p'.repeat(128) }).ok).toBe(true);
+    expect(created(blocks(1), { schedulePresetId: 'p'.repeat(129) })).toEqual({
+      ok: false,
+      error: { status: 400, code: 'invalid_field', detail: '`schedulePresetId` must be 128 characters or fewer.' },
+    });
+  });
+});
