@@ -16,25 +16,13 @@ import threading
 from collections import namedtuple
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 import time
-from pathlib import Path
 from urllib.parse import quote
 
 import osadapter
 import acl_hardening
-
-# VERSION MANAGEMENT
-def get_app_version():
-    """Version string from agent/VERSION, or "0.0.0" if it can't be read."""
-    try:
-        version_file = Path(__file__).parent.parent / 'VERSION'
-        if version_file.exists():
-            return version_file.read_text().strip()
-        else:
-            logging.warning("VERSION file not found — using fallback '0.0.0'")
-            return '0.0.0'
-    except Exception as e:
-        logging.warning(f"Failed to read VERSION file: {e} — using fallback '0.0.0'")
-        return '0.0.0'
+# these live in agent_basics, which costs nothing to import, for the script
+# that must answer before this module could load; they keep their names here
+from agent_basics import _without_trailing_slash, api_base_url, get_app_version, is_owlette_api_base
 
 # GLOBAL VARS
 
@@ -1580,23 +1568,7 @@ def get_api_base_url(environment=None):
     if environment is None:
         environment = get_environment()
 
-    if environment == 'development':
-        return 'https://dev.owlette.app/api'
-    else:
-        return 'https://owlette.app/api'
-
-def _without_trailing_slash(api_base):
-    """api_base with one trailing slash dropped; anything else unchanged."""
-    if isinstance(api_base, str) and api_base.endswith('/'):
-        return api_base[:-1]
-    return api_base
-
-def is_owlette_api_base(api_base):
-    """True only for the production and dev API bases, the hosts this agent sends
-    credentials to. One trailing slash names the same base."""
-    return _without_trailing_slash(api_base) in (
-        get_api_base_url('production'), get_api_base_url('development'),
-    )
+    return api_base_url(environment)
 
 def get_configured_api_base(config=None):
     """firebase.api_base when it is an owlette API base, else the environment's.

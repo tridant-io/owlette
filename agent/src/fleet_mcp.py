@@ -25,12 +25,16 @@ description and in every refused call. The reason comes from the service's
 Never imports auth_manager or secure_storage and never refreshes anything: a
 401 means read the file once more and retry, nothing else.
 
-Never imports the mcp package either, nor requests before its first request to
-owlette: a client gives the script about three seconds to answer when it
-starts it, and those two take most of that to load (mcp_stdio says more).
+Never imports the mcp package either, and loads nothing heavy before it has
+answered a client's first request: a client gives the script about three
+seconds for that answer, on a machine that may be busy starting the client
+itself. So its paths, servers and version come from agent_basics, not
+shared_utils (which brings psutil and pywin32); asyncio is imported by the
+coroutines that need it; and requests and shared_utils by the first request to
+owlette (mcp_stdio says more, and tests/unit/test_fleet_mcp_startup.py holds
+the line).
 """
 
-import asyncio
 import base64
 import json
 import logging
@@ -43,8 +47,8 @@ import uuid
 from datetime import datetime, timezone
 from urllib.parse import quote, urlparse
 
+import agent_basics
 import mcp_stdio
-import shared_utils
 
 logger = logging.getLogger(__name__)
 
@@ -134,12 +138,12 @@ class Unreachable(Exception):
 
 def session_path():
     """Where the agent keeps this machine's fleet session."""
-    return os.path.join(shared_utils.get_data_path('ipc/fleet'), SESSION_FILE)
+    return os.path.join(agent_basics.data_root('ipc/fleet'), SESSION_FILE)
 
 
 def state_path():
     """Where the agent writes what the server last said of this machine's grant."""
-    return os.path.join(shared_utils.get_data_path('ipc/fleet'), STATE_FILE)
+    return os.path.join(agent_basics.data_root('ipc/fleet'), STATE_FILE)
 
 
 def cache_path():
@@ -286,7 +290,7 @@ def read_session():
     token = data['token']
     if not token.isprintable() or any(c.isspace() for c in token):
         return None, off_reason(read_state())
-    if not shared_utils.is_owlette_api_base(data['apiBase']):
+    if not agent_basics.is_owlette_api_base(data['apiBase']):
         return None, NOT_OWLETTE.format(host=_host(data['apiBase']))
     expires_at = data.get('expiresAt')
     if (not _is_number(expires_at) or not math.isfinite(expires_at)
@@ -334,6 +338,18 @@ def fetch_image(http, url):
     }
 
 
+async def _sleep(seconds):
+    """asyncio.sleep, imported when a poll first waits."""
+    import asyncio
+    await asyncio.sleep(seconds)
+
+
+def _off_the_loop(function, *args):
+    """Run a blocking call on another thread; the result is awaited."""
+    import asyncio
+    return asyncio.to_thread(function, *args)
+
+
 class FleetClient:
     """The fleet routes, reached with whatever session the agent has written.
 
@@ -345,7 +361,7 @@ class FleetClient:
     tools a client was listed are no longer the ones to list.
     """
 
-    def __init__(self, http=None, sleep=asyncio.sleep, clock=time.monotonic):
+    def __init__(self, http=None, sleep=_sleep, clock=time.monotonic):
         self.http = http
         self.sleep = sleep
         self.clock = clock
@@ -400,6 +416,7 @@ class FleetClient:
         if self.kept is None:
             return await self._ask(key)
         if self.asking is None:
+            import asyncio
             self.asking = asyncio.ensure_future(self._ask_behind(key))
         return [FLEET_STATUS_TOOL] + self.kept
 
@@ -457,7 +474,7 @@ class FleetClient:
         """Ask the server for this machine's catalog: (its well-formed tools,
         None), or (None, the response) when it gave none. Raises NoSession and
         Unreachable."""
-        response = await asyncio.to_thread(self._send, 'GET', '/agent/fleet/tools')
+        response = await _off_the_loop(self._send, 'GET', '/agent/fleet/tools')
         if response.status_code != 200:
             logger.warning(f"The fleet tools route refused: {_problem_text(response)}")
             return None, response
@@ -478,7 +495,7 @@ class FleetClient:
             return _result(self.status())
         arguments = arguments or {}
         try:
-            response = await asyncio.to_thread(
+            response = await _off_the_loop(
                 self._send, 'POST', '/agent/fleet/call',
                 {'tool': name, 'params': arguments},
                 {'Idempotency-Key': str(uuid.uuid4())},
@@ -511,7 +528,7 @@ class FleetClient:
             # a dropped, throttled or failed poll is no reason to give up on a
             # call that may still finish
             try:
-                response = await asyncio.to_thread(self._send, 'GET', path)
+                response = await _off_the_loop(self._send, 'GET', path)
             except NoSession as e:
                 return _result(str(e), error=True)
             except Unreachable as e:
@@ -548,7 +565,7 @@ class FleetClient:
         if kind == 'text':
             return _text(str(item.get('text', '')))
         if kind == 'image_url':
-            return await asyncio.to_thread(fetch_image, self.http, item.get('url'))
+            return await _off_the_loop(fetch_image, self.http, item.get('url'))
         text = item.get('text') if isinstance(item, dict) else None
         if isinstance(text, str) and text:
             return _text(text)
@@ -579,9 +596,10 @@ class FleetClient:
         session, why = read_session()
         if session is None:
             raise NoSession(why)
-        # imported on first use, off the event loop: requests takes longer to
-        # load than everything a client's first request waits for
+        # imported on first use, off the event loop: each takes longer to load
+        # than everything a client's first request waits for
         import requests
+        import shared_utils
         if self.http is None:
             self.http = requests.Session()
         try:
@@ -605,7 +623,7 @@ def build_server(fleet):
     """The MCP server named owlette, serving `fleet`'s tools. Its instructions
     are read once, when the server is built."""
     server = mcp_stdio.Server(
-        'owlette', shared_utils.APP_VERSION, instructions(), fleet.list_tools, fleet.call_tool,
+        'owlette', agent_basics.get_app_version(), instructions(), fleet.list_tools, fleet.call_tool,
     )
     fleet.changed = server.tools_changed
     return server
@@ -675,8 +693,8 @@ def _where(state):
     url = state.get('adminUrl')
     if not isinstance(url, str):
         return IN_THE_ADMIN_PANEL
-    for environment in ('production', 'development'):
-        page = shared_utils.get_api_base_url(environment)[:-len('/api')] + '/admin/hoot?'
+    for api_base in agent_basics.API_BASES.values():
+        page = api_base[:-len('/api')] + '/admin/hoot?'
         if url.startswith(page) and ADMIN_QUERY.fullmatch(url[len(page):]):
             return f'at {url}'
     return IN_THE_ADMIN_PANEL

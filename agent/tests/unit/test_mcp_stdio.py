@@ -710,6 +710,42 @@ def test_an_entry_a_client_could_not_read_is_no_tool(entry):
     assert mcp_stdio.tool(entry) is None
 
 
+# Before there is an event loop
+
+@pytest.mark.parametrize('opening', [modern('server/discover', id=0), initialize(id=0), request('ping', id=0)],
+                         ids=['version probe', 'initialize', 'ping'])
+def test_a_request_that_needs_no_waiting_is_answered_with_no_event_loop(opening):
+    sent = []
+    connection = server(Tools()).connect(sent.append)
+
+    assert connection.answer(json.dumps(opening)) is None
+
+    assert [message['id'] for message in sent] == [0] and 'result' in sent[0]
+
+
+@pytest.mark.parametrize('opening', [
+    modern('tools/list', id=5),
+    modern('tools/call', {'name': 'echo'}, id=5),
+    modern('subscriptions/listen', {'notifications': {'toolsListChanged': True}}, id=5),
+], ids=['tools/list', 'tools/call', 'subscriptions/listen'])
+def test_a_request_that_has_to_be_awaited_is_handed_back_for_the_event_loop_to_start(opening):
+    tools, sent = Tools(), []
+    connection = server(tools).connect(sent.append)
+
+    request_id, work = connection.answer(json.dumps(opening))
+
+    assert request_id == 5 and callable(work)
+    assert sent == [] and tools.calls == [] and connection.running == {}
+
+    async def start_it():
+        connection.start(request_id, work)
+        await asyncio.sleep(0)
+        await connection.close()
+
+    asyncio.run(start_it())
+    assert len(sent) == 1
+
+
 # Over the process's own stdin and stdout
 
 @contextlib.contextmanager
@@ -746,6 +782,41 @@ def running(tools, monkeypatch):
             to_server.close()
             thread.join(timeout=30)
         assert not thread.is_alive(), 'the server did not stop when its stdin closed'
+
+
+@pytest.mark.parametrize('lines, written', [
+    ([modern('tools/list', id=1), modern('server/discover', id=2)], [1, 2]),
+    ([listen({'toolsListChanged': True}), modern('tools/list', id=2)], ['notifications/subscriptions/acknowledged', 2]),
+    ([notification('notifications/initialized'), request('tools/list', id=2)], [2]),
+    (['{not json', initialize(id=1), request('tools/list', id=2)], [1, 2]),
+    (['', initialize(id=1)], [1]),
+], ids=['a tool request', 'a stream', 'a notification', 'not json', 'a blank line'])
+def test_over_stdio_whatever_the_first_line_is_it_and_those_after_are_served(monkeypatch, lines, written):
+    """The first line is taken before the event loop exists, the rest on it."""
+    with running(Tools(), monkeypatch) as (write, read):
+        for line in lines:
+            write((line if isinstance(line, str) else json.dumps(line)).encode() + b'\n')
+        answers = [json.loads(read()) for _ in written]
+
+    assert sorted(str(answer.get('id', answer.get('method'))) for answer in answers) == sorted(map(str, written))
+
+
+def test_over_stdio_a_probe_and_the_initialize_a_client_sent_after_giving_up_on_it_are_both_answered(monkeypatch):
+    """What a client that waited three seconds finds in a server that was slower
+    still: the probe is answered, late, and initialize is refused in a way that
+    has the client ask again the 2026 way."""
+    with running(Tools(), monkeypatch) as (write, read):
+        write(json.dumps(modern('server/discover', id='server-discover-probe-1')).encode() + b'\n'
+              + json.dumps(initialize(id=0)).encode() + b'\n')
+        probed, refused = json.loads(read()), json.loads(read())
+
+    assert probed['id'] == 'server-discover-probe-1' and probed['result']['supportedVersions'] == ['2026-07-28']
+    assert refused['id'] == 0 and refused['error']['code'] == -32022
+
+
+def test_over_stdio_a_client_that_hangs_up_before_sending_anything_ends_the_server(monkeypatch):
+    with running(Tools(), monkeypatch):
+        pass
 
 
 def test_over_stdio_each_message_is_one_line_of_ascii_json_whatever_it_carries(monkeypatch):

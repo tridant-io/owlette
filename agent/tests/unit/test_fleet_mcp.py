@@ -9,7 +9,7 @@ a client that probes and speaks the 2026-07-28 protocol, and for one that opens
 with the initialize handshake. The fleet API is a FakeApi standing in for the
 requests.Session the script holds; the poll's sleep and clock are a FakeClock,
 so nothing sleeps. The session file lives under a temp OWLETTE_DATA_ROOT
-(shared_utils resolves the root per call), and the catalog the script keeps
+(the root is resolved per call), and the catalog the script keeps
 for the signed-in user under a temp home, so nothing here touches the real
 machine's data root or the real user's files.
 
@@ -869,7 +869,7 @@ def test_a_session_naming_another_server_is_ignored_and_the_token_stays_home(dat
 
 def test_the_owlette_check_decides_which_servers_get_the_token(data_root, api, fleet, monkeypatch):
     write_session()
-    monkeypatch.setattr(fleet_mcp.shared_utils, 'is_owlette_api_base', lambda base: False)
+    monkeypatch.setattr(fleet_mcp.agent_basics, 'is_owlette_api_base', lambda base: False)
 
     assert [tool.name for tool in list_tools(fleet)] == ['fleet_status']
     assert api.requests == []

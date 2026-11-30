@@ -243,7 +243,7 @@ agent/
 
 Inside `src/`, by area:
 
-- **service**: `owlette_runner.py` (entry point), `owlette_service.py` (main loop and process supervision), `shared_utils.py` (paths, config I/O, constants), `osadapter/` (the one seam to the operating system: `win.py`, `darwin.py`, `linux.py`, `posix.py`)
+- **service**: `owlette_runner.py` (entry point), `owlette_service.py` (main loop and process supervision), `shared_utils.py` (paths, config I/O, constants), `agent_basics.py` (the data root, owlette's two API bases and the agent's version, importing nothing else: `shared_utils` and `osadapter` take theirs from it, and hoot mcp's script answers from it before anything heavy loads), `osadapter/` (the one seam to the operating system: `win.py`, `darwin.py`, `linux.py`, `posix.py`)
 - **cloud**: `firebase_client.py`, `firestore_rest_client.py` (Firestore over REST; there is no Admin SDK), `connection_manager.py` (reconnects, backoff, circuit breaker), `auth_manager.py` and `secure_storage.py` (tokens), `configure_site.py` (pairing and leaving a site), `config_sync.py`
 - **commands**: `command_router.py`, `process_commands.py`, `machine_commands.py`, `site_commands.py`, `installer_utils.py` (deployments and self-update), `screenshot_capture.py`
 - **roost**: `sync_commands.py`, `sync_version.py`, `sync_downloader.py`, `sync_assembler.py`, `sync_state.py`, `sync_scrub.py`, `destination_allowlist.py`, `roost_kill_switch.py`

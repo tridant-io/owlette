@@ -19,9 +19,11 @@ and answers what a client sends as the mcp package's server does
 (mcp.server.runner.serve_dual_era_loop): tests/unit/test_mcp_stdio_conformance.py
 compares the two line for line. It differs on purpose where a comment says so,
 and it looks less deeply than mcp into a request that is not well formed.
+
+asyncio is imported by what runs on the event loop, never with this module:
+`run` answers the first request before even that is loaded.
 """
 
-import asyncio
 import functools
 import json
 import logging
@@ -120,6 +122,14 @@ class Connection:
 
     def receive(self, line):
         """Take one line: answer a request, heed a notification, drop the rest."""
+        waiting = self.answer(line)
+        if waiting is not None:
+            self.start(*waiting)
+
+    def answer(self, line):
+        """Take one line as `receive` does, short of starting a task, so it
+        needs no event loop: a request whose answer has to be awaited comes
+        back as (its id, what to await) for `start`, anything else as None."""
         try:
             message = json.loads(line)
         except (ValueError, RecursionError):
@@ -143,16 +153,21 @@ class Connection:
             self.modern = method != 'initialize' and PROTOCOL_VERSION_KEY in _meta(params)
         try:
             if self.modern:
-                answer = self._modern(method, params, request_id)
+                outcome = self._modern(method, params, request_id)
             else:
-                answer = self._handshake(method, params)
+                outcome = self._handshake(method, params)
         except Refused as refused:
             self._answer(request_id, error=refused.error)
             return
-        if not callable(answer):
-            self._answer(request_id, result=answer)
+        if not callable(outcome):
+            self._answer(request_id, result=outcome)
             return
-        task = asyncio.ensure_future(self._finish(request_id, answer))
+        return request_id, outcome
+
+    def start(self, request_id, work):
+        """Await `work` for a request's answer, as a task of the event loop."""
+        import asyncio
+        task = asyncio.ensure_future(self._finish(request_id, work))
         self.running[str(request_id)] = task
         task.add_done_callback(lambda done: self._forget(str(request_id), done))
 
@@ -176,6 +191,7 @@ class Connection:
 
     async def close(self):
         """Stop every request still running; the client has hung up."""
+        import asyncio
         self.server.connections.discard(self)
         tasks = list(self.running.values())
         for task in tasks:
@@ -290,6 +306,7 @@ class Connection:
         the request's id: first what of the asked will be told on it, then
         each change as it happens, until the client cancels the request or
         hangs up. It is never answered."""
+        import asyncio
         self._tell(stream, 'notifications/subscriptions/acknowledged', notifications={
             key: value for key, value in asked.items() if value
         })
@@ -365,10 +382,26 @@ def run(server):
     wire_in, wire_out = sys.stdin.buffer, sys.stdout.buffer
     # the wire is stdout: anything printed from here on goes to stderr instead
     sys.stdout = sys.stderr
-    asyncio.run(_serve(server, wire_in, wire_out))
+
+    def write(message):
+        try:
+            wire_out.write(json.dumps(message, separators=(',', ':')).encode('ascii') + b'\n')
+            wire_out.flush()
+        except OSError:
+            logger.debug('dropped a message: the client is gone')
+
+    connection = server.connect(write)
+    # the first line is the request a client will not wait long for, so it is
+    # answered before asyncio is loaded, unless its answer has to be awaited
+    waiting = connection.answer(wire_in.readline())
+    import asyncio
+    asyncio.run(_serve(connection, wire_in, waiting))
 
 
-async def _serve(server, wire_in, wire_out):
+async def _serve(connection, wire_in, waiting):
+    """Hand `connection` each further line of `wire_in` until it ends, after
+    starting what its first line left `waiting`."""
+    import asyncio
     loop = asyncio.get_running_loop()
     lines = asyncio.Queue()
 
@@ -380,16 +413,10 @@ async def _serve(server, wire_in, wire_out):
         finally:
             loop.call_soon_threadsafe(lines.put_nowait, None)
 
-    def write(message):
-        try:
-            wire_out.write(json.dumps(message, separators=(',', ':')).encode('ascii') + b'\n')
-            wire_out.flush()
-        except OSError:
-            logger.debug('dropped a message: the client is gone')
-
+    if waiting is not None:
+        connection.start(*waiting)
     # a thread, because on windows asyncio cannot await a pipe it did not open
     threading.Thread(target=read, daemon=True).start()
-    connection = server.connect(write)
     while (line := await lines.get()) is not None:
         connection.receive(line)
     await connection.close()
