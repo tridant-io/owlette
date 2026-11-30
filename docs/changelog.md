@@ -14,7 +14,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 ### fixed
 
 - changing a Windows display's resolution no longer ends a swoop session, and the pointer follows the new size. [more](https://owlette.app/docs/dashboard/swoop#agent-versions)
-- a swoop session whose streamer stopped is back in a few seconds, where it used to wait half a minute on "this machine did not answer".
+- a swoop session whose streamer stopped reconnects sooner: the viewer no longer waits out "this machine did not answer" on a start its machine refused.
 
 ## [4.2.10] - 2026-11-29
 
