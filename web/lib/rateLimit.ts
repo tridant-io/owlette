@@ -62,8 +62,10 @@ function rateLimiter(
     prefix,
     tokens,
     windowMs: Number(amount) * WINDOW_UNIT_MS[unit],
+    // no analytics: it adds a redis write to every check, its events never expire and
+    // keep the identifier (often an ip), and nothing reads them
     upstash: redis
-      ? new Ratelimit({ redis, limiter: Ratelimit[algorithm](tokens, window), prefix, analytics: true })
+      ? new Ratelimit({ redis, limiter: Ratelimit[algorithm](tokens, window), prefix })
       : null,
   };
 }
