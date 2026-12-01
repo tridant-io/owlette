@@ -67,6 +67,7 @@ const DETAIL_RUNGS: ReadonlySet<string> = new Set([
   'mf-sw',
   'videotoolbox',
   'scaler',
+  'encoder',
   'capture',
   'signaling',
   'error',
@@ -98,7 +99,8 @@ function detailClauses(detail: string): DetailClause[] {
 
 const DISPLAY_ADAPTER = / on (.+?)(?:, driver (.+))?$/;
 const NVENC_DRIVER_TOO_OLD = /^driver too old \(.*\bneeds [^:]*: driver (\d+(?:\.\d+)*) or newer\)/;
-const NVENC_BUSY = /^another encode session holds the encoder\b/;
+// nvenc opens its session on the first frame, so a busy encoder usually arrives as `first frame failed: …`
+const NVENC_BUSY = /^(?:first frame failed: )?another encode session holds the encoder\b/;
 const DRIVER_VERSION = /^\d+(?:\.\d+)+$/;
 
 /** the display's driver, only when it is an nvidia adapter's and was not cut short. */
@@ -127,8 +129,9 @@ export function failureCause(detail: unknown): string | null {
       ? `nvidia driver ${driver} is too old for swoop's encoder; it needs ${tooOld[1]} or newer.`
       : `this machine's nvidia driver is too old for swoop's encoder; it needs ${tooOld[1]} or newer.`;
   }
-  // a fallback that failed for a reason of its own is part of the story, so busy alone is not the cause
-  const rungs = clauses.filter((clause) => clause.rung !== 'display');
+  // a fallback that failed for a reason of its own is part of the story, so busy alone is not the cause.
+  // `encoder` is the chain running out, not another rung's failure.
+  const rungs = clauses.filter((clause) => clause.rung !== 'display' && clause.rung !== 'encoder');
   if (rungs.length === 1 && NVENC_BUSY.test(nvenc.text)) return 'another program is using the nvidia encoder.';
   return null;
 }

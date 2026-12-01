@@ -1538,11 +1538,7 @@ mod host {
         // machine whose relay is down should still tell the service what it can
         // do, and the failure it then reports is 14 and nothing else.
         let source = match worker_rx.recv_timeout(CAPTURE_OPEN_TIMEOUT) {
-            Ok(FromWorker::Opened { width, height }) => {
-                // the frame size, which a rotated output's rect is not
-                failure::display(&output.device_name, width, height);
-                (width, height)
-            }
+            Ok(FromWorker::Opened { width, height }) => (width, height),
             Ok(FromWorker::Failed(exit)) => {
                 stop.store(true, Ordering::Relaxed);
                 let _ = capture_handle.join();
@@ -1678,11 +1674,13 @@ mod host {
         let pattern: Option<&str> = None;
         if overrides.source.is_some() && overrides.source.as_deref() != pattern {
             ::log::error!("swoop: the override source is not one this build has");
+            failure::note("capture", "the test override names a source this build does not have");
             return Some(Exit::NoCaptureSource);
         }
         if let Some(encoder) = overrides.encoder.as_deref() {
             if override_backend(encoder).is_none() {
                 ::log::error!("swoop: the override encoder is not a rung of this build's chain");
+                failure::note("encoder", "the test override names an encoder this build does not have");
                 return Some(Exit::NoEncoder);
             }
         }
@@ -2435,6 +2433,15 @@ mod host {
                     }
                     Effect::Send(message) => self.send(&message),
                     Effect::Exit(exit, reason) => {
+                        match exit {
+                            Exit::VersionMismatch => {
+                                failure::note("signaling", "the room speaks another swoop protocol version")
+                            }
+                            Exit::Internal => {
+                                failure::note("error", "the room did not admit this socket as the session's host")
+                            }
+                            _ => {}
+                        }
                         return Some(self.teardown(exit, reason, LeftReason::Kill))
                     }
                 }
@@ -4505,6 +4512,7 @@ mod host {
             }
         };
         let mut size = source.size();
+        failure::display(&ctx.output.device_name, size.0, size.1);
         let opened = match ctx.reported {
             None => ctx.tx.try_send(FromWorker::Opened {
                 width: size.0,
@@ -4651,6 +4659,7 @@ mod host {
             }
             if source.size() != size {
                 size = source.size();
+                failure::display(&ctx.output.device_name, size.0, size.1);
                 ctx.reported = Some(size);
                 geometry = OutputGeometry::for_output(source.output(), size);
                 let _ = ctx.tx.try_send(FromWorker::SourceSize {

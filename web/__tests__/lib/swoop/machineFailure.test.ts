@@ -37,6 +37,23 @@ describe('failureCause', () => {
     ).toBeNull();
   });
 
+  // the shapes below are the streamer's own (agent/swoop/src/failure.rs and the notes it is fed)
+  it('says the encoder is busy when nvenc refused its first frame and the chain then ran out', () => {
+    expect(
+      failureCause(
+        'nvenc: first frame failed: another encode session holds the encoder (0x887A0001); encoder: no compiled encoder does H264 at 1920x1080; display \\\\.\\DISPLAY1 1920x1080@60 on NVIDIA GeForce RTX 3060, driver 566.36',
+      ),
+    ).toBe('another program is using the nvidia encoder.');
+  });
+
+  it('names no cause for an encoder that was refused and a chain that ran out of codecs', () => {
+    expect(
+      failureCause(
+        'nvenc: first frame failed: nvEncOpenEncodeSessionEx failed: NV_ENC_ERR_NO_ENCODE_DEVICE; encoder: no compiled encoder does H265 at 5120x1440; display \\\\.\\DISPLAY1 5120x1440@60 on NVIDIA RTX A6000, driver 552.44',
+      ),
+    ).toBeNull();
+  });
+
   it('names no cause for a capture failure', () => {
     expect(failureCause(NO_CAPTURE)).toBeNull();
   });
