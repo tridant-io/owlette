@@ -1,7 +1,9 @@
 //! Windows: the seam's names over the Win32 backends, the QPC clock, and
 //! process setup.
 
-pub use crate::capture::{enumerate_outputs, DesktopWatcher, Duplication as CaptureSource};
+pub use crate::capture::{
+    adapter_vendor, enumerate_outputs, DesktopWatcher, Duplication as CaptureSource,
+};
 pub use crate::cursor::{dpi_for_rect, painted_pointer};
 pub use crate::gpu::scale::{Downscaler, ScaleError};
 pub use crate::input::SendInputInjector as InputInjector;

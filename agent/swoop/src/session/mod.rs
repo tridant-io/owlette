@@ -1497,11 +1497,7 @@ mod host {
         // capture thread opens a new encoder on every rung, every retarget and
         // every ACCESS_LOST recovery. For the adapter this output is on: an
         // encoder opens on the device its picture was captured on.
-        #[cfg(windows)]
-        let adapter = crate::capture::adapter_vendor(&output.device_name);
-        #[cfg(not(windows))]
-        let adapter = None;
-        let caps = select::probe_chain(adapter);
+        let caps = select::probe_chain(platform::adapter_vendor(&output.device_name));
         #[cfg(feature = "testhooks")]
         let caps = overridden_caps(caps, bundle.overrides.as_ref());
         let codec_caps = select::codec_caps(&caps);
@@ -4686,7 +4682,7 @@ mod host {
             };
 
             let mut rebuilt = false;
-            // a rung left the table: every tier waits for the session's next set
+            // the session heard a rung left the table: every tier waits for its next set
             let mut lost = false;
             let count = tiers.len();
             let refine = ctx.backend == Some("nvenc");
@@ -4769,10 +4765,10 @@ mod host {
                         Err(e) => {
                             ::log::error!("swoop: could not open the encoder: {e}");
                             ctx.caps = select::refused(&ctx.caps, cfg.codec, width, height);
-                            if !tell_what_is_left(ctx) {
+                            let Some(heard) = tell_what_is_left(ctx) else {
                                 return Pass::Done;
-                            }
-                            lost = true;
+                            };
+                            lost = heard;
                             break;
                         }
                     }
@@ -4811,10 +4807,10 @@ mod host {
                             ::log::warn!("swoop: {backend} is out for the rest of this session");
                             ctx.caps = select::without(&ctx.caps, backend);
                             select::probe_further(&mut ctx.caps);
-                            if !tell_what_is_left(ctx) {
+                            let Some(heard) = tell_what_is_left(ctx) else {
                                 return Pass::Done;
-                            }
-                            lost = true;
+                            };
+                            lost = heard;
                         }
                         tier.rebuild();
                         rebuilt = true;
@@ -4825,7 +4821,8 @@ mod host {
                 }
             }
             // The session byes the viewers of a codec that went and sends the
-            // tiers of the rest whole, as it does after a `SourceSize`.
+            // tiers of the rest whole, as it does after a `SourceSize`. One that
+            // did not hear keeps them, and the next frame tells it again.
             if lost {
                 tiers.clear();
                 ctx.wanted.clear();
@@ -4839,24 +4836,26 @@ mod host {
         Pass::Done
     }
 
-    /// Tell the session what a rung left behind in `ctx.caps`, or exit 13 when
-    /// that is no codec at all, which is the one time this machine has no
-    /// encoder: a rung that takes a codec with it (TEC-C3A's NVENC, the only
-    /// one with H.265 there) leaves the rest to serve.
-    fn tell_what_is_left(ctx: &CaptureCtx) -> bool {
+    /// Tell the session what a rung left behind in `ctx.caps`, and whether it
+    /// heard. `None` is exit 13, sent here, when that is no codec at all, which
+    /// is the one time this machine has no encoder: a rung that takes a codec
+    /// with it (TEC-C3A's NVENC, the only one with H.265 there) leaves the rest
+    /// to serve.
+    fn tell_what_is_left(ctx: &CaptureCtx) -> Option<bool> {
         let left = select::codec_caps(&ctx.caps);
         if left.is_empty() {
             ::log::error!("swoop: no encoder is left on this machine");
             let _ = ctx.tx.try_send(FromWorker::Failed(Exit::NoEncoder));
-            return false;
+            return None;
         }
         // Waited for, briefly, where a frame never is: the pass opens nothing
         // until the session answers this, and the session drains the queue
         // every turn.
-        if ctx.tx.send_timeout(FromWorker::Rungs(left), Duration::from_secs(1)).is_err() {
+        let heard = ctx.tx.send_timeout(FromWorker::Rungs(left), Duration::from_secs(1)).is_ok();
+        if !heard {
             ::log::warn!("swoop: the session did not take what the encoder chain has left");
         }
-        true
+        Some(heard)
     }
 
     /// Input injection, on the one thread that follows the input desktop.

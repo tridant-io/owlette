@@ -17,7 +17,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ### fixed
 
-- swoop starts on a machine whose display is on another graphics adapter than its NVIDIA card, where it failed every time; a viewer on a codec the machine stops encoding reconnects on one it still does.
+- swoop starts on a machine whose display is on a different graphics card from its NVIDIA one.
 
 ## [4.2.12] - 2026-11-30
 
