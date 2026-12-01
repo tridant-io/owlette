@@ -1317,7 +1317,8 @@ fn utf16_len(text: &str) -> usize {
 }
 
 /// `text`, which is longer than `limit` utf-16 units, cut on a char boundary
-/// to fit `limit` with the ellipsis.
+/// to fit `limit` with the ellipsis. dots go too: a site name past 40
+/// characters already ends in the menu row's "...".
 fn shorten(text: &str, limit: usize) -> String {
   let mut kept = String::new();
   let mut units = '…'.len_utf16();
@@ -1328,7 +1329,8 @@ fn shorten(text: &str, limit: usize) -> String {
     }
     kept.push(ch);
   }
-  format!("{}…", kept.trim_end())
+  let kept = kept.trim_end_matches(|ch: char| ch.is_whitespace() || ch == '.');
+  format!("{kept}…")
 }
 
 /// Version of the agent this app sits alongside — that, not this crate's, is
@@ -2613,6 +2615,34 @@ mod tests {
     let status = text.lines().nth(2).expect("a status line");
     assert!(status.starts_with("status: connected to 🦉"), "{status}");
     assert!(status.ends_with('…'), "{status}");
+  }
+
+  /// the status row already ends a site name past 40 characters in "...", so
+  /// a cut there must not read "..…"
+  #[test]
+  fn a_cut_into_the_rows_own_ellipsis_ends_in_one() {
+    let data = json!({
+      "service": { "running": true },
+      "firebase": {
+        "enabled": true, "connected": true,
+        "site_id": "hq", "site_name": "x".repeat(45)
+      },
+      "health": { "status": "ok" }
+    });
+    let status = determine_status(&fresh(data), RUNNING);
+    let view = TrayView {
+      code: status.code,
+      service: status.service,
+      status: status.status,
+      health: None,
+      swoop: swoop_view(&swoop_doc(true, 1, 0, "tray"), RUNNING),
+      start_on_login: false,
+    };
+    let text = tooltip_text("4.2.12", "TEC-A4D", &view);
+    let units = utf16_len(&text);
+    assert!(units <= TOOLTIP_MAX_UTF16, "{units}");
+    let row = text.lines().nth(2).expect("a status line");
+    assert_eq!(row, format!("status: connected to {}…", "x".repeat(37)));
   }
 
   /// the kill item comes and goes with the swoop row, so it is offered exactly
