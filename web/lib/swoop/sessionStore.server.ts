@@ -102,6 +102,12 @@ export interface SwoopSession {
   viewers: SwoopSessionViewer[];
   endReason?: SwoopSessionEndReason;
   /**
+   * what the machine said went wrong, beside the host's `endReason`: its own
+   * words, for the viewer it failed (`failureCause` in `machineFailure.ts`).
+   * the audit trail keeps the reason code only.
+   */
+  endDetail?: string;
+  /**
    * why the viewer's page ended it, in the page's own words (`lib/swoop/backoff.ts`
    * `SwoopEndReason`): a caller may only record `closed`, so this is where
    * "the peer failed" or "the host went away" survives for the audit trail.
@@ -278,6 +284,7 @@ function parseSession(
     startedAt: typeof data.startedAt === 'number' ? data.startedAt : 0,
     viewers: parseViewers(data.viewers),
     ...(data.endReason ? { endReason: data.endReason as SwoopSessionEndReason } : {}),
+    ...(typeof data.endDetail === 'string' ? { endDetail: data.endDetail } : {}),
     ...(typeof data.viewerReason === 'string' ? { viewerReason: data.viewerReason } : {}),
     ...(typeof data.endedAt === 'number' ? { endedAt: data.endedAt } : {}),
     ...(typeof data.endedFor === 'string' ? { endedFor: data.endedFor } : {}),
@@ -727,6 +734,7 @@ export async function endSwoopSession(args: {
   machineId: string;
   sid: string;
   endReason: SwoopSessionEndReason;
+  endDetail?: string;
   viewerReason?: string;
   endedAt?: number;
   endedFor?: string;
@@ -734,6 +742,7 @@ export async function endSwoopSession(args: {
   await writeSession(args.siteId, args.machineId, args.sid, {
     state: 'ended' satisfies SwoopSessionState,
     endReason: args.endReason,
+    ...(args.endDetail !== undefined ? { endDetail: args.endDetail } : {}),
     ...(args.viewerReason !== undefined ? { viewerReason: args.viewerReason } : {}),
     ...(args.endedFor !== undefined ? { endedFor: args.endedFor } : {}),
     endedAt: args.endedAt ?? Date.now(),

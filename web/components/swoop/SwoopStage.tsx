@@ -37,6 +37,7 @@ import { swoopInputCapture, type SwoopSession } from '@/lib/swoop/features';
 import { hasKeyboardLock } from '@/lib/swoop/keyboardLock';
 import { readMouseCapture, subscribeMouseCapture } from '@/lib/swoop/mouseCapture';
 import { isViewerApp } from '@/lib/swoop/viewerApp';
+import { failureCause } from '@/lib/swoop/machineFailure';
 import type { SwoopSessionState, SwoopStallRecovery } from '@/hooks/useSwoopSession';
 import { useViewerAppPlatform } from '@/hooks/useViewerAppPlatform';
 import { useSwoopView } from '@/hooks/useSwoopView';
@@ -58,6 +59,8 @@ export interface SwoopStageProps {
    * turn swoop on, `plan_required` where to upgrade.
    */
   refusal?: string | null;
+  /** what the machine said went wrong; the stage says the cause it names, or else its own words. */
+  endDetail?: string | null;
   /** where this user turns swoop on for the site; null for one who cannot. */
   settingsHref?: string | null;
   /** where this user upgrades the site's plan; null for one who doesn't pay for it. */
@@ -158,6 +161,7 @@ export function SwoopStage({
   restarting = false,
   linkLost = false,
   refusal = null,
+  endDetail = null,
   settingsHref = null,
   upgradeHref = null,
   noPath,
@@ -324,6 +328,10 @@ export function SwoopStage({
         <p role="alert" className={`${NOTICE} px-4 text-center`}>
           {state === 'ended' ? 'session ended' : noSwoopAccess ? "you can't use swoop on this site" : error}
           {state === 'ended' && error && <span className={NOTICE_DETAIL}>{error}</span>}
+          {/* clamped: a raw detail runs to 500 characters, and the way back must stay on screen; the logs page has it whole */}
+          {endDetail && (
+            <span className={`${NOTICE_DETAIL} line-clamp-3 break-words`}>{failureCause(endDetail) ?? endDetail}</span>
+          )}
           {/* a session that failed after finding no path keeps saying which network to look at */}
           {noPath && <span className={NOTICE_DETAIL}>{noPathDetail(noPath)}</span>}
           {retryIn !== null && <span className={NOTICE_DETAIL}>reconnecting in {retryIn} s…</span>}

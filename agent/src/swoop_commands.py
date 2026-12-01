@@ -128,14 +128,15 @@ def _handle_swoop_kill(cmd_data: dict, cmd_id: str, service: Any) -> str:
     if err:
         return err
 
-    reason = f"swoop_kill sid={sid}" if sid else "swoop_kill any"
+    # the reason becomes the session record's end reason, which the events
+    # route takes only as a code; the sid stays in the reply.
     try:
-        manager.kill(reason, sid=sid)
+        manager.kill('kill', sid=sid)
     except Exception as e:
         logger.exception("swoop_kill: kill failed")
         return f"Error: swoop_kill failed: {type(e).__name__}: {e}"
 
-    return f"swoop kill requested ({reason})"
+    return f"swoop kill requested ({f'sid={sid}' if sid else 'any'})"
 
 
 def _handle_swoop_refresh(cmd_data: dict, cmd_id: str, service: Any) -> str:

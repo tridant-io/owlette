@@ -16,6 +16,13 @@
 //! what pinned an RTX 4070 Ti SUPER (576.80) to `mf-hw` on every session from
 //! 4.1.9 to 4.1.11. [`probe_all`] is for the `probe` verb's own process only.
 //!
+//! A rung also has to open on the adapter the picture is captured on, which
+//! its probe cannot see: NVENC probes on whichever adapter has it. So a
+//! session starts its table from the rungs that adapter rules out ([`serves`]),
+//! and a rung that then fails its first frame, or refuses to open, leaves it
+//! ([`without`], [`refused`]). The machine has no encoder only when the table
+//! lists no codec at all.
+//!
 //! Nothing here reads `BackendCaps::max_fps`. It is fps at the backend's
 //! *largest* supported size by its own definition — 15 on this box's 2080 Ti,
 //! at 8192x8192 — so selecting or tiering on it would refuse a 1080p60 session
@@ -29,6 +36,7 @@ use thiserror::Error;
 
 use crate::encode::{BackendCaps, Codec, CodecCaps, Encoder, EncoderConfig};
 use crate::ipc::Exit;
+use crate::probe::VENDOR_NVIDIA;
 
 /// The fallback chain, highest tier first. A backend's position here *is* its
 /// tier, and the names are the ones `BackendCaps::backend` reports and the
@@ -56,6 +64,39 @@ pub const CHAIN: &[&str] = &[];
 /// A backend's tier, or `None` for a name this build's chain does not know.
 pub fn tier(backend: &str) -> Option<usize> {
     CHAIN.iter().position(|known| *known == backend)
+}
+
+/// Whether `backend` can encode a picture captured on an adapter of this PCI
+/// vendor. NVENC opens its session on the captured texture's own device, and
+/// only an NVIDIA device has one: with the display on another adapter (a
+/// motherboard port beside an NVIDIA card) its probe still answers, from the
+/// card, and its first frame fails `NV_ENC_ERR_NO_ENCODE_DEVICE`. The Media
+/// Foundation rungs follow the texture's adapter themselves.
+///
+/// `None` is an adapter nobody could name, and rules nothing out. Nor is an
+/// NVIDIA id a promise: a virtual display adapter reports the real GPU's, so
+/// the first frame still decides.
+pub fn serves(backend: &str, adapter_vendor: Option<u32>) -> bool {
+    backend != "nvenc" || adapter_vendor.is_none_or(|vendor| vendor == VENDOR_NVIDIA)
+}
+
+/// The table a session capturing on this adapter starts from: every rung of
+/// `chain` that cannot serve it, with nothing to offer, as [`without`] leaves
+/// one. [`probe_further`] takes a rung in the table as probed, so one ruled
+/// out here is never probed and never opened.
+fn ruled_out(chain: &[&'static str], adapter_vendor: Option<u32>) -> Vec<BackendCaps> {
+    chain
+        .iter()
+        .copied()
+        .filter(|backend| !serves(backend, adapter_vendor))
+        .map(|backend| BackendCaps {
+            backend,
+            codecs: Vec::new(),
+            accepts_bgra_texture: false,
+            max_fps: 0,
+            concurrent_sessions: 0,
+        })
+        .collect()
 }
 
 /// One resolved choice: the backend a session opens and the codec it opens it
@@ -188,10 +229,33 @@ pub fn without(caps: &[BackendCaps], backend: &str) -> Vec<BackendCaps> {
         .collect()
 }
 
-/// What a session probes at its start: the chain from the top, down to the
-/// first rung that encodes anything and no further.
-pub fn probe_chain() -> Vec<BackendCaps> {
-    let mut caps = Vec::new();
+/// The table once nothing opened for `codec` at this size: every rung that
+/// lists it refused, so each is out, as one that failed its first frame is.
+/// Unchanged when no rung lists it, which is a tier planned from a table that
+/// has since lost a rung.
+pub fn refused(caps: &[BackendCaps], codec: Codec, width: u32, height: u32) -> Vec<BackendCaps> {
+    chain_for(caps, codec, width, height)
+        .into_iter()
+        .fold(caps.to_vec(), |left, backend| without(&left, backend))
+}
+
+/// What a session probes at its start, for a picture captured on an adapter
+/// of `adapter_vendor`: the chain from the top, less the rungs that adapter
+/// rules out, down to the first rung that encodes anything and no further.
+pub fn probe_chain(adapter_vendor: Option<u32>) -> Vec<BackendCaps> {
+    let mut caps = ruled_out(CHAIN, adapter_vendor);
+    if let Some(vendor) = adapter_vendor {
+        for out in &caps {
+            ::log::info!(
+                "swoop: {} is not tried, the display is on an adapter of vendor {vendor:#06x}",
+                out.backend
+            );
+            crate::failure::note(
+                out.backend,
+                format_args!("not tried, the display is on a vendor {vendor:#06x} adapter"),
+            );
+        }
+    }
     probe_further(&mut caps);
     caps
 }
@@ -265,6 +329,10 @@ pub fn probe_all() -> Vec<BackendCaps> {
 // the arguments are unused when no backend is compiled in
 #[allow(unused_variables)]
 fn create_on(backend: &str, cfg: &EncoderConfig) -> Option<anyhow::Result<Box<dyn Encoder>>> {
+    #[cfg(test)]
+    if *FAILS_FIRST_FRAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner) == Some(backend) {
+        return Some(Ok(Box::new(NoEncodeDevice)));
+    }
     #[cfg(all(windows, feature = "encode-nvenc"))]
     if backend == "nvenc" {
         return Some(crate::encode::nvenc::create(cfg));
@@ -282,6 +350,31 @@ fn create_on(backend: &str, cfg: &EncoderConfig) -> Option<anyhow::Result<Box<dy
         return Some(crate::encode::videotoolbox::create(cfg));
     }
     None
+}
+
+/// The hardware tests' seam: the rung named here opens and then fails its
+/// first frame, as NVENC does on a display another adapter drives. Process
+/// wide, because the capture thread that opens it is not the test's own.
+#[cfg(test)]
+pub(crate) static FAILS_FIRST_FRAME: std::sync::Mutex<Option<&'static str>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(test)]
+struct NoEncodeDevice;
+
+#[cfg(test)]
+impl Encoder for NoEncodeDevice {
+    fn encode(
+        &mut self,
+        _frame: &crate::gpu::Frame,
+        _force_irap: bool,
+    ) -> anyhow::Result<Option<crate::encode::EncodedFrame>> {
+        anyhow::bail!("nvEncOpenEncodeSessionEx failed: NV_ENC_ERR_NO_ENCODE_DEVICE (the test's seam)")
+    }
+
+    fn set_bitrate(&mut self, _bitrate_bps: u32) -> anyhow::Result<()> {
+        Ok(())
+    }
 }
 
 /// Open the best encoder for `cfg`, walking down the chain.
@@ -315,6 +408,7 @@ fn create_with(
                 Some(Ok(encoder)) => return Ok((backend, encoder)),
                 Some(Err(e)) => {
                     ::log::warn!("swoop: encoder {backend} refused the session: {e:#}");
+                    crate::failure::note(backend, format_args!("{e:#}"));
                     last = Some(e);
                 }
                 None => {}
@@ -667,6 +761,113 @@ mod tests {
         caps = without(&caps, "mf-sw");
         assert!(!probe_further_with(&mut caps, WINDOWS_CHAIN, probe), "the chain is spent");
         assert!(codec_caps(&caps).is_empty());
+    }
+
+    #[cfg(windows)]
+    const NVIDIA: u32 = 0x10DE;
+    #[cfg(windows)]
+    const AMD: u32 = 0x1002;
+
+    /// TEC-C3A, 2026-11-30: an RTX A6000 in the box and the one display on the
+    /// motherboard's usb-c port, so capture's device is the AMD igpu's. NVENC
+    /// probed fine on the card and failed every session's first frame with
+    /// `NV_ENC_ERR_NO_ENCODE_DEVICE`.
+    #[cfg(windows)]
+    #[test]
+    fn a_display_on_another_adapter_never_touches_nvenc() {
+        let machine = [
+            nvidia(),
+            vec![
+                caps("mf-hw", &[(Codec::H264, 4096, 4096)], 4),
+                caps("mf-sw", &[(Codec::H264, 1280, 720)], 4),
+            ],
+        ]
+        .concat();
+        let asked = std::cell::RefCell::new(Vec::new());
+        let probe = recording(&machine, &asked);
+
+        let mut caps = ruled_out(WINDOWS_CHAIN, Some(AMD));
+        assert!(probe_further_with(&mut caps, WINDOWS_CHAIN, probe));
+        assert_eq!(*asked.borrow(), ["mf-hw"], "the card's nvenc is not this display's");
+        assert_eq!(
+            select(&caps, &[Codec::H265, Codec::H264], 1920, 1080),
+            Some(Selection { backend: "mf-hw", codec: Codec::H264 })
+        );
+        // what the session offers its viewers is what that adapter encodes
+        assert_eq!(
+            codec_caps(&caps).iter().map(|c| c.codec).collect::<Vec<_>>(),
+            vec![Codec::H264]
+        );
+        assert_eq!(budget(&caps), 4);
+
+        // and it stays out when the rung below fails too
+        caps = without(&caps, "mf-hw");
+        assert!(probe_further_with(&mut caps, WINDOWS_CHAIN, probe));
+        assert_eq!(*asked.borrow(), ["mf-hw", "mf-sw"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_another_vendors_adapter_rules_nvenc_out() {
+        assert!(ruled_out(WINDOWS_CHAIN, Some(NVIDIA)).is_empty());
+        // an adapter nobody could name (the test pattern's) keeps the chain
+        assert!(ruled_out(WINDOWS_CHAIN, None).is_empty());
+        for other in [AMD, 0x8086, 0x1414] {
+            let out = ruled_out(WINDOWS_CHAIN, Some(other));
+            assert_eq!(out.iter().map(|c| c.backend).collect::<Vec<_>>(), ["nvenc"]);
+            assert!(out[0].codecs.is_empty());
+        }
+        for rung in ["mf-hw", "mf-sw"] {
+            assert!(serves(rung, Some(AMD)), "{rung} follows the texture's adapter");
+        }
+    }
+
+    /// The other half of TEC-C3A: with nvenc out after its first frame, the
+    /// session's H.265 tier had no rung, and that was exit 13 on a machine
+    /// whose hardware MFT does H.264.
+    #[cfg(windows)]
+    #[test]
+    fn a_codec_with_no_rung_left_is_not_a_machine_with_no_encoder() {
+        let probed = [nvidia(), vec![caps("mf-hw", &[(Codec::H264, 4096, 4096)], 4)]].concat();
+        let left = without(&probed, "nvenc");
+        assert!(chain_for(&left, Codec::H265, 1920, 1080).is_empty());
+
+        // nothing listed it, so nothing more leaves, and what is left encodes
+        let after = refused(&left, Codec::H265, 1920, 1080);
+        assert_eq!(
+            codec_caps(&after).iter().map(|c| c.codec).collect::<Vec<_>>(),
+            vec![Codec::H264]
+        );
+        assert_eq!(
+            select(&after, &[Codec::H265, Codec::H264], 1920, 1080),
+            Some(Selection { backend: "mf-hw", codec: Codec::H264 })
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn every_rung_that_refused_to_open_leaves_and_only_an_empty_table_is_exit_13() {
+        let probed = [
+            nvidia(),
+            vec![
+                caps("mf-hw", &[(Codec::H264, 4096, 4096)], 4),
+                caps("mf-sw", &[(Codec::H264, 1280, 720)], 4),
+            ],
+        ]
+        .concat();
+
+        // nvenc alone lists hevc: refusing it costs the codec, not the session
+        let no_hevc = refused(&probed, Codec::H265, 1920, 1080);
+        assert!(chain_for(&no_hevc, Codec::H265, 0, 0).is_empty());
+        assert_eq!(chain_for(&no_hevc, Codec::H264, 1920, 1080), vec!["mf-hw"]);
+
+        // the hardware mft refuses 1080p: the floor was not asked, and stays
+        let floor = refused(&no_hevc, Codec::H264, 1920, 1080);
+        assert_eq!(chain_for(&floor, Codec::H264, 1280, 720), vec!["mf-sw"]);
+        assert!(!codec_caps(&floor).is_empty());
+
+        // the floor refuses too: nothing encodes anything, which is exit 13
+        assert!(codec_caps(&refused(&floor, Codec::H264, 1280, 720)).is_empty());
     }
 
     #[cfg(windows)]

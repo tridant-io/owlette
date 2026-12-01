@@ -423,7 +423,7 @@ loop.
 | `token_needed` | `sid` — the signaling socket closed under a live session; the service answers with a `token` line and the streamer redials. repeated every 20 s while the room stays unreachable; a session with no live viewer exits `SignalLost` instead |
 | `host_event` | `sid`, `kind`, `viewer` (optional), `reason` (optional) |
 | `status` | `sid`, `viewers`, `controllers`, `indicator`, `bitrateKbps`, `fps`, `path` (`direct` \| `relay`), `display`, `uptimeS`, and the optional fields below |
-| `exiting` | `sid`, `code`, `reason` (`idle` \| `kill` \| `signal_lost` \| `session_cap` \| `error`) |
+| `exiting` | `sid`, `code`, `reason` (`idle` \| `kill` \| `signal_lost` \| `session_cap` \| `error`), `detail` (optional) |
 
 `host_event` is one row for `POST /api/agent/swoop/events`, which the service posts on the streamer's behalf
 (§5). `kind` is that route's own closed vocabulary — `jwt_rejected`, `fp_mismatch`, `lease_expired`,
@@ -433,7 +433,11 @@ The service also posts `session_ended` rows of its own, never the streamer's: on
 (`reason` is the refusal) and one when the streamer is gone (`reason` is the exit's name, or the `exiting`
 reason on exit 0), so the session record says why a viewer got no picture.
 
-`exiting` is the last line before the process exits, and its `code` is the one it exits with. on macos a stop
+`exiting` is the last line before the process exits, and its `code` is the one it exits with. on a non-zero
+code, `detail` says what the failure met, in at most 500 bytes: `<rung>: <error>` clauses joined by `; ` (rungs
+are the encoder chain's names plus `scaler`, `encoder`, `capture`, `signaling` and `error`), then for 12 and 13
+`display <name> <w>x<h>[@<hz>][ on <adapter>[, driver <version>]]`. it carries error text and device names,
+never a bundle field. the service puts it in the site log and on the session record. on macos a stop
 from the menu bar's capture indicator ends the session the way a `kill` does: viewers leave with `kill`, and
 `exiting` carries code 0 and reason `kill`.
 

@@ -75,6 +75,9 @@ KILL_GRACE_S = 5
 # the service's own stop (owlette_service._stop_swoop): the one kill the streamer
 # tells viewers to come back from, because an update is not an ending.
 KILL_SERVICE_STOP = 'service_stop'
+# the streamer's own `exiting.detail` is at most 500 bytes; held to that here
+# too, since it goes into a site log line and onto the session record.
+EXIT_DETAIL_MAX = 500
 # bounded so a consumer that stops draining cannot grow the agent's memory.
 EVENT_QUEUE_MAX = 256
 WORK_QUEUE_MAX = 32
@@ -508,7 +511,7 @@ class SwoopManager:
 
         self._finish_session(proc, running, reason, code)
 
-    def _finish_session(self, proc, sid, reason, code):
+    def _finish_session(self, proc, sid, reason, code, detail=None):
         with self._lock:
             # the kill and the reader both end a process and only the first may:
             # the second finds it gone, or already replaced by the next one.
@@ -521,16 +524,21 @@ class SwoopManager:
             self._viewers = set()
             self._controllers = set()
             self._last_exit = {'reason': reason, 'code': code}
+            if detail:
+                self._last_exit['detail'] = detail
             self._apply_backoff(code)
             if self._token_timer is not None:
                 self._token_timer.cancel()
                 self._token_timer = None
         self._log_event('swoop_session_end', 'info',
-                        f'sid={sid} reason={reason} exit={code}')
+                        f'sid={sid} reason={reason} exit={code}' + (f' {detail}' if detail else ''))
         # the streamer posts no end of its own; the record carries this reason
         # so a viewer whose streamer is gone can tell a crash it should not retry
         # (no capture source, no encoder) from a path that may come back.
-        self._queue_host_event({'kind': 'session_ended', 'sid': sid, 'reason': reason})
+        ended = {'kind': 'session_ended', 'sid': sid, 'reason': reason}
+        if detail:
+            ended['detail'] = detail
+        self._queue_host_event(ended)
 
     def _apply_backoff(self, code):
         """Called under the lock. A clean exit clears the ladder; a crash climbs
@@ -580,11 +588,13 @@ class SwoopManager:
 
     def _reader_loop(self, proc, sid):
         said = None
+        detail = None
         try:
             for line in proc.iter_lines():
                 event = self._handle_line(line)
                 if event is not None and event.get('type') == EVENT_EXITING:
                     said = event.get('reason')
+                    detail = _exit_detail(event.get('detail'))
         except Exception as e:
             logger.debug('swoop: stdout reader stopped: %s', e)
 
@@ -605,7 +615,7 @@ class SwoopManager:
             else:
                 reason = swoop_spawn.EXIT_REASONS.get(code, 'unknown')
             proc.close()
-            self._finish_session(proc, sid, reason, code)
+            self._finish_session(proc, sid, reason, code, detail)
 
     def _handle_line(self, line):
         try:
@@ -683,6 +693,9 @@ class SwoopManager:
         reason = event.get('reason')
         if isinstance(reason, str):
             row['reason'] = reason
+        detail = event.get('detail')
+        if isinstance(detail, str):
+            row['detail'] = detail
 
         self._start_auditor()
         try:
@@ -951,6 +964,15 @@ def _read_sas_value():
     except (OSError, TypeError, ValueError) as e:
         logger.warning('swoop: sas policy not readable: %s', e)
         return None
+
+
+def _exit_detail(value):
+    """The ``exiting`` line's ``detail`` as one bounded line, or None: a host
+    older than the field sends none, and anything that is not text is dropped."""
+    if not isinstance(value, str):
+        return None
+    line = ''.join(c if c.isprintable() else ' ' for c in value).strip()
+    return line[:EXIT_DETAIL_MAX] or None
 
 
 def _send_sas():

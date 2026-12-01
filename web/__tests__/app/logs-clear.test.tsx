@@ -3,7 +3,8 @@
  * @jest-environment jsdom
  *
  * /logs "clear logs": a delete the server refused says why, rather than
- * leaving the admin looking at the same logs with no word.
+ * leaving the admin looking at the same logs with no word. And a swoop row's
+ * details, which the page says in plain words.
  */
 import React from 'react';
 import { render, screen, waitFor, within } from '@testing-library/react';
@@ -45,6 +46,7 @@ jest.mock('@/lib/toast', () => ({
 jest.mock('@/lib/firebase', () => ({ db: {} }));
 
 // one log on screen, so "clear logs" is enabled
+let mockLog: Record<string, unknown> = { action: 'process_started', level: 'info', machineId: 'kiosk-01', timestamp: null };
 jest.mock('firebase/firestore', () => ({
   collection: jest.fn(() => ({})),
   query: jest.fn(() => ({})),
@@ -54,10 +56,7 @@ jest.mock('firebase/firestore', () => ({
   startAfter: jest.fn(() => ({})),
   getDocs: jest.fn(async () => ({ docs: [] })),
   onSnapshot: jest.fn((_q: unknown, onNext: (snap: unknown) => void) => {
-    const log = {
-      id: 'log-1',
-      data: () => ({ action: 'process_started', level: 'info', machineId: 'kiosk-01', timestamp: null }),
-    };
+    const log = { id: 'log-1', data: () => mockLog };
     onNext({ docs: [log] });
     return () => {};
   }),
@@ -93,4 +92,31 @@ it('says why when the server refuses to clear the logs', async () => {
 
   await waitFor(() => expect(toast.error).toHaveBeenCalledWith('only a site admin can clear its logs'));
   expect(global.fetch).toHaveBeenCalledWith('/api/sites/site-A/logs', expect.objectContaining({ method: 'DELETE' }));
+});
+
+it("says a swoop end in plain words, with the session id and the machine's whole detail when expanded", async () => {
+  const detail = 'nvenc: another encode session holds the encoder (0x887A0001)';
+  mockLog = {
+    action: 'swoop_session_end',
+    level: 'info',
+    machineId: 'kiosk-01',
+    details: `sid=ed98b96f2c4a4f0e reason=no_encoder exit=13 ${detail}`,
+    timestamp: null,
+  };
+
+  render(
+    <TooltipProvider>
+      <LogsPage />
+    </TooltipProvider>,
+  );
+
+  expect(await screen.findByTestId('log-details')).toHaveTextContent(
+    /^ended: no video encoder: another program is using the nvidia encoder$/,
+  );
+  await userEvent.click(screen.getByTestId('log-row-log-1').querySelector('button')!);
+  const row = screen.getByTestId('log-row-log-1');
+  expect(row).toHaveTextContent('ed98b96f');
+  expect(row).not.toHaveTextContent('ed98b96f2c4a');
+  expect(row).toHaveTextContent(detail);
+  expect(row).not.toHaveTextContent('sid=');
 });

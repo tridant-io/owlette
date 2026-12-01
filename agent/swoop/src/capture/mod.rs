@@ -402,6 +402,40 @@ pub fn enumerate_outputs() -> anyhow::Result<Vec<OutputInfo>> {
     Ok(outputs)
 }
 
+/// The PCI vendor id of the adapter that owns `device_name`, or `None` when no
+/// adapter lists it.
+///
+/// The duplication's device is created on that adapter and on no other (the
+/// same walk as `open_live`), so this is the vendor of every texture an
+/// encoder is handed. Read for what it rules out and never to pick an adapter:
+/// see [`enumerate_outputs`].
+#[cfg(windows)]
+pub fn adapter_vendor(device_name: &str) -> Option<u32> {
+    let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.ok()?;
+    let mut a = 0u32;
+    while let Ok(adapter) = unsafe { factory.EnumAdapters1(a) } {
+        a += 1;
+        let Ok(desc) = (unsafe { adapter.GetDesc1() }) else {
+            continue;
+        };
+        if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
+            continue;
+        }
+        let mut o = 0u32;
+        while let Ok(output) = unsafe { adapter.EnumOutputs(o) } {
+            o += 1;
+            let named = unsafe { output.GetDesc() }.is_ok_and(|output| {
+                output.AttachedToDesktop.as_bool()
+                    && wide_to_string(&output.DeviceName) == device_name
+            });
+            if named {
+                return Some(desc.VendorId);
+            }
+        }
+    }
+    None
+}
+
 #[cfg(windows)]
 fn create_device(adapter: &IDXGIAdapter1) -> windows::core::Result<(ID3D11Device, ID3D11DeviceContext)> {
     let levels: [D3D_FEATURE_LEVEL; 4] = [

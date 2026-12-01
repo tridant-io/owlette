@@ -1359,6 +1359,26 @@ describe('GET / DELETE swoop/sessions/{sid}', () => {
     expect(body.data).toMatchObject({ state: 'ended', endReason: 'revoked', endedFor: MEMBER });
   });
 
+  // the viewer that failed reads the machine's own words beside its reason.
+  it("returns what the machine said went wrong with a failure's end", async () => {
+    const endDetail = 'nvenc: another encode session holds the encoder (0x887A0001)';
+    staged.set(`sites/${SITE}/machines/${MACHINE}/swoop_sessions/${SID}`, {
+      sid: SID,
+      state: 'ended',
+      createdBy: `user:${ADMIN}`,
+      startedAt: Date.now() - 60_000,
+      viewers: [],
+      endReason: 'no_encoder',
+      endDetail,
+      endedAt: Date.now(),
+    });
+
+    const { status, body } = await parseResponse(await GET(createMockRequest(url(`/${SID}`)), routeContext(SID)));
+
+    expect(status).toBe(200);
+    expect(body.data).toMatchObject({ state: 'ended', endReason: 'no_encoder', endDetail });
+  });
+
   it('404s an unknown session, with a code of its own', async () => {
     staged.delete(`sites/${SITE}/machines/${MACHINE}/swoop_sessions/${SID}`);
 
