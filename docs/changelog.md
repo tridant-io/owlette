@@ -15,6 +15,10 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 - on a Mac, hoot, hoot mcp and the API read and set its displays too: sizes in points, scale 100 or 200%. [more](https://owlette.app/docs/reference/hoot-tools#set_display_modes)
 
+### fixed
+
+- on Windows the tray tooltip no longer cuts off and the desktop app shows the machine's full name; the tray's swoop row counts people. [more](https://owlette.app/docs/agent/system-tray#the-menu)
+
 ## [4.2.12] - 2026-11-30
 
 ### added

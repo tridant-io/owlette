@@ -392,7 +392,7 @@ setting, which steers only the toast; an error still shows red (`icon_code`).
 
 The tray menu is the status rows, then `swoop`, `open owlette`, `restart
 service`, `start on login` and `exit`. While a swoop session is capturing, its
-status row (`swoop: 2 viewers watching`) has `kill all swoop sessions on this
+status row (`swoop: 2 people watching`) has `kill all swoop sessions on this
 machine` under it, on Windows: the item touches `tmp/swoop_kill.flag`, and the
 service's local config watcher ends every session within half a second through
 the same kill a dashboard kill without a session id makes, logged with the
