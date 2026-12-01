@@ -89,7 +89,7 @@ routes wrapped in the rate-limit wrapper count against one of these buckets:
 | `user` | 60/hour | the signed-in user, otherwise the client IP | dashboard-side hoot routes, CLI device-code approval |
 | `auth` | 120/minute | client IP | sign-in, MFA, passkey, and LLM-key settings steps |
 | `forgotPassword` | 10/minute | client IP | password reset emails |
-| `signup` | 50/hour (100 in development) | client IP | account creation |
+| `signup` | 300/hour | client IP | account creation |
 | `pairingMint` | 200/hour | client IP | a machine's pairing phrase, from the installer or "generate code" |
 | `pairingAuthorize` | 300/hour | the signed-in user, otherwise the client IP | authorizing a pairing phrase, its lookup included |
 | `tokenExchange` | 60/hour (200 in development) | client IP | CLI login and the app's sign-in handoff |
