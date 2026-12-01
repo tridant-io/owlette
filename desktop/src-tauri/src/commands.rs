@@ -76,7 +76,7 @@ pub fn hoot_hold_off(sync: State<'_, HootSync>) {
   sync.hold_off();
 }
 
-/// This machine's name, as the fleet knows it (`COMPUTERNAME`).
+/// This machine's name, as the fleet knows it (`tray::hostname`).
 #[tauri::command(async)]
 pub fn hostname() -> String {
   crate::tray::hostname()

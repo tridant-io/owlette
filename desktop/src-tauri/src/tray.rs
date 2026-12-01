@@ -1300,10 +1300,12 @@ fn agent_version(install_root: &Path) -> String {
 
 /// The machine's name as the fleet records it, by the agent's
 /// `shared_utils.get_hostname` rule so the tray and the machine card agree:
-/// `COMPUTERNAME` on Windows, a Mac's LocalHostName (`TEC-MBA`), and the
-/// kernel's hostname on Linux and as a Mac's fallback, without a Mac's `.local`
-/// suffix. A launchd or systemd child has no `HOSTNAME` in its environment and
-/// macOS has no `/etc/hostname`, so those are fallbacks only.
+/// the DNS host name on Windows (`socket.gethostname()`), a Mac's
+/// LocalHostName (`TEC-MBA`), and the kernel's hostname on Linux and as a
+/// Mac's fallback, without a Mac's `.local` suffix. `COMPUTERNAME` is the
+/// NetBIOS name, cut to 15 characters, so it is only a fallback; so are
+/// `HOSTNAME` and `/etc/hostname`, since a launchd or systemd child has no
+/// `HOSTNAME` in its environment and macOS has no `/etc/hostname`.
 pub(crate) fn hostname() -> String {
   let from_env = if cfg!(windows) {
     "COMPUTERNAME"
@@ -1311,6 +1313,10 @@ pub(crate) fn hostname() -> String {
     "HOSTNAME"
   };
   let mac = cfg!(target_os = "macos");
+  #[cfg(windows)]
+  if let Some(name) = dns_hostname() {
+    return name;
+  }
   #[cfg(target_os = "macos")]
   if let Some(name) = mac_local_hostname() {
     return name;
@@ -1346,6 +1352,32 @@ fn identity_name(name: &str, mac: bool) -> &str {
     Some(tail) if mac && cut > 0 && tail.eq_ignore_ascii_case(SUFFIX) => &name[..cut],
     _ => name,
   }
+}
+
+/// the physical dns host name, the one cpython's `socket.gethostname()` asks
+/// windows for: a 17-character name in full, where `COMPUTERNAME` stops at 15.
+#[cfg(windows)]
+fn dns_hostname() -> Option<String> {
+  use windows::Win32::System::SystemInformation::{
+    ComputerNamePhysicalDnsHostname, GetComputerNameExW,
+  };
+  // a windows dns host name is at most 63 characters
+  let mut buffer = [0u16; 256];
+  let mut length = buffer.len() as u32;
+  // SAFETY: `buffer` outlives the call and `length` describes its capacity;
+  // on success the call sets it to the units written, without the nul.
+  unsafe {
+    GetComputerNameExW(
+      ComputerNamePhysicalDnsHostname,
+      Some(windows::core::PWSTR(buffer.as_mut_ptr())),
+      &mut length,
+    )
+  }
+  .ok()?;
+  let name = String::from_utf16_lossy(&buffer[..length as usize])
+    .trim()
+    .to_string();
+  (!name.is_empty()).then_some(name)
 }
 
 /// The name a Mac keeps unique on its LAN; the kernel hostname is whatever the
@@ -1591,6 +1623,23 @@ mod tests {
     let local = mac_local_hostname().expect("a mac has a LocalHostName");
     assert_eq!(hostname(), local);
     assert!(!local.contains('.'), "{local}");
+  }
+
+  /// `COMPUTERNAME` is the netbios name, cut to 15 characters: a prod machine's
+  /// tray read TEC-CONTROL-SPA (names changed) for the TEC-CONTROL-SPARE the
+  /// dashboard shows, since the agent names a machine by its dns host name.
+  #[cfg(windows)]
+  #[test]
+  fn a_windows_machine_is_named_by_its_dns_host_name_not_computername() {
+    let saved = std::env::var_os("COMPUTERNAME");
+    std::env::set_var("COMPUTERNAME", "TEC-CONTROL-SPA");
+    let name = hostname();
+    match saved {
+      Some(value) => std::env::set_var("COMPUTERNAME", value),
+      None => std::env::remove_var("COMPUTERNAME"),
+    }
+    assert_ne!(name, "TEC-CONTROL-SPA");
+    assert_eq!(name, dns_hostname().expect("windows has a dns host name"));
   }
 
   /// The agent's rule, so the menu and the machine card show one name.
