@@ -83,7 +83,8 @@ setup/teardown:
   take its place. The service re-spawns one within its 30-second cooldown after teardown.
 - `C:\ProgramData\Owlette\tmp\tray.pid`, claimed for the capture instance so the service
   stops launching trays at it mid-run (that race costs a retry and leaves a dead icon in
-  the notification area). Restored verbatim at teardown.
+  the notification area). Restored verbatim at teardown, unless a tray the service
+  respawned has written its own pid there since.
 
 Two Windows gotchas are worth knowing before touching `capture-tray-menu.ps1`:
 
