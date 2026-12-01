@@ -11,6 +11,8 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+## [4.2.13] - 2026-12-01
+
 ### added
 
 - on a Mac, hoot, hoot mcp and the API read and set its displays too: sizes in points, scale 100 or 200%. [more](https://owlette.app/docs/reference/hoot-tools#set_display_modes)
@@ -18,7 +20,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 ### fixed
 
 - swoop starts on a machine whose display is on a different graphics card from its NVIDIA one.
-- a swoop session that fails says why, in the logs and on the viewer: each video encoder it tried and its error, the display, graphics card and driver, and the cause in plain words where it is known, such as an nvidia driver too old for swoop (which used to crash the streamer). the logs page shows swoop rows in plain words.
+- a swoop session that fails now says why, in plain words, on the viewer and the logs page.
 - on Windows the tray tooltip no longer cuts off and the desktop app shows the machine's full name; the tray's swoop row counts people. [more](https://owlette.app/docs/agent/system-tray#the-menu)
 - the site switcher opens at its full size, instead of growing as its machine counts arrive.
 
