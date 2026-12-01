@@ -31,9 +31,14 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from typing import Optional
 
+from display_tools import audit_set_failed, audit_set_kept, emit_audit as _emit_audit
+
 logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
+# 2: a turned display's modes are listed unturned and dpiScales is the
+# display's own range. the dashboard asks again for an older catalogue.
+MODES_CATALOGUE_VERSION = 2
 
 
 class DisplayEnumerationError(Exception):
@@ -85,6 +90,19 @@ class DisplayErrorCode(str, enum.Enum):
 
     # Preconditions / kill switches
     MOSAIC_ACTIVE = 'mosaic_active'
+
+    # set_display_modes
+    RESTORE_OFF = 'restore_off'
+    APPLY_IN_PROGRESS = 'apply_in_progress'
+    DISPLAY_COOLDOWN = 'display_cooldown'
+    DISPLAY_NOT_CONNECTED = 'display_not_connected'
+    DISPLAY_MIRRORED = 'display_mirrored'
+    HDR_ACTIVE = 'hdr_active'
+    LAYOUT_AMBIGUOUS = 'layout_ambiguous'
+    UNSUPPORTED_SCALE = 'unsupported_scale'
+    SCALE_FAILED = 'scale_failed'
+    VERIFY_FAILED = 'verify_failed'
+    COMMIT_FAILED = 'commit_failed'
 
     # Auto-restore skip reasons (not failures)
     AUTO_RESTORE_SKIPPED_UNFIXABLE = 'auto_restore_skipped_unfixable'
@@ -161,6 +179,12 @@ _CONNECTION_TYPE_MAP = {
 # dummy-plug drivers, churning the topology signature with phantom
 # added/removed monitors. 18 (DISPLAYPORT_USB_TUNNEL) is real USB-C — kept.
 _INDIRECT_OUTPUT_TECHS = frozenset({15, 16, 17})
+
+# a machine's own panel. connectionType cannot say: embedded displayport reads 'dp'
+_BUILTIN_OUTPUT_TECHS = frozenset({
+    _OUTPUT_TECH_LVDS, _OUTPUT_TECH_DP_EMBEDDED, _OUTPUT_TECH_UDI_EMBEDDED,
+    _OUTPUT_TECH_INTERNAL,
+})
 
 ERROR_SUCCESS = 0
 ERROR_INSUFFICIENT_BUFFER = 122
@@ -1020,9 +1044,9 @@ def _enum_modes_for_monitor(device_name: str) -> list:
         return []
 
 
-def _get_dpi_scale_percent(adapter_id: LUID, source_id: int) -> int:
-    """Resolve the current DPI scale percent for a source via the undocumented
-    DISPLAYCONFIG_DEVICE_INFO_GET_DPI_SCALE query. Defaults to 100 on failure.
+def _dpi_scale_reply(adapter_id: LUID, source_id: int):
+    """The undocumented DISPLAYCONFIG_DEVICE_INFO_GET_DPI_SCALE reply for a
+    source, or None when Windows refuses the query.
     """
     try:
         req = _DISPLAYCONFIG_GET_DPI_SCALE()
@@ -1033,17 +1057,47 @@ def _get_dpi_scale_percent(adapter_id: LUID, source_id: int) -> int:
         rc = _DisplayConfigGetDeviceInfo(
             ctypes.cast(ctypes.byref(req), ctypes.POINTER(DISPLAYCONFIG_DEVICE_INFO_HEADER))
         )
-        if rc != ERROR_SUCCESS:
-            return 100
-        # curScaleRel is signed; the 100% entry sits at index -minScaleRel.
-        # Clamp to table bounds so a bogus value can't crash.
-        idx = req.curScaleRel - req.minScaleRel
-        if idx < 0 or idx >= len(_DPI_SCALE_TABLE):
-            return 100
-        return int(_DPI_SCALE_TABLE[idx])
+        return req if rc == ERROR_SUCCESS else None
     except Exception as e:  # pragma: no cover — defensive
         logger.debug('DPI scale query failed: %s', e)
+        return None
+
+
+def _get_dpi_scale_percent(adapter_id: LUID, source_id: int) -> int:
+    """The current DPI scale percent for a source. Defaults to 100 on failure."""
+    req = _dpi_scale_reply(adapter_id, source_id)
+    if req is None:
         return 100
+    # curScaleRel is signed; the 100% entry sits at index -minScaleRel.
+    # Clamp to table bounds so a bogus value can't crash.
+    idx = req.curScaleRel - req.minScaleRel
+    if idx < 0 or idx >= len(_DPI_SCALE_TABLE):
+        return 100
+    return int(_DPI_SCALE_TABLE[idx])
+
+
+def _dpi_scales_offered(min_rel: int, max_rel: int):
+    """``(scales, recommended)`` from a source's relative scale range.
+
+    Both ends count table steps from the scale Windows recommends: 100% is
+    ``-min_rel`` steps below it and the largest offered scale ``max_rel`` above.
+    A range that does not fit the table yields no scales and no recommendation
+    rather than a guess.
+    """
+    recommended_idx = -min_rel
+    last_idx = max_rel - min_rel
+    if recommended_idx < 0 or not recommended_idx <= last_idx < len(_DPI_SCALE_TABLE):
+        return [], None
+    return list(_DPI_SCALE_TABLE[:last_idx + 1]), int(_DPI_SCALE_TABLE[recommended_idx])
+
+
+def _get_dpi_scales(adapter_id: LUID, source_id: int):
+    """``(scales, recommended)`` Windows offers a source at its current mode;
+    no scales when it would not say."""
+    req = _dpi_scale_reply(adapter_id, source_id)
+    if req is None:
+        return [], None
+    return _dpi_scales_offered(req.minScaleRel, req.maxScaleRel)
 
 
 # Helpers
@@ -1680,6 +1734,7 @@ def _enumerate_monitors_ccd() -> list:
             'scalePct': scale_pct,
             'primary': (x == 0 and y == 0),
             'connectionType': _connection_type(target.outputTechnology),
+            'builtin': int(target.outputTechnology) in _BUILTIN_OUTPUT_TECHS,
             'adapterLuid': adapter_str,
             'targetId': target_id,
         })
@@ -1786,11 +1841,12 @@ def _build_display_modes_catalogue() -> dict:
     Shape::
 
         {
-          'schemaVersion': 1,
+          'schemaVersion': 2,
           'signatureHash': '<32-char md5>',
           'capturedAt': <unix seconds>,
           'byEdidHash': {
-            '<edid>': {'modes': [{'w', 'h', 'hz'}, ...], 'dpiScales': [...]},
+            '<edid>': {'modes': [{'w', 'h', 'hz'}, ...], 'dpiScales': [...],
+                       'recommendedDpiScale': <optional: int>},
           },
           'enumerationFailed': <optional: bool>,
         }
@@ -1801,7 +1857,7 @@ def _build_display_modes_catalogue() -> dict:
     profile = build_display_profile()
     captured_at = int(time.time())
     base = {
-        'schemaVersion': SCHEMA_VERSION,
+        'schemaVersion': MODES_CATALOGUE_VERSION,
         'signatureHash': profile['signatureHash'],
         'capturedAt': captured_at,
         'byEdidHash': {},
@@ -1846,13 +1902,23 @@ def _build_display_modes_catalogue() -> dict:
             continue
 
         gdi_name = _get_source_device_name(source.adapterId, source.id)
-        modes = _enum_modes_for_monitor(gdi_name) if gdi_name else []
-        by_edid[edid_hash] = {
-            'modes': modes,
-            'dpiScales': list(_DPI_SCALE_TABLE),
-        }
+        modes = _modes_offered(gdi_name, _rotation_degrees(target.rotation))
+        scales, recommended = _get_dpi_scales(source.adapterId, source.id)
+        by_edid[edid_hash] = {'modes': modes, 'dpiScales': scales}
+        if recommended is not None:
+            by_edid[edid_hash]['recommendedDpiScale'] = recommended
 
     return base
+
+
+def display_modes_catalogue() -> dict:
+    """The modes catalogue from whichever session can read it, shaped as
+    ``enumerate_modes_via_user_session`` answers: the service asks the console
+    session's helper, a process already in that session reads CCD itself.
+    """
+    if _is_session_0():
+        return enumerate_modes_via_user_session()
+    return {'ok': True, **_build_display_modes_catalogue()}
 
 
 # Drift-detection fields. Mirrors DRIFT_FIELDS in web/hooks/useDisplayState.ts —
@@ -2410,46 +2476,6 @@ def _validate_rejection_text(rc: int, paths, modes, hash_by_path_idx, changes) -
     if not parts:
         return text
     return text + ': ' + '; '.join(parts)
-
-
-def _emit_audit(
-    fb_client,
-    action: str,
-    level: str,
-    details: str,
-    extras: dict = None,
-) -> None:
-    """Fire-and-forget audit emission. Never raises — a broken Firestore client
-    must not take down the apply path.
-
-    Two sinks, both required:
-      1. ``log_event`` → ``sites/{siteId}/logs``: dashboard feed + talon log
-         bridge (``functions/src/talonLogEvents.ts``).
-      2. ``send_display_alert`` → ``/api/agent/alert``: email + webhook
-         delivery. Non-blocking, and it drops unrouted actions itself, so any
-         audit action can be passed verbatim.
-
-    ``details`` is merged into the alert payload because
-    ``webhookSender.extractFields`` reads ``data.details``; ``extras`` wins.
-    """
-    if fb_client is None:
-        return
-    try:
-        fb_client.log_event(
-            action=action,
-            level=level,
-            details=details,
-            extra_fields=extras or {},
-        )
-    except Exception as log_err:  # pragma: no cover — logging must never break callers
-        logger.debug('_emit_audit(%s) failed: %s', action, log_err)
-
-    try:
-        alert_data = {'details': details}
-        alert_data.update(extras or {})
-        fb_client.send_display_alert(action, alert_data)
-    except Exception as alert_err:  # alerting must never break the apply path
-        logger.debug('_emit_audit(%s) alert dispatch failed: %s', action, alert_err)
 
 
 def _trigger_profile_resync(firebase_client) -> None:
@@ -3379,6 +3405,765 @@ def apply_revert_from_sentinel(firebase_client=None) -> dict:
 # there so the detached process's tracebacks reach the service log.
 
 
+# set_display_modes — one call that checks itself
+#
+# A caller with nobody at the screen cannot press keep, so this path has no ack
+# and no revert timer: it refuses anything a display does not list, applies the
+# whole batch without saving it, checks every display took its mode, and only
+# then saves. A batch that did not take is put back before the call returns.
+# Windows cannot tell that a panel shows "no signal", which is why the mode
+# list is the main protection.
+
+_SET_MODES_HELPER_TIMEOUT = 60.0  # secs; spawn + validate + apply (TDR retry) + settle
+                                  # + scale + commit, or the same and a revert
+_SETTLE_QUIET_SECONDS = 1.5
+_SETTLE_CAP_SECONDS = 5.0
+_SCALE_VERIFY_SECONDS = 2.0
+# windows lists a 59.94 hz timing as 59 or 60 and reports it live as 59.94
+_REFRESH_TOLERANCE_HZ = 1.0
+ENUM_CURRENT_SETTINGS = 0xFFFFFFFF
+# undocumented, and what the settings app's scale list calls. approved for this
+# one use (owner, 2026-11-29); every call is read back before it is trusted
+DISPLAYCONFIG_DEVICE_INFO_SET_DPI_SCALE = -4
+DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO = 9
+RESTORE_OFF_ERROR = (
+    'display restore is off for this machine; run test and turn restore on in its displays panel'
+)
+
+
+class _DISPLAYCONFIG_SET_DPI_SCALE(ctypes.Structure):
+    """``scaleRel`` counts table steps from the scale Windows recommends."""
+    _fields_ = [
+        ('header', DISPLAYCONFIG_DEVICE_INFO_HEADER),
+        ('scaleRel', ctypes.c_int32),
+    ]
+
+
+class _DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO(ctypes.Structure):
+    _fields_ = [
+        ('header', DISPLAYCONFIG_DEVICE_INFO_HEADER),
+        ('value', wt.UINT),
+        ('colorEncoding', wt.UINT),
+        ('bitsPerColorChannel', wt.UINT),
+    ]
+
+
+class _MONITORINFOEXW(ctypes.Structure):
+    _fields_ = [
+        ('cbSize', wt.DWORD),
+        ('rcMonitor', wt.RECT),
+        ('rcWork', wt.RECT),
+        ('dwFlags', wt.DWORD),
+        ('szDevice', wt.WCHAR * 32),
+    ]
+
+
+_DisplayConfigSetDeviceInfo = _user32.DisplayConfigSetDeviceInfo
+_DisplayConfigSetDeviceInfo.argtypes = [ctypes.POINTER(DISPLAYCONFIG_DEVICE_INFO_HEADER)]
+_DisplayConfigSetDeviceInfo.restype = wt.LONG
+
+
+class _SetModesRefused(Exception):
+    """A set that stops here. ``result`` is what the caller is told."""
+
+    def __init__(self, code, error, display_id=None):
+        super().__init__(error)
+        self.result = {'ok': False, 'code': code, 'error': error}
+        if display_id is not None:
+            self.result['displayId'] = display_id
+
+
+def _pack_positions(rects: dict, sizes: dict):
+    """Where every display goes once the ones in ``sizes`` change size.
+
+    ``rects`` is ``{key: (x, y, width, height)}`` on the desktop and ``sizes``
+    ``{key: (width, height)}`` for the displays that change. Windows rearranges
+    a layout left with a gap or an overlap "in an undefined manner", so every
+    position is worked out here and sent in the same call: a row is packed left
+    to right and a column top to bottom, the way the Settings app does it, each
+    display keeps its offset on the other axis, and the display at the origin
+    stays there. ``None`` when the displays are neither one row nor one column,
+    or two neighbours would no longer share an edge.
+    """
+    for axis in (0, 1):
+        order = sorted(rects, key=lambda k: rects[k][axis])
+        chained = all(
+            rects[b][axis] == rects[a][axis] + rects[a][2 + axis]
+            for a, b in zip(order, order[1:])
+        )
+        if not chained:
+            continue
+        placed, cursor = {}, 0
+        for key in order:
+            size = sizes.get(key, rects[key][2:])
+            position = [rects[key][0], rects[key][1]]
+            position[axis] = cursor
+            placed[key] = (position, size)
+            cursor += size[axis]
+        other = 1 - axis
+        for a, b in zip(order, order[1:]):
+            (pos_a, size_a), (pos_b, size_b) = placed[a], placed[b]
+            if pos_a[other] + size_a[other] <= pos_b[other] or pos_b[other] + size_b[other] <= pos_a[other]:
+                return None
+        origin = next((k for k in order if rects[k][0] == 0 and rects[k][1] == 0), order[0])
+        origin_x, origin_y = placed[origin][0]
+        return {key: (pos[0] - origin_x, pos[1] - origin_y) for key, (pos, _size) in placed.items()}
+    return None
+
+
+def _match_refresh(listed: list, wanted) -> Optional[int]:
+    """The listed rate a request names, or ``None``.
+
+    Windows lists whole hertz: 59.94 appears as 59 where the driver also offers
+    a true 60, and as 60 where it does not. A whole number has to be listed
+    itself; a fraction means the rate listed just under it, else the nearest.
+    """
+    wanted = float(wanted)
+    near = [hz for hz in listed if abs(hz - wanted) < _REFRESH_TOLERANCE_HZ]
+    if not near:
+        return None
+    if int(wanted) in near:
+        return int(wanted)
+    return min(near, key=lambda hz: abs(hz - wanted))
+
+
+def _modes_offered(gdi_name: str, rotation_degrees: int) -> list:
+    """A display's modes as the catalogue lists them: in the panel's own
+    orientation, which is how its resolution is reported and set."""
+    modes = _enum_modes_for_monitor(gdi_name) if gdi_name else []
+    if rotation_degrees in (90, 270):
+        # windows lists a turned display's modes already turned (2160x3840)
+        modes = sorted(
+            ({'w': m['h'], 'h': m['w'], 'hz': m['hz']} for m in modes),
+            key=lambda m: (m['w'], m['h'], m['hz']), reverse=True,
+        )
+    return modes
+
+
+def _current_devmode(gdi_name: str) -> Optional[dict]:
+    """The mode Windows reports a source is in now, as the mode list words it."""
+    dev = DEVMODEW()
+    dev.dmSize = ctypes.sizeof(DEVMODEW)
+    if not _EnumDisplaySettingsExW(gdi_name, ENUM_CURRENT_SETTINGS, ctypes.byref(dev), 0):
+        return None
+    return {'w': int(dev.dmPelsWidth), 'h': int(dev.dmPelsHeight), 'hz': int(dev.dmDisplayFrequency)}
+
+
+def _set_dpi_scale_rel(adapter_id: LUID, source_id: int, rel: int) -> int:
+    req = _DISPLAYCONFIG_SET_DPI_SCALE()
+    req.header.type = DISPLAYCONFIG_DEVICE_INFO_SET_DPI_SCALE
+    req.header.size = ctypes.sizeof(_DISPLAYCONFIG_SET_DPI_SCALE)
+    req.header.adapterId = adapter_id
+    req.header.id = source_id
+    req.scaleRel = int(rel)
+    return int(_DisplayConfigSetDeviceInfo(
+        ctypes.cast(ctypes.byref(req), ctypes.POINTER(DISPLAYCONFIG_DEVICE_INFO_HEADER))
+    ))
+
+
+def _effective_dpi(gdi_name: str) -> Optional[int]:
+    """The dpi Windows scales a source's windows to, or ``None``."""
+    found = []
+    # a process that is not per-monitor aware is told the system dpi for every monitor
+    _user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    proc_type = ctypes.WINFUNCTYPE(wt.BOOL, wt.HMONITOR, wt.HDC, ctypes.POINTER(wt.RECT), wt.LPARAM)
+
+    def each(hmonitor, _hdc, _rect, _lparam):
+        info = _MONITORINFOEXW()
+        info.cbSize = ctypes.sizeof(_MONITORINFOEXW)
+        if _user32.GetMonitorInfoW(wt.HMONITOR(hmonitor), ctypes.byref(info)) and info.szDevice == gdi_name:
+            x, y = wt.UINT(0), wt.UINT(0)
+            if ctypes.windll.shcore.GetDpiForMonitor(
+                    wt.HMONITOR(hmonitor), 0, ctypes.byref(x), ctypes.byref(y)) == 0:
+                found.append(int(x.value))
+        return True
+
+    _user32.EnumDisplayMonitors(None, None, proc_type(each), 0)
+    return found[0] if found else None
+
+
+def _advanced_color_enabled(adapter_id: LUID, target_id: int) -> bool:
+    req = _DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO()
+    req.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO
+    req.header.size = ctypes.sizeof(_DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO)
+    req.header.adapterId = adapter_id
+    req.header.id = target_id
+    rc = _DisplayConfigGetDeviceInfo(
+        ctypes.cast(ctypes.byref(req), ctypes.POINTER(DISPLAYCONFIG_DEVICE_INFO_HEADER))
+    )
+    return rc == ERROR_SUCCESS and bool(req.value & 2)
+
+
+def _wait_settled() -> None:
+    """Wait until the configuration reads the same for a while: a mode change
+    can take a second to land, and a driver can still move things after it."""
+    deadline = time.time() + _SETTLE_CAP_SECONDS
+    last, quiet_since = _snapshot_live_config(), time.time()
+    while time.time() < deadline and time.time() - quiet_since < _SETTLE_QUIET_SECONDS:
+        time.sleep(0.25)
+        now = _snapshot_live_config()
+        if now != last:
+            last, quiet_since = now, time.time()
+
+
+def _set_entries(paths, modes) -> list:
+    """One entry per display in use, with what a mode change needs to know."""
+    entries = []
+    for path in paths:
+        if not (path.flags & DISPLAYCONFIG_PATH_ACTIVE):
+            continue
+        source_mode = _source_mode(path, modes)
+        if source_mode is None:
+            continue
+        rotation = _rotation_degrees(path.targetInfo.rotation)
+        entries.append({
+            'path': path,
+            'mode': source_mode,
+            'id': _edid_hash_for_target(path.targetInfo.adapterId, path.targetInfo.id),
+            'source': (_luid_to_str(path.sourceInfo.adapterId), int(path.sourceInfo.id)),
+            'gdi': _get_source_device_name(path.sourceInfo.adapterId, path.sourceInfo.id),
+            'rotation': rotation,
+            'turned': rotation in (90, 270),
+            # part of the desktop, so it is placed with the rest, but not a
+            # display the tools list or change
+            'virtual': int(path.targetInfo.outputTechnology) in _INDIRECT_OUTPUT_TECHS,
+        })
+    return entries
+
+
+def _desktop_size(entry, size=None) -> tuple:
+    width, height = size or (int(entry['mode'].width), int(entry['mode'].height))
+    return (height, width) if entry['turned'] else (width, height)
+
+
+def _plan_set(entries, requests) -> dict:
+    """What each named display is to become, as ``{id: {'size', 'hz', 'scale'}}``
+    holding only what changes. Raises before anything has been touched."""
+    by_id = {e['id']: e for e in entries}
+    shared = {}
+    for e in entries:
+        shared[e['source']] = shared.get(e['source'], 0) + 1
+    plan = {}
+    for request in requests:
+        display_id = request['displayId']
+        entry = by_id.get(display_id)
+        if entry is None or entry['virtual'] or not entry['path'].targetInfo.targetAvailable:
+            raise _SetModesRefused(
+                DisplayErrorCode.DISPLAY_NOT_CONNECTED,
+                f'display {display_id} is not connected; get_display_layout lists the displays '
+                'this machine has now', display_id)
+        if shared[entry['source']] > 1:
+            raise _SetModesRefused(
+                DisplayErrorCode.DISPLAY_MIRRORED,
+                f'display {display_id} mirrors another display, and a mirrored display is not '
+                'changed on its own', display_id)
+        path, mode = entry['path'], entry['mode']
+        current_size = (int(mode.width), int(mode.height))
+        # the rate as the mode list words it: 59 for 59.94, where the live rate
+        # is the fraction and cannot say which of 59 and 60 it is
+        current_hz = (_current_devmode(entry['gdi']) or {}).get('hz') or round(
+            _refresh_hz(path.targetInfo.refreshRate))
+        size = (int(request['width']), int(request['height'])) if 'width' in request else current_size
+        want = {}
+        if size != current_size or 'refreshHz' in request:
+            offered = _modes_offered(entry['gdi'], entry['rotation'])
+            rates = [m['hz'] for m in offered if (m['w'], m['h']) == size]
+            label = '{0}x{1}'.format(*size)
+            if not offered:
+                raise _SetModesRefused(
+                    DisplayErrorCode.UNSUPPORTED_MODE,
+                    f'the display driver did not list the modes of display {display_id}, so '
+                    f'{label} cannot be checked', display_id)
+            if not rates:
+                raise _SetModesRefused(
+                    DisplayErrorCode.UNSUPPORTED_MODE,
+                    f'display {display_id} does not list {label}; get_display_modes lists what '
+                    'it supports', display_id)
+            hz = _match_refresh(rates, request.get('refreshHz', current_hz))
+            if hz is None:
+                asked = (f"{request['refreshHz']:g} hz" if 'refreshHz' in request
+                         else f'its current refresh rate, {current_hz:g} hz')
+                raise _SetModesRefused(
+                    DisplayErrorCode.UNSUPPORTED_MODE,
+                    f'display {display_id} does not list {label} at {asked}; at that size it '
+                    f"lists {', '.join(str(r) for r in rates)} hz, so name a refresh rate from "
+                    'that list', display_id)
+            if size != current_size:
+                want['size'] = size
+            if size != current_size or hz != current_hz:
+                want['hz'] = hz
+            if want and _advanced_color_enabled(path.targetInfo.adapterId, path.targetInfo.id):
+                raise _SetModesRefused(
+                    DisplayErrorCode.HDR_ACTIVE,
+                    f'display {display_id} has hdr on, and its resolution and refresh rate are '
+                    'not changed while it is', display_id)
+        if 'scalePct' in request:
+            scale = int(request['scalePct'])
+            current_scale = _get_dpi_scale_percent(path.sourceInfo.adapterId, path.sourceInfo.id)
+            offered_scales = (None if 'size' in want
+                              else _get_dpi_scales(path.sourceInfo.adapterId, path.sourceInfo.id)[0])
+            # a new size has a range of its own, read once the size is in place
+            if scale not in _DPI_SCALE_TABLE or (offered_scales is not None and scale not in offered_scales):
+                raise _unsupported_scale(display_id, scale, offered_scales)
+            if 'size' in want or scale != current_scale:
+                want['scale'] = scale
+        if want:
+            plan[display_id] = want
+    return plan
+
+
+def _unsupported_scale(display_id, scale, offered) -> _SetModesRefused:
+    if offered:
+        detail = f"windows offers it {', '.join(str(s) for s in offered)}"
+    elif offered is None:
+        detail = f"windows scales are {', '.join(str(s) for s in _DPI_SCALE_TABLE)}"
+    else:
+        detail = 'windows would not say which scales it takes'
+    return _SetModesRefused(
+        DisplayErrorCode.UNSUPPORTED_SCALE,
+        f'display {display_id} cannot be set to {scale}% scale: {detail}', display_id)
+
+
+def _plan_positions(entries, plan) -> dict:
+    """``{source: (x, y)}`` for every display: where it is, or where a size
+    change puts it."""
+    rects = {e['source']: (int(e['mode'].position.x), int(e['mode'].position.y)) + _desktop_size(e)
+             for e in entries}
+    sizes = {e['source']: _desktop_size(e, plan[e['id']]['size'])
+             for e in entries if 'size' in plan.get(e['id'], {})}
+    if not sizes:
+        return {source: rect[:2] for source, rect in rects.items()}
+    positions = _pack_positions(rects, sizes)
+    if positions is None:
+        named = next(e['id'] for e in entries if e['source'] in sizes)
+        virtual = (' a virtual display, from remote desktop or a virtual display driver, is part '
+                   'of the desktop.' if any(e['virtual'] for e in entries) else '')
+        raise _SetModesRefused(
+            DisplayErrorCode.LAYOUT_AMBIGUOUS,
+            f'changing the size of display {named} moves its neighbours, and these displays are '
+            f'not in one row or one column, so where each would go is a guess.{virtual} change '
+            "the refresh rate or scale only, or arrange them in the machine's displays panel",
+            named)
+    return positions
+
+
+def _sdc(paths, modes, flags) -> int:
+    """SetDisplayConfig over the queried lists, under the apply watchdog."""
+    paths_arr = (DISPLAYCONFIG_PATH_INFO * len(paths))(*paths)
+    modes_arr = (DISPLAYCONFIG_MODE_INFO * len(modes))(*modes)
+    return _with_timeout(
+        lambda: _SetDisplayConfig(len(paths_arr), paths_arr, len(modes_arr), modes_arr, flags),
+        _CCD_APPLY_TIMEOUT,
+    )
+
+
+def _verify_set(plan, positions, untouched) -> None:
+    """Every display reads what it was asked to be, and nothing else moved."""
+    current = _query_active_paths_safe()
+    if current is None:
+        raise _SetModesRefused(
+            DisplayErrorCode.POST_VERIFY_QUERY_FAILED,
+            'windows did not answer for its display configuration after the change')
+    entries = {e['id']: e for e in _set_entries(*current)}
+    for display_id, want in plan.items():
+        entry = entries.get(display_id)
+        if entry is None:
+            raise _SetModesRefused(
+                DisplayErrorCode.VERIFY_FAILED,
+                f'display {display_id} dropped off after the change', display_id)
+        if 'size' not in want and 'hz' not in want:
+            continue
+        devmode = _current_devmode(entry['gdi']) or {}
+        got_size = (int(entry['mode'].width), int(entry['mode'].height))
+        listed = (devmode.get('h'), devmode.get('w')) if entry['turned'] else (devmode.get('w'), devmode.get('h'))
+        want_size = want.get('size', got_size)
+        want_hz = want['hz']
+        if got_size != want_size or listed != want_size or devmode.get('hz') != want_hz:
+            raise _SetModesRefused(
+                DisplayErrorCode.VERIFY_FAILED,
+                'display {0} came up at {1}x{2} {3} hz, not {4}x{5} {6} hz'.format(
+                    display_id, got_size[0], got_size[1], devmode.get('hz'),
+                    want_size[0], want_size[1], want_hz), display_id)
+    for display_id, entry in entries.items():
+        at = (int(entry['mode'].position.x), int(entry['mode'].position.y))
+        expected = positions.get(entry['source'])
+        if expected is not None and at != expected:
+            raise _SetModesRefused(
+                DisplayErrorCode.VERIFY_FAILED,
+                'windows put display {0} at {1},{2}, not {3},{4}'.format(display_id, *at, *expected),
+                display_id)
+    for display_id, before in untouched.items():
+        entry = entries.get(display_id)
+        if entry is None or _set_readback(entry)[:3] != before:
+            raise _SetModesRefused(
+                DisplayErrorCode.VERIFY_FAILED,
+                f'display {display_id} was not part of the change and did not stay as it was',
+                display_id)
+
+
+def _set_readback(entry) -> tuple:
+    return (
+        int(entry['mode'].width), int(entry['mode'].height),
+        round(_refresh_hz(entry['path'].targetInfo.refreshRate)),
+        (int(entry['mode'].position.x), int(entry['mode'].position.y)),
+    )
+
+
+def _restore_saved_config() -> bool:
+    """Apply the configuration Windows has saved: the one a set leaves alone
+    until its change has been checked."""
+    try:
+        rc = _with_timeout(
+            lambda: _SetDisplayConfig(0, None, 0, None, SDC_APPLY | SDC_USE_DATABASE_CURRENT),
+            _CCD_APPLY_TIMEOUT,
+        )
+    except FuturesTimeoutError:
+        return False
+    return rc == ERROR_SUCCESS
+
+
+def _apply_scale(display_id, scale, done) -> None:
+    """Set one display's scale and read it back. ``done`` collects what a
+    revert has to undo."""
+    current = _query_active_paths_safe()
+    entry = next((e for e in _set_entries(*current) if e['id'] == display_id), None) if current else None
+    reply = _dpi_scale_reply(entry['path'].sourceInfo.adapterId, entry['path'].sourceInfo.id) if entry else None
+    if reply is None:
+        raise _unsupported_scale(display_id, scale, [])
+    offered, _recommended = _dpi_scales_offered(reply.minScaleRel, reply.maxScaleRel)
+    if scale not in offered:
+        raise _unsupported_scale(display_id, scale, offered)
+    adapter_id, source_id = entry['path'].sourceInfo.adapterId, entry['path'].sourceInfo.id
+    rel = offered.index(scale) + reply.minScaleRel
+    if rel == reply.curScaleRel:
+        return
+    rc = _set_dpi_scale_rel(adapter_id, source_id, rel)
+    if rc != ERROR_SUCCESS:
+        raise _SetModesRefused(
+            DisplayErrorCode.SCALE_FAILED,
+            f'windows refused to set display {display_id} to {scale}% scale (rc={rc})', display_id)
+    done.append((adapter_id, source_id, reply.curScaleRel))
+    deadline = time.time() + _SCALE_VERIFY_SECONDS
+    while True:
+        applied = _get_dpi_scale_percent(adapter_id, source_id)
+        dpi = _effective_dpi(entry['gdi'])
+        if applied == scale and dpi == round(96 * scale / 100):
+            return
+        if time.time() >= deadline:
+            raise _SetModesRefused(
+                DisplayErrorCode.SCALE_FAILED,
+                f'display {display_id} reads {applied}% scale ({dpi} dpi) after being set to '
+                f'{scale}%', display_id)
+        time.sleep(0.25)
+
+
+def _revert_set(snapshot, applied: bool, scales_done: list) -> bool:
+    """Put back what a set changed. The unsaved mode change falls back to the
+    configuration Windows has saved, which a set never touches until it took."""
+    ok = True
+    for adapter_id, source_id, rel in reversed(scales_done):
+        ok = _set_dpi_scale_rel(adapter_id, source_id, rel) == ERROR_SUCCESS and ok
+    if applied and not (snapshot and _apply_snapshot(snapshot)):
+        ok = _restore_saved_config() and ok
+    return ok
+
+
+def _set_modes(requests: list, journal_path: str = None) -> dict:
+    current = _query_active_paths_safe()
+    if current is None:
+        raise _SetModesRefused(
+            DisplayErrorCode.QUERY_FAILED, 'windows did not answer for its display configuration')
+    paths, modes = current
+    entries = _set_entries(paths, modes)
+    plan = _plan_set(entries, requests)
+    positions = _plan_positions(entries, plan)
+    stood = {e['id']: (int(e['mode'].position.x), int(e['mode'].position.y)) for e in entries}
+    untouched = {e['id']: _set_readback(e)[:3] for e in entries
+                 if not {'size', 'hz'} & set(plan.get(e['id'], {}))}
+    mode_changes = [e for e in entries if {'size', 'hz'} & set(plan.get(e['id'], {}))]
+    snapshot, applied, scales_done = None, False, []
+
+    def journal(phase):
+        # what the service needs to put right if this process dies: whether the
+        # change was saved, and the scales to set back
+        if journal_path:
+            _atomic_write_json(journal_path, {'phase': phase, 'scales': [
+                [int(adapter.LowPart), int(adapter.HighPart), int(source), int(rel)]
+                for adapter, source, rel in scales_done
+            ]})
+
+    try:
+        if mode_changes:
+            for entry in mode_changes:
+                want, path = plan[entry['id']], entry['path']
+                if 'size' in want:
+                    entry['mode'].width, entry['mode'].height = want['size']
+                path.targetInfo.refreshRate.Numerator = want['hz'] * 1000
+                path.targetInfo.refreshRate.Denominator = 1000
+                # no timing of our own: windows and the driver pick what the panel
+                # is fed for this desktop size, as they do for the settings app
+                path.targetInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID
+            for entry in entries:
+                entry['mode'].position.x, entry['mode'].position.y = positions[entry['source']]
+            rc = _sdc(paths, modes, SDC_VALIDATE | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES)
+            if rc != ERROR_SUCCESS:
+                named = mode_changes[0]['id']
+                raise _SetModesRefused(
+                    DisplayErrorCode.UNSUPPORTED_MODE,
+                    f'windows will not build this configuration (rc={rc}); nothing was changed', named)
+            snapshot = _snapshot_live_config()
+            if snapshot is None:
+                raise _SetModesRefused(
+                    DisplayErrorCode.SNAPSHOT_FAILED, 'could not record the configuration to go back to')
+            # applied, not saved: until every display has been checked, the
+            # configuration windows would come back to is still the old one
+            applied = True
+            journal('applied')
+            unsaved = SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES
+            rc = _sdc(paths, modes, unsaved)
+            if rc == ERROR_GEN_FAILURE:
+                time.sleep(2)  # a gpu reset in flight; once more
+                rc = _sdc(paths, modes, unsaved)
+            if rc != ERROR_SUCCESS:
+                raise _SetModesRefused(
+                    DisplayErrorCode.APPLY_FAILED, f'windows refused the change (rc={rc})',
+                    mode_changes[0]['id'])
+            _wait_settled()
+            _verify_set(plan, positions, untouched)
+        for display_id, want in plan.items():
+            if 'scale' in want:
+                try:
+                    _apply_scale(display_id, want['scale'], scales_done)
+                finally:
+                    journal('applied')
+        if mode_changes:
+            live = _query_active_paths_safe()
+            rc = None if live is None else _sdc(
+                live[0], live[1],
+                SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES | SDC_SAVE_TO_DATABASE)
+            if rc != ERROR_SUCCESS:
+                raise _SetModesRefused(
+                    DisplayErrorCode.COMMIT_FAILED,
+                    f'the change took but windows would not save it (rc={rc})')
+        journal('saved')
+    except Exception as e:
+        if isinstance(e, _SetModesRefused):
+            refused = e
+        elif isinstance(e, FuturesTimeoutError):
+            refused = _SetModesRefused(
+                DisplayErrorCode.APPLY_TIMEOUT, 'windows did not answer the display change in time')
+        else:
+            logger.exception('_set_modes: unexpected failure')
+            refused = _SetModesRefused(
+                DisplayErrorCode.UNEXPECTED, f'unexpected: {type(e).__name__}: {e}')
+        if applied or scales_done:
+            refused.result['reverted'] = _revert_set(snapshot, applied, scales_done)
+        if refused is e:
+            raise
+        raise refused from e
+    final = _query_active_paths_safe()
+    after = {e['id']: e for e in _set_entries(*final)} if final else {}
+    displays = []
+    for request in requests:
+        entry = after.get(request['displayId'])
+        if entry is None:
+            continue
+        width, height, _hz, (x, y) = _set_readback(entry)
+        source = entry['path'].sourceInfo
+        displays.append({
+            'displayId': request['displayId'],
+            'width': width,
+            'height': height,
+            'refreshHz': _refresh_hz(entry['path'].targetInfo.refreshRate),
+            'scalePct': _get_dpi_scale_percent(source.adapterId, source.id),
+            'position': {'x': x, 'y': y},
+        })
+    moved = [i for i, e in after.items()
+             if (int(e['mode'].position.x), int(e['mode'].position.y)) != stood.get(i)]
+    return {'ok': True, 'displays': displays, 'moved': moved, 'monitors': _enumerate_monitors_ccd()}
+
+
+def _set_modes_core(requests: list, journal_path: str = None) -> dict:
+    """The whole set where CCD works: plan, apply unsaved, check, scale, save,
+    and put everything back when a step fails. Never raises.
+
+    ``{'ok': True, 'displays', 'moved', 'monitors'}``, or ``{'ok': False,
+    'code', 'error', 'displayId'?, 'reverted'?}`` naming the display and the
+    reason. ``reverted`` is there whenever something had been changed.
+    """
+    try:
+        return _set_modes(requests, journal_path)
+    except _SetModesRefused as refused:
+        return refused.result
+    except Exception as e:  # raised while planning, before anything was changed
+        logger.exception('_set_modes_core: unexpected failure')
+        return {'ok': False, 'code': DisplayErrorCode.UNEXPECTED,
+                'error': f'unexpected: {type(e).__name__}: {e}'}
+
+
+def _via_set_helper(flag: str, request: Optional[dict], timeout: float) -> dict:
+    """Run one of the set path's helper modes in the console session."""
+    req_path = out_path = None
+    try:
+        tmp_dir = _ipc_tempdir()
+        uid = uuid.uuid4().hex
+        out_path = os.path.join(tmp_dir, f'owlette_display_set_{uid}.out.json')
+        args = [flag, out_path]
+        if request is not None:
+            req_path = os.path.join(tmp_dir, f'owlette_display_set_{uid}.req.json')
+            _atomic_write_json(req_path, request)
+            args = [flag, req_path, out_path]
+        return _spawn_user_session_helper(helper_args=args, out_path=out_path, timeout=timeout)
+    except (DisplayIpcError, OSError) as e:
+        return {'ok': False, 'code': DisplayErrorCode.IPC_FAILURE, 'error': str(e)}
+    except DisplayEnumerationError as e:
+        return {'ok': False, 'code': DisplayErrorCode.HELPER_FAILED, 'error': str(e)}
+    finally:
+        for p in (req_path, out_path):
+            try:
+                if p and os.path.exists(p):
+                    os.remove(p)
+            except OSError:
+                pass
+
+
+def _layout_after_set(assigned, monitors: list, named: set, moved: set):
+    """The stored layout a set that took leaves behind, or ``(None, why)``.
+
+    A display the call named is stored as it reads back, never as it was asked
+    for: the rate Windows lands on is the one auto-restore compares. Every
+    other stored display keeps its stored mode, and takes a new position only
+    when the change moved it, so drift the call had nothing to do with is not
+    quietly made the layout. With nothing stored yet, the whole checked
+    arrangement is.
+    """
+    live = {m['edidHash']: m for m in monitors if m.get('edidHash')}
+    stored = canonicalize_monitor_hashes((assigned or {}).get('monitors') or [])
+    if not stored:
+        origins = [(m['position']['x'], m['position']['y']) for m in monitors]
+        if len(set(origins)) != len(origins):
+            # mirrored displays both read primary, and auto-restore can never
+            # apply a layout with two primaries
+            return None, 'two displays mirror each other, so no layout was stored'
+        return list(monitors), None
+    out = []
+    for monitor in stored:
+        now = live.get(monitor['edidHash'])
+        if now is None:
+            out.append(monitor)
+        elif monitor['edidHash'] in named:
+            out.append(dict(monitor, **{k: now[k] for k in ('position', 'resolution', 'refreshHz', 'scalePct')}))
+        elif monitor['edidHash'] in moved:
+            out.append(dict(monitor, position=now['position']))
+        else:
+            out.append(monitor)
+    out.extend(live[i] for i in named if i in live and i not in {m['edidHash'] for m in stored})
+    return out, None
+
+
+def set_display_modes(requests: list, firebase_client=None, requested_by: str = None) -> dict:
+    """Set resolution, refresh rate and scale on one or more displays in one
+    change that checks itself. Never raises.
+
+    ``requests`` is ``[{'displayId', 'width'?, 'height'?, 'refreshHz'?,
+    'scalePct'?}]``, already checked for shape. Returns ``{'success': True,
+    'displays', 'layoutStored', 'layoutNote'?}`` or ``{'success': False,
+    'code', 'error', 'displayId'?, 'reverted'?}``. A change that took becomes
+    the stored layout, under ``requested_by``, before auto-restore can compare
+    against the old one.
+    """
+    global _last_apply_time, _last_apply_finished_at
+    import shared_utils
+
+    if shared_utils.read_config(['displays', 'remoteApplyEnabled']) is not True:
+        return {'success': False, 'code': DisplayErrorCode.RESTORE_OFF, 'error': RESTORE_OFF_ERROR}
+    try:
+        import nvapi_display
+        mosaic_on = bool((nvapi_display.detect_mosaic() or {}).get('active'))
+    except Exception as e:  # the probe must never block a machine without nvidia
+        logger.debug('set_display_modes: mosaic detection failed (assuming off): %s', e)
+        mosaic_on = False
+    if mosaic_on:
+        error = 'nvidia mosaic is on, and changing one display can break up its grid'
+        _emit_audit(firebase_client, 'display_apply_refused_mosaic', 'warning', error,
+                    {'eventType': 'display_apply_refused_mosaic', 'severity': 'warning'})
+        return {'success': False, 'code': DisplayErrorCode.MOSAIC_ACTIVE, 'error': error}
+    # a restore waiting for keep owns the displays until it is kept or reverts
+    if _apply_in_flight or not _apply_lock.acquire(blocking=False):
+        return {'success': False, 'code': DisplayErrorCode.APPLY_IN_PROGRESS,
+                'error': 'another display change is in progress on this machine'}
+    journal_path = None
+    try:
+        wait = _APPLY_COOLDOWN_SECONDS - (time.time() - _last_apply_time)
+        if wait > 0:
+            return {'success': False, 'code': DisplayErrorCode.DISPLAY_COOLDOWN,
+                    'error': f'the displays were changed a moment ago; try again in {wait:.0f} seconds'}
+        if _is_session_0():
+            journal_path = os.path.join(_ipc_tempdir(), f'owlette_display_set_{uuid.uuid4().hex}.journal.json')
+            core = _via_set_helper(
+                '--set-modes-json', {'requests': requests, 'journal': journal_path},
+                _SET_MODES_HELPER_TIMEOUT)
+            if core.get('code') in (DisplayErrorCode.HELPER_FAILED, DisplayErrorCode.IPC_FAILURE):
+                core.update(_after_lost_helper(journal_path))
+        else:
+            core = _set_modes_core(requests)
+        if core.get('ok') or 'reverted' in core:
+            # only a call that changed something starts the cooldown: a refusal
+            # can be corrected and sent again at once
+            _last_apply_time = time.time()
+        if not core.get('ok'):
+            result = {'success': False, **{k: v for k, v in core.items() if k != 'ok'}}
+            audit_set_failed(firebase_client, result.get('code'), result['error'], requested_by)
+            return result
+        # before the lock goes: auto-restore reads the stored layout, and the
+        # events this change causes are its own, not drift
+        _last_apply_finished_at = time.time()
+        assigned = shared_utils.read_config(['displays', 'assigned']) or {}
+        monitors, note = _layout_after_set(
+            assigned, core.get('monitors') or [], {r['displayId'] for r in requests},
+            set(core.get('moved') or []))
+        stored = False
+        if monitors is not None and firebase_client is not None:
+            stored = bool(firebase_client.save_display_layout(
+                {'monitors': monitors, 'capturedBy': requested_by or 'set_display_modes'},
+                first_layout=not assigned.get('monitors')))
+            if not stored:
+                note = ('the stored layout is saved on the machine and reaches the dashboard '
+                        'when the machine next syncs its config')
+        result = {'success': True, 'displays': core.get('displays') or [], 'layoutStored': stored}
+        if note:
+            result['layoutNote'] = note
+        audit_set_kept(firebase_client, result['displays'], stored, requested_by)
+        _trigger_profile_resync(firebase_client)
+        return result
+    except Exception as e:
+        logger.exception('set_display_modes: unexpected failure')
+        return {'success': False, 'code': DisplayErrorCode.UNEXPECTED, 'error': f'unexpected failure: {e}'}
+    finally:
+        try:
+            if journal_path and os.path.exists(journal_path):
+                os.remove(journal_path)
+        except OSError:
+            pass
+        _apply_lock.release()
+
+
+def _after_lost_helper(journal_path: str) -> dict:
+    """What to tell the caller when the set's helper died or never answered,
+    from the journal it kept: nothing changed, put back, or saved unreported."""
+    try:
+        with open(journal_path, 'r', encoding='utf-8') as f:
+            journal = json.load(f)
+    except (OSError, ValueError):
+        return {}  # it never got as far as changing anything
+    if journal.get('phase') == 'saved':
+        return {'reverted': False,
+                'error': 'the change was applied and saved, but the display helper did not report '
+                         'back, so no layout was stored; read the layout to see it'}
+    restored = _via_set_helper('--restore-saved-json', {'journal': journal_path}, _APPLY_HELPER_TIMEOUT)
+    return {'reverted': bool(restored.get('ok'))}
+
+
 def _atomic_write_json(out_path: str, payload: dict) -> None:
     """Write ``payload`` to ``out_path`` atomically (temp + os.replace).
 
@@ -3630,6 +4415,43 @@ def _helper_revert_from_json(req_path: str, resp_path: str) -> int:
         return _respond({'ok': False, 'error': f'unexpected: {type(e).__name__}: {e}', 'code': DisplayErrorCode.UNEXPECTED})
 
 
+def _helper_set_modes_to_json(req_path: str, resp_path: str) -> int:
+    """Helper-mode entry point for set_display_modes: the whole change, and its
+    revert when it did not take, runs here in the console session."""
+    _respond = _make_responder(resp_path)
+    try:
+        with open(req_path, 'r', encoding='utf-8') as f:
+            request = json.load(f)
+        requests = request['requests']
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        return _respond({
+            'ok': False,
+            'error': f'could not read the request {req_path}: {e}',
+            'code': DisplayErrorCode.BAD_REQUEST,
+        })
+    return _respond(_set_modes_core(requests, request.get('journal')))
+
+
+def _helper_restore_saved_to_json(req_path: str, resp_path: str) -> int:
+    """Finish what a set's helper left when it died before saving: set back the
+    scales its journal lists, then apply the configuration Windows has saved."""
+    _respond = _make_responder(resp_path)
+    try:
+        with open(req_path, 'r', encoding='utf-8') as f:
+            journal_path = json.load(f)['journal']
+        with open(journal_path, 'r', encoding='utf-8') as f:
+            scales = json.load(f).get('scales') or []
+        ok = True
+        for low, high, source_id, rel in reversed(scales):
+            adapter = LUID()
+            adapter.LowPart, adapter.HighPart = low, high
+            ok = _set_dpi_scale_rel(adapter, source_id, rel) == ERROR_SUCCESS and ok
+        ok = _restore_saved_config() and ok
+    except Exception as e:
+        return _respond({'ok': False, 'error': f'{type(e).__name__}: {e}'})
+    return _respond({'ok': ok})
+
+
 def _maybe_redirect_stderr(argv: list) -> list:
     """Redirect sys.stderr per ``--stderr-log <path>``, returning argv stripped.
 
@@ -3665,6 +4487,10 @@ def _main():
         sys.exit(_helper_revert_from_json(argv[2], argv[3]))
     if len(argv) >= 3 and argv[1] == '--self-test':
         sys.exit(_helper_self_test_to_json(argv[2]))
+    if len(argv) >= 4 and argv[1] == '--set-modes-json':
+        sys.exit(_helper_set_modes_to_json(argv[2], argv[3]))
+    if len(argv) >= 4 and argv[1] == '--restore-saved-json':
+        sys.exit(_helper_restore_saved_to_json(argv[2], argv[3]))
 
     logging.basicConfig(level=logging.DEBUG, format='%(levelname)s %(name)s: %(message)s')
     profile = build_display_profile()

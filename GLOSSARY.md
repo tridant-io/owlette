@@ -135,7 +135,7 @@ One email per person per period (hourly, daily or weekly) carrying the alert ema
 _Avoid_: summary, roundup, newsletter
 
 **API key**:
-A scoped, expiring `owk_live_` key whose scopes each name a resource, an ID and exact permissions. A key never grants more than its owner holds. Its `maxToolTier` caps the tool tier it can run through the commands route; missing means 1.
+A scoped, expiring `owk_live_` key whose scopes each name a resource, an ID and exact permissions. A key never grants more than its owner holds. Its `maxToolTier` caps the tool tier it can run through the commands route and the display routes; missing means 1.
 _Avoid_: token, secret, credential
 
 **Step-up**:
@@ -321,6 +321,7 @@ _Avoid_: org or organization for anything inside owlette, customer, tenant
 - **web app, desktop app, agent.** The web app is the Next.js deployment in `web/` (dashboard, API routes, docs, landing page) at owlette.app and dev.owlette.app. The desktop app is the Tauri window and tray icon in `desktop/` on each machine. The agent is the background Python service, with no UI of its own since 3.0.0. `owlette.app` is both the production domain and, on macOS, the desktop app's bundle (`/Applications/owlette.app`), so say which.
 - **dev vs prod.** Two separate deployments with separate Firebase projects, installers and paired machines. A phrase minted on one server fails on the other, which is why installers take `/SERVER=dev`. Three traps: Railway's prod service `owlette-prod` sits in the Railway environment named `dev`; an `owk_live_` key is not a prod key (every key is minted `live`, and `owk_test_` never meant a sandbox); and "staging" in Tridant's hostnames (`download-staging.tridant.io`) is owlette's dev.
 - **host.** owlette-host is the Windows service host. The swoop host is the streamer's role in a session (it holds the host token). The desktop app's Rust side is its Tauri host. The download host is `download.tridant.io`. A machine is not a host. Never write "the host" alone.
+- **asleep.** Asleep is a machine's state. A monitor's `asleep` in `get_display_layout` is macOS's own flag for one display whose screen has gone to sleep, on a machine that may be wide awake. Say which: "the machine is asleep" or "the display is asleep".
 - **deploy and deployment.** A deployment is a software install from the deploy page. Sending a roost version to its targets is a rollout, even though its route is `/deploy`. API keys carry both a `deploy` resource and a `deploy` permission, and the permission is what roost rollouts and re-syncs need.
 - **manifest is version.** roost's snapshot was renamed from manifest to version in 2.10.0 on every API, field, event and CLI flag. "manifest" survives only in the spec's file name (`docs/internal/manifest-format.md`) and an R2 key prefix (`project-manifests/`).
 - **v2 and v3 in roost docs.** These are generations of project distribution (v1 was the single-URL ZIP), not agent versions. "Deferred to v3" means a later roost generation, not agent 3.x.

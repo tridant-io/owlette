@@ -1,10 +1,10 @@
 ---
 title: "hoot tools reference"
-description: "every tool hoot can call — all 52 in web/lib/mcp-tools.ts — with its tier, parameters, how it executes, and which ones are Windows only."
-keywords: ["mcp tools", "ai tools", "tool list", "tool permissions", "approval tiers", "windows only tools", "unsupported_on_platform", "mac tools", "linux tools", "active hours", "windows update", "stop windows restarting", "automatic updates", "update restart", "restart deadline", "override"]
+description: "every tool hoot can call — all 55 in web/lib/mcp-tools.ts — with its tier, parameters, how it executes, and which ones are Windows only."
+keywords: ["mcp tools", "ai tools", "tool list", "tool permissions", "approval tiers", "windows only tools", "unsupported_on_platform", "get_display_layout", "get_display_modes", "set_display_modes", "set resolution", "change refresh rate", "display resolution", "refresh rate", "display scaling", "supported resolutions", "retina", "hidpi", "mac display resolution", "mac tools", "linux tools", "active hours", "windows update", "stop windows restarting", "automatic updates", "update restart", "restart deadline", "override"]
 ---
 
-hoot offers the model the same 52 tools on every machine. the tier decides whether a call needs your approval; the machine's agent decides whether it can run there. for how chats use these tools, see [hoot](/docs/dashboard/hoot).
+hoot offers the model the same 55 tools on every machine. the tier decides whether a call needs your approval; the machine's agent decides whether it can run there. for how chats use these tools, see [hoot](/docs/dashboard/hoot).
 
 ---
 
@@ -12,8 +12,8 @@ hoot offers the model the same 52 tools on every machine. the tier decides wheth
 
 | tier | type | approval | count |
 |------|------|----------|-------|
-| **1** | read-only | auto-approved | 17 |
-| **2** | process and machine management | auto-approved, except a call that [changes what a machine launches](/docs/dashboard/hoot#changing-what-a-machine-launches), which always asks | 24 |
+| **1** | read-only | auto-approved | 19 |
+| **2** | process and machine management | auto-approved, except a call that [changes what a machine launches](/docs/dashboard/hoot#changing-what-a-machine-launches), which always asks | 25 |
 | **3** | privileged | in-chat approval. the tools that run code always ask; the rest ask while the site's approval gate is on (the default) | 11 |
 
 members and chat-scoped API keys are capped at tier 1. on the API's machine commands route, a key runs a tool as `mcp_tool_call` up to its own `maxToolTier`, where a call that changes what a machine launches counts as tier 3 (see [tool tiers](/docs/api/authentication#tool-tiers)). someone [limited to some machines](/docs/dashboard/admin/member-management#machine-scope) of a site keeps their role's tier on those machines, without the site-level tools below. see [approving privileged (tier-3) actions](/docs/dashboard/hoot#approving-privileged-tier-3-actions).
@@ -56,6 +56,8 @@ the tool list is not filtered by operating system. a call to a tool the machine'
 
 two more paths need the Windows user-session runner and are refused off Windows with an error that starts `unsupported_on_platform: user-session execution`: `run_python`, and `run_command` or `run_powershell` with `user_session: true`.
 
+the three display tools, `get_display_layout`, `get_display_modes` and `set_display_modes`, work on Windows and macOS for now and answer `unsupported_on_platform` on Linux.
+
 **on macOS and Linux, differently.** these run on all three platforms, with a macOS or Linux backend that behaves differently from Windows:
 
 | tool | macOS | Linux |
@@ -69,6 +71,9 @@ two more paths need the Windows user-session runner and are refused off Windows 
 | `capture_screenshot` | taken by the owlette app, which needs the Screen Recording grant | not available yet: a Wayland session is refused, and on X11 the owlette app does not capture |
 | `run_command` | its own allow-list, see [`run_command`](#run_command) | same as macOS |
 | `manage_process` | its own never-kill list, see [tier 2 blocklists](#tier-2-blocklists) | same as macOS |
+| `get_display_layout` | sizes and positions in points, with the pixel size, `hidpi` and `asleep` beside them, see [`get_display_layout`](#get_display_layout) | not available yet |
+| `get_display_modes` | HiDPI is part of each mode, see [`get_display_modes`](#get_display_modes) | not available yet |
+| `set_display_modes` | sizes in points and a scale of `100` or `200`; macOS keeps the arrangement and is asked to keep the mode, and owlette stores no layout, see [`set_display_modes`](#set_display_modes) | not available yet |
 
 on macOS and Linux the agent runs as root with no display of its own, so `show_notification` and, on macOS, `capture_screenshot` are jobs for the owlette app running in the signed-in session. when the app is not running they return `desktop_not_running`. the [platform support](/docs/reference/platform-support) page covers the rest of the agent.
 
@@ -92,6 +97,8 @@ web hoot chooses an execution path by tool name in `web/lib/hoot-utils.server.ts
 | `get_agent_config` | 1 | Firestore `mcp_tool_call` | yes, direct | yes |
 | `get_agent_logs` | 1 | Firestore `mcp_tool_call` | yes, direct | yes |
 | `get_agent_health` | 1 | Firestore `mcp_tool_call` | yes, direct | yes |
+| `get_display_layout` | 1 | Firestore `mcp_tool_call` | not exposed | Windows and macOS for now |
+| `get_display_modes` | 1 | Firestore `mcp_tool_call` | not exposed | Windows and macOS for now |
 | `get_system_presets` | 1 | server-side | not exposed | n/a (server) |
 | `check_pending_reboot` | 1 | Firestore `mcp_tool_call` | not exposed | differs |
 | `schedule_followup` | 1 | server-side | not exposed | n/a (server) |
@@ -119,6 +126,7 @@ web hoot chooses an execution path by tool name in `web/lib/hoot-utils.server.ts
 | `get_event_logs_filtered` | 2 | Firestore `mcp_tool_call` | not exposed | Windows only |
 | `manage_windows_feature` | 2 | Firestore `mcp_tool_call` | not exposed | Windows only |
 | `show_notification` | 2 | Firestore `mcp_tool_call` | not exposed | differs |
+| `set_display_modes` | 2 | Firestore `mcp_tool_call` | not exposed | Windows and macOS for now |
 | `create_talon` | 2 | server-side | not exposed | n/a (server) |
 | `set_talon_enabled` | 2 | server-side | not exposed | n/a (server) |
 | `run_command` | 3 | Firestore `mcp_tool_call` | not exposed | differs; `user_session` Windows only |
@@ -267,6 +275,73 @@ agent health, including connection state and health probe results.
 | parameter | type | required | description |
 |-----------|------|----------|-------------|
 | _(none)_ | | | |
+
+---
+
+### get_display_layout
+
+every display connected to the machine and how each is set now. `monitors` is always a list, also for one display, and is empty only when none is in use. this is the one tool that reports current state; [`get_display_modes`](#get_display_modes) lists what each display supports.
+
+| parameter | type | required | description |
+|-----------|------|----------|-------------|
+| _(none)_ | | | |
+
+**returns**: `platform` and `monitors`. on Windows also `mosaicActive`, with `mosaicGrids` while NVIDIA Mosaic is on, `syncDevices` when the driver reports a sync board, and the `schemaVersion`, `signatureHash` and `capturedAt` of the display profile the dashboard stores; the hash changes when any display's settings do. a grid's `members` carry NVIDIA's own numeric `displayId`, which is not a monitor's `displayId`. on macOS `platform` is `macos`. each monitor carries:
+
+| field | meaning |
+|-------|---------|
+| `displayId` | the id `get_display_modes` lists the display under. on Windows it is the hash a [stored layout](/docs/dashboard/displays) uses, built from the panel's maker, its model and the port it is plugged into, so two identical panels get two ids and moving a cable to another port changes one. on macOS it is the UUID macOS itself keeps the display's settings under, which a reboot does not change. read the layout again before using an id |
+| `friendlyName` | the name the panel reports; empty for some laptop panels, and always empty on macOS |
+| `resolution` | `{width, height}`. on Windows in pixels and in the panel's own orientation: a 4K panel turned to portrait still reads 3840 by 2160. on macOS in points, the "looks like" size, as macOS lists the mode the display is in |
+| `refreshHz` | the refresh rate, e.g. `60` or `59.94` |
+| `scalePct` | the display scale in percent, e.g. `150`. on macOS `100`, or `200` for a HiDPI mode |
+| `rotation` | `0`, `90`, `180` or `270` |
+| `position` | `{x, y}` of its top-left corner on the desktop, in points on macOS. the primary display sits at `0, 0` |
+| `primary` | whether it is the primary display |
+| `mirrorOf` | the `displayId` of the display this one duplicates, or `null`. mirrored displays share one resolution |
+| `connectionType` | `hdmi`, `dp`, `dvi`, `vga`, `internal`, `udi` or `unknown`. Windows only |
+| `builtin` | `true` for a laptop's own panel |
+| `pixelWidth`, `pixelHeight` | macOS only. the pixels the current mode renders: twice the `resolution` in a HiDPI mode. a scaled mode renders more pixels than the panel has, so this is not always the panel's own size |
+| `hidpi` | macOS only. `true` when the mode renders more pixels than its size in points |
+| `asleep` | macOS only. `true` while the display is asleep |
+
+Windows monitors also carry the fields the dashboard uses (`edidHash`, which equals `displayId`, `id`, `manufacturerId`, `productCode`, `serialNumber`, `adapterLuid`, `targetId`).
+
+a display that is connected but switched off in the operating system's display settings is not listed, and neither is a virtual one: a Miracast or remote-desktop display, or one a virtual display driver adds. a display that is unplugged, or asleep in a way that drops its connection, is not listed either. on macOS the list is the displays macOS reports online, which by its own definition takes in a display mirroring another and one that is asleep; `asleep` says which.
+
+a read that fails answers `error` with a `message`, never an empty list:
+
+| error | when |
+|-------|------|
+| `displays_disabled` | `displays.enabled` is `false` in the machine's config |
+| `display_enumeration_failed` | the machine could not list its displays: nobody is signed in at the console, or the display driver did not answer in time. on macOS, nobody signed in, an error from CoreGraphics, or displays it listed and could not describe |
+| `unsupported_on_platform` | Linux, for now |
+| `agent_lacks_tool` | the machine's agent is older than 4.2.12. it has a `get_display_layout` of its own, whose monitors carry no `displayId` on Windows and which fails on macOS and Linux, so its answer is refused rather than passed on. update the agent |
+
+---
+
+### get_display_modes
+
+what each connected display supports: every resolution with its refresh rates, and its scaling options. it says nothing about how a display is set now; [`get_display_layout`](#get_display_layout) does. the agent reads the list from the display driver on every call, so it is the list a change is checked against.
+
+| parameter | type | required | description |
+|-----------|------|----------|-------------|
+| _(none)_ | | | |
+
+**returns**: `platform` and `displays`, one entry per display:
+
+| field | meaning |
+|-------|---------|
+| `displayId` | the same id `get_display_layout` gives the display |
+| `modes` | one `{width, height, refreshHz: [...]}` per resolution, largest first, in the panel's own orientation as `resolution` is. empty when the driver would not list them. on macOS see below |
+| `scalePcts` | the scales Windows offers that display at its current resolution, e.g. `[100, 125, 150, 175]`. empty when Windows would not say. on macOS the scales its modes come in: `[100]`, or `[100, 200]` for a display with HiDPI modes |
+| `recommendedScalePct` | the scale Windows recommends for it; left out when Windows does not say |
+
+Windows lists a 59.94 Hz timing as `59` or `60`, so a listed rate and the `refreshHz` a layout reports can differ by under one hertz and still be the same mode. interlaced modes and modes under 24 Hz are left out. mirrored displays list the modes they share.
+
+on macOS HiDPI belongs to the mode, not to a scale set beside it, so a mode is `{width, height, pixelWidth, pixelHeight, hidpi, refreshHz: [...]}`: `width` and `height` in points as `resolution` is, and the pixels it renders. a size offered both ways is listed twice, once with `hidpi` `true`. the list is every mode macOS offers for the desktop, the scaled HiDPI ones included. a refresh rate is a whole number, or has two decimals when the mode's rate is not whole, e.g. `59.94`; a mode that reports no rate lists `60`. there is no `recommendedScalePct`.
+
+errors are the four [`get_display_layout`](#get_display_layout) answers; `agent_lacks_tool` here is a machine whose agent is older than this tool.
 
 ---
 
@@ -695,6 +770,96 @@ on Windows, `toast` is a subtle corner notification and `modal` uses `msg.exe` t
 | `title` | string | no | notification title |
 | `style` | string | no | `toast` (default, subtle corner) or `modal` (blocking `msg.exe` box). Windows only |
 | `duration_seconds` | number | no | for `modal`: how long the box stays up (default: 5). Windows only |
+
+---
+
+### set_display_modes
+
+sets the resolution, refresh rate and scale of one or more displays as one change, and checks the result itself. nobody has to confirm it, so it works on a machine nobody is looking at. Windows and macOS for now; the steps below are Windows', and **on macOS** further down says what a Mac does differently.
+
+| parameter | type | required | description |
+|-----------|------|----------|-------------|
+| `displays` | array | **yes** | one entry per display to change, at most 16, each display once |
+
+each entry:
+
+| field | type | required | description |
+|-------|------|----------|-------------|
+| `display_id` | string | **yes** | the `displayId` [`get_display_layout`](#get_display_layout) gives the display |
+| `width`, `height` | number | no | a resolution [`get_display_modes`](#get_display_modes) lists for it, in the panel's own orientation; in points on macOS. both or neither |
+| `refresh_hz` | number | no | a refresh rate listed for that resolution. a whole number has to be listed itself; `59.94` means the rate listed just under it |
+| `scale_pct` | number | no | a scale from the display's `scalePcts`. on Windows a new resolution has a scale range of its own, read once the resolution is in place. on macOS `100` or `200` |
+
+a field left out keeps its current value, and an entry has to name at least one. a resolution without a `refresh_hz` keeps the current rate, and is refused when the display does not list that rate at the new size.
+
+**what the machine does**
+
+1. checks every entry against the display's own mode list. one entry that fails refuses the whole call before anything changes. a `scale_pct` that comes with a new resolution is the exception: its range is only known once the resolution is in place, so it is checked at step 4.
+2. applies the whole batch in one call to Windows, without saving it. a size change also places the neighbouring displays, packed edge to edge as the Settings app packs them.
+3. waits for the configuration to settle, then checks that every display reports the mode asked for, that every display sits where it was placed, and that the displays not named are as they were.
+4. sets each `scale_pct`, and reads it back.
+5. saves the configuration and stores it as the machine's [stored layout](/docs/dashboard/displays), so [auto-restore](/docs/dashboard/displays#auto-restore) keeps the change instead of undoing it.
+
+if any step after the first fails, the machine puts the previous configuration back by itself and the error names the display and the reason. `reverted` is there whenever something had been changed: `true` when it was put back, `false` when it could not be.
+
+a change is made the way picking a resolution in Windows' Settings app makes it: the desktop takes the new size, and Windows and the graphics driver decide what signal the panel is fed. on a driver that scales on the GPU the panel keeps its own timing.
+
+the machine cannot tell that a panel shows "no signal": Windows reports a mode as set whether or not the panel can show it. the mode list is the protection, which is why a mode a display does not list is always refused.
+
+**the stored layout.** a display the call named is stored as it reads back afterwards, not as it was asked for. every other stored display keeps its stored mode, and takes a new position only when the change moved it. with no layout stored yet, the whole arrangement is stored and auto-restore is left off, as storing one from the dashboard leaves it. `capturedBy` is who queued the call, as the audit log names them: `apiKey:<keyId>` or `user:<uid>` through the API, `machine:<machineId>` through hoot mcp, `cortex:user_<uid>` from a hoot chat, and `system:<name>` from a talon or a follow-up. nothing is stored when the change did not take, and a first layout is not stored while two displays mirror each other. when the machine could not reach the cloud, the layout is saved on the machine and synced later. `layoutNote` says which.
+
+**on macOS.** the contract is the same and the mechanics are macOS's own:
+
+- `width` and `height` are in points, as [`get_display_modes`](#get_display_modes) lists them there, and `scale_pct` is `100` or `200`: it picks the 1x or the HiDPI mode of that size. a field left out keeps its current value, so a size that is not offered at the display's current scale is refused with `unsupported_scale`, and the message says which scales it is offered at. a `refresh_hz` has to be a rate listed for that size and scale, written as it is listed, e.g. `60` or `59.94`.
+- every entry is checked against the display's mode list before anything changes, the scale too: on macOS a scale is part of a listed mode, so nothing is found out after the change.
+- the whole batch goes to macOS as one display configuration for the login session. the agent then reads every named display back, and only when each reads the mode asked for does it ask macOS to keep the configuration permanently. a display that came up in another mode, or a configuration macOS would not keep, puts the previous modes back in one configuration and the error says so.
+- macOS keeps the arrangement, as it does when a resolution is picked in System Settings. the agent places nothing, so there is no `layout_ambiguous` on a Mac.
+- owlette stores no layout for a Mac and has no auto-restore there: `layoutStored` is always `false` and `layoutNote` says so. the agent asks macOS to keep the mode as a permanent configuration.
+- a display that is asleep is refused with `display_asleep`, and a display in a mirror set with `display_mirrored`, whichever side of the set it is. with nobody signed in at the console the call answers `display_enumeration_failed`, as the reads do.
+- the switch is the same one, `displays.remoteApplyEnabled`, off by default. on a Mac it is turned on with **enable restore** in the machine's [displays panel](/docs/dashboard/displays) or with `op: set_remote_apply` on `PUT .../display-layout`. the panel's **test** only runs on Windows, so there is nothing to pass first, and `restore_off` says so.
+
+what has been checked on hardware is narrow. the tool was run on one Mac (macOS 26.6), on its built-in panel, from the agent's own context: a size change (1710 by 1107 to 1920 by 1200, both at 200%), a scale change (200% to 100%) and the way back each took in about two seconds and were kept, and a call with the switch off and a call for a mode the panel does not list were refused with nothing changed. an external display, a mirror set, a display that is asleep, a panel that cannot show a mode, and what macOS brings back for the signed-in user after a logout or a restart have not been checked.
+
+**returns**: `platform`, `displays` (one per entry, as read back: `displayId`, `width`, `height`, `refreshHz`, `scalePct`, `position`, and on macOS `pixelWidth`, `pixelHeight` and `hidpi`), `layoutStored`, and `layoutNote` when the layout was not stored.
+
+a refusal answers `error` with a `message`, and `displayId` when one display is the cause:
+
+| error | when |
+|-------|------|
+| `restore_off` | restore is not turned on for the machine. an admin runs **test** and turns restore on in the machine's displays panel, or sends `set_remote_apply` to the display-layout route. on a Mac the test does not run, so restore is turned on without it |
+| `displays_disabled` | `displays.enabled` is `false` in the machine's config |
+| `invalid_request`, `duplicate_display` | the call is malformed, or names a display twice |
+| `display_not_connected` | the display is not connected now |
+| `unsupported_mode` | the display does not list that resolution, or that refresh rate at that resolution. the message lists the rates it does |
+| `unsupported_scale` | the scale is not one Windows offers the display at that resolution, or on macOS the size is not offered at that scale. the message lists the ones it does |
+| `display_mirrored` | the display mirrors another one, or on macOS is in a mirror set |
+| `display_asleep` | macOS. the display is asleep |
+| `display_enumeration_failed` | macOS. nobody is signed in at the console, or macOS did not list its displays |
+| `hdr_active` | the display has HDR on, and its resolution and refresh rate are not changed while it is |
+| `layout_ambiguous` | a size change would move the neighbours, and the displays are neither one row nor one column |
+| `mosaic_active` | NVIDIA Mosaic is on |
+| `apply_in_progress`, `display_cooldown` | a restore is waiting for **keep**, or a call changed the displays in the last 10 seconds. a refusal that changed nothing starts no wait |
+| `verify_failed` | a display came up in another mode, or Windows moved one somewhere else. put back |
+| `scale_failed` | Windows refused the scale, or did not report it back. put back |
+| `apply_failed`, `commit_failed`, `apply_timeout` | Windows or macOS refused the change or would not save it, or Windows did not answer. put back |
+| `helper_failed`, `ipc_failure` | the agent could not run the change in the signed-in session, or lost touch with it part-way. `reverted` says where that left the displays, and is absent when nothing had been changed |
+| `query_failed`, `snapshot_failed`, `post_verify_query_failed`, `bad_request`, `unexpected` | Windows would not report its configuration, or something else went wrong on the machine |
+| `agent_lacks_tool` | the machine's agent is older than this tool |
+| `unsupported_on_platform` | Linux, for now |
+
+**from the API.** the same three tools are routes of their own, for a caller with an API key and no hoot. they need a plan with `owlette.control`, not `owlette.hoot`, and work with hoot switched off on the machine. an API key's [`maxToolTier`](/docs/api/authentication#tool-tiers) applies as it does to the tools, so the `PUT` needs a key at tier 2 or higher, else `403 max_tool_tier_exceeded`:
+
+| route | tool | key scope | who, signed in |
+|-------|------|-----------|----------------|
+| `GET /api/sites/{siteId}/machines/{machineId}/displays` | `get_display_layout` | `machine=<machineId>:read` | anyone who may view the machine |
+| `GET /api/sites/{siteId}/machines/{machineId}/displays/modes` | `get_display_modes` | `machine=<machineId>:read` | anyone who may view the machine |
+| `PUT /api/sites/{siteId}/machines/{machineId}/displays/modes` | `set_display_modes` | `machine=<machineId>:write`, `maxToolTier` 2 or higher | site admin or owner |
+
+each asks the machine and waits up to 45 seconds. the answer comes back as `data` with a `200`; a machine that has not answered yet gets a `202` with a `commandId` to poll on the [commands route](/docs/reference/agent-commands). the `PUT` takes `{ "displays": [...] }` with the entries above and an `Idempotency-Key`. the machine's refusals come back as problems carrying the same `code`, with `displayId` and `reverted`: `422` when the request does not fit the displays, `409` for the rest, and `display_tool_failed` for an answer with no code of its own. [errors](/docs/api/errors#displays) lists them and the [API reference](/docs/api) has the schemas.
+
+the `PUT` holds the request until the machine answers, so give the client a timeout above 45 seconds. a retry sent while the first request is still open is a second change, which the machine refuses with `apply_in_progress` or `display_cooldown`; read the displays to see where the first one ended. polling a `202` takes a `read` scope on the machine.
+
+rotation, position and which display is primary are not set by this tool; the stored layout and **restore** in the displays panel set those. a caller that stops waiting has not cancelled the change: read the layout to see where it ended.
 
 ---
 

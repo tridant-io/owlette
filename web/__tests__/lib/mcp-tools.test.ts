@@ -28,6 +28,8 @@ const EXPECTED_TIER1 = [
   'get_agent_config',
   'get_agent_logs',
   'get_agent_health',
+  'get_display_layout',
+  'get_display_modes',
   'get_system_presets',
   'check_pending_reboot',
   // Scheduled follow-ups — server-side chat records, no machine involved.
@@ -62,6 +64,7 @@ const EXPECTED_TIER2 = [
   'get_event_logs_filtered',
   'manage_windows_feature',
   'show_notification',
+  'set_display_modes',
   // Talons (wave 3) — site-level automations, executed server-side.
   'create_talon',
   'set_talon_enabled',
@@ -289,7 +292,8 @@ describe('mcp-tools: agent parity', () => {
     'get_system_info', 'get_process_list', 'get_running_processes',
     'get_network_info', 'get_disk_usage', 'get_event_logs',
     'get_service_status', 'get_agent_config', 'get_agent_logs',
-    'get_agent_health', 'run_command', 'run_powershell',
+    'get_agent_health', 'get_display_layout', 'get_display_modes',
+    'run_command', 'run_powershell',
     'execute_script', 'read_file', 'write_file', 'list_directory',
   ];
 

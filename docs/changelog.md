@@ -11,13 +11,35 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+## [4.2.13] - 2026-12-01
+
+### added
+
+- on a Mac, hoot, hoot mcp and the API read and set its displays too: sizes in points, scale 100 or 200%. [more](https://owlette.app/docs/reference/hoot-tools#set_display_modes)
+
 ### fixed
 
-- deleting your account takes you off the sites you only belonged to, cancels your queued commands there, and deletes your hoot conversations and follow-ups. an admin deleting an account takes it off its sites too.
-- deleting a site also deletes its chat conversations and hoot follow-ups.
-- webhook delivery records lose their signing secret once the delivery has ended, and are deleted 30 days after it.
-- pages without the main header (add machine, two-factor and the other sign-in cards, manage alerts, swoop) now say "can't reach the server, retrying..." when the server stops answering.
-- hoot and the commands API refuse a launch schedule the dashboard would refuse: over 10 blocks of 10 ranges, or an unknown day or clock time.
+- swoop starts on a machine whose display is on a different graphics card from its NVIDIA one.
+- a swoop session that fails now says why, in plain words, on the viewer and the logs page.
+- on Windows the tray tooltip no longer cuts off and the desktop app shows the machine's full name; the tray's swoop row counts people. [more](https://owlette.app/docs/agent/system-tray#the-menu)
+- the site switcher opens at its full size, instead of growing as its machine counts arrive.
+
+## [4.2.12] - 2026-11-30
+
+### added
+
+- hoot, hoot mcp and new API routes read a machine's displays and the modes each supports. Windows for now. [more](https://owlette.app/docs/reference/hoot-tools#get_display_layout)
+- they also set resolution, refresh rate and scale on several displays at once, undoing it if one fails. [more](https://owlette.app/docs/reference/hoot-tools#set_display_modes)
+
+### fixed
+
+- hoot mcp starts about fifteen times sooner, so AI tools connect first time. [more](https://owlette.app/docs/agent/hoot-mcp#how-it-works)
+- deleting an account leaves the sites it only belonged to, cancels its queued commands there and deletes its hoot conversations.
+- deleting a site deletes its chat conversations and hoot follow-ups too.
+- sign-in cards, manage alerts and swoop say "can't reach the server, retrying..." when it stops answering.
+- hoot and the commands API refuse launch schedules the dashboard would refuse.
+- the layout editor lists a rotated display's resolutions the right way round.
+- ended webhook deliveries lose their signing secret and are deleted after 30 days.
 
 ## [4.2.11] - 2026-11-30
 

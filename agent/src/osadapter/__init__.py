@@ -12,10 +12,9 @@ import sys
 from contextlib import AbstractContextManager
 from typing import Protocol
 
-# The one override: set it and the agent's whole data tree moves, on every
-# platform it runs on. The Python agent only — the desktop app and
-# owlette-host still resolve %ProgramData%\Owlette until task 4.1.
-DATA_ROOT_ENV = 'OWLETTE_DATA_ROOT'
+# the override's name and how a root resolves under it live in agent_basics,
+# for the one script that needs the data root without loading an adapter
+from agent_basics import DATA_ROOT_ENV, resolve_data_root
 
 
 class NotSupportedHere(RuntimeError):
@@ -152,15 +151,6 @@ def _arm(name: str):
     return importlib.import_module(f'.{name}', __name__)
 
 
-def resolve_data_root(default: str, sub: str | None = None) -> str:
-    """`sub` under the data root, `default` naming this OS's own.
-
-    Every adapter's `data_root` resolves through here, so the override is read
-    in one place and an arm only has to know where its OS keeps the tree.
-    """
-    return _under(os.environ.get(DATA_ROOT_ENV) or default, sub)
-
-
 # How many unread exit codes an arm keeps. A kill the service asked for itself
 # never reads its exit back, so without a bound they pile up for the daemon's life.
 EXIT_CODES_KEPT = 64
@@ -183,15 +173,8 @@ def data_root(sub: str | None = None) -> str:
     """
     override = os.environ.get(DATA_ROOT_ENV)
     if override:
-        return _under(override, sub)
+        return resolve_data_root(override, sub)
     return get().data_root(sub)
-
-
-def _under(root: str, sub: str | None) -> str:
-    """`sub` joined under `root`, absolute — pinned here so nothing downstream
-    re-joins it against a different base. A relative override resolves against
-    the calling process's cwd, so set the override absolute."""
-    return os.path.abspath(os.path.join(root, sub) if sub is not None else root)
 
 
 def __getattr__(name: str):

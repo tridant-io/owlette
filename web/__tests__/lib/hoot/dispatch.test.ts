@@ -282,6 +282,40 @@ describe('dispatchToolCallAsSystem', () => {
     expect(entry.tool_params).toEqual({ action: 'set_active_hours', start_hour: 9 });
   });
 
+  it('reads an older agent\'s display layout, which has no display ids, as agent_lacks_tool', async () => {
+    const { db } = buildFakeDb({
+      completedResults: new Proxy({}, {
+        get: () => ({ status: 'completed', result: '{"schemaVersion": 1, "signatureHash": "b2df7a334c9f3963c0c2f81abd44ad7c", "capturedAt": 1796048979, "monitors": [{"id": "00000000-000105A9:413957", "edidHash": "1d7d7cc72281ed07", "friendlyName": "DELL P2415Q", "position": {"x": 0, "y": 0}, "resolution": {"width": 3840, "height": 2160}, "refreshHz": 60, "rotation": 0, "scalePct": 150, "primary": true, "connectionType": "dp"}], "mosaicActive": false, "enumerationFailed": false}' }),
+      }) as Record<string, Record<string, unknown>>,
+    });
+    const out = await dispatchToolCallAsSystem(
+      { db, siteId: SITE_ID, machineId: MACHINE_ID, chatId: CHAT_ID, eventId: EVENT_ID },
+      'get_display_layout',
+      {},
+    );
+    expect(out).toEqual({
+      error: 'agent_lacks_tool',
+      message: 'the owlette agent on this machine answers get_display_layout without display ids; update the agent to use it',
+    });
+  });
+
+  it('reads an older macOS or Linux agent\'s display layout failure as agent_lacks_tool', async () => {
+    const { db } = buildFakeDb({
+      completedResults: new Proxy({}, {
+        get: () => ({ status: 'completed', result: '{"error": "LUID size mismatch: expected 8 bytes, got 16. CCD bindings rely on the Windows x64 ABI."}' }),
+      }) as Record<string, Record<string, unknown>>,
+    });
+    const out = await dispatchToolCallAsSystem(
+      { db, siteId: SITE_ID, machineId: MACHINE_ID, chatId: CHAT_ID, eventId: EVENT_ID },
+      'get_display_layout',
+      {},
+    );
+    expect(out).toEqual({
+      error: 'agent_lacks_tool',
+      message: 'the owlette agent on this machine is older than the display tools, which run only on windows for now',
+    });
+  });
+
   it('returns an `error` envelope when the agent reports failure', async () => {
     const { db } = buildFakeDb({
       completedResults: new Proxy({}, {

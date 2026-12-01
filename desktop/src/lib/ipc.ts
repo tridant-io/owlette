@@ -197,7 +197,7 @@ export function launchArgs(): Promise<string[]> {
   return invoke<string[]>('launch_args')
 }
 
-/** This machine's name, as the fleet knows it (`COMPUTERNAME`). */
+/** This machine's name, as the fleet knows it (`tray::hostname` in Rust). */
 export function hostname(): Promise<string> {
   return invoke<string>('hostname')
 }

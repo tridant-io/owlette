@@ -97,7 +97,13 @@ fn instantiate() -> Result<(&'static Mfplat, IMFTransform), MfError> {
 /// to. Instantiating it is a few milliseconds and encodes nothing.
 pub fn probe() -> BackendCaps {
     let _apartment = Apartment::enter();
-    let available = instantiate().is_ok();
+    let available = match instantiate() {
+        Ok(_) => true,
+        Err(e) => {
+            crate::failure::note(BACKEND, &e);
+            false
+        }
+    };
     BackendCaps {
         backend: BACKEND,
         codecs: if available {

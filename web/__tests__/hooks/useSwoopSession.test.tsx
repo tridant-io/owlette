@@ -330,6 +330,26 @@ describe('useSwoopSession — how a session ends', () => {
     expect(swoop.retryIn).toBeNull();
   });
 
+  it("carries the machine's own words with its failure, and drops them for the next attempt", async () => {
+    const detail = 'nvenc: another encode session holds the encoder (0x887A0001)';
+    await open();
+    record = { status: 200, body: { data: { sid: GRANT.sid, state: 'ended', endReason: 'no_encoder', endDetail: detail } } };
+
+    act(() => wired.peer!.onClosed!('timeout'));
+    await advance(30_000);
+    expect(mints()).toHaveLength(2);
+    expect(swoop.endDetail).toBeNull();
+
+    act(() => wired.peer!.onClosed!('timeout'));
+    await advance(30_000);
+    expect(swoop.state).toBe('error');
+    expect(swoop.refusal).toBe('no_encoder');
+    expect(swoop.endDetail).toBe(detail);
+
+    act(() => swoop.reconnect());
+    expect(swoop.endDetail).toBeNull();
+  });
+
   it("a machine id the api refuses says to pair again, and the ladder stops", async () => {
     mint = {
       status: 400,
@@ -944,6 +964,17 @@ describe('useSwoopSession — how a session ends', () => {
 
       await advance(30_000);
       expect(mints().length).toBeGreaterThan(1);
+    });
+
+    // an exit the page has no sentence for is where the machine's own words matter most
+    it("carries the machine's own words while the next session waits on the ladder", async () => {
+      const detail = 'error: d3d11 device lost (0x887A0005)';
+      await open();
+      record = { status: 200, body: { data: { sid: GRANT.sid, state: 'ended', endReason: 'host_exit', endDetail: detail } } };
+      await advance(3_000);
+      expect(swoop.error).toBe('this machine could not start the session.');
+      expect(swoop.endDetail).toBe(detail);
+      expect(swoop.retryIn).not.toBeNull();
     });
 
     it("a refusal that is final stops there, with the machine's reason and no countdown", async () => {

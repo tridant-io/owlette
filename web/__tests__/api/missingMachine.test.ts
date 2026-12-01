@@ -199,6 +199,7 @@ const BODIES: Readonly<Record<string, unknown>> = {
   'POST commands': { type: 'reboot_machine' },
   'PATCH cortex-enabled': { enabled: true },
   'PUT display-layout': { op: 'set_remote_apply', enabled: true },
+  'PUT displays/modes': { displays: [{ display_id: '1d7d7cc72281ed07', scale_pct: 100 }] },
   'PATCH hoot-enabled': { enabled: true },
   'POST move': { targetSiteId: 'site-b' },
   'POST path-check': { field: 'exe_path', value: 'C:\\TouchDesigner\\show.exe' },

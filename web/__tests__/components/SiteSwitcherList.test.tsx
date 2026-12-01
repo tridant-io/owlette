@@ -259,9 +259,10 @@ describe('SiteSwitcherList with counts', () => {
     expect(lobby).toHaveAccessibleName('Lobby Wall 3 machines');
     const badge = lobby.querySelector('[data-slot="badge"]')!;
     expect(badge).toHaveTextContent('3');
-    // the check, then the count: the counts stay in one column at the end
-    expect(badge.previousElementSibling).toHaveClass('lucide-check');
-    expect(badge.nextElementSibling).toBeNull();
+    // the check, then the count's room: the counts stay in one column at the end
+    const room = badge.parentElement!;
+    expect(room.previousElementSibling).toHaveClass('lucide-check');
+    expect(room.nextElementSibling).toBeNull();
 
     expect(row('Gallery North')).toHaveAccessibleName('Gallery North 1 machine');
     expect(row('Gallery South')).toHaveAccessibleName('Gallery South 0 machines');
@@ -272,6 +273,27 @@ describe('SiteSwitcherList with counts', () => {
 
     expect(row('LIVE NATION')).toHaveAccessibleName('LIVE NATION');
     expect(row('LIVE NATION').querySelector('[data-slot="badge"]')).toBeNull();
+  });
+
+  // the counts land after the list shows, so a row is its final size before they do
+  it("holds a two-digit count's room in every row before its count lands, unseen and unread", () => {
+    renderList({ sites: NAMED, counts: {} });
+
+    for (const site of NAMED) {
+      // a span: the current site's check is an svg the screen reader skips too
+      const sizer = row(site.name).querySelector('span[aria-hidden]')!;
+      // drawn by css, so the row's text is still only its name
+      expect(sizer).toHaveClass('invisible', "before:content-['00']");
+      expect(sizer).toBeEmptyDOMElement();
+      expect(row(site.name)).toHaveTextContent(new RegExp(`^${site.name}$`));
+      expect(row(site.name)).toHaveAccessibleName(site.name);
+    }
+  });
+
+  it('holds no room for a count in a list without counts', () => {
+    renderList({ sites: NAMED });
+
+    for (const site of NAMED) expect(row(site.name).querySelector('span[aria-hidden]')).toBeNull();
   });
 });
 

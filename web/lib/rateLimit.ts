@@ -62,8 +62,10 @@ function rateLimiter(
     prefix,
     tokens,
     windowMs: Number(amount) * WINDOW_UNIT_MS[unit],
+    // no analytics: it adds a redis write to every check, its events never expire and
+    // keep the identifier (often an ip), and nothing reads them
     upstash: redis
-      ? new Ratelimit({ redis, limiter: Ratelimit[algorithm](tokens, window), prefix, analytics: true })
+      ? new Ratelimit({ redis, limiter: Ratelimit[algorithm](tokens, window), prefix })
       : null,
   };
 }
@@ -84,11 +86,11 @@ export const forgotPasswordRateLimit = rateLimiter('forgot-password', 'slidingWi
 
 /**
  * Self-serve signup — guards POST /api/users/bootstrap, which creates a
- * `users/{uid}` doc. Far tighter than the general auth limiter, and per IP,
- * so one room shares it: a class of 40 signing up behind a venue's address
- * spends 40 in its hour. 50/hr clears that and still bounds a bot. Dev gets 100/hr.
+ * `users/{uid}` doc. Per IP, so one room shares it: a conference hall signing
+ * up behind a venue's address spends one per person in its hour. 300/hr clears
+ * a hall of 250 and still bounds a bot.
  */
-export const signupRateLimit = rateLimiter('signup', 'slidingWindow', isDevEnv ? 100 : 50, '1 h');
+export const signupRateLimit = rateLimiter('signup', 'slidingWindow', 300, '1 h');
 
 /** Second-factor codes: 10 per 15 min per account, whatever the ip, on every route that checks one. */
 export const mfaAttemptRateLimit = rateLimiter('mfa-attempt', 'slidingWindow', 10, '15 m');

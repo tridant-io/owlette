@@ -218,6 +218,8 @@ export interface UseSwoopSession {
   error: string | null;
   /** the api's code when it refused the session for good, such as `swoop_disabled`; the stage explains it. */
   refusal: string | null;
+  /** what the machine said went wrong, in its own words, when `error` is its failure and it said anything. */
+  endDetail: string | null;
   stats: SwoopStats;
   /**
    * the live session, once the peer is up. this is what every toolbar, menu and
@@ -253,10 +255,11 @@ export interface UseSwoopSession {
   signedOut: boolean;
 }
 
-/** how a session's record says it ended: why, and whom a revocation was for. */
+/** how a session's record says it ended: why, whom a revocation was for, and the machine's own words. */
 interface RecordedEnd {
   reason: string;
   endedFor: string | null;
+  detail: string | null;
 }
 
 /**
@@ -375,6 +378,7 @@ export function useSwoopSession(
   const [state, setState] = useState<SwoopSessionState>('idle');
   const [error, setError] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
+  const [endDetail, setEndDetail] = useState<string | null>(null);
   const [stats, setStats] = useState<SwoopStats>(EMPTY_STATS);
   const [stepUpRequired, setStepUpRequired] = useState(false);
   const [stepUpCancelled, setStepUpCancelled] = useState(false);
@@ -476,6 +480,7 @@ export function useSwoopSession(
     stoppedRef.current = false;
     proofRef.current = null;
     setError(null);
+    setEndDetail(null);
     setStepUpRequired(false);
     setStepUpCancelled(false);
     setSignedOut(false);
@@ -522,10 +527,16 @@ export function useSwoopSession(
           return typeof problem.code === 'string' && REVOKED_REFUSALS.has(problem.code) ? 'refused' : null;
         }
         if (!res.ok) return null;
-        const body = (await res.json()) as { data?: { state?: unknown; endReason?: unknown; endedFor?: unknown } };
+        const body = (await res.json()) as {
+          data?: { state?: unknown; endReason?: unknown; endedFor?: unknown; endDetail?: unknown };
+        };
         const data = body.data;
         return data?.state === 'ended' && typeof data.endReason === 'string'
-          ? { reason: data.endReason, endedFor: typeof data.endedFor === 'string' ? data.endedFor : null }
+          ? {
+              reason: data.endReason,
+              endedFor: typeof data.endedFor === 'string' ? data.endedFor : null,
+              detail: typeof data.endDetail === 'string' ? data.endDetail : null,
+            }
           : null;
       } catch {
         return null;
@@ -558,7 +569,8 @@ export function useSwoopSession(
       void recordedEnd(lastSidRef.current).then((ended) => {
         // the operator reconnected or ended while the record was being read
         if (gen !== retryGenRef.current || stoppedRef.current) return;
-        const reason = ended === null || ended === 'refused' ? null : ended.reason;
+        const recorded = ended === null || ended === 'refused' ? null : ended;
+        const reason = recorded?.reason ?? null;
         const previous = lastMachineFailureRef.current;
         lastMachineFailureRef.current = reason;
         // a kick of this user stops a page that missed its bye, already between sessions
@@ -579,6 +591,8 @@ export function useSwoopSession(
         setRestarting(false);
         setStall({ recovery: 'none' });
         setRefusal(reason);
+        // only the machine's own end carries a detail: a kick or a removal is written without one
+        setEndDetail(recorded?.detail ?? null);
         setError(why);
         setState('error');
       });
@@ -924,6 +938,7 @@ export function useSwoopSession(
       setState('authorizing');
       setError(null);
       setRefusal(null);
+      setEndDetail(null);
 
       const identity = await createSwoopIdentity();
       if (disposed) return;
@@ -967,6 +982,7 @@ export function useSwoopSession(
           if (disposed || connected || settling || ended === null || ended === 'refused') return;
           const reason = ended.reason;
           if (!MACHINE_ENDS.has(reason)) return;
+          setEndDetail(ended.detail);
           const copy = machineFailureCopy(reason);
           if (copy !== null && machineFailureStops(reason, lastMachineFailureRef.current)) {
             // final, as it is when a retry falls due on it: said now, with no countdown first
@@ -1440,5 +1456,5 @@ export function useSwoopSession(
     [stepUpRequired, mfaFactors, submitProof, cancel, stepUpCancelled],
   );
 
-  return { state, error, refusal, stats, session, videoRef, canvasRef, stageRef, stepUp, end, reconnect, retryIn, noPath, restarting, signedOut };
+  return { state, error, refusal, endDetail, stats, session, videoRef, canvasRef, stageRef, stepUp, end, reconnect, retryIn, noPath, restarting, signedOut };
 }

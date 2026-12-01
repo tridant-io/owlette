@@ -125,18 +125,20 @@ def test_session_requested_calls_ensure_streamer_once(manager):
     assert 'sid-abc' in result
 
 
-def test_kill_with_sid_calls_kill_once_with_a_reason_naming_the_sid(manager):
+def test_kill_with_sid_calls_kill_once_for_that_sid(manager):
     result = _handle_swoop_kill(
         envelope('swoop_kill', sid='sid-abc'), 'cmd-1', _Service(manager)
     )
     assert len(manager.method_calls) == 1
     (name, args, kwargs), = manager.method_calls
     assert name == 'kill'
-    reason, = args
-    assert 'swoop_kill' in reason and 'sid-abc' in reason
+    # the reason is the session record's end reason, a code the events route
+    # accepts: prose there costs the whole audit batch a 400.
+    assert args == ('kill',)
     # the manager ends that session and no other.
     assert kwargs == {'sid': 'sid-abc'}
     assert not result.startswith('Error:')
+    assert 'sid-abc' in result
 
 
 def test_kill_without_sid_still_calls_kill_once(manager):
@@ -145,8 +147,7 @@ def test_kill_without_sid_still_calls_kill_once(manager):
     assert len(manager.method_calls) == 1
     (name, args, kwargs), = manager.method_calls
     assert name == 'kill'
-    reason, = args
-    assert 'swoop_kill' in reason and 'sid=' not in reason
+    assert args == ('kill',)
     assert kwargs == {'sid': None}
     assert not result.startswith('Error:')
 

@@ -51,7 +51,26 @@ describe('every tool has a schema', () => {
 
   it('a parameter no definition names is refused', () => {
     expect(toolParamRefusal('get_system_info', { verbose: true })).toContain('verbose');
+    expect(toolParamRefusal('get_display_modes', { display_id: 'a' })).toContain('display_id');
     expect(toolParamRefusal('get_event_logs', { log_name: 'System', ComputerName: 'x' })).toContain('ComputerName');
+  });
+
+  it('the tool that applied a layout nobody could keep is gone', () => {
+    expect(toolParamRefusal('apply_display_topology', { layout: { monitors: [] } })).toContain('unknown tool');
+  });
+
+  it.each([
+    ['no displays', {}],
+    ['an empty list', { displays: [] }],
+    ['more than sixteen', { displays: Array.from({ length: 17 }, (_, i) => ({ display_id: `d${i}`, scale_pct: 100 })) }],
+    ['an entry with no display id', { displays: [{ width: 1280, height: 720 }] }],
+    ['a field the tool does not take', { displays: [{ display_id: 'a', rotation: 90 }] }],
+    ['a width that is not a number', { displays: [{ display_id: 'a', width: '1280', height: 720 }] }],
+    ['a fractional width', { displays: [{ display_id: 'a', width: 1280.5, height: 720 }] }],
+    ['a refresh rate of zero', { displays: [{ display_id: 'a', refresh_hz: 0 }] }],
+    ['a display id that runs over a line', { displays: [{ display_id: 'a\nb', scale_pct: 100 }] }],
+  ])('set_display_modes refuses %s', (_label, params) => {
+    expect(toolParamRefusal('set_display_modes', params)).not.toBeNull();
   });
 
   it('a value that is not an object is refused', () => {
@@ -157,7 +176,9 @@ describe('still allowed', () => {
     ['capture_screenshot', { monitor: 0 }],
     ['reboot_machine', { when: 'after_active_hours' }],
     ['get_display_layout', {}],
-    ['apply_display_topology', { layout: { monitors: [{ id: 'm' }] } }],
+    ['get_display_modes', {}],
+    ['set_display_modes', { displays: [{ display_id: '1d7d7cc72281ed07', width: 1280, height: 720, refresh_hz: 59.94, scale_pct: 125 }] }],
+    ['set_display_modes', { displays: [{ display_id: 'a', scale_pct: 150 }, { display_id: 'b', refresh_hz: 120 }] }],
   ];
 
   it.each(legit)('%s %j', (tool, params) => {

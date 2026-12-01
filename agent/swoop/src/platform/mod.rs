@@ -17,14 +17,14 @@ pub mod macos;
 use macos as imp;
 
 // linux gets its own plan; until then it compiles, and says so at run time.
-// macos borrows three names from it: `painted_pointer`, `process` and
-// `DesktopWatcher`.
+// macos borrows four names from it: `adapter_vendor`, `painted_pointer`,
+// `process` and `DesktopWatcher`.
 #[cfg(not(windows))]
 pub mod unsupported;
 #[cfg(not(any(windows, target_os = "macos")))]
 use unsupported as imp;
 
 pub use imp::{
-    clock, dpi_for_rect, enumerate_outputs, painted_pointer, process, CaptureSource,
-    DesktopWatcher, Downscaler, InputInjector, ScaleError,
+    adapter_vendor, clock, dpi_for_rect, enumerate_outputs, painted_pointer, process,
+    CaptureSource, DesktopWatcher, Downscaler, InputInjector, ScaleError,
 };

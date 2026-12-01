@@ -1075,16 +1075,22 @@ fn offers_swoop_kill(view: &TrayView) -> bool {
   cfg!(windows) && view.swoop.is_some()
 }
 
+/// the row counts people and control is something some of them hold: one
+/// person in control is one person, not a viewer plus a controller.
 fn swoop_line(viewers: u64, controllers: u64) -> String {
   if viewers == 0 {
     // Capture running with nobody counted: say the part that matters.
     return "swoop: capture active".to_string();
   }
-  let noun = if viewers == 1 { "viewer" } else { "viewers" };
-  if controllers > 0 {
-    format!("swoop: {viewers} {noun} watching, {controllers} in control")
+  let people = if viewers == 1 {
+    "1 person".to_string()
   } else {
-    format!("swoop: {viewers} {noun} watching")
+    format!("{viewers} people")
+  };
+  match controllers.min(viewers) {
+    0 => format!("swoop: {people} watching"),
+    all if all == viewers => format!("swoop: {people} in control"),
+    some => format!("swoop: {people}, {some} in control"),
   }
 }
 
@@ -1272,19 +1278,59 @@ fn build_menu(app: &AppHandle, view: &TrayView) -> tauri::Result<TrayMenu> {
   })
 }
 
+/// windows keeps 127 utf-16 units of a tray tooltip (szTip, 128 with the nul)
+/// and drops the rest mid-word. macos shows any length and tray-icon's linux
+/// tooltip is a no-op, so one cap serves every platform.
+const TOOLTIP_MAX_UTF16: usize = 127;
+
 fn tooltip(install_root: &Path, view: &TrayView) -> String {
-  let mut text = format!(
-    "owlette v{}\nhostname: {}\n{}\n{}",
-    agent_version(install_root),
-    hostname(),
-    view.service,
-    view.status
-  );
+  tooltip_text(&agent_version(install_root), &hostname(), view)
+}
+
+/// the menu's status rows with version and hostname on one line. each line
+/// ends in its variable part, so a text over the cap loses the end of its
+/// longest line, a long hostname or site name, and the swoop row stays whole.
+fn tooltip_text(version: &str, host: &str, view: &TrayView) -> String {
+  let mut lines = vec![
+    format!("owlette {version} · {host}"),
+    view.service.clone(),
+    view.status.clone(),
+  ];
   if let Some(swoop) = &view.swoop {
-    text.push('\n');
-    text.push_str(&swoop.line);
+    lines.push(swoop.line.clone());
   }
-  text
+  while lines.iter().map(|line| utf16_len(line)).sum::<usize>() + lines.len() - 1
+    > TOOLTIP_MAX_UTF16
+  {
+    let longest = lines
+      .iter_mut()
+      .max_by_key(|line| utf16_len(line))
+      .expect("the tooltip has lines");
+    let shorter = utf16_len(longest) - 1;
+    *longest = shorten(longest, shorter);
+  }
+  lines.join("\n")
+}
+
+fn utf16_len(text: &str) -> usize {
+  text.encode_utf16().count()
+}
+
+/// `text`, which is longer than `limit` utf-16 units, cut on a char boundary
+/// to fit `limit` with the ellipsis. dots go too: a site name past 40
+/// characters already ends in the menu row's "...".
+fn shorten(text: &str, limit: usize) -> String {
+  let mut kept = String::new();
+  let mut units = '…'.len_utf16();
+  for ch in text.chars() {
+    units += ch.len_utf16();
+    if units > limit {
+      break;
+    }
+    kept.push(ch);
+  }
+  let kept = kept.trim_end_matches(|ch: char| ch.is_whitespace() || ch == '.');
+  format!("{kept}…")
 }
 
 /// Version of the agent this app sits alongside — that, not this crate's, is
@@ -1300,10 +1346,12 @@ fn agent_version(install_root: &Path) -> String {
 
 /// The machine's name as the fleet records it, by the agent's
 /// `shared_utils.get_hostname` rule so the tray and the machine card agree:
-/// `COMPUTERNAME` on Windows, a Mac's LocalHostName (`TEC-MBA`), and the
-/// kernel's hostname on Linux and as a Mac's fallback, without a Mac's `.local`
-/// suffix. A launchd or systemd child has no `HOSTNAME` in its environment and
-/// macOS has no `/etc/hostname`, so those are fallbacks only.
+/// the DNS host name on Windows (`socket.gethostname()`), a Mac's
+/// LocalHostName (`TEC-MBA`), and the kernel's hostname on Linux and as a
+/// Mac's fallback, without a Mac's `.local` suffix. `COMPUTERNAME` is the
+/// NetBIOS name, cut to 15 characters, so it is only a fallback; so are
+/// `HOSTNAME` and `/etc/hostname`, since a launchd or systemd child has no
+/// `HOSTNAME` in its environment and macOS has no `/etc/hostname`.
 pub(crate) fn hostname() -> String {
   let from_env = if cfg!(windows) {
     "COMPUTERNAME"
@@ -1311,6 +1359,10 @@ pub(crate) fn hostname() -> String {
     "HOSTNAME"
   };
   let mac = cfg!(target_os = "macos");
+  #[cfg(windows)]
+  if let Some(name) = dns_hostname() {
+    return name;
+  }
   #[cfg(target_os = "macos")]
   if let Some(name) = mac_local_hostname() {
     return name;
@@ -1346,6 +1398,32 @@ fn identity_name(name: &str, mac: bool) -> &str {
     Some(tail) if mac && cut > 0 && tail.eq_ignore_ascii_case(SUFFIX) => &name[..cut],
     _ => name,
   }
+}
+
+/// the physical dns host name, the one cpython's `socket.gethostname()` asks
+/// windows for: a 17-character name in full, where `COMPUTERNAME` stops at 15.
+#[cfg(windows)]
+fn dns_hostname() -> Option<String> {
+  use windows::Win32::System::SystemInformation::{
+    ComputerNamePhysicalDnsHostname, GetComputerNameExW,
+  };
+  // a windows dns host name is at most 63 characters
+  let mut buffer = [0u16; 256];
+  let mut length = buffer.len() as u32;
+  // SAFETY: `buffer` outlives the call and `length` describes its capacity;
+  // on success the call sets it to the units written, without the nul.
+  unsafe {
+    GetComputerNameExW(
+      ComputerNamePhysicalDnsHostname,
+      Some(windows::core::PWSTR(buffer.as_mut_ptr())),
+      &mut length,
+    )
+  }
+  .ok()?;
+  let name = String::from_utf16_lossy(&buffer[..length as usize])
+    .trim()
+    .to_string();
+  (!name.is_empty()).then_some(name)
 }
 
 /// The name a Mac keeps unique on its LAN; the kernel hostname is whatever the
@@ -1591,6 +1669,23 @@ mod tests {
     let local = mac_local_hostname().expect("a mac has a LocalHostName");
     assert_eq!(hostname(), local);
     assert!(!local.contains('.'), "{local}");
+  }
+
+  /// `COMPUTERNAME` is the netbios name, cut to 15 characters: a prod machine's
+  /// tray read TEC-CONTROL-SPA (names changed) for the TEC-CONTROL-SPARE the
+  /// dashboard shows, since the agent names a machine by its dns host name.
+  #[cfg(windows)]
+  #[test]
+  fn a_windows_machine_is_named_by_its_dns_host_name_not_computername() {
+    let saved = std::env::var_os("COMPUTERNAME");
+    std::env::set_var("COMPUTERNAME", "TEC-CONTROL-SPA");
+    let name = hostname();
+    match saved {
+      Some(value) => std::env::set_var("COMPUTERNAME", value),
+      None => std::env::remove_var("COMPUTERNAME"),
+    }
+    assert_ne!(name, "TEC-CONTROL-SPA");
+    assert_eq!(name, dns_hostname().expect("windows has a dns host name"));
   }
 
   /// The agent's rule, so the menu and the machine card show one name.
@@ -2358,14 +2453,46 @@ mod tests {
   #[test]
   fn a_live_session_names_who_is_watching() {
     let view = swoop_view(&swoop_doc(true, 2, 1, "tray"), RUNNING).expect("a swoop row");
-    assert_eq!(view.line, "swoop: 2 viewers watching, 1 in control");
+    assert_eq!(view.line, "swoop: 2 people, 1 in control");
     assert_eq!(view.since, 1_786_680_000);
   }
 
   #[test]
-  fn one_viewer_reads_as_one_viewer() {
-    let view = swoop_view(&swoop_doc(true, 1, 0, "none"), RUNNING).expect("a swoop row");
-    assert_eq!(view.line, "swoop: 1 viewer watching");
+  fn capture_with_nobody_counted_says_capture() {
+    assert_eq!(swoop_line(0, 0), "swoop: capture active");
+  }
+
+  #[test]
+  fn one_person_watching_reads_as_one_person() {
+    assert_eq!(swoop_line(1, 0), "swoop: 1 person watching");
+  }
+
+  /// the owner's tray read "1 viewer watching, 1 in control": two people, when
+  /// it was one person holding control
+  #[test]
+  fn one_person_in_control_is_one_person() {
+    assert_eq!(swoop_line(1, 1), "swoop: 1 person in control");
+  }
+
+  #[test]
+  fn several_people_watching() {
+    assert_eq!(swoop_line(3, 0), "swoop: 3 people watching");
+  }
+
+  #[test]
+  fn several_people_all_in_control() {
+    assert_eq!(swoop_line(2, 2), "swoop: 2 people in control");
+  }
+
+  #[test]
+  fn several_people_some_in_control() {
+    assert_eq!(swoop_line(3, 1), "swoop: 3 people, 1 in control");
+  }
+
+  #[test]
+  fn more_in_control_than_watching_reads_as_all_in_control() {
+    assert_eq!(swoop_line(1, 2), "swoop: 1 person in control");
+    assert_eq!(swoop_line(2, 5), "swoop: 2 people in control");
   }
 
   #[test]
@@ -2419,10 +2546,103 @@ mod tests {
       swoop: swoop_view(&swoop_doc(true, 1, 1, "tray"), RUNNING),
       start_on_login: false,
     };
-    assert!(tooltip(&dir, &view).ends_with("swoop: 1 viewer watching, 1 in control"));
+    assert!(tooltip(&dir, &view).ends_with("\nswoop: 1 person in control"));
 
     view.swoop = None;
-    assert!(tooltip(&dir, &view).ends_with("status: connected to TEC"));
+    assert!(tooltip(&dir, &view).ends_with("\nstatus: connected to TEC"));
+  }
+
+  fn connected_view(site: &str, swoop: Option<SwoopView>) -> TrayView {
+    TrayView {
+      code: StatusCode::Normal,
+      service: "service: running".to_string(),
+      status: format!("status: connected to {site}"),
+      health: None,
+      swoop,
+      start_on_login: false,
+    }
+  }
+
+  /// a prod machine's tooltip, names changed to ones of the same length: 135
+  /// units, which windows cut to "1 in c"
+  #[test]
+  fn the_owners_tooltip_fits_and_reads_whole() {
+    let swoop = swoop_view(&swoop_doc(true, 1, 1, "tray"), RUNNING);
+    let text = tooltip_text(
+      "4.2.12",
+      "TEC-CONTROL-SPARE",
+      &connected_view("TEC Main Floor", swoop),
+    );
+    assert_eq!(
+      text,
+      "owlette 4.2.12 · TEC-CONTROL-SPARE\nservice: running\nstatus: connected to TEC Main Floor\nswoop: 1 person in control"
+    );
+    let units = utf16_len(&text);
+    assert!(units <= TOOLTIP_MAX_UTF16, "{units}");
+  }
+
+  /// a long site name and the longest dns label still fit, and the cut lands on
+  /// the names, never on the swoop row windows would otherwise chop
+  #[test]
+  fn long_names_are_cut_to_fit_and_the_tooltip_ends_whole() {
+    let host = "h".repeat(63);
+    let site = "s".repeat(60);
+    let swoop = swoop_view(&swoop_doc(true, 3, 1, "tray"), RUNNING);
+    let text = tooltip_text("4.2.12", &host, &connected_view(&site, swoop));
+
+    let units = utf16_len(&text);
+    assert!(units <= TOOLTIP_MAX_UTF16, "{units}");
+    let lines: Vec<&str> = text.lines().collect();
+    let [name, service, status, swoop] = lines[..] else {
+      panic!("four lines: {text}");
+    };
+    assert!(name.starts_with("owlette 4.2.12 · hhh"), "{name}");
+    assert!(name.ends_with('…'), "{name}");
+    assert_eq!(service, "service: running");
+    assert!(status.starts_with("status: connected to sss"), "{status}");
+    assert!(status.ends_with('…'), "{status}");
+    assert_eq!(swoop, "swoop: 3 people, 1 in control");
+  }
+
+  /// windows counts utf-16 units, so a name outside the basic plane costs two
+  /// a piece, and a cut never splits one
+  #[test]
+  fn the_cap_counts_utf16_units_not_chars() {
+    let site = "🦉".repeat(60);
+    let text = tooltip_text("4.2.12", "TEC-A4D", &connected_view(&site, None));
+    let units = utf16_len(&text);
+    assert!(units <= TOOLTIP_MAX_UTF16, "{units}");
+    let status = text.lines().nth(2).expect("a status line");
+    assert!(status.starts_with("status: connected to 🦉"), "{status}");
+    assert!(status.ends_with('…'), "{status}");
+  }
+
+  /// the status row already ends a site name past 40 characters in "...", so
+  /// a cut there must not read "..…"
+  #[test]
+  fn a_cut_into_the_rows_own_ellipsis_ends_in_one() {
+    let data = json!({
+      "service": { "running": true },
+      "firebase": {
+        "enabled": true, "connected": true,
+        "site_id": "hq", "site_name": "x".repeat(45)
+      },
+      "health": { "status": "ok" }
+    });
+    let status = determine_status(&fresh(data), RUNNING);
+    let view = TrayView {
+      code: status.code,
+      service: status.service,
+      status: status.status,
+      health: None,
+      swoop: swoop_view(&swoop_doc(true, 1, 0, "tray"), RUNNING),
+      start_on_login: false,
+    };
+    let text = tooltip_text("4.2.12", "TEC-A4D", &view);
+    let units = utf16_len(&text);
+    assert!(units <= TOOLTIP_MAX_UTF16, "{units}");
+    let row = text.lines().nth(2).expect("a status line");
+    assert_eq!(row, format!("status: connected to {}…", "x".repeat(37)));
   }
 
   /// the kill item comes and goes with the swoop row, so it is offered exactly

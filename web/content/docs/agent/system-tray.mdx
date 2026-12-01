@@ -35,7 +35,7 @@ a live cloud connection outranks a failed health probe: a `network_error` record
 
 on Windows and Linux the warm center and dark rim keep the icon legible on light and dark bars alike; on macOS the template glyph follows the menu bar's own appearance.
 
-hovering the icon on Windows shows a tooltip with the same lines as the top of the menu below.
+hovering the icon on Windows shows a tooltip with the status rows from the top of the menu below, the version and hostname on one line. Windows shows at most 127 characters, so a long hostname or site name is shortened with … to fit.
 
 ---
 
@@ -48,10 +48,10 @@ the rows above the separator are read-only status, apart from the swoop kill on 
 | menu item | description |
 |-----------|-------------|
 | **owlette v&lt;version&gt;** | version of the *agent* installed on this machine |
-| **hostname: &lt;host&gt;** | the machine's name as the dashboard shows it: `COMPUTERNAME` on Windows, the local network name on macOS (System Settings, General, Sharing), the kernel's hostname on Linux |
+| **hostname: &lt;host&gt;** | the machine's name as the dashboard shows it: the full computer name on Windows (`COMPUTERNAME` stops at 15 characters), the local network name on macOS (System Settings, General, Sharing), the kernel's hostname on Linux |
 | **service: &lt;state&gt;** | whether the service is `running`, `stopped`, or in `error` |
 | **status: &lt;cloud status&gt;** | whether the service is reaching owlette — `connected to <site>`, `disconnected from <site>`, `disabled`, `starting`, `not responding`, or a health probe's error code. a further row appears under it when a health probe has something to report |
-| **swoop: &lt;who&gt;** | only while a [swoop](/docs/dashboard/swoop) session is capturing this screen: `swoop: 2 viewers watching, 1 in control`, or `swoop: 1 viewer watching` with nobody in control. it disappears when the capture stops, and the tooltip carries the same line |
+| **swoop: &lt;who&gt;** | only while a [swoop](/docs/dashboard/swoop) session is capturing this screen: `swoop: 3 people, 1 in control`, `swoop: 1 person in control`, or `swoop: 2 people watching` with nobody in control. it disappears when the capture stops, and the tooltip carries the same line |
 | **kill all swoop sessions on this machine** | Windows only, under the swoop row while it is there: ends every swoop session on this machine within a second, with no administrator prompt. unlike a [kill](/docs/dashboard/swoop#ending-and-killing) from the dashboard it closes no second-factor window |
 | **swoop** | open [owlette swoop](/docs/dashboard/swoop#owlette-swoop), the swoop viewer app, on the machine picker of the dashboard this machine is paired with. greyed out when owlette swoop is not installed |
 | **open owlette** | open the desktop app's window |

@@ -4,8 +4,8 @@
 //! anything, with a log line that names the OS. Nothing here captures, scales
 //! or injects. The capture source and the scaler are uninhabited: `open` is the
 //! only way to one and it always refuses, so no method on either is reachable.
-//! macOS borrows three names from here: `painted_pointer`, `process` and
-//! `DesktopWatcher`.
+//! macOS borrows four names from here: `adapter_vendor`, `painted_pointer`,
+//! `process` and `DesktopWatcher`.
 
 use std::convert::Infallible;
 use std::env::consts::OS;
@@ -19,6 +19,11 @@ use crate::ipc::Exit;
 pub fn enumerate_outputs() -> anyhow::Result<Vec<OutputInfo>> {
     ::log::error!("swoop: capture is not built for {OS} yet");
     Ok(Vec::new())
+}
+
+/// Only Windows has a rung an adapter rules out (`select::serves`).
+pub fn adapter_vendor(_device_name: &str) -> Option<u32> {
+    None
 }
 
 pub fn dpi_for_rect(_rect: &Rect) -> u32 {

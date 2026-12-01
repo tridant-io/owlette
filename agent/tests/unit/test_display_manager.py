@@ -681,15 +681,15 @@ class TestEnumerateModes:
                             lambda name: list(modes_by_gdi.get(name, [])))
 
         cat = dm._build_display_modes_catalogue()
-        assert cat['schemaVersion'] == dm.SCHEMA_VERSION
+        assert cat['schemaVersion'] == dm.MODES_CATALOGUE_VERSION
         assert cat['signatureHash'] == 'deadbeef' * 4
         assert len(cat['byEdidHash']) == 2, 'one key per distinct edidHash'
         # Modes land under their monitor's edidHash — spot-check the counts.
         counts = sorted(len(info['modes']) for info in cat['byEdidHash'].values())
         assert counts == [1, 2]
-        # Every entry carries the full DPI scale table.
+        # No scale is claimed for a source whose range windows would not give.
         for info in cat['byEdidHash'].values():
-            assert info['dpiScales'] == list(dm._DPI_SCALE_TABLE)
+            assert info['dpiScales'] == []
 
     def test_catalogue_tolerates_empty_modes(self, monkeypatch):
         # EnumDisplaySettings returning nothing must still yield the edidHash with
@@ -725,7 +725,7 @@ class TestEnumerateModes:
         assert len(cat['byEdidHash']) == 1
         only_entry = next(iter(cat['byEdidHash'].values()))
         assert only_entry['modes'] == []
-        assert only_entry['dpiScales'] == list(dm._DPI_SCALE_TABLE)
+        assert only_entry['dpiScales'] == []
 
     def test_catalogue_surfaces_enumeration_failed(self, monkeypatch):
         # enumerationFailed short-circuits to an empty byEdidHash with the flag set;
@@ -741,6 +741,106 @@ class TestEnumerateModes:
         cat = dm._build_display_modes_catalogue()
         assert cat['enumerationFailed'] is True
         assert cat['byEdidHash'] == {}
+
+    def _one_panel(self, monkeypatch, rotation, modes):
+        """A catalogue over one active path at ``rotation`` offering ``modes``."""
+        monkeypatch.setattr(dm, 'build_display_profile', lambda: {
+            'schemaVersion': dm.SCHEMA_VERSION,
+            'signatureHash': 'a' * 32,
+            'capturedAt': 1_700_000_000,
+            'monitors': [],
+            'mosaicActive': False,
+            'enumerationFailed': False,
+        })
+        p = MagicMock()
+        p.flags = dm.DISPLAYCONFIG_PATH_ACTIVE
+        p.sourceInfo.adapterId = 'A'
+        p.sourceInfo.id = 0
+        p.targetInfo.adapterId = 'A'
+        p.targetInfo.id = 7
+        p.targetInfo.rotation = rotation
+        monkeypatch.setattr(dm, '_query_active_paths_safe', lambda: ([p], []))
+        info = MagicMock()
+        info.flags.bits.edidIdsValid = 1
+        info.edidManufactureId = 0x1077
+        info.edidProductCodeId = 7
+        info.monitorDevicePath = r'\\?\DISPLAY#DEL#5&abc&0&UID7#{x}'
+        monkeypatch.setattr(dm, '_get_target_device_name', lambda *a, **kw: info)
+        monkeypatch.setattr(dm, '_get_source_device_name', lambda *a, **kw: r'\\.\DISPLAY1')
+        monkeypatch.setattr(dm, '_enum_modes_for_monitor', lambda name: list(modes))
+        return next(iter(dm._build_display_modes_catalogue()['byEdidHash'].values()))
+
+    @pytest.mark.parametrize('rotation', [
+        dm.DISPLAYCONFIG_ROTATION_ROTATE90, dm.DISPLAYCONFIG_ROTATION_ROTATE270,
+    ])
+    def test_catalogue_lists_a_rotated_panels_modes_in_its_own_orientation(
+        self, monkeypatch, rotation,
+    ):
+        # windows enumerates a rotated display's modes already turned (2160x3840)
+        # while the profile reports its resolution unturned (3840x2160). a mode
+        # picked from the list has to be one the profile's resolution can equal.
+        entry = self._one_panel(monkeypatch, rotation, [
+            {'w': 2160, 'h': 3840, 'hz': 60}, {'w': 1080, 'h': 1920, 'hz': 60},
+        ])
+        assert entry['modes'] == [
+            {'w': 3840, 'h': 2160, 'hz': 60}, {'w': 1920, 'h': 1080, 'hz': 60},
+        ]
+
+    @pytest.mark.parametrize('rotation', [
+        dm.DISPLAYCONFIG_ROTATION_IDENTITY, dm.DISPLAYCONFIG_ROTATION_ROTATE180,
+    ])
+    def test_catalogue_leaves_an_unturned_panels_modes_alone(self, monkeypatch, rotation):
+        entry = self._one_panel(monkeypatch, rotation, [{'w': 3840, 'h': 2160, 'hz': 60}])
+        assert entry['modes'] == [{'w': 3840, 'h': 2160, 'hz': 60}]
+
+    def test_catalogue_offers_only_the_scales_windows_offers_that_display(self, monkeypatch):
+        monkeypatch.setattr(dm, '_get_dpi_scales', lambda *a, **kw: ([100, 125, 150], 125))
+        entry = self._one_panel(
+            monkeypatch, dm.DISPLAYCONFIG_ROTATION_IDENTITY, [{'w': 1920, 'h': 1080, 'hz': 60}],
+        )
+        assert entry['dpiScales'] == [100, 125, 150]
+        assert entry['recommendedDpiScale'] == 125
+
+    def test_catalogue_claims_no_scale_it_could_not_read(self, monkeypatch):
+        entry = self._one_panel(
+            monkeypatch, dm.DISPLAYCONFIG_ROTATION_IDENTITY, [{'w': 1920, 'h': 1080, 'hz': 60}],
+        )
+        assert entry['dpiScales'] == []
+        assert 'recommendedDpiScale' not in entry
+
+    @pytest.mark.parametrize('min_rel,max_rel,scales,recommended', [
+        # a 4k panel windows recommends 200% for: four steps down, four up
+        (-4, 4, [100, 125, 150, 175, 200, 225, 250, 300, 350], 200),
+        # a 1080p panel: 100% recommended, 175% the most windows offers
+        (0, 3, [100, 125, 150, 175], 100),
+        (0, 0, [100], 100),
+    ])
+    def test_dpi_scales_offered_reads_the_relative_range(
+        self, min_rel, max_rel, scales, recommended,
+    ):
+        assert dm._dpi_scales_offered(min_rel, max_rel) == (scales, recommended)
+
+    @pytest.mark.parametrize('min_rel,max_rel', [(1, 4), (-4, 40), (-20, -18), (0, -1)])
+    def test_dpi_scales_offered_names_none_for_a_range_off_the_table(self, min_rel, max_rel):
+        assert dm._dpi_scales_offered(min_rel, max_rel) == ([], None)
+
+    def test_the_service_reads_the_catalogue_through_the_console_helper(self, monkeypatch):
+        monkeypatch.setattr(dm, '_is_session_0', lambda: True)
+        monkeypatch.setattr(dm, 'enumerate_modes_via_user_session',
+                            lambda: {'ok': True, 'byEdidHash': {'x': {}}})
+        monkeypatch.setattr(dm, '_build_display_modes_catalogue',
+                            lambda: pytest.fail('session 0 cannot read ccd itself'))
+        assert dm.display_modes_catalogue() == {'ok': True, 'byEdidHash': {'x': {}}}
+
+    def test_a_process_in_the_console_session_reads_the_catalogue_itself(self, monkeypatch):
+        monkeypatch.setattr(dm, '_is_session_0', lambda: False)
+        monkeypatch.setattr(dm, 'enumerate_modes_via_user_session',
+                            lambda: pytest.fail('no helper needed in the console session'))
+        monkeypatch.setattr(dm, '_build_display_modes_catalogue',
+                            lambda: {'byEdidHash': {'y': {}}, 'signatureHash': 's'})
+        assert dm.display_modes_catalogue() == {
+            'ok': True, 'byEdidHash': {'y': {}}, 'signatureHash': 's',
+        }
 
 
 
@@ -1917,71 +2017,32 @@ class TestIndirectDisplayFilter:
         monitors = dm._enumerate_monitors_ccd()
         assert [m['targetId'] for m in monitors] == [200]
 
+    @pytest.mark.parametrize('output_tech,builtin', [
+        (dm._OUTPUT_TECH_DP_EMBEDDED, True),   # most laptop panels; reads 'dp'
+        (dm._OUTPUT_TECH_LVDS, True),
+        (dm._OUTPUT_TECH_UDI_EMBEDDED, True),
+        (dm._OUTPUT_TECH_INTERNAL, True),
+        (dm._OUTPUT_TECH_DP_EXTERNAL, False),
+        (dm._OUTPUT_TECH_HDMI, False),
+    ])
+    def test_a_machines_own_panel_is_marked_builtin(self, monkeypatch, output_tech, builtin):
+        path = self._stub_path(source_id=0, target_id=100, output_tech=output_tech)
+        monkeypatch.setattr(dm, '_query_active_paths', lambda: ([path], [self._stub_mode(0)]))
+        monkeypatch.setattr(dm, '_get_target_device_name',
+                            lambda adapter, tid: self._stub_device_name(tid))
+        monkeypatch.setattr(dm, '_get_dpi_scale_percent', lambda *a, **kw: 100)
+        monkeypatch.setattr(dm, '_luid_to_str', lambda luid: str(luid))
 
-# Display alert dispatch: the log write and the alert POST are two sinks, not one.
-# `send_display_alert` had zero call sites from v2.11.0 onward, which left every routed
-# display email and webhook dormant fleet-wide.
+        (monitor,) = dm._enumerate_monitors_ccd()
+
+        assert monitor['builtin'] is builtin
 
 
-class TestEmitAuditAlertDispatch:
-    """`_emit_audit` must reach BOTH sinks: `log_event` (dashboard feed + talon log
-    bridge) and `send_display_alert` (email + webhook routing)."""
+def test_the_audit_emitter_is_the_one_display_tools_shares_with_the_mac():
+    # its own tests are in test_display_tools.py, which runs on every platform
+    import display_tools
 
-    def test_emits_log_and_alert(self):
-        fb = MagicMock()
-        dm._emit_audit(
-            fb, 'display_apply_failed', 'warning', 'validate rejected',
-            {'eventType': 'display_apply_failed', 'error': 'boom'},
-        )
-
-        fb.log_event.assert_called_once_with(
-            action='display_apply_failed',
-            level='warning',
-            details='validate rejected',
-            extra_fields={'eventType': 'display_apply_failed', 'error': 'boom'},
-        )
-        fb.send_display_alert.assert_called_once_with(
-            'display_apply_failed',
-            {
-                'details': 'validate rejected',
-                'eventType': 'display_apply_failed',
-                'error': 'boom',
-            },
-        )
-
-    def test_extras_win_over_the_merged_details_key(self):
-        # `details` is merged in for webhook rendering, but an explicit extras key is
-        # the caller's intent and must not be clobbered.
-        fb = MagicMock()
-        dm._emit_audit(
-            fb, 'display_sync_lost', 'warning', 'positional detail',
-            {'details': 'explicit detail'},
-        )
-        assert fb.send_display_alert.call_args[0][1]['details'] == 'explicit detail'
-
-    def test_no_extras_still_sends_details(self):
-        fb = MagicMock()
-        dm._emit_audit(fb, 'display_monitor_removed', 'critical', 'panel gone')
-        fb.send_display_alert.assert_called_once_with(
-            'display_monitor_removed', {'details': 'panel gone'},
-        )
-
-    def test_none_client_is_a_no_op(self):
-        # The user-session helper runs display_manager without a firebase client.
-        dm._emit_audit(None, 'display_apply_failed', 'warning', 'x', {})
-
-    def test_alert_failure_does_not_break_the_caller(self):
-        fb = MagicMock()
-        fb.send_display_alert.side_effect = RuntimeError('no thread for you')
-        dm._emit_audit(fb, 'display_drift', 'warning', 'drifted', {})
-        fb.log_event.assert_called_once()
-
-    def test_log_failure_still_sends_the_alert(self):
-        # A Firestore write failure must not swallow the alert — the sinks fail apart.
-        fb = MagicMock()
-        fb.log_event.side_effect = RuntimeError('firestore down')
-        dm._emit_audit(fb, 'display_auto_revert_fired', 'error', 'reverted', {})
-        fb.send_display_alert.assert_called_once()
+    assert dm._emit_audit is display_tools.emit_audit
 
 
 class TestEmitDisplayEventAlertDispatch:
@@ -2124,3 +2185,14 @@ class TestIpcDirAcl:
             'sid:S-1-5-18', 'sid:S-1-5-32-544', 'sid:console',
         ]
         ws.SetNamedSecurityInfo.assert_called_once()
+
+
+class TestSuiteGuard:
+    """conftest's autouse guard: no test changes the displays of the machine the
+    suite runs on."""
+
+    def test_the_suite_refuses_the_real_display_write_path(self):
+        with pytest.raises(AssertionError, match='_SetDisplayConfig'):
+            dm._SetDisplayConfig(0, None, 0, None, 0)
+        with pytest.raises(AssertionError, match='_spawn_user_session_helper'):
+            dm._spawn_user_session_helper(['--apply-json'], 'out.json', 1.0)

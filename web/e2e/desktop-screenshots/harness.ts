@@ -71,6 +71,8 @@ const LAYOUT_BACKUP = path.join(SESSION_DIR, 'layout.backup.json')
 const LAYOUT_ABSENT = path.join(SESSION_DIR, 'layout.absent')
 /** Parks the operator's `tray.pid` while the capture instance owns it. */
 const TRAY_PID_BACKUP = path.join(SESSION_DIR, 'tray.pid.backup')
+/** the pid the harness last wrote into `tray.pid`, to tell it from a respawned tray's. */
+const TRAY_PID_CLAIMED = path.join(SESSION_DIR, 'tray.pid.claimed')
 
 const SCRATCH_PROGRAMDATA = path.join(SESSION_DIR, 'programdata')
 export const SCRATCH_ROOT = path.join(SCRATCH_PROGRAMDATA, 'Owlette')
@@ -157,7 +159,7 @@ export function listDesktopPids(): number[] {
  * name a live process, and our instance publishes into the *scratch* tree — so
  * without this the service races us for the single-instance lock all session and
  * leaves a dead notification-area icon behind. {@link releaseTrayPid} restores
- * the old contents verbatim.
+ * the old contents while the file still holds the capture pid.
  */
 function claimTrayPid(pid: number): void {
   fs.mkdirSync(SESSION_DIR, { recursive: true })
@@ -167,20 +169,42 @@ function claimTrayPid(pid: number): void {
   try {
     fs.mkdirSync(path.dirname(TRAY_PID_FILE), { recursive: true })
     fs.writeFileSync(TRAY_PID_FILE, String(pid))
+    fs.writeFileSync(TRAY_PID_CLAIMED, String(pid))
   } catch {
     // Not fatal — the service keeps topping the tray up and the launch retry
     // already tolerates that.
   }
 }
 
+/**
+ * restore only over the pid the harness wrote. anything else is the tray the
+ * service respawned after the capture instance stopped, and putting the backed-up
+ * (dead) pid over it makes the service launch a duplicate tray every 30 s.
+ */
+export function shouldRestoreTrayPid(current: string | null, claimed: string | null): boolean {
+  return current !== null && claimed !== null && current.trim() === claimed.trim()
+}
+
+function readTextOrNull(file: string): string | null {
+  try {
+    return fs.readFileSync(file, 'utf8')
+  } catch {
+    return null
+  }
+}
+
 /** Put the operator's `tray.pid` back. Safe to call when nothing was claimed. */
 export function releaseTrayPid(): void {
+  const claimed = readTextOrNull(TRAY_PID_CLAIMED)
+  fs.rmSync(TRAY_PID_CLAIMED, { force: true })
   if (!fs.existsSync(TRAY_PID_BACKUP)) return
-  try {
-    fs.copyFileSync(TRAY_PID_BACKUP, TRAY_PID_FILE)
-  } catch {
-    // The app removes this on a clean exit and the service rewrites it within
-    // 30s, so a failed restore isn't worth failing the run.
+  if (shouldRestoreTrayPid(readTextOrNull(TRAY_PID_FILE), claimed)) {
+    try {
+      fs.copyFileSync(TRAY_PID_BACKUP, TRAY_PID_FILE)
+    } catch {
+      // The app removes this on a clean exit and the service rewrites it within
+      // 30s, so a failed restore isn't worth failing the run.
+    }
   }
   fs.rmSync(TRAY_PID_BACKUP, { force: true })
 }

@@ -21,6 +21,7 @@ import {
   executeMachineCommand,
   type ExecuteMachineCommandContext,
 } from '@/lib/actions/executeMachineCommand.server';
+import { olderAgentRefusal } from '@/lib/commandStatus.server';
 import { COMMAND_POLL_INTERVAL_MS, COMMAND_TIMEOUT_MS } from '@/lib/hoot-utils.server';
 import { keyedHash, toolCallHash } from '@/lib/hoot/launchAudit.server';
 
@@ -215,7 +216,7 @@ function interpretToolCallResult(
   const result = cmdResult.result;
   if (typeof result === 'string') {
     try {
-      return JSON.parse(result);
+      return olderAgentRefusal(JSON.parse(result));
     } catch {
       return { result };
     }

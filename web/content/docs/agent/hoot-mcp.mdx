@@ -186,6 +186,7 @@ sequenceDiagram
 - the service also writes `ipc/fleet/state.json` beside it, with no secret: whether the machine is allowed, how far, on which machines and the admin link. the app reads it to follow the admin panel.
 - the service keeps the session in `C:\ProgramData\Owlette\ipc\fleet\session.json`, which the signed-in user can read and cannot change. on a Mac it is `/Library/Application Support/Owlette/ipc/fleet/session.json`, readable by owlette's own group and nobody else. the script reads it for each call and never sees the agent's own tokens.
 - when the machine is turned off in the admin panel, unpaired or shut down, the service deletes the file. a machine turned off in the admin panel is told at once, so the file is gone within seconds.
+- the script keeps the tool list in a file of the signed-in user's own, `%LOCALAPPDATA%\Owlette\hoot\tools.json` (`~/Library/Caches/Owlette/hoot/tools.json` on a Mac), so the next AI tool to start it has the tools at once. it asks the server again behind that and tells the AI tool when the list changed. a list kept for another site, machine or setting is never shown, and the file holds no secret.
 - a command reaches the other machine the way one sent from the dashboard does, so everything on the [remote commands](/docs/agent/remote-commands) page holds for it.
 
 ---

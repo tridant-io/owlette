@@ -91,7 +91,7 @@ test('episode 15 — display layouts: capture a wall, put it back', async ({ bro
     //   - `_emit_display_event` (owlette_service.py:4809-4840) JSON-serializes
     //     its payload into `details`, which is what `parseEventDetails` reads
     //     for the monitor and drift columns;
-    //   - display_manager's `_emit_audit` (display_manager.py:2307-2337) passes a
+    //   - display_tools' `emit_audit`, display_manager's `_emit_audit`, passes a
     //     PLAIN STRING for apply-failed / auto-revert, so those two rows render
     //     em-dashes in monitor + details. That is the product, not a gap here.
     // Together they cover the five the narration names: added, removed, drift,
