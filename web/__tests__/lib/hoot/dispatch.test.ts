@@ -299,6 +299,23 @@ describe('dispatchToolCallAsSystem', () => {
     });
   });
 
+  it('reads an older macOS or Linux agent\'s display layout failure as agent_lacks_tool', async () => {
+    const { db } = buildFakeDb({
+      completedResults: new Proxy({}, {
+        get: () => ({ status: 'completed', result: '{"error": "LUID size mismatch: expected 8 bytes, got 16. CCD bindings rely on the Windows x64 ABI."}' }),
+      }) as Record<string, Record<string, unknown>>,
+    });
+    const out = await dispatchToolCallAsSystem(
+      { db, siteId: SITE_ID, machineId: MACHINE_ID, chatId: CHAT_ID, eventId: EVENT_ID },
+      'get_display_layout',
+      {},
+    );
+    expect(out).toEqual({
+      error: 'agent_lacks_tool',
+      message: 'the owlette agent on this machine is older than the display tools, which run only on windows for now',
+    });
+  });
+
   it('returns an `error` envelope when the agent reports failure', async () => {
     const { db } = buildFakeDb({
       completedResults: new Proxy({}, {
