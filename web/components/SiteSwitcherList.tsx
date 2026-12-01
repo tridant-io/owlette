@@ -4,7 +4,7 @@ import { useMemo, useRef, useState, type FocusEvent, type KeyboardEvent as React
 import { Check } from 'lucide-react';
 import { highlightMatch } from '@/components/admin/sites/highlightMatch';
 import { SearchRow } from '@/components/SearchRow';
-import { Badge } from '@/components/ui/badge';
+import { Badge, badgeVariants } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { checkboxRow } from '@/components/ui/multi-select';
@@ -16,6 +16,8 @@ export const SITE_FILTER_THRESHOLD = 10;
 /** the header's menus' panel, which the site picker's popover wears too, so every site list looks alike */
 export const MENU_SURFACE =
   'border-border bg-raised dark:bg-raised/85 backdrop-blur-sm shadow-2xl shadow-elevation-shadow ring-1 ring-elevation-ring';
+
+const COUNT_BADGE = 'border border-border bg-secondary text-muted-foreground tabular-nums';
 
 const FILTER_SELECTOR = '[data-site-filter]';
 const ITEM_SELECTOR = '[data-site-item]';
@@ -87,7 +89,8 @@ export const siteFilterHostProps = {
  * query is typed, so enter always picks a match. those filters take several at
  * once: given `checkedIds`, each row is the multi-select's checkbox row with those
  * ids checked, and `full` stops an unchecked row other than `leading` being picked.
- * `counts` puts a machine count at the end of each site row that has one.
+ * `counts` puts a machine count at the end of each site row that has one, in
+ * room every row holds for it before its count lands.
  */
 export function SiteSwitcherList({
   sites,
@@ -242,11 +245,20 @@ export function SiteSwitcherList({
                 {/* the count is last, so the counts make one column whatever row holds the check */}
                 <span className="flex flex-shrink-0 items-center gap-2">
                   {current && <Check className="h-4 w-4 flex-shrink-0 text-accent-cyan" />}
-                  {count !== undefined && (
-                    <Badge className="border border-border bg-secondary text-muted-foreground tabular-nums">
-                      {count}
-                      <span className="sr-only">{count === 1 ? ' machine' : ' machines'}</span>
-                    </Badge>
+                  {counts && (
+                    // the counts land after the list shows, so each row holds a two-digit count's
+                    // room from the start: neither the row, the check nor the menu moves as they
+                    // land. a count that fails leaves its room empty. the room's digits are drawn,
+                    // not text, so a row's text is still only its name and count
+                    <span className="grid justify-items-end *:col-start-1 *:row-start-1">
+                      <span aria-hidden className={cn(badgeVariants(), COUNT_BADGE, "invisible before:content-['00']")} />
+                      {count !== undefined && (
+                        <Badge className={COUNT_BADGE}>
+                          {count}
+                          <span className="sr-only">{count === 1 ? ' machine' : ' machines'}</span>
+                        </Badge>
+                      )}
+                    </span>
                   )}
                 </span>
               </>

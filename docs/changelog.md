@@ -15,6 +15,10 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 - on a Mac, hoot, hoot mcp and the API read and set its displays too: sizes in points, scale 100 or 200%. [more](https://owlette.app/docs/reference/hoot-tools#set_display_modes)
 
+### fixed
+
+- the site switcher opens at its full size, instead of growing as its machine counts arrive.
+
 ## [4.2.12] - 2026-11-30
 
 ### added

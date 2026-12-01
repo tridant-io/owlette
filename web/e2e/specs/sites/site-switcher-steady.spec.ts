@@ -6,11 +6,12 @@
  * switcher shows, and the menu is sampled every frame from the first one it is
  * in until they have all landed: its width and height never change, and the
  * current site's check never moves. the size is the layout box (offsetWidth
- * and offsetHeight): every menu zooms in from 95% as it opens, which a bounding
- * rect would count. the switcher has a filter, as past ten sites, and one site
- * has ten machines, so a two-digit count lands beside the check. the report
- * keeps the trace and pictures of the switcher before and after its counts
- * land, because the look is the owner's to judge.
+ * and offsetHeight) on every frame, and the bounding rect only on the frames at
+ * rest: every menu zooms in from 95% as it opens, which a bounding rect counts.
+ * the switcher has a filter, as past ten sites, and one site has ten machines,
+ * so a two-digit count lands beside the check. the report keeps the trace and
+ * pictures of the switcher before and after its counts land, because the look
+ * is the owner's to judge.
  */
 
 import crypto from 'crypto';
@@ -21,6 +22,7 @@ import { isFirestore } from '../../helpers/firestoreOutage';
 import { attachPicture } from '../../helpers/picture';
 import { signIn } from '../../helpers/plans';
 import { releaseFixtureSite, seedMachine, seedMemberRow, seedSite, type TestUser } from '../../helpers/seed';
+import { twoFrames } from '../../helpers/slide';
 
 const SUFFIX = crypto.randomBytes(4).toString('hex');
 const OWNER = 'someone-else';
@@ -125,7 +127,7 @@ test('the switcher opens at its final size and keeps it as the machine counts la
 
   await expect(menu.getByRole('menuitem', { name: /\d machines?$/ })).toHaveCount(SITES.length);
   await expect(menu.getByRole('menuitem', { name: `${CURRENT.name} 10 machines`, exact: true })).toHaveCount(1);
-  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await twoFrames(page);
   await attachPicture(page, menu, 'switcher after its counts land, dark');
 
   const trace = await page.evaluate(() => {
@@ -148,6 +150,10 @@ test('the switcher opens at its final size and keeps it as the machine counts la
   const rows = [...new Set(trace.map((s) => s.firstRow))];
   expect(rows, "a site's row, every frame").toEqual([rows[0]]);
   // at rest: mid-zoom the scale rounds the offset a pixel either way
-  const checks = [...new Set(trace.filter((s) => !s.animating).map((s) => s.checkX))];
+  const atRest = trace.filter((s) => !s.animating);
+  const rects = [...new Set(atRest.map((s) => `${s.rectWidth}x${s.rectHeight}`))];
+  expect(rects, 'the menu on screen, every frame at rest').toEqual([rects[0]]);
+  const checks = [...new Set(atRest.map((s) => s.checkX))];
   expect(checks, "the current site's check, every frame at rest").toEqual([checks[0]]);
+  expect(checks[0]).not.toBeNull();
 });
