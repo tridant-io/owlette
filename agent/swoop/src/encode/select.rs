@@ -315,6 +315,7 @@ fn create_with(
                 Some(Ok(encoder)) => return Ok((backend, encoder)),
                 Some(Err(e)) => {
                     ::log::warn!("swoop: encoder {backend} refused the session: {e:#}");
+                    crate::failure::note(backend, format_args!("{e:#}"));
                     last = Some(e);
                 }
                 None => {}

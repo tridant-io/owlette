@@ -54,3 +54,81 @@ export function machineFailureStops(reason: string, previous: string | null): bo
   if (machineFailureCopy(reason) === null) return false;
   return !STOPS_ON_REPEAT.has(reason as SwoopMachineFailureReason) || previous === reason;
 }
+
+/**
+ * the machine's own account of a failure (`endDetail` on the record): clauses
+ * joined by `; `, each `<rung>: <what went wrong>` for an encoder or stage it
+ * tried, plus one `display <name> <w>x<h>[@<hz>][ on <adapter>][, driver <ver>]`.
+ * the host may cut it short with a trailing `…`.
+ */
+const DETAIL_RUNGS: ReadonlySet<string> = new Set([
+  'nvenc',
+  'mf-hw',
+  'mf-sw',
+  'videotoolbox',
+  'scaler',
+  'capture',
+  'signaling',
+  'error',
+]);
+
+interface DetailClause {
+  /** a rung from `DETAIL_RUNGS`, or `display` */
+  rung: string;
+  text: string;
+}
+
+function detailClauses(detail: string): DetailClause[] {
+  const clauses: DetailClause[] = [];
+  for (const part of detail.split('; ')) {
+    // the first `: ` only: an error's own text has colons in it
+    const colon = part.indexOf(': ');
+    const rung = colon > 0 ? part.slice(0, colon) : '';
+    if (DETAIL_RUNGS.has(rung)) {
+      clauses.push({ rung, text: part.slice(colon + 2) });
+    } else if (part.startsWith('display ')) {
+      clauses.push({ rung: 'display', text: part.slice('display '.length) });
+    } else if (clauses.length > 0) {
+      // an error's own text may hold a `; ` too (`… 1280x720 here; asked for 5120x1440`)
+      clauses[clauses.length - 1].text += `; ${part}`;
+    }
+  }
+  return clauses;
+}
+
+const DISPLAY_ADAPTER = / on (.+?)(?:, driver (.+))?$/;
+const NVENC_DRIVER_TOO_OLD = /^driver too old \(.*\bneeds [^:]*: driver (\d+(?:\.\d+)*) or newer\)/;
+const NVENC_BUSY = /^another encode session holds the encoder\b/;
+const DRIVER_VERSION = /^\d+(?:\.\d+)+$/;
+
+/** the display's driver, only when it is an nvidia adapter's and was not cut short. */
+function nvidiaDriver(clauses: readonly DetailClause[]): string | null {
+  const display = clauses.find((clause) => clause.rung === 'display');
+  const match = display ? DISPLAY_ADAPTER.exec(display.text) : null;
+  if (!match || !/nvidia/i.test(match[1]) || match[2] === undefined) return null;
+  return DRIVER_VERSION.test(match[2]) ? match[2] : null;
+}
+
+/**
+ * the cause of a machine failure in plain words, when the machine's detail
+ * names one this page can say plainly; null otherwise, and the page shows the
+ * detail as the machine said it. it never claims a cause the detail does not name.
+ */
+export function failureCause(detail: unknown): string | null {
+  if (typeof detail !== 'string') return null;
+  const clauses = detailClauses(detail);
+  const nvenc = clauses.find((clause) => clause.rung === 'nvenc');
+  if (!nvenc) return null;
+
+  const tooOld = NVENC_DRIVER_TOO_OLD.exec(nvenc.text);
+  if (tooOld) {
+    const driver = nvidiaDriver(clauses);
+    return driver
+      ? `nvidia driver ${driver} is too old for swoop's encoder; it needs ${tooOld[1]} or newer.`
+      : `this machine's nvidia driver is too old for swoop's encoder; it needs ${tooOld[1]} or newer.`;
+  }
+  // a fallback that failed for a reason of its own is part of the story, so busy alone is not the cause
+  const rungs = clauses.filter((clause) => clause.rung !== 'display');
+  if (rungs.length === 1 && NVENC_BUSY.test(nvenc.text)) return 'another program is using the nvidia encoder.';
+  return null;
+}

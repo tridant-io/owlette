@@ -58,7 +58,7 @@ export default function SwoopPage({
   params: Promise<{ siteId: string; machineId: string }>;
 }) {
   const { siteId, machineId } = use(params);
-  const { state, error, refusal, stats, session, videoRef, canvasRef, stageRef, stepUp, end, reconnect, retryIn, noPath, restarting, signedOut } =
+  const { state, error, refusal, endDetail, stats, session, videoRef, canvasRef, stageRef, stepUp, end, reconnect, retryIn, noPath, restarting, signedOut } =
     useSwoopSession(siteId, machineId);
   const { isSiteAdmin, isSiteOwner } = useAuth();
   // the keyboard follows the machine's system, read off this one machine's
@@ -159,6 +159,7 @@ export default function SwoopPage({
             restarting={restarting}
             linkLost={!stats.linkUp}
             refusal={refusal}
+            endDetail={endDetail}
             settingsHref={isSiteAdmin(siteId) ? SWOOP_SETTINGS_PATH : null}
             // only the site's owner can change its billing, so only the owner is sent to upgrade it
             upgradeHref={isSiteOwner(siteId) ? siteBillingPath(siteId) : null}

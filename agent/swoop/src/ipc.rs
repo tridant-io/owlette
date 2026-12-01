@@ -342,6 +342,9 @@ pub enum Event {
         sid: String,
         code: u8,
         reason: ExitReason,
+        /// What the failure points met, on a non-zero exit (`failure::detail`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
     },
 }
 
@@ -375,6 +378,27 @@ pub fn emit(out: &mut impl Write, event: &Event) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_exiting_line_carries_a_detail_only_when_it_has_one() {
+        let exiting = |detail: Option<&str>| {
+            serde_json::to_string(&Event::Exiting {
+                sid: "sid_1".to_owned(),
+                code: 13,
+                reason: ExitReason::Error,
+                detail: detail.map(str::to_owned),
+            })
+            .expect("it serialises")
+        };
+        assert_eq!(
+            exiting(None),
+            r#"{"type":"exiting","sid":"sid_1","code":13,"reason":"error"}"#
+        );
+        assert_eq!(
+            exiting(Some("nvenc: x")),
+            r#"{"type":"exiting","sid":"sid_1","code":13,"reason":"error","detail":"nvenc: x"}"#
+        );
+    }
 
     #[test]
     fn exit_codes_match_the_protocol_table() {

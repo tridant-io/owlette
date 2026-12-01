@@ -1183,6 +1183,7 @@ mod host {
     use crate::encode::{
         select, BackendCaps, Codec, CodecCaps, EncodedFrame, Encoder, EncoderConfig,
     };
+    use crate::failure;
     use crate::gpu::scale::{self, Plan};
     use crate::gpu::Frame;
     use crate::input::{InputEvent, Injector, PointerSpace};
@@ -1423,12 +1424,17 @@ mod host {
         let sid = bundle.sid.clone();
         let (exit, reason) = drive(bundle, stdin);
         ::log::info!("swoop: exiting {} ({reason:?})", exit.code());
+        let detail = failure::detail(exit);
+        if let Some(detail) = &detail {
+            ::log::error!("swoop: exit detail: {detail}");
+        }
         let _ = ipc::emit(
             &mut io::stdout(),
             &Event::Exiting {
                 sid,
                 code: exit.code(),
                 reason,
+                detail,
             },
         );
         exit
@@ -1440,6 +1446,7 @@ mod host {
             Ok(hz) => hz,
             Err(e) => {
                 ::log::error!("swoop: no performance counter: {e}");
+                failure::note("error", format_args!("no performance counter: {e}"));
                 return (Exit::Internal, ExitReason::Error);
             }
         };
@@ -1464,15 +1471,22 @@ mod host {
             Ok(outputs) if !outputs.is_empty() => outputs,
             Ok(_) => {
                 ::log::error!("swoop: no attached output to duplicate");
+                failure::note("capture", "no attached output to duplicate");
                 return (Exit::NoCaptureSource, ExitReason::Error);
             }
             Err(e) => {
                 ::log::error!("swoop: could not enumerate outputs: {e}");
+                failure::note("capture", format_args!("could not enumerate outputs: {e}"));
                 return (Exit::NoCaptureSource, ExitReason::Error);
             }
         };
         let displays = outputs.len() as u32;
         let output = primary(&outputs).clone();
+        failure::display(
+            &output.device_name,
+            output.desktop_rect.width().unsigned_abs(),
+            output.desktop_rect.height().unsigned_abs(),
+        );
 
         // Probed once, here, and then carried: NVENC's `probe` opens encode
         // sessions until the driver refuses in order to count them, and the
@@ -1513,6 +1527,7 @@ mod host {
             Ok(handle) => handle,
             Err(e) => {
                 ::log::error!("swoop: could not start the capture thread: {e}");
+                failure::note("error", format_args!("could not start the capture thread: {e}"));
                 return (Exit::Internal, ExitReason::Error);
             }
         };
@@ -1523,7 +1538,11 @@ mod host {
         // machine whose relay is down should still tell the service what it can
         // do, and the failure it then reports is 14 and nothing else.
         let source = match worker_rx.recv_timeout(CAPTURE_OPEN_TIMEOUT) {
-            Ok(FromWorker::Opened { width, height }) => (width, height),
+            Ok(FromWorker::Opened { width, height }) => {
+                // the frame size, which a rotated output's rect is not
+                failure::display(&output.device_name, width, height);
+                (width, height)
+            }
             Ok(FromWorker::Failed(exit)) => {
                 stop.store(true, Ordering::Relaxed);
                 let _ = capture_handle.join();
@@ -1531,6 +1550,10 @@ mod host {
             }
             _ => {
                 ::log::error!("swoop: capture did not open within {CAPTURE_OPEN_TIMEOUT:?}");
+                failure::note(
+                    "capture",
+                    format_args!("{} did not open within {CAPTURE_OPEN_TIMEOUT:?}", output.device_name),
+                );
                 stop.store(true, Ordering::Relaxed);
                 return (Exit::NoCaptureSource, ExitReason::Error);
             }
@@ -1795,6 +1818,7 @@ mod host {
                 // The bundle parsed; its `signalUrl` is simply not this room's.
                 // There is nothing to dial, which is what 14 means.
                 ::log::error!("swoop: cannot dial the room: {e}");
+                failure::note("signaling", format_args!("cannot dial the room: {e}"));
                 return (Exit::SignalingUnreachable, ExitReason::Error);
             }
         };
@@ -1814,11 +1838,13 @@ mod host {
                     // agent respawns it with a fresh bundle.
                     if let Reaction::Remint(signal) = e.reaction() {
                         ::log::error!("swoop: the room refused this bundle ({signal})");
+                        failure::note("signaling", format_args!("the room refused this bundle ({signal})"));
                         return (policy.exit(), ExitReason::Error);
                     }
                     attempt += 1;
                     ::log::warn!("swoop: dial attempt {attempt} failed ({e})");
                     if policy.exhausted(attempt) {
+                        failure::note("signaling", format_args!("{attempt} dial attempts failed, the last with {e}"));
                         return (policy.exit(), ExitReason::Error);
                     }
                 }
@@ -1829,6 +1855,7 @@ mod host {
             Ok(client) => client,
             Err(e) => {
                 ::log::error!("swoop: bundle refused by the signaling client: {}", e.reason());
+                failure::note("error", format_args!("bundle refused: {}", e.reason()));
                 return (Exit::BundleInvalid, ExitReason::Error);
             }
         };
@@ -2336,6 +2363,7 @@ mod host {
                     Ok(effects) => effects,
                     Err(e) => {
                         ::log::error!("swoop: signaling failed: {e}");
+                        failure::note("signaling", "the signaling client failed");
                         return Some(self.teardown(
                             Exit::SignalingUnreachable,
                             ExitReason::SignalLost,
@@ -2363,6 +2391,7 @@ mod host {
             let live = self.viewers.iter().filter(|v| v.peer.is_some()).count();
             if live == 0 {
                 ::log::error!("swoop: the signaling socket closed");
+                failure::note("signaling", "the signaling socket closed");
                 return Some(self.teardown(
                     Exit::SignalingUnreachable,
                     ExitReason::SignalLost,
@@ -2781,6 +2810,7 @@ mod host {
                     Err(TryRecvError::Empty) => return None,
                     Err(TryRecvError::Disconnected) => {
                         ::log::error!("swoop: the capture thread is gone");
+                        failure::note("capture", "the capture thread is gone");
                         return Some(self.teardown(
                             Exit::NoCaptureSource,
                             ExitReason::Error,
@@ -4469,6 +4499,7 @@ mod host {
             Ok(source) => source,
             Err(e) => {
                 ::log::error!("swoop: could not duplicate {}: {e}", ctx.output.device_name);
+                failure::note("capture", format_args!("could not duplicate {}: {e}", ctx.output.device_name));
                 let _ = ctx.tx.try_send(FromWorker::Failed(Exit::NoCaptureSource));
                 return Pass::Done;
             }
@@ -4597,6 +4628,7 @@ mod host {
                 }
                 Err(e) => {
                     ::log::error!("swoop: capture failed: {e}");
+                    failure::note("capture", format_args!("capture of {} failed: {e}", ctx.output.device_name));
                     let _ = ctx.tx.try_send(FromWorker::Failed(Exit::NoCaptureSource));
                     return Pass::Done;
                 }
@@ -4670,6 +4702,7 @@ mod host {
                         Ok(opened) => tier.scaler = Some(opened),
                         Err(e) => {
                             ::log::error!("swoop: could not open the downscaler: {e}");
+                            failure::note("scaler", &e);
                             let _ = ctx.tx.try_send(FromWorker::Failed(e.exit()));
                             return Pass::Done;
                         }
@@ -4733,6 +4766,10 @@ mod host {
                         }
                         Err(e) => {
                             ::log::error!("swoop: could not open the encoder: {e}");
+                            // a rung's own refusal is noted already; this is the chain running out
+                            if e.is::<select::SelectError>() {
+                                failure::note("encoder", &e);
+                            }
                             let _ = ctx.tx.try_send(FromWorker::Failed(Exit::NoEncoder));
                             return Pass::Done;
                         }
@@ -4770,6 +4807,7 @@ mod host {
                         // the surface, and opening it again fails the same way.
                         if let Some(backend) = tier.unproven.take() {
                             ::log::warn!("swoop: {backend} is out for the rest of this session");
+                            failure::note(backend, format_args!("first frame failed: {e}"));
                             ctx.caps = select::without(&ctx.caps, backend);
                             select::probe_further(&mut ctx.caps);
                             let _ = ctx.tx.try_send(FromWorker::Rungs(select::codec_caps(&ctx.caps)));

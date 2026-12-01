@@ -9163,6 +9163,10 @@ paths:
                             leaseExpiresAt: { type: integer }
                             renewedAt: { type: integer, description: When this viewer last renewed its lease; absent until it first has. }
                       endReason: { type: string, enum: [closed, idle, killed, lease_expired, session_cap, signal_lost, host_exit, revoked, kicked, machine_removed, error, no_capture_source, no_encoder, spawn_failed, spawn_rate_ceiling, bundle_unavailable, not_installed, install_unverified, version_mismatch, bundle_invalid] }
+                      endDetail:
+                        type: string
+                        maxLength: 500
+                        description: What the machine said went wrong when it ended the session, in its own words (the encoders it tried, its display and driver). Absent when it said nothing; an older agent never sends one.
                       endedAt: { type: integer }
                       endedFor:
                         type: string

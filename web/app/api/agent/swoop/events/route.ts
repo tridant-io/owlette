@@ -16,7 +16,9 @@
  * response: the audit row is what this endpoint promises.
  *
  * Events carry a type, a reason code and ids. No token, no key, no fingerprint,
- * no clipboard content ever reaches this route or a log line.
+ * no clipboard content ever reaches this route or a log line. A `session_ended`
+ * may also carry `detail` (`parseDetail`), which goes on the session record
+ * only, never into an audit row.
  */
 
 import { NextResponse, type NextRequest } from 'next/server';
@@ -28,6 +30,7 @@ import logger from '@/lib/logger';
 import { recordSwoopHostEvent } from '@/lib/swoop/audit.server';
 import { MACHINE_FAILURE_REASONS } from '@/lib/swoop/machineFailure';
 import {
+  assertNoKeyMaterial,
   endSwoopSession,
   getSwoopSession,
   removeSwoopViewers,
@@ -40,8 +43,17 @@ import { NO_STORE, SWOOP_ID_PATTERN, requireSwoopAgent } from '../_shared';
 /** One batch is what a streamer accumulates between flushes, not a firehose. */
 const MAX_EVENTS = 20;
 
-/** A reason code, never prose and never a value. */
+/**
+ * A reason code, never prose and never a value. The prose is `detail`: the
+ * machine's own words for a failure, for the person it failed.
+ */
 const REASON_PATTERN = /^[a-z0-9_]{1,48}$/;
+
+/** What the record keeps of a detail; the agent sends no more than this. */
+const MAX_DETAIL = 500;
+
+/** C0 and C1 control characters. */
+const CONTROL_CHARS = /[\u0000-\u001F\u007F-\u009F]/g;
 
 /**
  * The vocabulary, and what each event means to the audit trail. Anything else
@@ -77,6 +89,8 @@ interface SwoopEvent {
   uid?: string;
   /** The host's own clock, kept as evidence; the row's `timestamp` is ours. */
   atMs?: number;
+  /** `session_ended` only: what the machine says went wrong, for the session record. */
+  detail?: string;
 }
 
 function optionalId(value: unknown): string | null | undefined {
@@ -84,10 +98,30 @@ function optionalId(value: unknown): string | null | undefined {
   return typeof value === 'string' && SWOOP_ID_PATTERN.test(value) ? value : null;
 }
 
+/**
+ * The machine's account of a failure, cleaned for the record: one line, no
+ * control characters, cut to `MAX_DETAIL` with a `…` as the agent marks its
+ * own cuts. Anything else is dropped rather than refused, because a bad detail
+ * must not cost the batch its `session_ended`; so is a value the store would
+ * refuse as key-shaped, which would otherwise leave the record unended.
+ */
+function parseDetail(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const line = value.replace(CONTROL_CHARS, ' ').trim();
+  if (line === '') return undefined;
+  const detail = line.length > MAX_DETAIL ? `${line.slice(0, MAX_DETAIL - 1)}…` : line;
+  try {
+    assertNoKeyMaterial(detail);
+  } catch {
+    return undefined;
+  }
+  return detail;
+}
+
 /** Returns null for anything malformed — the whole batch is then refused. */
 function parseEvent(raw: unknown): SwoopEvent | null {
   if (typeof raw !== 'object' || raw === null) return null;
-  const { type, sid, reason, viewerId, uid, atMs } = raw as Record<string, unknown>;
+  const { type, sid, reason, viewerId, uid, atMs, detail } = raw as Record<string, unknown>;
   // hasOwnProperty, not `in`: `constructor` satisfies the vocabulary check on
   // the prototype chain and would reach the audit write with no outcome at all.
   if (typeof type !== 'string' || !Object.prototype.hasOwnProperty.call(EVENT_KINDS, type)) {
@@ -102,6 +136,7 @@ function parseEvent(raw: unknown): SwoopEvent | null {
   const actingUid = optionalId(uid);
   if (viewer === null || actingUid === null) return null;
   if (atMs !== undefined && (typeof atMs !== 'number' || !Number.isFinite(atMs))) return null;
+  const endDetail = type === 'session_ended' ? parseDetail(detail) : undefined;
 
   return {
     type: type as SwoopEventType,
@@ -110,6 +145,7 @@ function parseEvent(raw: unknown): SwoopEvent | null {
     ...(viewer !== undefined ? { viewerId: viewer } : {}),
     ...(actingUid !== undefined ? { uid: actingUid } : {}),
     ...(atMs !== undefined ? { atMs } : {}),
+    ...(endDetail !== undefined ? { detail: endDetail } : {}),
   };
 }
 
@@ -230,6 +266,7 @@ async function mirrorSessionRecord(
         // A Map, not an object: `reason` passes REASON_PATTERN, so `constructor`
         // is a legal value and a plain lookup would answer with Object itself.
         endReason: (event.reason && HOST_END_REASONS.get(event.reason)) || 'host_exit',
+        ...(event.detail !== undefined ? { endDetail: event.detail } : {}),
       });
       return;
   }

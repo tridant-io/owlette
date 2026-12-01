@@ -15,6 +15,10 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 - on a Mac, hoot, hoot mcp and the API read and set its displays too: sizes in points, scale 100 or 200%. [more](https://owlette.app/docs/reference/hoot-tools#set_display_modes)
 
+### fixed
+
+- a swoop session that fails says why, in the logs and on the viewer: each video encoder it tried and its error, the display, graphics card and driver, and the cause in plain words where it is known, such as an nvidia driver too old for swoop (which used to crash the streamer). the logs page shows swoop rows in plain words.
+
 ## [4.2.12] - 2026-11-30
 
 ### added

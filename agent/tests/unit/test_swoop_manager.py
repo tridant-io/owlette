@@ -466,6 +466,54 @@ class TestSessionEnd:
         assert wait_for(lambda: manager.status()['state'] == swoop_manager.STATE_IDLE)
         assert session_ends(firebase) == ['sid=sid_1 reason=idle exit=0']
 
+    A6000 = ('nvenc: driver too old (nvenc api 11.0, needs 12.1: driver 531.61 or newer); '
+             'display \\\\.\\DISPLAY1 5120x1440@60 on NVIDIA RTX A6000, driver 472.12')
+
+    def _end_with(self, firebase, exiting, exit_code):
+        proc = FakeProc(lines=[json.dumps(exiting)], exit_code=exit_code)
+        backend = FakeSpawn(proc=proc)
+        manager = make_manager(backend, firebase)
+        manager.ensure_streamer('sid_1')
+        assert wait_for(lambda: backend.spawned == 1)
+        proc._released.set()  # the streamer closed its stdout
+        assert wait_for(lambda: manager.status()['state'] == swoop_manager.STATE_IDLE)
+        assert wait_for(lambda: backend.posted)
+        ended = [e for events, _, _ in backend.posted for e in events if e['type'] == 'session_ended']
+        return manager, ended
+
+    def test_a_failure_carries_the_streamers_detail_to_the_log_and_the_record(self, firebase):
+        manager, ended = self._end_with(firebase, {
+            'type': 'exiting', 'sid': 'sid_1', 'code': 13, 'reason': 'error', 'detail': self.A6000,
+        }, 13)
+        assert session_ends(firebase) == [f'sid=sid_1 reason=no_encoder exit=13 {self.A6000}']
+        assert ended == [{'type': 'session_ended', 'sid': 'sid_1', 'reason': 'no_encoder',
+                          'detail': self.A6000}]
+        assert manager.status()['lastExit']['detail'] == self.A6000
+
+    def test_an_older_host_with_no_detail_logs_the_code_alone(self, firebase):
+        manager, ended = self._end_with(firebase, {
+            'type': 'exiting', 'sid': 'sid_1', 'code': 13, 'reason': 'error',
+        }, 13)
+        assert session_ends(firebase) == ['sid=sid_1 reason=no_encoder exit=13']
+        assert ended == [{'type': 'session_ended', 'sid': 'sid_1', 'reason': 'no_encoder'}]
+        assert manager.status()['lastExit'] == {'reason': 'no_encoder', 'code': 13, 'detail': None}
+
+    def test_a_detail_is_kept_to_one_bounded_line(self, firebase):
+        _, ended = self._end_with(firebase, {
+            'type': 'exiting', 'sid': 'sid_1', 'code': 12, 'reason': 'error',
+            'detail': 'capture: lost\r\nfake: line ' + 'x' * 600,
+        }, 12)
+        detail = ended[0]['detail']
+        assert detail.startswith('capture: lost  fake: line x')
+        assert '\n' not in detail and '\r' not in detail
+        assert len(detail) == swoop_manager.EXIT_DETAIL_MAX
+
+    def test_a_detail_that_is_not_text_is_dropped(self, firebase):
+        _, ended = self._end_with(firebase, {
+            'type': 'exiting', 'sid': 'sid_1', 'code': 13, 'reason': 'error', 'detail': {'x': 1},
+        }, 13)
+        assert ended == [{'type': 'session_ended', 'sid': 'sid_1', 'reason': 'no_encoder'}]
+
     def test_a_process_is_finished_once_and_a_late_finish_leaves_the_next_alone(self, firebase):
         backend = FakeSpawn()
         manager = make_manager(backend, firebase)
