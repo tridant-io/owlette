@@ -10,22 +10,24 @@ tocDepth: 2
 
 ### added
 
-- hoot, hoot mcp and the API can read every display a machine has connected (`get_display_layout`) and the resolutions, refresh rates and scales each one supports (`get_display_modes`). Windows and macOS for now. [more](https://owlette.app/docs/reference/hoot-tools#get_display_layout)
-- on a Mac, `get_display_layout` and `get_display_modes` give sizes in points with the pixel size beside them, and say which modes are HiDPI and whether a display is asleep. [more](https://owlette.app/docs/reference/hoot-tools#get_display_layout)
-- hoot, hoot mcp and the API can set the resolution, refresh rate and scale of several displays in one call (`set_display_modes`). the machine checks the change itself: it keeps and stores it, or puts the previous configuration back and names the display that failed. Windows and macOS for now. [more](https://owlette.app/docs/reference/hoot-tools#set_display_modes)
-- on a Mac, `set_display_modes` takes sizes in points and a scale of 100 or 200, and leaves the arrangement and the keeping of the mode to macOS; owlette stores no layout for a Mac. [more](https://owlette.app/docs/reference/hoot-tools#set_display_modes)
-- the API has routes for a machine's displays that need no hoot: `GET .../displays`, `GET .../displays/modes` and `PUT .../displays/modes`. [more](https://owlette.app/docs/api)
+- on a Mac, hoot, hoot mcp and the API read and set its displays too: sizes in points, scale 100 or 200%. [more](https://owlette.app/docs/reference/hoot-tools#set_display_modes)
+
+## [4.2.12] - 2026-11-30
+
+### added
+
+- hoot, hoot mcp and new API routes read a machine's displays and the modes each supports. Windows for now. [more](https://owlette.app/docs/reference/hoot-tools#get_display_layout)
+- they also set resolution, refresh rate and scale on several displays at once, undoing it if one fails. [more](https://owlette.app/docs/reference/hoot-tools#set_display_modes)
 
 ### fixed
 
-- deleting your account takes you off the sites you only belonged to, cancels your queued commands there, and deletes your hoot conversations and follow-ups. an admin deleting an account takes it off its sites too.
-- deleting a site also deletes its chat conversations and hoot follow-ups.
-- webhook delivery records lose their signing secret once the delivery has ended, and are deleted 30 days after it.
-- pages without the main header (add machine, two-factor and the other sign-in cards, manage alerts, swoop) now say "can't reach the server, retrying..." when the server stops answering.
-- hoot and the commands API refuse a launch schedule the dashboard would refuse: over 10 blocks of 10 ranges, or an unknown day or clock time.
+- hoot mcp starts about fifteen times sooner, so AI tools connect first time. [more](https://owlette.app/docs/agent/hoot-mcp#how-it-works)
+- deleting an account leaves the sites it only belonged to, cancels its queued commands there and deletes its hoot conversations.
+- deleting a site deletes its chat conversations and hoot follow-ups too.
+- sign-in cards, manage alerts and swoop say "can't reach the server, retrying..." when it stops answering.
+- hoot and the commands API refuse launch schedules the dashboard would refuse.
 - the layout editor lists a rotated display's resolutions the right way round.
-- hoot mcp answers the AI tool that starts it about fifteen times sooner (0.1 seconds on a fast PC, from 1.7), so Claude Code and the others connect first time on a slow or busy machine, sixteen sessions starting at once included. before, they often gave up waiting and retried, and a short session could end without hoot's tools.
-- hoot mcp's tools are there as soon as an AI tool connects: it keeps the tool list from its last start, checks it with the server in the background and tells the AI tool when it changed. before, listing them waited a second or more on the server each time. [more](https://owlette.app/docs/agent/hoot-mcp#how-it-works)
+- ended webhook deliveries lose their signing secret and are deleted after 30 days.
 
 ## [4.2.11] - 2026-11-30
 
