@@ -523,7 +523,9 @@ class SwoopManager:
             self._state = STATE_IDLE
             self._viewers = set()
             self._controllers = set()
-            self._last_exit = {'reason': reason, 'code': code, 'detail': detail}
+            self._last_exit = {'reason': reason, 'code': code}
+            if detail:
+                self._last_exit['detail'] = detail
             self._apply_backoff(code)
             if self._token_timer is not None:
                 self._token_timer.cancel()

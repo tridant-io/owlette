@@ -496,7 +496,7 @@ class TestSessionEnd:
         }, 13)
         assert session_ends(firebase) == ['sid=sid_1 reason=no_encoder exit=13']
         assert ended == [{'type': 'session_ended', 'sid': 'sid_1', 'reason': 'no_encoder'}]
-        assert manager.status()['lastExit'] == {'reason': 'no_encoder', 'code': 13, 'detail': None}
+        assert manager.status()['lastExit'] == {'reason': 'no_encoder', 'code': 13}
 
     def test_a_detail_is_kept_to_one_bounded_line(self, firebase):
         _, ended = self._end_with(firebase, {
