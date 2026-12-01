@@ -17,6 +17,7 @@ pub mod clipboard;
 pub mod cursor;
 pub mod displays;
 pub mod encode;
+pub mod failure;
 pub mod gpu;
 pub mod input;
 pub mod ipc;

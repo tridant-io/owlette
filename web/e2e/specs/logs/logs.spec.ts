@@ -165,3 +165,29 @@ test('the action filter selects several types at once, and resets', async ({ pag
   await expect(actionFilter).toHaveText(/all actions/);
   await expect(page.getByTestId('log-row-e2e-log-warning')).toBeVisible();
 });
+
+test("a swoop row reads as plain words, with the machine's own detail a click away", async ({ page }) => {
+  const detail =
+    'nvenc: driver too old (nvenc api 11.0, needs 12.1: driver 531.61 or newer); display \\\\.\\DISPLAY1 5120x1440@60 on NVIDIA RTX A6000, driver 472.12';
+  await seedLogEvents('site-A', [
+    {
+      id: 'e2e-log-swoop-end',
+      action: 'swoop_session_end',
+      level: 'info',
+      machineId: 'e2e-logs-machine',
+      details: `sid=ed98b96f2c4a4f0e reason=no_encoder exit=13 ${detail}`,
+      timestamp: new Date(),
+    },
+  ]);
+  await gotoSiteALogs(page);
+
+  const row = page.getByTestId('log-row-e2e-log-swoop-end');
+  await expect(row.getByTestId('log-details')).toHaveText(
+    "ended: no video encoder: nvidia driver 472.12 is too old for swoop's encoder; it needs 531.61 or newer",
+  );
+  await expect(row).not.toContainText('sid=');
+
+  await row.click();
+  await expect(row).toContainText('ed98b96f');
+  await expect(row).toContainText(detail);
+});

@@ -250,6 +250,10 @@ pub fn probe_chain(adapter_vendor: Option<u32>) -> Vec<BackendCaps> {
                 "swoop: {} is not tried, the display is on an adapter of vendor {vendor:#06x}",
                 out.backend
             );
+            crate::failure::note(
+                out.backend,
+                format_args!("not tried, the display is on a vendor {vendor:#06x} adapter"),
+            );
         }
     }
     probe_further(&mut caps);
@@ -404,6 +408,7 @@ fn create_with(
                 Some(Ok(encoder)) => return Ok((backend, encoder)),
                 Some(Err(e)) => {
                     ::log::warn!("swoop: encoder {backend} refused the session: {e:#}");
+                    crate::failure::note(backend, format_args!("{e:#}"));
                     last = Some(e);
                 }
                 None => {}

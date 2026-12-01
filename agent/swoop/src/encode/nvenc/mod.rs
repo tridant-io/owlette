@@ -179,7 +179,7 @@ use std::time::{Duration, Instant};
 
 use moq_nvenc::safe::ENCODE_API;
 use moq_nvenc::sys::nvEncodeAPI::{
-    GUID, NVENCAPI_VERSION, NVENCSTATUS, NVENC_INFINITE_GOPLENGTH, NV_ENC_BUFFER_FORMAT,
+    GUID, NVENCAPI_MAJOR_VERSION, NVENCAPI_MINOR_VERSION, NVENCAPI_VERSION, NVENCSTATUS, NVENC_INFINITE_GOPLENGTH, NV_ENC_BUFFER_FORMAT,
     NV_ENC_BUFFER_USAGE, NV_ENC_CAPS, NV_ENC_CAPS_PARAM, NV_ENC_CAPS_PARAM_VER,
     NV_ENC_CODEC_CONFIG, NV_ENC_CODEC_H264_GUID, NV_ENC_CODEC_HEVC_GUID, NV_ENC_CONFIG,
     NV_ENC_CONFIG_VER, NV_ENC_CREATE_BITSTREAM_BUFFER, NV_ENC_CREATE_BITSTREAM_BUFFER_VER,
@@ -257,6 +257,13 @@ const DXGI_SESSION_BUSY: i32 = 0x887A_0001_u32 as i32;
 pub enum NvencError {
     #[error("the nvidia encode library is not present on this machine: {0}")]
     DriverMissing(String),
+    #[error(
+        "driver too old (nvenc api {major}.{minor}, needs {}.{}: driver {} or newer)",
+        NEEDS_API.0,
+        NEEDS_API.1,
+        NEEDS_DRIVER
+    )]
+    DriverTooOld { major: u32, minor: u32 },
     #[error("{codec:?} tops out at {max}x{max} here; asked for {width}x{height}")]
     UnsupportedSize {
         codec: Codec,
@@ -317,16 +324,52 @@ fn from_hresult(e: &windows::core::Error) -> NvencError {
 /// here also means the name the lazy static asks for later resolves to a module
 /// that is already in the process, rather than to the DLL search path.
 fn ensure_driver() -> Result<(), NvencError> {
-    static LIBRARY: OnceLock<Result<libloading::Library, String>> = OnceLock::new();
+    static LIBRARY: OnceLock<Result<(libloading::Library, u32), String>> = OnceLock::new();
     let path = crate::platform::process::system32("nvEncodeAPI64.dll");
     // SAFETY: loading the nvidia driver library runs its initialisers, which is
     // what every nvenc client does. The handle is kept for the process lifetime.
     let loaded = LIBRARY.get_or_init(|| unsafe {
-        libloading::Library::new(&path).map_err(|e| format!("{path}: {e}"))
+        let library = libloading::Library::new(&path).map_err(|e| format!("{path}: {e}"))?;
+        let version = max_supported_version(&library)?;
+        Ok((library, version))
     });
     match loaded {
-        Ok(_) => Ok(()),
+        Ok((_, version)) => driver_api(*version),
         Err(e) => Err(NvencError::DriverMissing(e.clone())),
+    }
+}
+
+/// The NVENC api version `nvEncodeAPI64.dll` was built for:
+/// `NvEncodeAPIGetMaxSupportedVersion`'s `(major << 4) | minor`.
+///
+/// # Safety
+/// `library` is the nvidia encode library, whose export has this signature.
+unsafe fn max_supported_version(library: &libloading::Library) -> Result<u32, String> {
+    type GetMaxVersion = unsafe extern "C" fn(*mut u32) -> NVENCSTATUS;
+    let get: libloading::Symbol<GetMaxVersion> = unsafe { library.get(b"NvEncodeAPIGetMaxSupportedVersion\0") }
+        .map_err(|e| format!("NvEncodeAPIGetMaxSupportedVersion: {e}"))?;
+    let mut version = 0u32;
+    // SAFETY: writes one u32 into a local.
+    match unsafe { get(&mut version) } {
+        NVENCSTATUS::NV_ENC_SUCCESS => Ok(version),
+        status => Err(format!("NvEncodeAPIGetMaxSupportedVersion: {status:?}")),
+    }
+}
+
+/// The api version these bindings were generated against. moq-nvenc's lazy
+/// init asserts the driver supports it and **panics** when it does not, so a
+/// driver older than this is refused here, before anything touches `ENCODE_API`.
+const NEEDS_API: (u32, u32) = (NVENCAPI_MAJOR_VERSION, NVENCAPI_MINOR_VERSION);
+
+/// The oldest Windows driver Video Codec SDK 12.1 runs on, from its release notes.
+const NEEDS_DRIVER: &str = "531.61";
+
+fn driver_api(max_supported: u32) -> Result<(), NvencError> {
+    let (major, minor) = (max_supported >> 4, max_supported & 0xF);
+    if (major, minor) >= NEEDS_API {
+        Ok(())
+    } else {
+        Err(NvencError::DriverTooOld { major, minor })
     }
 }
 
@@ -449,10 +492,20 @@ fn create_device(adapter: Option<&IDXGIAdapter>) -> Result<ID3D11Device, NvencEr
 /// real GPU's vendor id, device id, subsystem and VRAM (spike 0.8 §12), so the
 /// only test that distinguishes them is opening a session.
 fn probe_device() -> Option<ID3D11Device> {
-    ensure_driver().ok()?;
+    let found = find_device();
+    if let Err(e) = &found {
+        crate::failure::note("nvenc", e);
+    }
+    found.ok()
+}
+
+/// [`probe_device`], with the reason the last adapter gave when none opens.
+fn find_device() -> Result<ID3D11Device, NvencError> {
+    ensure_driver()?;
     // SAFETY: the factory is a plain COM object; every call below writes only
     // into locals.
-    let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.ok()?;
+    let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.map_err(|e| from_hresult(&e))?;
+    let mut last = NvencError::D3d("no hardware adapter".to_string());
     for index in 0.. {
         let Ok(adapter) = (unsafe { factory.EnumAdapters1(index) }) else {
             break;
@@ -466,15 +519,22 @@ fn probe_device() -> Option<ID3D11Device> {
         let Ok(adapter) = adapter.cast::<IDXGIAdapter>() else {
             continue;
         };
-        let Ok(device) = create_device(Some(&adapter)) else {
-            continue;
+        let device = match create_device(Some(&adapter)) {
+            Ok(device) => device,
+            Err(e) => {
+                last = e;
+                continue;
+            }
         };
-        if let Ok(session) = open_session(&device) {
-            destroy_session(session);
-            return Some(device);
+        match open_session(&device) {
+            Ok(session) => {
+                destroy_session(session);
+                return Ok(device);
+            }
+            Err(e) => last = e,
         }
     }
-    None
+    Err(last)
 }
 
 /// Open a bare encode session. Capabilities can be queried on one before
@@ -1189,6 +1249,26 @@ mod tests {
     use super::*;
 
     use serde::Deserialize;
+
+    #[test]
+    fn a_driver_below_the_bindings_api_is_refused_by_name() {
+        // NvEncodeAPIGetMaxSupportedVersion packs (major << 4) | minor
+        assert!(driver_api((12 << 4) | 1).is_ok());
+        assert!(driver_api(13 << 4).is_ok());
+        let old = driver_api((11 << 4) | 1).expect_err("11.1 is older than 12.1");
+        assert_eq!(
+            old.to_string(),
+            "driver too old (nvenc api 11.1, needs 12.1: driver 531.61 or newer)"
+        );
+        assert!(driver_api(12 << 4).is_err());
+    }
+
+    /// `NEEDS_DRIVER` is SDK 12.1's floor: a moq-nvenc bump that moves the
+    /// api moves the driver it needs, and this is what says so.
+    #[test]
+    fn the_driver_floor_belongs_to_the_bindings_api() {
+        assert_eq!(NEEDS_API, (12, 1), "update NEEDS_DRIVER for the new sdk");
+    }
 
     // Enough Annex-B parsing to assert what the encoder emitted rather than
     // what it was configured to emit. It lives in the tests because nothing in

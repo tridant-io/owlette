@@ -183,15 +183,27 @@ pub fn probe() -> BackendCaps {
         max_fps: 0,
         concurrent_sessions: 0,
     };
-    let Ok(mf) = mfplat() else {
-        return caps;
+    let mf = match mfplat() {
+        Ok(mf) => mf,
+        Err(e) => {
+            crate::failure::note(BACKEND, &e);
+            return caps;
+        }
     };
     let _apartment = Apartment::enter();
-    let Ok(found) = mf.encoders(hardware(), None) else {
+    let found = match mf.encoders(hardware(), None) {
+        Ok(found) => found,
+        Err(e) => {
+            crate::failure::note(BACKEND, &e);
+            return caps;
+        }
+    };
+    let Some(activate) = found.first() else {
+        crate::failure::note(BACKEND, "no hardware h.264 encoder mft on this machine");
         return caps;
     };
-    if let Some(activate) = found.first() {
-        if let Some((max_width, max_height)) = largest(mf, activate) {
+    match largest(mf, activate) {
+        Some((max_width, max_height)) => {
             caps.codecs.push(CodecCaps {
                 codec: Codec::H264,
                 max_width,
@@ -199,6 +211,10 @@ pub fn probe() -> BackendCaps {
             });
             caps.concurrent_sessions = BUDGET;
         }
+        None => crate::failure::note(
+            BACKEND,
+            "the hardware h.264 mft would not activate, or took no output size down to 1920x1080",
+        ),
     }
     caps
 }

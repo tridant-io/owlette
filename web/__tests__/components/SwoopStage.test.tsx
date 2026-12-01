@@ -492,6 +492,34 @@ describe('SwoopStage — a session that failed or ended', () => {
     expect(screen.queryByText(/capability not granted/)).toBeNull();
     expect(screen.queryByRole('link', { name: 'open swoop settings' })).toBeNull();
   });
+
+  const NO_ENCODER = "this machine has no video encoder swoop can use at its display's size.";
+
+  it("says the cause the machine's detail names, under the failure, and not the raw detail", () => {
+    renderStage({
+      state: 'error',
+      error: NO_ENCODER,
+      refusal: 'no_encoder',
+      endDetail:
+        'nvenc: driver too old (nvenc api 11.0, needs 12.1: driver 531.61 or newer); display \\\\.\\DISPLAY1 5120x1440@60 on NVIDIA RTX A6000, driver 472.12',
+    });
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent(NO_ENCODER);
+    expect(alert).toHaveTextContent("nvidia driver 472.12 is too old for swoop's encoder; it needs 531.61 or newer.");
+    expect(alert).not.toHaveTextContent('nvenc api');
+  });
+
+  it("says the machine's own words when it names no cause the page knows", () => {
+    const detail = 'capture: could not duplicate \\\\.\\DISPLAY2: 0x887A0004';
+    renderStage({ state: 'error', error: NO_ENCODER, refusal: 'no_encoder', endDetail: detail });
+    expect(screen.getByRole('alert')).toHaveTextContent(detail);
+  });
+
+  it('adds no line when the machine said nothing', () => {
+    renderStage({ state: 'error', error: NO_ENCODER, refusal: 'no_encoder' });
+    // the sentence, then straight to the way back
+    expect(screen.getByRole('alert').textContent).toBe(`${NO_ENCODER}back to dashboard`);
+  });
 });
 
 describe('SwoopStage — a picture that froze', () => {

@@ -525,6 +525,68 @@ describe('POST /api/agent/swoop/events', () => {
       expect(recordWrite()).toMatchObject({ state: 'ended', endReason: 'no_capture_source' });
     });
 
+    describe("the machine's detail on session_ended", () => {
+      const DETAIL =
+        'nvenc: driver too old (nvenc api 11.0, needs 12.1: driver 531.61 or newer); display \\\\.\\DISPLAY1 5120x1440@60 on NVIDIA RTX A6000, driver 472.12';
+
+      async function endWith(detail: unknown, type = 'session_ended') {
+        agentToken();
+        return eventsPOST(
+          eventsRequest({
+            siteId: SITE,
+            machineId: MACHINE,
+            events: [{ type, sid: SID, reason: 'no_encoder', detail }],
+          }),
+        );
+      }
+
+      it('keeps it on the record beside the reason, and out of the audit row', async () => {
+        const response = await endWith(DETAIL);
+
+        expect(response.status).toBe(202);
+        expect(recordWrite()).toMatchObject({ state: 'ended', endReason: 'no_encoder', endDetail: DETAIL });
+        const rows = written.filter((w) => w.path.startsWith(`sites/${SITE}/audit_log/`));
+        expect(rows).toHaveLength(1);
+        expect(JSON.stringify(rows[0].data)).not.toContain('nvenc');
+      });
+
+      it('strips control characters and trims it', async () => {
+        await endWith('  nvenc: busy\n\u0000(0x887A0001)\u009b  ');
+        expect(recordWrite()?.endDetail).toBe('nvenc: busy  (0x887A0001)');
+      });
+
+      it('cuts a long one to 500 characters, marked as cut', async () => {
+        await endWith(`nvenc: ${'x'.repeat(600)}`);
+        const kept = recordWrite()?.endDetail as string;
+        expect(kept).toHaveLength(500);
+        expect(kept.endsWith('…')).toBe(true);
+        expect(kept.startsWith('nvenc: xxx')).toBe(true);
+      });
+
+      // a bad detail must not cost the end: the record still closes, without it
+      it.each([
+        ['a number', 42],
+        ['an object', { text: 'nvenc' }],
+        ['blank', '  \n '],
+        ['token-shaped, which the store refuses', 'eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJ4eXoxMjMifQ.c2lnbmF0dXJlMTIz'],
+      ])('drops %s and still ends the record', async (_label, detail) => {
+        const response = await endWith(detail);
+
+        expect(response.status).toBe(202);
+        expect(recordWrite()).toMatchObject({ state: 'ended', endReason: 'no_encoder' });
+        expect(recordWrite()).not.toHaveProperty('endDetail');
+      });
+
+      it('is ignored on any other event', async () => {
+        const response = await endWith(DETAIL, 'jwt_rejected');
+
+        expect(response.status).toBe(202);
+        expect(recordWrite()).toBeUndefined();
+        const rows = written.filter((w) => w.path.startsWith(`sites/${SITE}/audit_log/`));
+        expect(JSON.stringify(rows[0].data)).not.toContain('nvenc');
+      });
+    });
+
     it('moves a pending record to live on session_started', async () => {
       agentToken();
       await eventsPOST(

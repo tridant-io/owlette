@@ -19,6 +19,7 @@ import { ChevronDown, ChevronsUpDown, ChevronsDownUp, Filter, X, Trash2, ScrollT
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { TruncatedText } from '@/components/ui/truncated-text';
 import { FIRESTORE_IN_LIMIT, actionDeleteScope, planActionFilter } from '@/lib/logFilters';
+import { formatLogDetails } from '@/lib/logDetails';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -297,6 +298,8 @@ const LogRow = React.memo(function LogRow({
   hideScreenshot?: boolean;
 }) {
   const screenshotUrl = hideScreenshot ? undefined : log.screenshotUrl;
+  const view = log.details ? formatLogDetails(log.action, log.details) : null;
+  const details = view?.summary ?? log.details;
   return (
     <Collapsible
       open={isExpanded}
@@ -337,8 +340,8 @@ const LogRow = React.memo(function LogRow({
             {/* details preview (flex, truncates) + screenshot indicator — hidden once expanded, where the full details render below (avoids duplicating the text). Below `md` it takes its own full-width line under the other fields. */}
             <div className="flex items-center gap-2 min-w-0 w-full md:w-auto">
               {!isExpanded && screenshotUrl && <Camera className="w-3 h-3 text-muted-foreground flex-shrink-0" />}
-              {!isExpanded && (log.details ? (
-                <TruncatedText text={log.details} className="text-muted-foreground min-w-0" data-testid="log-details" />
+              {!isExpanded && (details ? (
+                <TruncatedText text={details} className="text-muted-foreground min-w-0" data-testid="log-details" />
               ) : (
                 <span className="text-muted-foreground/80">—</span>
               ))}
@@ -357,6 +360,12 @@ const LogRow = React.memo(function LogRow({
                 <span className="text-foreground text-xs font-mono break-all">{log.userId}</span>
               </>
             )}
+            {view?.sid && (
+              <>
+                <span className="text-muted-foreground">session id</span>
+                <span className="text-foreground text-xs font-mono break-all">{view.sid.slice(0, 8)}</span>
+              </>
+            )}
             <span className="text-muted-foreground">timestamp</span>
             <span className="text-foreground">
               {formatSiteScopedTimestamp(
@@ -368,10 +377,13 @@ const LogRow = React.memo(function LogRow({
               )}
             </span>
           </div>
-          {log.details && (
+          {details && (
             <div className="flex-1 min-w-0 border-t md:border-t-0 md:border-l border-border/50 pt-3 md:pt-0 md:pl-6">
               <span className="text-muted-foreground text-xs">details</span>
-              <p className="text-foreground mt-1 whitespace-pre-wrap break-words select-text">{log.details}</p>
+              <p className="text-foreground mt-1 whitespace-pre-wrap break-words select-text">{details}</p>
+              {view?.hostDetail && (
+                <p className="text-muted-foreground text-xs mt-1 whitespace-pre-wrap break-words select-text">{view.hostDetail}</p>
+              )}
             </div>
           )}
           {screenshotUrl && (
@@ -522,7 +534,8 @@ export default function LogsPage() {
 
   // Client-side substring filter: Firestore has no full-text query, so match in JS against
   // the search pool (the full filtered set, loaded on demand; on-screen logs until it
-  // arrives) over formatted label, raw action, machine, process, level and details.
+  // arrives) over formatted label, raw action, machine, process, level, and details
+  // both as written and as the column shows them.
   const actionPlan = useMemo(
     () => planActionFilter(filterActions, ACTION_TYPE_COUNT, actionInLimit(scope, filterMachine)),
     [filterActions, scope, filterMachine],
@@ -548,6 +561,7 @@ export default function LogsPage() {
       log.machineId?.toLowerCase().includes(searchTerm) ||
       log.processName?.toLowerCase().includes(searchTerm) ||
       log.details?.toLowerCase().includes(searchTerm) ||
+      (log.details !== undefined && formatLogDetails(log.action, log.details)?.summary.toLowerCase().includes(searchTerm)) ||
       log.level.toLowerCase().includes(searchTerm)
     );
   }, [logs, searchPool, searchTerm, clientActionSet]);

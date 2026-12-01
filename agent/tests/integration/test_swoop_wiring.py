@@ -488,7 +488,7 @@ def test_swoop_commands_reach_the_manager_through_the_router():
 
     assert manager.calls == [
         ('ensure_streamer', 'sid-1'),
-        ('kill', 'swoop_kill any'),
+        ('kill', 'kill'),
         ('on_session_change', None),
     ]
     assert not any(r.startswith('Error:') for r in results), results
