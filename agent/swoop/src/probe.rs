@@ -23,9 +23,9 @@ use crate::encode::{select, BackendCaps, Codec};
 use crate::ipc::Exit;
 
 /// Vendor ids worth naming. Everything else reports its raw id and
-/// `vendor: "other"`.
-#[cfg(windows)]
-const VENDOR_NVIDIA: u32 = 0x10DE;
+/// `vendor: "other"`. NVIDIA's is also what the encoder chain reads an
+/// adapter by (`select::serves`), on every system.
+pub(crate) const VENDOR_NVIDIA: u32 = 0x10DE;
 #[cfg(windows)]
 const VENDOR_INTEL: u32 = 0x8086;
 #[cfg(windows)]

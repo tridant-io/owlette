@@ -1043,6 +1043,21 @@ pub fn pick_codec(offer_sdp: &str, available: &[Codec]) -> Option<Codec> {
     None
 }
 
+/// The viewers a rung took their codec with: each is its id and the codec its
+/// answer negotiated, `None` before it has one. The answer named one payload
+/// type, so nothing else can be sent on that peer; a `bye` has the page offer
+/// again, and [`pick_codec`] matches the new offer against what is left.
+pub fn stranded<'a>(
+    viewers: impl IntoIterator<Item = (&'a str, Option<Codec>)>,
+    available: &[Codec],
+) -> Vec<String> {
+    viewers
+        .into_iter()
+        .filter(|(_, negotiated)| negotiated.is_some_and(|codec| !available.contains(&codec)))
+        .map(|(id, _)| id.to_owned())
+        .collect()
+}
+
 /// This backend's ceiling for one codec. Both axes independently, because NVENC
 /// allows 4096 for H.264 and 8192 for HEVC while AMF caps both at 4096.
 pub fn limits_for(caps: &[CodecCaps], codec: Codec) -> Option<Limits> {
@@ -1335,9 +1350,12 @@ mod host {
         /// Which backend the selection chain actually opened on. Sent when it
         /// changes, which on a machine with one compiled backend is once.
         Backend(&'static str),
-        /// A rung failed its first frame and is out for the rest of the
-        /// session: the per-codec limits of what is left, which the tiers are
-        /// re-planned from — the rung below may cap smaller.
+        /// The table changed: a rung failed its first frame or nothing opened
+        /// for a tier's codec, and is out for the rest of the session, or one
+        /// below was probed. The per-codec limits of what is left, which the
+        /// tiers are re-planned from — the rung below may cap smaller, or lack
+        /// a codec a viewer is on. After a rung left, capture has dropped
+        /// every tier and opens none until the next [`ToCapture::Tiers`].
         Rungs(Vec<CodecCaps>),
         /// Trigger 4 of `release_all`: the input thread's injector followed the
         /// desktop. The held sets are the session's, so the ups are too.
@@ -1477,8 +1495,13 @@ mod host {
         // Probed once, here, and then carried: NVENC's `probe` opens encode
         // sessions until the driver refuses in order to count them, and the
         // capture thread opens a new encoder on every rung, every retarget and
-        // every ACCESS_LOST recovery.
-        let caps = select::probe_chain();
+        // every ACCESS_LOST recovery. For the adapter this output is on: an
+        // encoder opens on the device its picture was captured on.
+        #[cfg(windows)]
+        let adapter = crate::capture::adapter_vendor(&output.device_name);
+        #[cfg(not(windows))]
+        let adapter = None;
+        let caps = select::probe_chain(adapter);
         #[cfg(feature = "testhooks")]
         let caps = overridden_caps(caps, bundle.overrides.as_ref());
         let codec_caps = select::codec_caps(&caps);
@@ -2744,12 +2767,22 @@ mod host {
                         }
                     }
                     Ok(FromWorker::Backend(backend)) => self.encoder = Some(backend),
-                    // A viewer already on a codec no rung left encodes gets no
-                    // picture; its freeze watchdog reconnects it, and the new
-                    // offer is matched against what is left.
+                    // A viewer on a codec no rung left encodes is sent a `bye`,
+                    // which the page answers with a new offer to this same
+                    // session; capture dropped its tiers, so the rest are
+                    // re-planned and sent whole.
                     Ok(FromWorker::Rungs(codec_caps)) => {
                         self.codecs = codec_caps.iter().map(|c| c.codec).collect();
                         self.codec_caps = codec_caps;
+                        let negotiated = self
+                            .viewers
+                            .iter()
+                            .map(|v| (v.id.as_str(), v.peer.is_some().then_some(v.codec)));
+                        for viewer in super::stranded(negotiated, &self.codecs) {
+                            ::log::warn!("swoop: nothing encodes viewer {viewer}'s codec any more, it offers again");
+                            let effects = self.client.end_viewer(&viewer, LeftReason::Bye);
+                            let _ = self.apply(effects);
+                        }
                         self.tiers_sent.clear();
                         self.retier();
                     }
@@ -4653,6 +4686,8 @@ mod host {
             };
 
             let mut rebuilt = false;
+            // a rung left the table: every tier waits for the session's next set
+            let mut lost = false;
             let count = tiers.len();
             let refine = ctx.backend == Some("nvenc");
             for tier in tiers.iter_mut() {
@@ -4711,7 +4746,7 @@ mod host {
                     let created = select::create(&mut ctx.caps, &cfg);
                     // rungs probed because every one above refused to open: the
                     // session plans its tiers from what is left
-                    if ctx.caps.len() != probed {
+                    if created.is_ok() && ctx.caps.len() != probed {
                         let _ = ctx.tx.try_send(FromWorker::Rungs(select::codec_caps(&ctx.caps)));
                     }
                     match created {
@@ -4733,8 +4768,12 @@ mod host {
                         }
                         Err(e) => {
                             ::log::error!("swoop: could not open the encoder: {e}");
-                            let _ = ctx.tx.try_send(FromWorker::Failed(Exit::NoEncoder));
-                            return Pass::Done;
+                            ctx.caps = select::refused(&ctx.caps, cfg.codec, width, height);
+                            if !tell_what_is_left(ctx) {
+                                return Pass::Done;
+                            }
+                            lost = true;
+                            break;
                         }
                     }
                 }
@@ -4772,12 +4811,24 @@ mod host {
                             ::log::warn!("swoop: {backend} is out for the rest of this session");
                             ctx.caps = select::without(&ctx.caps, backend);
                             select::probe_further(&mut ctx.caps);
-                            let _ = ctx.tx.try_send(FromWorker::Rungs(select::codec_caps(&ctx.caps)));
+                            if !tell_what_is_left(ctx) {
+                                return Pass::Done;
+                            }
+                            lost = true;
                         }
                         tier.rebuild();
                         rebuilt = true;
+                        if lost {
+                            break;
+                        }
                     }
                 }
+            }
+            // The session byes the viewers of a codec that went and sends the
+            // tiers of the rest whole, as it does after a `SourceSize`.
+            if lost {
+                tiers.clear();
+                ctx.wanted.clear();
             }
             // A scaler or an encoder that failed did so against this texture, so
             // it is not one to hand out again on the floor.
@@ -4786,6 +4837,26 @@ mod host {
             }
         }
         Pass::Done
+    }
+
+    /// Tell the session what a rung left behind in `ctx.caps`, or exit 13 when
+    /// that is no codec at all, which is the one time this machine has no
+    /// encoder: a rung that takes a codec with it (TEC-C3A's NVENC, the only
+    /// one with H.265 there) leaves the rest to serve.
+    fn tell_what_is_left(ctx: &CaptureCtx) -> bool {
+        let left = select::codec_caps(&ctx.caps);
+        if left.is_empty() {
+            ::log::error!("swoop: no encoder is left on this machine");
+            let _ = ctx.tx.try_send(FromWorker::Failed(Exit::NoEncoder));
+            return false;
+        }
+        // Waited for, briefly, where a frame never is: the pass opens nothing
+        // until the session answers this, and the session drains the queue
+        // every turn.
+        if ctx.tx.send_timeout(FromWorker::Rungs(left), Duration::from_secs(1)).is_err() {
+            ::log::warn!("swoop: the session did not take what the encoder chain has left");
+        }
+        true
     }
 
     /// Input injection, on the one thread that follows the input desktop.
@@ -5386,7 +5457,7 @@ mod host {
             let output = primary(&outputs).clone();
             let space = output.clone();
 
-            let backends = select::probe_chain();
+            let backends = select::probe_chain(None);
             let caps: Vec<CodecCaps> = backends
                 .iter()
                 .flat_map(|backend| backend.codecs.iter().cloned())
@@ -5548,7 +5619,7 @@ mod host {
                     .unwrap_or(30),
             );
 
-            let backends = select::probe_chain();
+            let backends = select::probe_chain(None);
             let caps: Vec<CodecCaps> = backends
                 .iter()
                 .flat_map(|backend| backend.codecs.iter().cloned())
@@ -5700,7 +5771,7 @@ mod host {
             assert!(!outputs.is_empty(), "no attached output to duplicate");
             let output = primary(&outputs).clone();
 
-            let backends = select::probe_chain();
+            let backends = select::probe_chain(None);
             let caps: Vec<CodecCaps> = backends
                 .iter()
                 .flat_map(|backend| backend.codecs.iter().cloned())
@@ -5818,7 +5889,7 @@ mod host {
             // nvenc first: on the dev box an nvenc session opened after this
             // process probed the media foundation rungs fails
             // NV_ENC_ERR_INVALID_VERSION
-            let probed = select::probe_chain();
+            let probed = select::probe_chain(None);
             let mut soft = probed.clone();
             let (on, on_still, refined) = frames_after_motion(probed);
             while !soft.iter().any(|caps| caps.backend == "mf-sw") && select::probe_further(&mut soft) {}
@@ -5929,6 +6000,160 @@ mod host {
                 }
             }
             seen
+        }
+
+        /// TEC-C3A on this box: NVENC answers H.265, the viewer is answered
+        /// H.265, and the first frame fails `NV_ENC_ERR_NO_ENCODE_DEVICE`
+        /// (the seam's, standing in for a display on another adapter).
+        /// Capture holds while the page comes back, about two seconds, and
+        /// the offer it comes back with is served H.264 on the hardware MFT
+        /// by the same capture thread. A popup on the primary display is
+        /// painted throughout, so there is always a next frame.
+        ///
+        /// Before the fix the frame after the eviction ended capture with
+        /// exit 13.
+        ///
+        /// ```text
+        /// cd agent/swoop
+        /// cargo test --lib session::host::tests::a_codec_nvenc_took -- --ignored --nocapture
+        /// ```
+        #[cfg(windows)]
+        #[test]
+        #[ignore = "paints a window on this box's real desktop, captures it and opens its hardware mft"]
+        fn a_codec_nvenc_took_with_it_is_served_on_the_rung_below_after_a_new_offer() {
+            let outputs = platform::enumerate_outputs().expect("the platform enumerates its outputs");
+            let output = primary(&outputs).clone();
+            let limits = |codec, max| CodecCaps {
+                codec,
+                max_width: max,
+                max_height: max,
+            };
+            // what the A6000 answered, from the card the display is not on
+            let backends = vec![BackendCaps {
+                backend: "nvenc",
+                codecs: vec![limits(Codec::H265, 8192), limits(Codec::H264, 4096)],
+                accepts_bgra_texture: true,
+                max_fps: 60,
+                concurrent_sessions: 8,
+            }];
+            let probed = select::codec_caps(&backends);
+            *select::FAILS_FIRST_FRAME.lock().expect("the seam") = Some("nvenc");
+
+            let clock = HostClock::new(
+                platform::clock::hz().expect("a host clock"),
+                crate::bundle::TimeAnchor::new(0),
+                0,
+            );
+            let stop = Arc::new(AtomicBool::new(false));
+            let (tx, rx) = bounded::<FromWorker>(WORKER_QUEUE);
+            let (capture_tx, capture_rx) = bounded::<ToCapture>(8);
+            let handle = {
+                let stop = Arc::clone(&stop);
+                thread::spawn(move || {
+                    capture_thread(output, backends, clock, tx, capture_rx, stop, Arc::default())
+                })
+            };
+            let source = match rx.recv_timeout(CAPTURE_OPEN_TIMEOUT) {
+                Ok(FromWorker::Opened { width, height }) => (width, height),
+                _ => {
+                    stop.store(true, Ordering::Relaxed);
+                    panic!("capture did not open within {CAPTURE_OPEN_TIMEOUT:?}");
+                }
+            };
+            let tier = |caps: &[CodecCaps], codec| {
+                let encoded = match scale::plan(source, limits_for(caps, codec).expect("a codec it lists")) {
+                    Plan::AsIs => source,
+                    Plan::Downscale { width, height } => (width, height),
+                    Plan::Refuse => panic!("{source:?} has no legal encode size"),
+                };
+                one_tier(codec, encoded)
+            };
+            let offer = "m=video 9 UDP/TLS/RTP/SAVPF 96 98\r\na=rtpmap:96 H264/90000\r\na=rtpmap:98 H265/90000\r\n";
+            let answered = pick_codec(offer, &[Codec::H265, Codec::H264]).expect("the first offer");
+            assert_eq!(answered, Codec::H265);
+            capture_tx
+                .send(ToCapture::Tiers(vec![tier(&probed, answered)]))
+                .expect("the capture thread is running");
+
+            let popup = Popup::open(100, 100);
+            let evicted = painting(&popup, &rx, Duration::from_secs(5), |heard| heard.rungs.is_some());
+            let held = painting(&popup, &rx, Duration::from_secs(2), |_| false);
+            let left = evicted.rungs.clone().unwrap_or_default();
+            let codecs: Vec<Codec> = left.iter().map(|c| c.codec).collect();
+            let again = pick_codec(offer, &codecs);
+            let mut served = Heard::default();
+            if let (None, None, Some(codec)) = (evicted.failed, held.failed, again) {
+                // the session's side: its one viewer went, and the one that
+                // came back is answered with what is left
+                capture_tx.send(ToCapture::Pause).expect("the capture thread is running");
+                capture_tx.send(ToCapture::Resume).expect("the capture thread is running");
+                capture_tx
+                    .send(ToCapture::Tiers(vec![tier(&left, codec)]))
+                    .expect("the capture thread is running");
+                served = painting(&popup, &rx, Duration::from_secs(3), |_| false);
+            }
+            drop(popup);
+            stop.store(true, Ordering::Relaxed);
+            let _ = capture_tx.send(ToCapture::Stop);
+            let _ = handle.join();
+            *select::FAILS_FIRST_FRAME.lock().expect("the seam") = None;
+
+            println!(
+                "swoop codec fallback: left {codecs:?}, the new offer answered {again:?}, \
+                 {} frames on {}",
+                served.frames,
+                served.backend.unwrap_or("nothing")
+            );
+            for (when, heard) in [("the eviction", &evicted), ("the hold", &held), ("the new offer", &served)] {
+                if let Some(exit) = heard.failed {
+                    panic!("capture exited {} during {when}", exit.code());
+                }
+            }
+            assert!(evicted.rungs.is_some(), "capture did not say nvenc left within 5 s");
+            assert_eq!(codecs, [Codec::H264], "the hardware mft is h.264 only");
+            assert_eq!(again, Some(Codec::H264));
+            assert_eq!(served.backend, Some("mf-hw"));
+            assert!(served.frames > 0, "no h.264 frame in 3 s");
+        }
+
+        /// What capture said while a popup was painted.
+        #[cfg(windows)]
+        #[derive(Default)]
+        struct Heard {
+            frames: usize,
+            backend: Option<&'static str>,
+            rungs: Option<Vec<CodecCaps>>,
+            failed: Option<Exit>,
+        }
+
+        /// Paint `popup` white and black in turn every 16 ms, for `within` or
+        /// until capture fails or `done` holds.
+        #[cfg(windows)]
+        fn painting(
+            popup: &Popup,
+            rx: &Receiver<FromWorker>,
+            within: Duration,
+            done: impl Fn(&Heard) -> bool,
+        ) -> Heard {
+            let until = Instant::now() + within;
+            let mut heard = Heard::default();
+            let mut white = false;
+            while Instant::now() < until && heard.failed.is_none() && !done(&heard) {
+                white = !white;
+                popup.paint(white);
+                let turn = Instant::now() + Duration::from_millis(16);
+                while let Some(left) = turn.checked_duration_since(Instant::now()) {
+                    match rx.recv_timeout(left) {
+                        Ok(FromWorker::Frame(_)) => heard.frames += 1,
+                        Ok(FromWorker::Backend(name)) => heard.backend = Some(name),
+                        Ok(FromWorker::Rungs(rungs)) => heard.rungs = Some(rungs),
+                        Ok(FromWorker::Failed(exit)) => heard.failed = Some(exit),
+                        Ok(_) => {}
+                        Err(_) => break,
+                    }
+                }
+            }
+            heard
         }
 
         /// A topmost 200x200 popup the test paints, closed when it drops. A
@@ -6506,6 +6731,52 @@ mod tests {
         assert_eq!(pick_codec(with_h265, &[Codec::H264]), Some(Codec::H264));
         assert_eq!(pick_codec("m=video 9 UDP/TLS/RTP/SAVPF 96\r\n", &both), None);
         assert_eq!(pick_codec(with_h265, &[]), None);
+    }
+
+    /// TEC-C3A's viewer: answered H.265 on NVENC, which then failed its first
+    /// frame and took the codec with it. It was left on a payload type nothing
+    /// encodes, and the session's tiers named no encoder for it.
+    #[test]
+    fn a_viewer_on_a_codec_that_left_offers_again_and_gets_what_is_left() {
+        use crate::encode::{select, BackendCaps, CodecCaps};
+
+        let rung = |backend, codecs: &[Codec]| BackendCaps {
+            backend,
+            codecs: codecs
+                .iter()
+                .map(|&codec| CodecCaps {
+                    codec,
+                    max_width: 4096,
+                    max_height: 4096,
+                })
+                .collect(),
+            accepts_bgra_texture: true,
+            max_fps: 60,
+            concurrent_sessions: 4,
+        };
+        let probed = [
+            rung("nvenc", &[Codec::H265, Codec::H264]),
+            rung("mf-hw", &[Codec::H264]),
+        ];
+        let left: Vec<Codec> = select::codec_caps(&select::without(&probed, "nvenc"))
+            .iter()
+            .map(|c| c.codec)
+            .collect();
+        assert_eq!(left, [Codec::H264]);
+
+        // only a viewer whose answer named the codec that went: one still to
+        // offer has negotiated nothing, whatever its placeholder says
+        let viewers = [
+            ("on-hevc", Some(Codec::H265)),
+            ("on-h264", Some(Codec::H264)),
+            ("still-to-offer", None),
+        ];
+        assert_eq!(stranded(viewers, &left), ["on-hevc"]);
+        assert!(stranded(viewers, &[Codec::H265, Codec::H264]).is_empty());
+
+        // its next offer carries both again, and is answered with what is left
+        let offer = "m=video 9 UDP/TLS/RTP/SAVPF 96 98\r\na=rtpmap:96 H264/90000\r\na=rtpmap:98 H265/90000\r\n";
+        assert_eq!(pick_codec(offer, &left), Some(Codec::H264));
     }
 
     #[test]
