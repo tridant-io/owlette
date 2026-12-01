@@ -23,13 +23,6 @@
       "accepted_on": "2026-10-25",
       "expires": "2027-01-25",
       "revisit": "When mermaid moves to 12.2.0 or later (katex ^0.18), drop this entry and let the bump land."
-    },
-    "alert:dependabot:422": {
-      "reason": "TIME-BOXED DEFERRAL, reachability not settled. glob in the web lockfile arrives through @sentry/nextjs and @sentry/bundler-plugins at build time (glob 13.0.6; the plugin still asks for glob ^13.0.6 in its latest release) and through firebase-admin, @google-cloud/firestore-api, google-gax 5.0.8 and rimraf 5 (glob 10.5.0); the glob 7.2.3 jest brings is below the advisory range. It gets no untrusted input from anything found in that tooling, though whether google-gax ever runs its rimraf path in production is unverified. An override to the fixed majors was tried on 2026-11-01 and broke `npm run test:coverage`: test-exclude 6 promisifies require('glob'), and glob 14 exports an object. The minimatch those globs load moved to 11 on 2026-11-12 through a range-keyed override (alert 428), which leaves jest's and eslint's minimatch 3.x alone. functions and root carry the glob override, so this entry covers web only.",
-      "accepted_by": "dylan@roscover.com",
-      "accepted_on": "2026-11-01",
-      "expires": "2027-01-30",
-      "revisit": "Retry the top-level overrides after jest 30 lands on web, and check the eslint plugins that call minimatch as a function. Drop this entry when they hold."
     }
   }
 }

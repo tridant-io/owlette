@@ -424,6 +424,21 @@ describe('executeToolOnAgent', () => {
     });
   }, 15000);
 
+  it('reads an older macOS or Linux agent\'s display layout failure as agent_lacks_tool', async () => {
+    const { db, pendingDoc, completedDoc } = createMockDb();
+    completedDoc.get.mockImplementation(async () => {
+      const cmdId = getCommandId(pendingDoc);
+      return { exists: true, data: () => ({ [cmdId]: { status: 'completed', result: '{"error": "LUID size mismatch: expected 8 bytes, got 16. CCD bindings rely on the Windows x64 ABI."}' } }) };
+    });
+
+    const result = await executeToolOnAgent(db, 's1', 'm1', 'get_display_layout', {}, 'c1');
+
+    expect(result).toEqual({
+      error: 'agent_lacks_tool',
+      message: 'the owlette agent on this machine is older than the display tools, which run only on windows for now',
+    });
+  }, 15000);
+
   it('fires onCommandQueued synchronously after the pending write with the written commandId', async () => {
     const { db, pendingDoc, completedDoc } = createMockDb();
 

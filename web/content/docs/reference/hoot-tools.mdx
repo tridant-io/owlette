@@ -316,7 +316,7 @@ a read that fails answers `error` with a `message`, never an empty list:
 | `displays_disabled` | `displays.enabled` is `false` in the machine's config |
 | `display_enumeration_failed` | the machine could not list its displays: nobody is signed in at the console, or the display driver did not answer in time. on macOS, nobody signed in, an error from CoreGraphics, or displays it listed and could not describe |
 | `unsupported_on_platform` | Linux, for now |
-| `agent_lacks_tool` | the machine's agent is older than 4.2.12. it has a `get_display_layout` of its own, whose monitors carry no `displayId`, so its answer is refused rather than passed on. update the agent |
+| `agent_lacks_tool` | the machine's agent is older than 4.2.12. it has a `get_display_layout` of its own, whose monitors carry no `displayId` on Windows and which fails on macOS and Linux, so its answer is refused rather than passed on. update the agent |
 
 ---
 
