@@ -57,7 +57,7 @@
     "@radix-ui/react-switch": "^1.4.1",
     "@radix-ui/react-tooltip": "^1.4.1",
     "@scalar/nextjs-api-reference": "^0.12.12",
-    "@sentry/nextjs": "^10.76.2",
+    "@sentry/nextjs": "^11.21.0",
     "@simplewebauthn/browser": "^13.3.0",
     "@simplewebauthn/server": "^13.3.3",
     "@upstash/ratelimit": "^2.2.0",
