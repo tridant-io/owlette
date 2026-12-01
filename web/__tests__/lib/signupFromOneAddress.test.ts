@@ -26,7 +26,9 @@ type Route = (request: NextRequest) => Promise<Response>;
 
 const VENUE_IP = '203.0.113.10';
 const CLASS_SIZE = 40;
-const SIGNUPS_PER_HOUR = 50;
+// a conference hall behind one venue address, all signing up in the same hour
+const HALL_SIZE = 250;
+const SIGNUPS_PER_HOUR = 300;
 const AUTH_PER_MINUTE = 120;
 const RESET_EMAILS_PER_MINUTE = 10;
 // the session, then a passkey as the second factor: register options and verify, the step-up
@@ -70,13 +72,13 @@ afterEach(() => {
 });
 
 describe('signup limit from one address', () => {
-  it('lets a class of 40 sign up within the hour', async () => {
+  it('lets a conference hall of 250 sign up within the hour', async () => {
     const { checkRateLimit, signupRateLimit } = loadRateLimit();
 
-    await spend(CLASS_SIZE, () => checkRateLimit(signupRateLimit, VENUE_IP));
+    await spend(HALL_SIZE, () => checkRateLimit(signupRateLimit, VENUE_IP));
   });
 
-  it('still refuses the address once it has spent 50 in the hour', async () => {
+  it('still refuses the address once it has spent 300 in the hour', async () => {
     const { checkRateLimit, signupRateLimit } = loadRateLimit();
     await spend(SIGNUPS_PER_HOUR, () => checkRateLimit(signupRateLimit, VENUE_IP));
 

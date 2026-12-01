@@ -31,6 +31,8 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from typing import Optional
 
+from display_tools import audit_set_failed, audit_set_kept, emit_audit as _emit_audit
+
 logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
@@ -2476,46 +2478,6 @@ def _validate_rejection_text(rc: int, paths, modes, hash_by_path_idx, changes) -
     return text + ': ' + '; '.join(parts)
 
 
-def _emit_audit(
-    fb_client,
-    action: str,
-    level: str,
-    details: str,
-    extras: dict = None,
-) -> None:
-    """Fire-and-forget audit emission. Never raises — a broken Firestore client
-    must not take down the apply path.
-
-    Two sinks, both required:
-      1. ``log_event`` → ``sites/{siteId}/logs``: dashboard feed + talon log
-         bridge (``functions/src/talonLogEvents.ts``).
-      2. ``send_display_alert`` → ``/api/agent/alert``: email + webhook
-         delivery. Non-blocking, and it drops unrouted actions itself, so any
-         audit action can be passed verbatim.
-
-    ``details`` is merged into the alert payload because
-    ``webhookSender.extractFields`` reads ``data.details``; ``extras`` wins.
-    """
-    if fb_client is None:
-        return
-    try:
-        fb_client.log_event(
-            action=action,
-            level=level,
-            details=details,
-            extra_fields=extras or {},
-        )
-    except Exception as log_err:  # pragma: no cover — logging must never break callers
-        logger.debug('_emit_audit(%s) failed: %s', action, log_err)
-
-    try:
-        alert_data = {'details': details}
-        alert_data.update(extras or {})
-        fb_client.send_display_alert(action, alert_data)
-    except Exception as alert_err:  # alerting must never break the apply path
-        logger.debug('_emit_audit(%s) alert dispatch failed: %s', action, alert_err)
-
-
 def _trigger_profile_resync(firebase_client) -> None:
     """Force an immediate Firestore upload of the current display profile.
 
@@ -4151,11 +4113,7 @@ def set_display_modes(requests: list, firebase_client=None, requested_by: str = 
             _last_apply_time = time.time()
         if not core.get('ok'):
             result = {'success': False, **{k: v for k, v in core.items() if k != 'ok'}}
-            _emit_audit(firebase_client, 'display_apply_failed', 'warning', result['error'], {
-                'eventType': 'display_apply_failed', 'severity': 'warning', 'via': 'set_display_modes',
-                'error': result['error'], 'code': result.get('code'),
-                'requestedBy': requested_by,
-            })
+            audit_set_failed(firebase_client, result.get('code'), result['error'], requested_by)
             return result
         # before the lock goes: auto-restore reads the stored layout, and the
         # events this change causes are its own, not drift
@@ -4175,12 +4133,7 @@ def set_display_modes(requests: list, firebase_client=None, requested_by: str = 
         result = {'success': True, 'displays': core.get('displays') or [], 'layoutStored': stored}
         if note:
             result['layoutNote'] = note
-        _emit_audit(firebase_client, 'display_apply_succeeded', 'info',
-                    f"{len(result['displays'])} displays set and kept", {
-                        'eventType': 'display_apply_succeeded', 'severity': 'info',
-                        'via': 'set_display_modes', 'displays': result['displays'],
-                        'layoutStored': stored, 'requestedBy': requested_by,
-                    })
+        audit_set_kept(firebase_client, result['displays'], stored, requested_by)
         _trigger_profile_resync(firebase_client)
         return result
     except Exception as e:

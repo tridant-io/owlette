@@ -20,6 +20,56 @@ class DisplayToolError(Exception):
             self.result['displayId'] = display_id
 
 
+def emit_audit(fb_client, action: str, level: str, details: str, extras: dict = None) -> None:
+    """Fire-and-forget audit emission. Never raises — a broken Firestore client
+    must not take down the apply path.
+
+    Two sinks, both required:
+      1. ``log_event`` → ``sites/{siteId}/logs``: dashboard feed + talon log
+         bridge (``functions/src/talonLogEvents.ts``).
+      2. ``send_display_alert`` → ``/api/agent/alert``: email + webhook
+         delivery. Non-blocking, and it drops unrouted actions itself, so any
+         audit action can be passed verbatim.
+
+    ``details`` is merged into the alert payload because
+    ``webhookSender.extractFields`` reads ``data.details``; ``extras`` wins.
+    """
+    if fb_client is None:
+        return
+    try:
+        fb_client.log_event(
+            action=action,
+            level=level,
+            details=details,
+            extra_fields=extras or {},
+        )
+    except Exception as log_err:  # pragma: no cover — logging must never break callers
+        logger.debug('emit_audit(%s) failed: %s', action, log_err)
+
+    try:
+        alert_data = {'details': details}
+        alert_data.update(extras or {})
+        fb_client.send_display_alert(action, alert_data)
+    except Exception as alert_err:  # alerting must never break the apply path
+        logger.debug('emit_audit(%s) alert dispatch failed: %s', action, alert_err)
+
+
+def audit_set_kept(fb_client, displays, layout_stored, requested_by) -> None:
+    """The audit event of a set_display_modes that took, on any platform."""
+    emit_audit(fb_client, 'display_apply_succeeded', 'info', f'{len(displays)} displays set and kept', {
+        'eventType': 'display_apply_succeeded', 'severity': 'info', 'via': 'set_display_modes',
+        'displays': displays, 'layoutStored': layout_stored, 'requestedBy': requested_by,
+    })
+
+
+def audit_set_failed(fb_client, code, error, requested_by) -> None:
+    """The audit event of a set_display_modes that did not take, on any platform."""
+    emit_audit(fb_client, 'display_apply_failed', 'warning', error, {
+        'eventType': 'display_apply_failed', 'severity': 'warning', 'via': 'set_display_modes',
+        'error': error, 'code': code, 'requestedBy': requested_by,
+    })
+
+
 def get_layout(config=None) -> dict:
     """Every connected display and how it is set now."""
     return _read('get_display_layout', config)
@@ -218,8 +268,26 @@ def _windows_set(requests, firebase_client, requested_by) -> dict:
     return answer
 
 
+def _macos_layout() -> dict:
+    import display_macos
+
+    return display_macos.layout()
+
+
+def _macos_modes() -> dict:
+    import display_macos
+
+    return display_macos.modes()
+
+
+def _macos_set(requests, firebase_client, requested_by) -> dict:
+    import display_macos
+
+    return display_macos.set_modes(requests, firebase_client, requested_by)
+
+
 _BACKENDS = {
-    'get_display_layout': {'win32': _windows_layout},
-    'get_display_modes': {'win32': _windows_modes},
-    'set_display_modes': {'win32': _windows_set},
+    'get_display_layout': {'win32': _windows_layout, 'darwin': _macos_layout},
+    'get_display_modes': {'win32': _windows_modes, 'darwin': _macos_modes},
+    'set_display_modes': {'win32': _windows_set, 'darwin': _macos_set},
 }

@@ -57,6 +57,7 @@ const REFUSALS: Readonly<Record<string, 409 | 422>> = {
   restore_off: 409,
   display_enumeration_failed: 409,
   display_mirrored: 409,
+  display_asleep: 409,
   hdr_active: 409,
   layout_ambiguous: 409,
   mosaic_active: 409,

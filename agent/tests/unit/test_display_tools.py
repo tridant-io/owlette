@@ -8,6 +8,7 @@ reads or changes a real display.
 
 import sys
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -280,6 +281,68 @@ def test_the_helpers_own_reason_reaches_the_caller(windows):
     assert 'no active console session' in display_tools.get_modes()['message']
 
 
+# ─── the audit emitter both platforms share ─────────────────────────────────
+# the log write and the alert post are two sinks, not one: `send_display_alert`
+# had no call site from v2.11.0 on, which left every routed display email and
+# webhook dormant fleet-wide.
+
+
+def test_an_audit_event_reaches_the_log_and_the_alert():
+    fb = MagicMock()
+
+    display_tools.emit_audit(
+        fb, 'display_apply_failed', 'warning', 'validate rejected',
+        {'eventType': 'display_apply_failed', 'error': 'boom'})
+
+    fb.log_event.assert_called_once_with(
+        action='display_apply_failed', level='warning', details='validate rejected',
+        extra_fields={'eventType': 'display_apply_failed', 'error': 'boom'})
+    fb.send_display_alert.assert_called_once_with('display_apply_failed', {
+        'details': 'validate rejected', 'eventType': 'display_apply_failed', 'error': 'boom'})
+
+
+def test_an_explicit_details_key_wins_over_the_merged_one():
+    # `details` is merged in for webhook rendering, but an explicit key is the caller's intent
+    fb = MagicMock()
+
+    display_tools.emit_audit(fb, 'display_sync_lost', 'warning', 'positional detail',
+                             {'details': 'explicit detail'})
+
+    assert fb.send_display_alert.call_args[0][1]['details'] == 'explicit detail'
+
+
+def test_an_audit_event_without_extras_still_sends_its_details():
+    fb = MagicMock()
+
+    display_tools.emit_audit(fb, 'display_monitor_removed', 'critical', 'panel gone')
+
+    fb.send_display_alert.assert_called_once_with('display_monitor_removed', {'details': 'panel gone'})
+
+
+def test_an_audit_event_with_no_client_is_dropped():
+    # the user-session helper runs display_manager without a firebase client
+    display_tools.emit_audit(None, 'display_apply_failed', 'warning', 'x', {})
+
+
+def test_an_alert_that_fails_does_not_break_the_caller():
+    fb = MagicMock()
+    fb.send_display_alert.side_effect = RuntimeError('no thread for you')
+
+    display_tools.emit_audit(fb, 'display_drift', 'warning', 'drifted', {})
+
+    fb.log_event.assert_called_once()
+
+
+def test_a_log_write_that_fails_still_sends_the_alert():
+    # a firestore write failure must not swallow the alert: the sinks fail apart
+    fb = MagicMock()
+    fb.log_event.side_effect = RuntimeError('firestore down')
+
+    display_tools.emit_audit(fb, 'display_auto_revert_fired', 'error', 'reverted', {})
+
+    fb.send_display_alert.assert_called_once()
+
+
 # ─── dispatch ───────────────────────────────────────────────────────────────
 
 
@@ -406,9 +469,8 @@ def test_set_honours_the_displays_kill_switch(setter):
     assert setter == []
 
 
-@pytest.mark.parametrize('platform', ['darwin', 'linux'])
-def test_set_says_plainly_where_it_is_not_supported_yet(monkeypatch, platform):
-    monkeypatch.setattr(sys, 'platform', platform)
+def test_set_says_plainly_where_it_is_not_supported_yet(monkeypatch):
+    monkeypatch.setattr(sys, 'platform', 'linux')
 
     result = display_tools.set_modes({'displays': [{'display_id': 'aaaa', 'scale_pct': 150}]})
 

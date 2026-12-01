@@ -228,6 +228,7 @@ describe('PUT displays/modes', () => {
     ['restore_off', 409],
     ['verify_failed', 409],
     ['mosaic_active', 409],
+    ['display_asleep', 409],
     ['agent_lacks_tool', 409],
     ['display_cooldown', 409],
     ['unsupported_on_platform', 409],

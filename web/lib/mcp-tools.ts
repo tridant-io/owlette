@@ -286,7 +286,7 @@ const tier1Tools: McpToolDefinition[] = [
   },
   {
     name: 'get_display_layout',
-    description: 'Get every display connected to the machine and how each is set now: its display id, name, resolution, refresh rate, scaling, rotation, position, whether it is the primary, and which display it mirrors, if any. On Windows it also says whether NVIDIA Mosaic or Sync is on. monitors is always a list, also for one display. A display id can change when a cable moves to another port, so read the layout again before using one.',
+    description: 'Get every display connected to the machine and how each is set now: its display id, name, resolution, refresh rate, scaling, rotation, position, whether it is the primary, and which display it mirrors, if any. On Windows it also says whether NVIDIA Mosaic or Sync is on. On macOS resolution and position are in points, with pixelWidth, pixelHeight and hidpi beside them, and asleep says whether the display is asleep. monitors is always a list, also for one display. A display id can change when a cable moves to another port, so read the layout again before using one.',
     tier: 1,
     parameters: {
       type: 'object',
@@ -295,7 +295,7 @@ const tier1Tools: McpToolDefinition[] = [
   },
   {
     name: 'get_display_modes',
-    description: 'Get what each connected display supports: every resolution with its refresh rates, and its scaling options, under the display ids get_display_layout returns. It does not say how a display is set now; get_display_layout does.',
+    description: 'Get what each connected display supports: every resolution with its refresh rates, and its scaling options, under the display ids get_display_layout returns. On macOS HiDPI is part of a mode: each has its size in points, its pixel size and hidpi. It does not say how a display is set now; get_display_layout does.',
     tier: 1,
     parameters: {
       type: 'object',
@@ -1118,7 +1118,7 @@ const tier2Tools: McpToolDefinition[] = [
   },
   {
     name: 'set_display_modes',
-    description: 'Set the resolution, refresh rate and scaling of one or more displays as one change. Each entry of displays names a display by the display_id get_display_layout returns and a mode get_display_modes lists for it; a field left out keeps its current value. The machine applies the whole batch, checks that every display took its mode, keeps it and stores it as the layout it restores to. If a display did not take its mode, the machine puts the previous configuration back by itself and the error names the display and the reason. One entry naming a display or a mode the display does not list refuses the whole call before anything changes; a scale is checked against the range of the new resolution once that resolution is in place, and one it does not offer puts everything back. The machine cannot tell that a panel shows no signal, so only use modes the display lists. A size change moves the neighbouring displays to stay edge to edge, so it needs the displays in one row or one column. Windows only for now, and display restore has to be on for the machine.',
+    description: 'Set the resolution, refresh rate and scaling of one or more displays as one change. Each entry of displays names a display by the display_id get_display_layout returns and a mode get_display_modes lists for it; a field left out keeps its current value. The machine applies the whole batch, checks that every display took its mode and keeps it; a Windows machine also stores it as the layout it restores to. If a display did not take its mode, the machine puts the previous configuration back by itself and the error names the display and the reason. One entry naming a display or a mode the display does not list refuses the whole call before anything changes; a scale is checked against the range of the new resolution once that resolution is in place, and one it does not offer puts everything back. The machine cannot tell that a panel shows no signal, so only use modes the display lists. On Windows a size change moves the neighbouring displays to stay edge to edge, so it needs the displays in one row or one column. On macOS width and height are in points and scale_pct is 100 or 200, the 1x or the HiDPI mode of that size; everything is checked before the change, macOS keeps the arrangement and is asked to keep the mode, and no layout is stored. Windows and macOS for now, and display restore has to be on for the machine.',
     tier: 2,
     parameters: {
       type: 'object',
@@ -1130,10 +1130,10 @@ const tier2Tools: McpToolDefinition[] = [
             type: 'object',
             properties: {
               display_id: { type: 'string', description: 'The displayId from get_display_layout.' },
-              width: { type: 'number', description: 'Width in pixels, in the orientation get_display_modes lists. Goes with height.' },
-              height: { type: 'number', description: 'Height in pixels. Goes with width.' },
-              refresh_hz: { type: 'number', description: 'A refresh rate get_display_modes lists for that resolution, e.g. 60 or 59.' },
-              scale_pct: { type: 'number', description: 'Scale in percent from the display\'s scalePcts, e.g. 150. A new resolution has its own scale range.' },
+              width: { type: 'number', description: 'Width in pixels, in the orientation get_display_modes lists; in points on macOS. Goes with height.' },
+              height: { type: 'number', description: 'Height in pixels; in points on macOS. Goes with width.' },
+              refresh_hz: { type: 'number', description: 'A refresh rate get_display_modes lists for that resolution, e.g. 60 or 59. On macOS write it as listed, e.g. 59.94.' },
+              scale_pct: { type: 'number', description: 'Scale in percent from the display\'s scalePcts, e.g. 150. A new resolution has its own scale range. On macOS 100 or 200.' },
             },
             required: ['display_id'],
           },
