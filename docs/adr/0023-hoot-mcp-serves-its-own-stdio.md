@@ -1,0 +1,10 @@
+# hoot mcp serves MCP itself, without the mcp package
+
+From this change the local hoot mcp server (`agent/src/fleet_mcp.py`) speaks MCP over stdio through `agent/src/mcp_stdio.py`, a small stdlib-only server we own, instead of the `mcp` package. The owner asked for it because hoot took 1.6 to 1.9 s to answer its first message, 1.3 to 1.5 s of it importing `mcp` (starlette, uvicorn, httpx and pydantic, none of which a stdio proxy uses). Claude Code gives a server's first answer 3 s, once. Measured across this machine's 3,201 hoot logs, 986 connects missed that window and took a fallback, 78 restarted the server, and 12 ran into the 30 s limit; every connect on a busy machine paid seconds. We chose our own server over trimming imports, which saves at most 0.33 s; over skipping `mcp`'s client imports, which still costs 1.3 s; and over a newer `mcp`, whose 2.3.0 imports just as slowly. The cost is that we now follow the protocol ourselves: hoot answers its first message in about 0.1 s, and when MCP moves we update `mcp_stdio.py` by hand.
+
+## Consequences
+
+- `mcp_stdio.py` names the protocol versions it speaks in its header: the handshake from 2024-11-05 to 2025-11-25, and 2026-07-28 with `server/discover`. A new MCP version is a change to that file, not a package bump.
+- Its tests send the same raw lines to `mcp_stdio` and to `mcp` 2.2.0's own server and compare the answers. All fleet_mcp tests run through `mcp`'s real client in both protocols, so `mcp` stays an agent dependency for the tests and for `claude-agent-sdk`.
+- Nothing heavy loads before the first answer: not `mcp`, pydantic, requests, `shared_utils` or asyncio. A startup test asserts it on every CI leg. The data root, the API bases and the agent version come from `agent_basics.py`, which `shared_utils` and `osadapter` re-export.
+- hoot keeps its last tool list per user (`%LOCALAPPDATA%\Owlette\hoot\tools.json`, `~/Library/Caches/Owlette/hoot/`, XDG on Linux) and lists it at once. It uses that list only for the same server, site, machine and grant, asks the server behind it, and tells the client when the list changed.

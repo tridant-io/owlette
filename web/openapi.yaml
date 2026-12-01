@@ -7544,7 +7544,9 @@ paths:
                     mode: { type: string }
                     schedules:
                       type: array
-                      items: { type: object }
+                      maxItems: 10
+                      description: "`set_launch_mode` only. Held to the dashboard's rules and caps, and sent to the machine as the dashboard stores it; one that breaks them is `400 validation_failed` with the rule in `detail`. Leave it out to keep the process's current schedule."
+                      items: { $ref: '#/components/schemas/ProcessScheduleBlock' }
                     schedulePresetId: { type: string }
                     layout:
                       type: object
@@ -10298,7 +10300,7 @@ paths:
       description: |
         Self-delete cascade for the current user. Each site the caller owns
         alone is deleted as `DELETE /api/sites/{siteId}` deletes it; sites they
-        only belong to are kept. Requires a session or
+        only belong to are kept, without the caller. Requires a session or
         Firebase ID token and rejects API keys (`401`). `?dryRun=1` (or
         `true`/`yes`) scans and reports without deleting. Resumable: progress is
         keyed by `Idempotency-Key` when sent, else by a fixed per-user id, so a
@@ -10348,7 +10350,7 @@ paths:
                   deletedCounts:
                     type: object
                     additionalProperties: { type: integer }
-                    description: Per-path document counts (machines, deployments, logs, sites, users, memberSitesRemoved, passkeys, trustedDevices, verifiedNetworks, apiKeys, apiKeyLookups, mfaPending, alertDigests, agentRefreshTokens, chats, chatMessages, chatShares, storageObjects).
+                    description: Per-path document counts (machines, deployments, logs, sites, users, memberSitesRemoved, passkeys, trustedDevices, verifiedNetworks, apiKeys, apiKeyLookups, mfaPending, alertDigests, agentRefreshTokens, chats, chatMessages, chatShares, conversations, conversationMessages, followups, storageObjects).
                   authRevoked: { type: boolean }
                   deletedPaths:
                     type: array

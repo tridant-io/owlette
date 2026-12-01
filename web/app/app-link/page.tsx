@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
 import { AuthShell } from '@/components/auth/AuthShell';
+import { ServerAnsweringNotice } from '@/components/ServerAnsweringBanner';
 import { SwoopLogo } from '@/components/swoop/SwoopLockup';
 import { Button } from '@/components/ui/button';
 import { completeAppLinkSignIn, exchangeAppLink, safeNextPath } from '@/lib/appLink';
@@ -55,6 +56,7 @@ function AppLinkInner() {
 
   return (
     <AuthShell brandMark={MARK} brandTitle={TITLE} brandDescription="owlette swoop needs you to sign in again">
+      <ServerAnsweringNotice />
       <p role="alert" className="text-sm text-foreground">
         that sign-in link is no longer valid
       </p>

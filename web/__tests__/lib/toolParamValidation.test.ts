@@ -3,6 +3,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { allTools, type McpToolDefinition } from '@/lib/mcp-tools';
+import { SCHEDULE_LIMITS } from '@/lib/processPayloadValidation';
 import { hasToolSchema, toolParamRefusal, toolSchemaGaps } from '@/lib/toolParamValidation';
 
 const RQ = '\u201d';
@@ -219,5 +220,42 @@ describe('a tool the server answers that hoot has not', () => {
   it('a hoot tool keeps its own rules', () => {
     const hoot = allTools.find((tool) => tool.name === 'run_command')!;
     expect(toolParamRefusal('run_command', { command: 5 }, hoot)).toMatch(/^run_command: command /);
+  });
+});
+
+// the agent stores set_launch_mode's schedules as sent, so this is their only cap
+describe("set_launch_mode's schedules are held to the dashboard's caps", () => {
+  const range = { start: '09:00', stop: '17:00' };
+  const schedules = (blocks: number, ranges: number) =>
+    Array.from({ length: blocks }, () => ({ days: ['mon'], ranges: Array.from({ length: ranges }, () => range) }));
+  const call = (blocks: number, ranges: number) =>
+    toolParamRefusal('set_launch_mode', { process_name: 'TD', mode: 'scheduled', schedules: schedules(blocks, ranges) });
+
+  it('as many blocks and ranges as the dashboard allows', () => {
+    expect(call(SCHEDULE_LIMITS.blocks, SCHEDULE_LIMITS.ranges)).toBeNull();
+  });
+
+  it('one block more is refused', () => {
+    expect(call(SCHEDULE_LIMITS.blocks + 1, 1)).toBe(
+      `set_launch_mode: schedules Too big: expected array to have <=${SCHEDULE_LIMITS.blocks} items`,
+    );
+  });
+
+  it('one range more in a block is refused', () => {
+    expect(call(1, SCHEDULE_LIMITS.ranges + 1)).toBe(
+      `set_launch_mode: schedules.0.ranges Too big: expected array to have <=${SCHEDULE_LIMITS.ranges} items`,
+    );
+  });
+
+  it.each(['24:00', '9:60', '25:99'])('a time no clock has (%s) is refused, as the dashboard refuses it', (start) => {
+    const schedules = [{ days: ['mon'], ranges: [{ start, stop: '17:00' }] }];
+    expect(toolParamRefusal('set_launch_mode', { process_name: 'TD', mode: 'scheduled', schedules })).toBe(
+      'set_launch_mode: schedules.0.ranges.0.start must be HH:MM',
+    );
+  });
+
+  it.each(['9:00', '09:00', '23:59', '0:00'])('a time a clock has (%s) still passes', (start) => {
+    const schedules = [{ days: ['mon'], ranges: [{ start, stop: '17:00' }] }];
+    expect(toolParamRefusal('set_launch_mode', { process_name: 'TD', mode: 'scheduled', schedules })).toBeNull();
   });
 });

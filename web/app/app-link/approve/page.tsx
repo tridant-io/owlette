@@ -5,6 +5,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import { CheckCircle2, Loader2 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { AuthShell, AuthSignedInAs } from '@/components/auth/AuthShell';
+import { ServerAnsweringNotice } from '@/components/ServerAnsweringBanner';
 import { Button } from '@/components/ui/button';
 import { AppLinkError, approveAppLink } from '@/lib/appLink';
 
@@ -58,6 +59,7 @@ function ApproveInner() {
   if (outcome) {
     return (
       <AuthShell compact brandTitle={TITLE} brandDescription={DESCRIPTION} footer={footer}>
+        <ServerAnsweringNotice />
         <div className="space-y-3 text-center" role="status">
           {state === 'done' ? <CheckCircle2 className="mx-auto h-8 w-8 text-success" /> : null}
           <p className="text-sm text-foreground">{outcome}</p>
@@ -69,6 +71,7 @@ function ApproveInner() {
   const busy = state === 'approving';
   return (
     <AuthShell compact brandTitle={TITLE} brandDescription={DESCRIPTION} footer={footer}>
+      <ServerAnsweringNotice />
       {state === 'failed' ? (
         <p role="alert" className="text-sm text-destructive">
           that didn&apos;t work. try again.

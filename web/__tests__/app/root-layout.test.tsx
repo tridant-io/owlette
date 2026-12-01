@@ -20,6 +20,7 @@ jest.mock('next/font/google', () => ({
 import RootLayout from '@/app/layout';
 import { Footer } from '@/components/Footer';
 import { ViewerAppProvider } from '@/contexts/ViewerAppContext';
+import { ViewerWindowTheme } from '@/components/swoop/ViewerWindowTheme';
 
 const CHROME = 'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36';
 const MAC = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ${CHROME}`;
@@ -67,4 +68,15 @@ it('wraps the page and the footer, which both branch on the app', async () => {
   const provider = await providerFor(WINDOWS);
   expect(find(provider.children, ofType(Footer))).not.toBeNull();
   expect(find(provider.children, (node) => node === PAGE)).toBe(PAGE);
+});
+
+it.each([
+  ['the windows app', `${WINDOWS} owlette-swoop-viewer/4.2.10`, true],
+  ['the mac app, which has no such edge', `${MAC} owlette-swoop-viewer/4.2.10 (keys)`, false],
+  ['the linux app, where none would clear the dark preference', `${LINUX} owlette-swoop-viewer/4.2.10 (keys)`, false],
+  ['a browser', WINDOWS, false],
+])('hands the page theme to the window in %s: %s', async (_case, ua, mounted) => {
+  userAgent = ua;
+  const found = find(await RootLayout({ children: PAGE }), ofType(ViewerWindowTheme));
+  expect(found != null).toBe(mounted);
 });

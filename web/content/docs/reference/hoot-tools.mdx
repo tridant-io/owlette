@@ -316,6 +316,7 @@ a read that fails answers `error` with a `message`, never an empty list:
 | `displays_disabled` | `displays.enabled` is `false` in the machine's config |
 | `display_enumeration_failed` | the machine could not list its displays: nobody is signed in at the console, or the display driver did not answer in time. on macOS, nobody signed in, an error from CoreGraphics, or displays it listed and could not describe |
 | `unsupported_on_platform` | Linux, for now |
+| `agent_lacks_tool` | the machine's agent is older than 4.2.12. it has a `get_display_layout` of its own, whose monitors carry no `displayId`, so its answer is refused rather than passed on. update the agent |
 
 ---
 
@@ -340,7 +341,7 @@ Windows lists a 59.94 Hz timing as `59` or `60`, so a listed rate and the `refre
 
 on macOS HiDPI belongs to the mode, not to a scale set beside it, so a mode is `{width, height, pixelWidth, pixelHeight, hidpi, refreshHz: [...]}`: `width` and `height` in points as `resolution` is, and the pixels it renders. a size offered both ways is listed twice, once with `hidpi` `true`. the list is every mode macOS offers for the desktop, the scaled HiDPI ones included. a refresh rate is a whole number, or has two decimals when the mode's rate is not whole, e.g. `59.94`; a mode that reports no rate lists `60`. there is no `recommendedScalePct`.
 
-errors are the three [`get_display_layout`](#get_display_layout) answers, and `agent_lacks_tool` from a machine whose agent is older than this tool.
+errors are the four [`get_display_layout`](#get_display_layout) answers; `agent_lacks_tool` here is a machine whose agent is older than this tool.
 
 ---
 
@@ -817,7 +818,7 @@ the machine cannot tell that a panel shows "no signal": Windows reports a mode a
 - a display that is asleep is refused with `display_asleep`, and a display in a mirror set with `display_mirrored`, whichever side of the set it is. with nobody signed in at the console the call answers `display_enumeration_failed`, as the reads do.
 - the switch is the same one, `displays.remoteApplyEnabled`, off by default. on a Mac it is turned on with **enable restore** in the machine's [displays panel](/docs/dashboard/displays) or with `op: set_remote_apply` on `PUT .../display-layout`. the panel's **test** only runs on Windows, so there is nothing to pass first, and `restore_off` says so.
 
-what has been checked on hardware is narrow. the display configuration this is built on was run on one Mac, on its built-in panel, from the agent's own context: the mode took, and outlived the process that made it. the tool itself has not yet changed a real display. an external display, a mirror set, a display that is asleep, a panel that cannot show a mode, and what macOS brings back for the signed-in user after a logout or a restart have not been checked.
+what has been checked on hardware is narrow. the tool was run on one Mac (macOS 26.6), on its built-in panel, from the agent's own context: a size change (1710 by 1107 to 1920 by 1200, both at 200%), a scale change (200% to 100%) and the way back each took in about two seconds and were kept, and a call with the switch off and a call for a mode the panel does not list were refused with nothing changed. an external display, a mirror set, a display that is asleep, a panel that cannot show a mode, and what macOS brings back for the signed-in user after a logout or a restart have not been checked.
 
 **returns**: `platform`, `displays` (one per entry, as read back: `displayId`, `width`, `height`, `refreshHz`, `scalePct`, `position`, and on macOS `pixelWidth`, `pixelHeight` and `hidpi`), `layoutStored`, and `layoutNote` when the layout was not stored.
 

@@ -18,6 +18,7 @@ import { normalizeMaxToolTier } from '@/lib/apiKeyTypes';
 import { Capability } from '@/lib/capabilities';
 import { callTier, registryValueRefusal } from '@/lib/hoot/launchChange';
 import { toolTierOf } from '@/lib/mcp-tools';
+import { checkScheduleSize, validateScheduleBlocks } from '@/lib/processPayloadValidation';
 import { requestSignInCeremony, stepUpReadsOpen } from '@/lib/swoop/stepUp.server';
 import {
   ALLOWED_COMMAND_TYPES,
@@ -282,7 +283,17 @@ function normalizeCommandBody(body: CommandBody): NormalizedCommand {
           }),
         };
       }
-      payload.schedules = inputParams.schedules;
+      // the dashboard's rules: the agent stores these as sent, so nothing after this holds them.
+      // a larger schedule a machine already has stays when the command leaves them out.
+      const refuse = (detail: string) => ({
+        ok: false as const,
+        response: problemValidation(detail, { 'body.params.schedules': [detail] }),
+      });
+      const checked = validateScheduleBlocks(inputParams.schedules);
+      if (!checked.ok) return refuse(checked.error.detail);
+      const sized = checkScheduleSize(checked.value, null);
+      if (!sized.ok) return refuse(sized.error.detail);
+      payload.schedules = checked.value;
     }
     const presetError = copyOptionalString(inputParams, payload, 'schedulePresetId');
     if (presetError) return { ok: false, response: presetError };

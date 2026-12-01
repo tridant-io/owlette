@@ -29,8 +29,9 @@
  *      dead site id in the client's union, which reports as `membership_fallback`
  *      drift forever and blocks the wave 6.1 strip.
  *   5. delete the site's records in top-level collections, keyed by `siteId`: its
- *      hoot share links, its hoot chats, each with everything under it, and its
- *      webhook delivery records. then recursively delete `config/{siteId}`
+ *      hoot share links and follow-ups, its hoot chats and chat api conversations,
+ *      each with everything under it, and its webhook delivery records. then
+ *      recursively delete `config/{siteId}`
  *      (the site's process configs, display layouts, restart schedules and
  *      presets live there, outside the site document), then the site document
  *      and every subcollection under it.
@@ -60,8 +61,10 @@ import {
   writeGlobalAuditEntryBlocking,
   type AuditActor,
 } from '@/lib/auditLog.server';
+import { CHAT_CONVERSATIONS_COLLECTION } from '@/lib/chatStorage.server';
 import { deleteFleetCalls } from '@/lib/fleet/calls.server';
 import { deleteRefsInBatches, revokeFleetSessions } from '@/lib/fleet/session.server';
+import { FOLLOWUPS_COLLECTION } from '@/lib/hoot/followupStore.server';
 import { deleteChatShares } from '@/lib/hoot/shareStore.server';
 import { cancelMovesForSite, switchingMoveForSite } from '@/lib/machineMoves.server';
 import { deleteScreenshotsBestEffort } from '@/lib/screenshotStorage.server';
@@ -247,17 +250,23 @@ export async function deleteSite(
   });
 
   // 5. The site's records in top-level collections, which the site's own delete
-  //    never reaches: its share links, its hoot chats with everything under
-  //    each, then its webhook delivery records, last of the three because the
-  //    site's subscriptions queue them until the site goes. Then its process
-  //    configs, display layouts, restart schedules and presets, which live
-  //    outside it under config/{siteId}, then the document and everything
-  //    beneath it. All of it before the document: a retry after a failure here
-  //    still finds the site, and a retry after the site is gone would not.
-  await deleteChatShares(db, 'siteId', input.siteId);
-  await drainBySite(db, 'chats', input.siteId, async (refs) => {
+  //    never reaches: its share links, its follow-ups, before the chats so none
+  //    fires a turn into one being deleted, its hoot chats and its chat api
+  //    conversations with everything under each (a conversation's older
+  //    messages spill under it), then its webhook delivery records, last
+  //    because the site's subscriptions queue them until the site goes. Then
+  //    its process configs, display layouts, restart schedules and presets,
+  //    which live outside it under config/{siteId}, then the document and
+  //    everything beneath it. All of it before the document: a retry after a
+  //    failure here still finds the site, and a retry after the site is gone
+  //    would not.
+  const recursiveDeleteEach = async (refs: DocumentReference[]) => {
     for (const ref of refs) await db.recursiveDelete(ref);
-  });
+  };
+  await deleteChatShares(db, 'siteId', input.siteId);
+  await drainBySite(db, FOLLOWUPS_COLLECTION, input.siteId, (refs) => deleteRefsInBatches(db, refs));
+  await drainBySite(db, 'chats', input.siteId, recursiveDeleteEach);
+  await drainBySite(db, CHAT_CONVERSATIONS_COLLECTION, input.siteId, recursiveDeleteEach);
   await drainBySite(db, 'webhook_deliveries', input.siteId, (refs) => deleteRefsInBatches(db, refs));
   await db.recursiveDelete(db.collection('config').doc(input.siteId));
   await db.recursiveDelete(siteRef);

@@ -9,6 +9,7 @@
  */
 import { z } from 'zod';
 import { allTools, type McpToolDefinition } from '@/lib/mcp-tools';
+import { SCHEDULE_LIMITS } from '@/lib/processPayloadValidation';
 
 const CONTROL_CHARACTER = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 const LINE_BREAK_OR_TAB = /[\t\n\r]/;
@@ -78,15 +79,18 @@ const TASK_USER = pattern(
   /^[\p{L}\p{M}\p{N}_ .\-\\@]{1,128}$/u,
   'must be a user name: letters, digits, spaces and . _ - \\ @',
 );
-const CLOCK = pattern(/^\d{1,2}:\d{2}$/, 'must be HH:MM');
+// a time a clock has: the agent builds one from each end of a range, as the dashboard checks
+const CLOCK = pattern(/^([01]?\d|2[0-3]):[0-5]\d$/, 'must be HH:MM');
 const DAY = z.enum(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
 
+// the dashboard's caps: the agent stores these schedules as sent, so nothing after this
+// holds them. a larger schedule a machine already has stays when the call leaves it out.
 const LAUNCH_SCHEDULES = z.array(
   z.strictObject({
     days: z.array(DAY).max(7),
-    ranges: z.array(z.strictObject({ start: CLOCK, stop: CLOCK })).max(50),
+    ranges: z.array(z.strictObject({ start: CLOCK, stop: CLOCK })).max(SCHEDULE_LIMITS.ranges),
   }),
-).max(50);
+).max(SCHEDULE_LIMITS.blocks);
 
 const TASK_TRIGGER = z.strictObject({
   type: z.enum(['boot', 'logon', 'once', 'daily', 'weekly', 'monthly', 'on_event', 'on_idle']),
