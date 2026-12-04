@@ -2039,7 +2039,8 @@ test.describe('the step-up asks only for what the account holds', () => {
       await page.getByRole('button', { name: /passkey/i }).first().click();
       await page.getByRole('button', { name: /^create passkey$/i }).click();
       await expect(page.getByText(/passkey added/i)).toBeVisible({ timeout: 20_000 });
-      await page.getByRole('button', { name: /skip for now/i }).click();
+      // the step has no skip: the footer's cancel leaves before the backup codes
+      await page.getByRole('button', { name: /^cancel$/i }).click();
       await expect(page).toHaveURL(/\/dashboard/, { timeout: 20_000 });
       await ageSignInCeremony(page, undefined, WEBAUTHN_BASE_URL);
 
@@ -2047,9 +2048,11 @@ test.describe('the step-up asks only for what the account holds', () => {
       const dialog = page.getByRole('dialog');
       await expect(dialog).toContainText(/confirm it.s you/i, { timeout: 20_000 });
       await expect(dialog.getByLabel('authenticator code')).toHaveCount(0);
-      // setup was skipped before its backup codes, so there are none to offer
+      // setup was left before its backup codes, so there are none to offer
       await expect(dialog.getByRole('button', { name: 'use a passkey' })).toBeVisible();
       await expect(dialog.getByRole('button', { name: 'use a backup code instead' })).toHaveCount(0);
+      // the passkey is the only way in, so the dialog says what else there is
+      await expect(dialog).toContainText(/create backup codes in account settings/i);
 
       const minted = page.waitForResponse(
         (r) => r.url().endsWith(`/machines/${REAL_PASSKEY_ID}/swoop/sessions`) && r.request().method() === 'POST' && r.status() === 201,

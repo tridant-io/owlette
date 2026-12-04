@@ -23,11 +23,13 @@ global.ResizeObserver = class {
 
 const signOut = jest.fn();
 let requiresMfaSetup = true;
+let mfaFactors: { totp: boolean; passkeys: number; backupCodes?: number } = { totp: false, passkeys: 0 };
 jest.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({
     user: { uid: 'u1', email: 'new@example.com' },
     loading: false,
     requiresMfaSetup,
+    mfaFactors,
     signOut,
   }),
 }));
@@ -65,6 +67,7 @@ const renderPage = async () => {
 beforeEach(() => {
   jest.clearAllMocks();
   requiresMfaSetup = true;
+  mfaFactors = { totp: false, passkeys: 0 };
   global.fetch = jest.fn().mockResolvedValue({
     ok: true,
     json: async () => ({ secret: 'ABC123', qrCodeUrl: 'data:image/png;base64,x' }),
@@ -124,6 +127,36 @@ describe('/setup-2fa cancel when enrolling voluntarily', () => {
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/dashboard'));
     expect(signOut).not.toHaveBeenCalled();
     expect(back).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * After the passkey, the step's one button is the backup codes: an account that left by a
+ * "skip for now" had no way in on a device without its passkey. An account that already
+ * holds a sheet keeps it, since a new one would retire it.
+ */
+describe('/setup-2fa after a passkey is created', () => {
+  const createPasskey = async () => {
+    const user = await renderPage();
+    await user.click(screen.getByRole('button', { name: /passkey/i }));
+    await user.click(screen.getByRole('button', { name: /^create passkey$/i }));
+    await screen.findByText(/passkey added/i);
+  };
+
+  it('hands out the backup codes, with no way to skip them beside it', async () => {
+    await createPasskey();
+
+    expect(screen.getByRole('button', { name: /get backup codes/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /skip/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /continue to dashboard/i })).not.toBeInTheDocument();
+  });
+
+  it('finishes without a new sheet when the account already has its codes', async () => {
+    mfaFactors = { totp: true, passkeys: 1, backupCodes: 6 };
+    await createPasskey();
+
+    expect(screen.getByRole('button', { name: /continue to dashboard/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /get backup codes/i })).not.toBeInTheDocument();
   });
 });
 

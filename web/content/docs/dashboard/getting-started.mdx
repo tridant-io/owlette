@@ -50,7 +50,9 @@ authenticator apps are **not phone-only**. 1Password, Bitwarden, and Authy all h
 
 either route finishes on your **backup codes**, shown once. **copy all codes** puts them on the clipboard; **download codes** saves them as `owlette-backup-codes.txt`. keep them somewhere safe. they work for any factor, including a passkey-only account, and they're what gets you back in if you lose the device.
 
-account settings has no button for a new sheet: setting up the authenticator app issues one, and replaces the old. minting a sheet any other way takes proof of a factor in the same step — a current 6-digit code, an unused backup code, or your passkey. a sheet of recovery codes is powerful enough to turn 2FA off outright, so a signed-in browser alone isn't enough to mint a new one.
+a passkey's setup has no skip: the codes are the only way in on a device that doesn't have your passkey. if you add a passkey to an account that already has its codes, they carry on working and no new sheet is made.
+
+for a new sheet later, open [account settings](/docs/dashboard/account-settings#security) → **security** → **backup codes**. it takes proof of a factor in the same step — your passkey, a current 6-digit code, or an unused backup code — and retires the old sheet. a sheet of recovery codes is powerful enough to turn 2FA off outright, so a signed-in browser alone isn't enough to mint a new one.
 
 <Callout type="idea" title={"you can change your mind later"}>
 

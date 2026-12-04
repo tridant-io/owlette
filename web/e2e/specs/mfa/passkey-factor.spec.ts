@@ -165,6 +165,22 @@ async function createPasskeyFromChooser(page: Page) {
   await expect(page.getByText(/passkey added/i)).toBeVisible({ timeout: 20_000 });
 }
 
+/**
+ * Leave /setup-2fa after the passkey and before its backup codes. The step has
+ * no skip button, so this is the footer's cancel, which reads "cancel" once the
+ * account holds the factor.
+ */
+async function leaveSetupWithoutBackupCodes(page: Page) {
+  await page.getByRole('button', { name: /^cancel$/i }).click();
+  await expect(page).toHaveURL(/\/dashboard/, { timeout: 20_000 });
+}
+
+async function openSecuritySettings(page: Page) {
+  await page.getByTestId('user-menu-trigger').click();
+  await page.getByRole('menuitem', { name: /account settings/i }).click();
+  await page.getByRole('button', { name: /^security$/i }).first().click();
+}
+
 interface FactorInventory {
   mfaEnrolled?: boolean;
   requiresMfaSetup?: boolean;
@@ -230,6 +246,8 @@ test('a new signup enrolls a passkey as its only factor and reaches the dashboar
 
   // Passkey-only accounts can still mint recovery codes: /api/mfa/backup-codes
   // demands live proof of possession and accepts a UV assertion (the 2nd prompt).
+  // The codes are the step's only button: nothing beside it leaves without them.
+  await expect(page.getByRole('button', { name: /skip for now/i })).toHaveCount(0);
   await page.getByRole('button', { name: /get backup codes/i }).click();
   await expect(page.getByText(/save backup codes/i)).toBeVisible({ timeout: 20_000 });
 
@@ -253,8 +271,7 @@ test('signing in with that passkey lands on the dashboard with no /verify-2fa de
     requiresMfaSetup: false,
     mfaFactors: { totp: false, passkeys: 1 },
   });
-  await page.getByRole('button', { name: /skip for now/i }).click();
-  await expect(page).toHaveURL(/\/dashboard/, { timeout: 20_000 });
+  await leaveSetupWithoutBackupCodes(page);
 
   await signOut(page);
 
@@ -297,7 +314,9 @@ test('a password user with TOTP + a passkey clears /verify-2fa by passkey step-u
     requiresMfaSetup: false,
     mfaFactors: { totp: true, passkeys: 1 },
   });
-  await page.getByRole('button', { name: /skip for now/i }).click();
+  // the account already has its backup codes, so the step has none to hand out
+  await expect(page.getByRole('button', { name: /get backup codes/i })).toHaveCount(0);
+  await page.getByRole('button', { name: /continue to dashboard/i }).click();
   await expect(page).toHaveURL(/\/dashboard/, { timeout: 20_000 });
 
   await signOut(page);
@@ -330,8 +349,7 @@ test('removing the last passkey succeeds and re-arms mandatory setup', async ({ 
     requiresMfaSetup: false,
     mfaFactors: { totp: false, passkeys: 1 },
   });
-  await page.getByRole('button', { name: /skip for now/i }).click();
-  await expect(page).toHaveURL(/\/dashboard/, { timeout: 20_000 });
+  await leaveSetupWithoutBackupCodes(page);
 
   const [credentialId] = await passkeyDocIds(user.uid);
   expect(credentialId, 'the enrolled credential id').toBeTruthy();
@@ -358,4 +376,76 @@ test('removing the last passkey succeeds and re-arms mandatory setup', async ({ 
   // navigation refreshes the session cookie so the proxy enforces it too.
   await page.goto(url('/dashboard'));
   await expect(page).toHaveURL(/\/setup-2fa/, { timeout: 20_000 });
+});
+
+test('a passkey-only account with no backup codes is told how to get in without the passkey', async ({
+  page,
+}) => {
+  // the account as an owner found it on a new machine: one passkey, made on
+  // another device, and no backup code. the inventory alone decides the screen.
+  const user = await seedDedicatedUser(dedicatedUser('member', `passkey-deadend-${Date.now()}`));
+  await getAdminDb().collection('users').doc(user.uid).set(
+    {
+      mfaEnrolled: true,
+      requiresMfaSetup: false,
+      mfaFactors: { totp: false, passkeys: 1, backupCodes: 0 },
+    },
+    { merge: true },
+  );
+
+  await signInWithPassword(page, user);
+  await expect(page).toHaveURL(/\/verify-2fa/, { timeout: 20_000 });
+
+  await expect(page.getByRole('button', { name: /use a passkey/i })).toBeVisible();
+  await expect(page.getByRole('button', { name: /use a backup code instead/i })).toHaveCount(0);
+  await expect(page.getByText(/create backup codes in account settings/i)).toBeVisible();
+});
+
+test('a passkey account without backup codes creates them in account settings and signs in with one', async ({
+  page,
+}) => {
+  const user = await seedPendingSetupUser(`passkey-codes-${Date.now()}`);
+  const virtual = await attachAuthenticator(page);
+
+  await signInWithPassword(page, user);
+  await expect(page).toHaveURL(/\/setup-2fa/, { timeout: 20_000 });
+  await createPasskeyFromChooser(page);
+  await leaveSetupWithoutBackupCodes(page);
+
+  // account settings says the account has none, and makes them behind the passkey
+  await openSecuritySettings(page);
+  await expect(page.getByText(/you have no backup codes/i)).toBeVisible({ timeout: 20_000 });
+  await page.getByRole('button', { name: /^create codes$/i }).click();
+  const dialog = page.getByRole('dialog', { name: /backup codes/i });
+  await dialog.getByRole('button', { name: /confirm with passkey/i }).click();
+  await expect(dialog.getByText(/these codes will only be shown once/i)).toBeVisible({ timeout: 20_000 });
+  const code = (await dialog.getByTestId('backup-code').first().textContent())?.trim();
+  expect(code, 'a backup code on the sheet').toBeTruthy();
+
+  await expect
+    .poll(
+      async () => {
+        const data = (await getAdminDb().collection('users').doc(user.uid).get()).data() ?? {};
+        return [data.mfaFactors?.backupCodes, data.backupCodes?.length];
+      },
+      { message: `users/${user.uid} backup codes`, timeout: 15_000 },
+    )
+    .toEqual([10, 10]);
+
+  await dialog.getByRole('button', { name: /^done$/i }).click();
+  await expect(page.getByText(/10 left/i)).toBeVisible();
+  await expect(page.getByText(/you have no backup codes/i)).toHaveCount(0);
+
+  // a new machine: the same account, and no passkey to answer the prompt
+  await page.goto(url('/dashboard'));
+  await signOut(page);
+  await virtual.remove();
+  virtualAuthenticator = null;
+
+  await signInWithPassword(page, user);
+  await expect(page).toHaveURL(/\/verify-2fa/, { timeout: 20_000 });
+  await page.getByRole('button', { name: /use a backup code instead/i }).click();
+  await page.getByPlaceholder('backup code').fill(code!);
+  await page.getByRole('button', { name: /^verify$/i }).click();
+  await expect(page).toHaveURL(/\/dashboard/, { timeout: 20_000 });
 });

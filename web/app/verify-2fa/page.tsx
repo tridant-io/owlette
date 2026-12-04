@@ -17,7 +17,7 @@ import { startAuthentication } from '@simplewebauthn/browser';
 import { useSecondFactorChoices } from '@/hooks/useSecondFactorChoices';
 import { toast } from '@/lib/toast';
 import { safeNextPath } from '@/lib/appLink';
-import { ANY_FACTOR, holdsSecondFactor } from '@/lib/secondFactors';
+import { ANY_FACTOR, BACKUP_CODE_LENGTH, holdsSecondFactor } from '@/lib/secondFactors';
 
 /**
  * Leave the challenge with a document load, NOT `router.push`.
@@ -318,6 +318,8 @@ function Verify2FAContent() {
             >
               use a backup code instead
             </Button>
+          ) : choices.passkeyOnlyHint ? (
+            <p className="text-xs text-muted-foreground">{choices.passkeyOnlyHint}</p>
           ) : null}
         </>
       )}
@@ -347,11 +349,11 @@ function Verify2FAContent() {
                   : e.target.value.replace(/\D/g, '').slice(0, 6);
                 setVerificationCode(value);
               }}
-              maxLength={isBackupCode ? 16 : 6}
+              maxLength={isBackupCode ? BACKUP_CODE_LENGTH : 6}
               /* h-16 px-4 because text-2xl (32px line box) clips inside the
                  Input primitive's h-9 at every viewport — /setup-2fa's
-                 identical field already does this. A 16-char backup code at
-                 text-2xl + tracking-widest needs ~269px, more than the column
+                 identical field already does this. A 20-char backup code at
+                 text-2xl + tracking-widest needs ~336px, more than the column
                  has on a phone, so that mode steps down a size until the
                  column is wide enough. */
               className={cn(

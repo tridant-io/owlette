@@ -18,6 +18,13 @@
 import type { MfaFactorInventory } from '@/lib/mfaFactors.server';
 import type { InAppBrowserInfo } from '@/lib/inAppBrowser';
 
+/**
+ * how long a backup code is, for the fields that take one. the generator in
+ * `lib/backupCodes.server.ts` makes them this long; a field capped shorter cuts
+ * the code off and the server then refuses it.
+ */
+export const BACKUP_CODE_LENGTH = 20;
+
 export interface SecondFactorChoices {
   /** the 6-digit code from an authenticator app. */
   authenticatorCode: boolean;
@@ -41,6 +48,11 @@ export function holdsSecondFactor(factors: MfaFactorInventory): boolean {
   return factors.totp || factors.passkeys > 0;
 }
 
+/** whether a backup code may be left: a count the record does not have yet reads as one. */
+export function mayHoldBackupCode(factors: MfaFactorInventory): boolean {
+  return holdsSecondFactor(factors) && factors.backupCodes !== 0;
+}
+
 /** `passkeyPrompt` is `usePasskeyPrompt()`: null until the client has checked, which offers no passkey yet. */
 export function secondFactorChoices(
   factors: MfaFactorInventory,
@@ -50,7 +62,7 @@ export function secondFactorChoices(
   return {
     authenticatorCode: factors.totp,
     passkey: hasPasskey && passkeyPrompt === true,
-    backupCode: holdsSecondFactor(factors) && factors.backupCodes !== 0,
+    backupCode: mayHoldBackupCode(factors),
     passkeyElsewhere: hasPasskey && passkeyPrompt === false,
   };
 }
@@ -86,4 +98,14 @@ export function passkeyElsewhereHint(where: { viewerApp: boolean; inApp: InAppBr
     return `passkeys cannot be used inside ${where.inApp.appName ?? 'this app'}'s in-app browser — open owlette in your browser to use yours.`;
   }
   return 'this browser cannot use passkeys — open owlette in another browser to use yours.';
+}
+
+/**
+ * what to say where a passkey prompt is the only way in: the account has no
+ * authenticator app and no backup code left, so on a device without the passkey
+ * the screen is a dead end unless it says how to get past it.
+ */
+export function passkeyOnlyHint(choices: SecondFactorChoices): string | null {
+  if (!choices.passkey || choices.authenticatorCode || choices.backupCode) return null;
+  return 'passkey on another device? pick your phone or security key in the prompt, or sign in on that device and create backup codes in account settings.';
 }

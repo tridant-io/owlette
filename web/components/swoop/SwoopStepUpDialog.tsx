@@ -39,7 +39,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useSecondFactorChoices } from '@/hooks/useSecondFactorChoices';
-import { holdsSecondFactor } from '@/lib/secondFactors';
+import { BACKUP_CODE_LENGTH, holdsSecondFactor } from '@/lib/secondFactors';
 import { useViewerAppPlatform } from '@/hooks/useViewerAppPlatform';
 import {
   codeStepUpProof,
@@ -165,7 +165,7 @@ export function StepUpCodeFields({
           onChange={(e) => setCode(e.target.value)}
           placeholder={isBackupCode ? 'backup code' : '6-digit code'}
           inputMode={isBackupCode ? 'text' : 'numeric'}
-          maxLength={isBackupCode ? 16 : 6}
+          maxLength={isBackupCode ? BACKUP_CODE_LENGTH : 6}
           autoComplete="one-time-code"
           autoFocus
           disabled={disabled}
@@ -364,6 +364,8 @@ function StepUpForm({ factors, onProof, onCancel }: Omit<SwoopStepUpProps, 'open
             <StepUpCodeFields ceremony={ceremony} disabled={busy} />
           ) : choices.backupCode ? (
             <BackupCodeLink onClick={() => setBackupOpen(true)} disabled={busy} />
+          ) : choices.passkeyOnlyHint ? (
+            <p className="text-xs text-muted-foreground">{choices.passkeyOnlyHint}</p>
           ) : null}
         </div>
       ) : (

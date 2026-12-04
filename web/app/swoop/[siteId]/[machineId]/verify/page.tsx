@@ -137,6 +137,8 @@ export default function SwoopVerifyPage({
               </p>
             ) : choices.backupCode ? (
               <BackupCodeLink onClick={() => setCodeOpen(true)} disabled={pending !== null} />
+            ) : choices.passkeyOnlyHint ? (
+              <p className="text-xs text-muted-foreground">{choices.passkeyOnlyHint}</p>
             ) : null}
             {error && (
               <p role="alert" className="text-xs text-destructive">
