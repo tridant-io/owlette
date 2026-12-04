@@ -14,6 +14,7 @@ import { Label } from '@/components/ui/label';
 import { AuthShell, authFooterLinkClass } from '@/components/auth/AuthShell';
 import { BackupCodesPanel } from '@/components/BackupCodesPanel';
 import { ServerAnsweringNotice } from '@/components/ServerAnsweringBanner';
+import { mayHoldBackupCode } from '@/lib/secondFactors';
 import { toast } from '@/lib/toast';
 /* eslint-disable @next/next/no-img-element */
 
@@ -24,7 +25,9 @@ import { toast } from '@/lib/toast';
  *           └─ passkey-register ─────────┘
  *
  * `choose` exists because a TOTP-only page locked out testers with no phone to
- * hand. Both branches end at `backup`, so recovery material is always issued.
+ * hand. Both branches end at `backup`, so recovery material is always issued;
+ * a passkey added to an account that still has its codes ends without a new
+ * sheet, which would retire the one it holds.
  */
 type SetupStep = 'choose' | 'totp-setup' | 'totp-verify' | 'passkey-register' | 'backup';
 
@@ -35,7 +38,7 @@ interface EnrollmentErrorBody {
 }
 
 export default function Setup2FAPage() {
-  const { user, loading, requiresMfaSetup, signOut } = useAuth();
+  const { user, loading, requiresMfaSetup, mfaFactors, signOut } = useAuth();
   const router = useRouter();
   const inApp = useInAppBrowser();
   const viewerApp = useViewerAppPlatform() !== null;
@@ -54,6 +57,8 @@ export default function Setup2FAPage() {
    * FIRST factor, so the rest of the step is only about recovery codes.
    */
   const [passkeyCreated, setPasskeyCreated] = useState(false);
+  /** The account's sheet from an earlier factor, which the new passkey shares. */
+  const hasBackupCodes = mayHoldBackupCode(mfaFactors);
   /**
    * null until the client has checked, which separates "not checked yet" (say
    * nothing) from "cannot" (explain the missing option). TOTP carries the whole
@@ -286,7 +291,7 @@ export default function Setup2FAPage() {
         : [];
       if (issued.length === 0) {
         toast.error('your backup codes did not come through', {
-          description: 'try again, or generate a set from account settings.',
+          description: 'try again, or create a set in account settings.',
         });
         return;
       }
@@ -577,37 +582,16 @@ export default function Setup2FAPage() {
               {passkeyCreated ? 'passkey added' : 'create your passkey'}
             </p>
             <p>
-              {passkeyCreated
-                ? 'one more check with the same passkey and we can hand you your backup codes — the codes that get you back in if you ever lose this device.'
-                : 'your device will ask for its usual unlock: fingerprint, face, PIN, or your security key. that unlock is what proves it is you, so there is no code to type.'}
+              {!passkeyCreated
+                ? 'your device will ask for its usual unlock: fingerprint, face, PIN, or your security key. that unlock is what proves it is you, so there is no code to type.'
+                : hasBackupCodes
+                  ? 'your backup codes work alongside it, so there is nothing more to save.'
+                  : 'one more check with the same passkey and we can hand you your backup codes — the codes that get you back in if you ever lose this device.'}
             </p>
           </div>
 
           <div className="space-y-2">
-            {passkeyCreated ? (
-              <>
-                <Button
-                  type="button"
-                  onClick={handleClaimBackupCodes}
-                  disabled={passkeyBusy}
-                  className="w-full text-background cursor-pointer"
-                >
-                  {passkeyBusy ? 'waiting for your device...' : 'get backup codes'}
-                </Button>
-                {/* The factor is already enrolled, so nothing on this screen
-                    may hold the dashboard hostage — a cancelled prompt must
-                    not strand a fully set-up account here. */}
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={handleFinish}
-                  disabled={passkeyBusy}
-                  className="w-full"
-                >
-                  skip for now
-                </Button>
-              </>
-            ) : (
+            {!passkeyCreated ? (
               <>
                 <Button
                   type="button"
@@ -627,6 +611,22 @@ export default function Setup2FAPage() {
                   back
                 </Button>
               </>
+            ) : hasBackupCodes ? (
+              <Button onClick={handleFinish} className="w-full text-background cursor-pointer">
+                continue to dashboard
+              </Button>
+            ) : (
+              // no skip beside it: the codes are the way in on a device without
+              // this passkey. a prompt that keeps failing leaves by the footer's
+              // cancel, and account settings asks for the codes from then on.
+              <Button
+                type="button"
+                onClick={handleClaimBackupCodes}
+                disabled={passkeyBusy}
+                className="w-full text-background cursor-pointer"
+              >
+                {passkeyBusy ? 'waiting for your device...' : 'get backup codes'}
+              </Button>
             )}
           </div>
         </div>

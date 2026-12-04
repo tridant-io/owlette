@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { AlertTriangle, Fingerprint, KeyRound, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, Fingerprint, KeyRound, LifeBuoy, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -15,10 +15,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { BackupCodesDialog } from '@/components/BackupCodesDialog';
 import { LoadingWord } from '@/components/LoadingWord';
 import { PasskeyManager } from '@/components/PasskeyManager';
 import { useMfaFactors } from '@/hooks/useMfaFactors';
 import { useSecondFactorChoices } from '@/hooks/useSecondFactorChoices';
+import { BACKUP_CODE_LENGTH } from '@/lib/secondFactors';
 import { toast } from '@/lib/toast';
 
 /**
@@ -34,6 +36,8 @@ import { toast } from '@/lib/toast';
  * - Adding a factor to an account that has one requires clearing a challenge first
  *   (`checkMfaEnrollmentGate`), and must never dead-end: passkey accounts step up inline, the
  *   TOTP path routes through /verify-2fa back to /setup-2fa.
+ * - Backup codes are not a factor, but an account with none has no way in on a device without
+ *   its factor, so the panel counts them, warns at zero, and makes a new sheet behind a proof.
  */
 
 interface MfaFactorsSectionProps {
@@ -51,7 +55,7 @@ function formatDate(iso: string): string {
 }
 
 export function MfaFactorsSection({ userId, onNavigateAway }: MfaFactorsSectionProps) {
-  const { factors, loading, error, refresh, removeTotp, stepUpWithPasskey } =
+  const { factors, loading, error, refresh, removeTotp, stepUpWithPasskey, createBackupCodes } =
     useMfaFactors(userId);
 
   const [removeOpen, setRemoveOpen] = useState(false);
@@ -59,12 +63,14 @@ export function MfaFactorsSection({ userId, onNavigateAway }: MfaFactorsSectionP
   const [useBackupCode, setUseBackupCode] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [steppingUp, setSteppingUp] = useState(false);
+  const [codesOpen, setCodesOpen] = useState(false);
 
   const { totp, passkeys, totalFactors, backupCodeCount, mfaVerified } = factors;
 
   // The gate only bites when a factor exists; a zero-factor account is in mandatory setup.
   const needsChallenge = totalFactors > 0 && !mfaVerified;
   const isLastFactor = totalFactors === 1;
+  const noBackupCodes = totalFactors > 0 && backupCodeCount === 0;
 
   // Inline verify needs a passkey AND a page that can prompt for it; otherwise use the code path,
   // which is a backup code for an account with no authenticator app, while one is left.
@@ -164,12 +170,15 @@ export function MfaFactorsSection({ userId, onNavigateAway }: MfaFactorsSectionP
             </div>
           )}
 
-          {isLastFactor && (
+          {(isLastFactor || noBackupCodes) && (
             <div className="flex items-start gap-2 rounded-md border border-warning-border bg-warning-surface p-3">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
               <p className="text-xs text-warning">
-                this is your only second factor. add another so you don&apos;t lose
-                access if you lose this one.
+                {isLastFactor && noBackupCodes
+                  ? "this is your only second factor and you have no backup codes. create backup codes or add another factor, so losing this one doesn't lock you out."
+                  : isLastFactor
+                    ? "this is your only second factor. add another so you don't lose access if you lose this one."
+                    : 'you have no backup codes. create a new sheet so you can still sign in without your other factors.'}
               </p>
             </div>
           )}
@@ -213,6 +222,9 @@ export function MfaFactorsSection({ userId, onNavigateAway }: MfaFactorsSectionP
                 )}
                 {!canStepUpInline && !codeInstead && choices.passkeyHint && (
                   <p className="text-xs text-muted-foreground">{choices.passkeyHint}</p>
+                )}
+                {choices.passkeyOnlyHint && (
+                  <p className="w-full text-xs text-muted-foreground">{choices.passkeyOnlyHint}</p>
                 )}
               </div>
             </div>
@@ -266,8 +278,43 @@ export function MfaFactorsSection({ userId, onNavigateAway }: MfaFactorsSectionP
             onChallengeRequired={refresh}
             isLastFactor={isLastFactor}
           />
+
+          {totalFactors > 0 && (
+            <div className="flex items-center justify-between gap-3 rounded-md border border-border bg-card/50 p-4">
+              <div className="flex min-w-0 items-center gap-3">
+                <LifeBuoy className="h-4 w-4 shrink-0 text-muted-foreground" />
+                <div className="min-w-0">
+                  <p className="text-sm text-foreground">backup codes</p>
+                  <p className="text-xs text-muted-foreground">
+                    {backupCodeCount === null
+                      ? "single-use codes for when you can't use your other factors"
+                      : `${backupCodeCount} left`}
+                  </p>
+                </div>
+              </div>
+              {/* a new sheet takes a session that has cleared its challenge, as the callout above says */}
+              <Button
+                type="button"
+                variant="outline-accent"
+                size="sm"
+                className="h-8 shrink-0 border-border"
+                onClick={() => setCodesOpen(true)}
+                disabled={needsChallenge}
+              >
+                {noBackupCodes ? 'create codes' : 'new codes'}
+              </Button>
+            </div>
+          )}
         </>
       )}
+
+      <BackupCodesDialog
+        open={codesOpen}
+        onClose={() => setCodesOpen(false)}
+        choices={choices}
+        replaces={!noBackupCodes}
+        createBackupCodes={createBackupCodes}
+      />
 
       {/* `/api/mfa/disable` demands live proof of possession — a warm session is deliberately
           not enough — so the code field is part of the confirmation, not a second step. */}
@@ -298,7 +345,7 @@ export function MfaFactorsSection({ userId, onNavigateAway }: MfaFactorsSectionP
               placeholder={useBackupCode ? 'backup code' : '6-digit code'}
               className="border-border bg-background text-foreground placeholder:text-muted-foreground"
               inputMode={useBackupCode ? 'text' : 'numeric'}
-              maxLength={useBackupCode ? 16 : 6}
+              maxLength={useBackupCode ? BACKUP_CODE_LENGTH : 6}
               autoFocus
               disabled={removing}
               onKeyDown={(e) => {

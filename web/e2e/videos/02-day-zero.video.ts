@@ -245,9 +245,8 @@ test('episode 2 — day zero: sign up, 2fa, and your first site', async ({ brows
 
         // ── [b05] backup codes (~18.2s) ──────────────────────────────────────
         // The passkey path demands a second UV step-up before any code renders
-        // (setup-2fa/page.tsx:589-598); the button flips to "waiting for your
-        // device..." while it runs. Never click its sibling "skip for now" on
-        // camera — that exits with no codes issued.
+        // (setup-2fa/page.tsx, handleClaimBackupCodes); the button flips to "waiting for your
+        // device..." while it runs.
         await clickWithCursor(page, page.getByRole('button', { name: /get backup codes/i }));
         await expect(page.getByText(/save backup codes/i)).toBeVisible({ timeout: 30_000 });
         await expect(page.getByText(/these codes will only be shown once/i)).toBeVisible();

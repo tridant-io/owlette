@@ -112,13 +112,35 @@ it('an inventory that reads empty offers every way in rather than none', async (
 });
 
 describe('an account with no backup codes left', () => {
-  it('a passkey-only account gets its passkey alone, with no backup link', async () => {
+  it('a passkey-only account gets its passkey alone, and is told what to do on a device without it', async () => {
     factors = { totp: false, passkeys: 1, backupCodes: 0 };
     render(<Verify2FAPage />);
 
     expect(await screen.findByRole('button', { name: 'use a passkey' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'use a backup code instead' })).toBeNull();
     expect(screen.queryByPlaceholderText('backup code')).toBeNull();
+    expect(
+      screen.getByText(
+        'passkey on another device? pick your phone or security key in the prompt, or sign in on that device and create backup codes in account settings.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('the backup code field takes a whole code', async () => {
+    viewerApp = true;
+    factors = { totp: false, passkeys: 1 };
+    render(<Verify2FAPage />);
+
+    // a code as issued: 20 characters. a field capped shorter cuts it off
+    expect(screen.getByPlaceholderText('backup code')).toHaveAttribute('maxlength', '20');
+  });
+
+  it('a passkey-only account with a backup code left is offered that, not the hint', async () => {
+    factors = { totp: false, passkeys: 1, backupCodes: 2 };
+    render(<Verify2FAPage />);
+
+    expect(await screen.findByRole('button', { name: 'use a backup code instead' })).toBeInTheDocument();
+    expect(screen.queryByText(/passkey on another device/)).toBeNull();
   });
 
   it('an authenticator account gets its code with no backup switch', () => {
