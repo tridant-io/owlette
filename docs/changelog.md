@@ -20,6 +20,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 - the two-factor prompt says how to get in when your passkey is on another device and you have no backup codes. [more](https://owlette.app/docs/troubleshooting#passkey-is-on-another-device)
 - a backup code is accepted again at sign-in, in account settings and in swoop's check: the field cut it off four characters short.
 - passkey setup no longer offers to skip your backup codes.
+- on Windows, swoop wakes an asleep display and keeps it on while someone is connected, so the picture no longer waits for something else to wake it. [more](https://owlette.app/docs/dashboard/swoop#agent-versions)
 
 ## [4.2.13] - 2026-12-01
 
