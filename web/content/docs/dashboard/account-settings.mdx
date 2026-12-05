@@ -109,7 +109,7 @@ for developers: an AI agent such as Claude Code, running on one of your machines
 
 a new password ends every dashboard session started before it within a minute, and adding or removing a factor ends the sessions in your other browsers at once. a browser signed out that way signs in again and is asked for its second factor. signing out ends that browser's session on the server too, so a copy of its cookie stops working; your other browsers stay signed in.
 
-backup codes are issued during [two-factor setup](/docs/dashboard/getting-started#set-up-two-factor-authentication), not here.
+**backup codes** sits under the factors and says how many unused codes are left. **new codes** (**create codes** when you have none) asks you to confirm with your passkey, a current 6-digit code or an unused backup code, then shows a new sheet once and retires the old one. the panel warns while the account has none: a backup code is the only way in on a device that doesn't have your passkey or authenticator. the first sheet comes from [two-factor setup](/docs/dashboard/getting-started#set-up-two-factor-authentication).
 
 ---
 

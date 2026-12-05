@@ -325,7 +325,9 @@ an account with no factors carries `requiresMfaSetup: true`, and `proxy.ts` send
 2a. passkey
    ├── POST /api/passkeys/register/options, then /verify
    ├── the credential is stored and mfaFactors.passkeys recounted
-   └── as the first factor, the session is re-minted MFA-verified in place
+   ├── as the first factor, the session is re-minted MFA-verified in place
+   └── a second prompt with the same passkey proves it to POST /api/mfa/backup-codes,
+       which issues the sheet. an account that still has codes keeps them instead
 
 2b. authenticator app
    ├── POST /api/mfa/setup
@@ -340,6 +342,8 @@ an account with no factors carries `requiresMfaSetup: true`, and `proxy.ts` send
 
 3. both end at the backup-codes screen
 ```
+
+the passkey step has no skip. leaving it by the page's cancel link leaves the account with no codes, and account settings warns about that until a sheet exists.
 
 ### the enrollment gate
 
@@ -376,7 +380,8 @@ an authenticator code is accepted once: a second sign-in in the same 30 seconds 
 ### backup codes
 
 - 10 single-use codes, stored as hashes; the plaintext is shown exactly once
-- available to **any** enrolled account, not only TOTP ones. a passkey-only account gets its sheet from `POST /api/mfa/backup-codes`
+- available to **any** enrolled account, not only TOTP ones. a passkey-only account gets its sheet from `POST /api/mfa/backup-codes`, at the end of setup or later from account settings → **security** → **backup codes**
+- where a passkey is the only way in (no authenticator app, no code left), `/verify-2fa`, swoop's check and account settings say so: use the passkey from the device that holds it, or create backup codes there
 - regenerating invalidates every code issued before
 - regenerating needs **live proof of possession** in the same request: a current TOTP code, an unused backup code, or a passkey assertion. a warm session is deliberately not enough, because a sheet of recovery codes also satisfies `/api/mfa/disable`, so minting one from a cookie alone would be a way to shed 2FA entirely
 

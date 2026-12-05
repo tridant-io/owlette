@@ -15,6 +15,7 @@
 
 import crypto from 'crypto';
 import { hashBackupCode } from '@/lib/totp';
+import { BACKUP_CODE_LENGTH } from '@/lib/secondFactors';
 
 /** Codes issued per generation. */
 export const BACKUP_CODE_COUNT = 10;
@@ -35,7 +36,7 @@ export const BACKUP_CODE_COUNT = 10;
  * The online path was never the exposure: `/api/mfa/verify-login` is
  * rate-limited and requires an established first-factor session.
  */
-const BACKUP_CODE_BYTES = 10;
+const BACKUP_CODE_BYTES = BACKUP_CODE_LENGTH / 2;
 
 /** A minted generation: what the user sees, and what we store. */
 export interface IssuedBackupCodes {

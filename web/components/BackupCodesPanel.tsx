@@ -99,7 +99,9 @@ export function BackupCodesPanel({
           {codes.map((code, index) => (
             <div key={`${index}-${code}`} className="flex min-w-0 items-center gap-2">
               <span className="text-muted-foreground">{index + 1}.</span>
-              <span className="font-bold break-all text-foreground">{code}</span>
+              <span data-testid="backup-code" className="font-bold break-all text-foreground">
+                {code}
+              </span>
             </div>
           ))}
         </div>

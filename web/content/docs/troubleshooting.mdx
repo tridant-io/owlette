@@ -115,9 +115,19 @@ if you also have a passkey on the account, sign in with it — a passkey clears 
 
 otherwise use one of your **backup codes** at the 2FA prompt. each code can only be used once.
 
+### passkey is on another device
+
+a passkey made with Windows Hello, Touch ID or a security key lives on that one device. one kept in a password manager or a phone (1Password, Bitwarden, iCloud Keychain, Google Password Manager) follows you. on a device that doesn't have it:
+
+1. choose **use a passkey**, then pick your phone or security key in the browser's prompt, if the passkey is on one
+2. otherwise use an authenticator code or **use a backup code instead**
+3. with neither, sign in on the device that has the passkey, open account settings → **security**, and create backup codes or set up an authenticator app. then sign in on the new device and add a passkey there
+
+if the device that had the passkey is gone and you have no codes, see below.
+
 ### no backup codes
 
-ask a superadmin to run **reset 2FA** on your account from the admin users page (`POST /api/users/{uid}/mfa-reset`). it removes every second factor — authenticator app, passkeys, and the backup codes — re-arms mandatory 2FA setup, and revokes the account's trusted devices, so the next sign-in starts enrollment from scratch. it also ends every dashboard session the account signed in before the reset, and owlette emails the account's address that it happened.
+if you can still sign in somewhere, create a sheet in account settings → **security** → **backup codes**. otherwise ask a superadmin to run **reset 2FA** on your account from the admin users page (`POST /api/users/{uid}/mfa-reset`). it removes every second factor — authenticator app, passkeys, and the backup codes — re-arms mandatory 2FA setup, and revokes the account's trusted devices, so the next sign-in starts enrollment from scratch. it also ends every dashboard session the account signed in before the reset, and owlette emails the account's address that it happened.
 
 superadmins cannot reset themselves, so a locked-out superadmin needs a different superadmin to do it.
 
@@ -137,7 +147,7 @@ adding a second factor to an account that already holds one requires the current
 
 ### can't regenerate backup codes
 
-regeneration needs live proof in the same request: a current 6-digit code, an unused backup code, or your passkey. being signed in is not enough — a fresh sheet of recovery codes could otherwise be used to turn 2FA off entirely. if you have none of the three, that's the superadmin reset above.
+a new sheet, from account settings → **security** → **backup codes**, needs live proof in the same request: a current 6-digit code, an unused backup code, or your passkey. being signed in is not enough — a fresh sheet of recovery codes could otherwise be used to turn 2FA off entirely. if you have none of the three, that's the superadmin reset above.
 
 ### asked to set up 2FA again
 

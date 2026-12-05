@@ -12,9 +12,16 @@ import type { PasskeyInfo } from '@/lib/webauthn.server';
  * `/api/mfa/factors` is the only route this state travels.
  *
  * Passkey register/delete/rename deliberately stay in `usePasskeys`; this hook
- * reports the inventory and owns the two mutations that had no client before —
- * removing TOTP, and the in-place step-up that unblocks enrollment.
+ * reports the inventory and owns the mutations that had no client before —
+ * removing TOTP, the in-place step-up that unblocks enrollment, and a new sheet
+ * of backup codes.
  */
+
+/** A code typed as proof: the authenticator's, or an unused backup code. */
+export interface MfaCodeProof {
+  code: string;
+  isBackupCode: boolean;
+}
 
 export interface MfaTotpFactor {
   enrolled: boolean;
@@ -49,6 +56,25 @@ const EMPTY_SNAPSHOT: MfaFactorsSnapshot = {
 async function errorMessage(res: Response, fallback: string): Promise<string> {
   const body = (await res.json().catch(() => ({}))) as { error?: string };
   return body.error || fallback;
+}
+
+/**
+ * A passkey assertion scoped to the session's own credentials, from
+ * `/api/passkeys/step-up/options`, NOT `/authenticate/*` (the pre-login route
+ * that mints a session). Whichever route takes it decides what it proves.
+ */
+async function passkeyAssertion(): Promise<{ credential: unknown; challengeId: string }> {
+  const optionsRes = await fetch('/api/passkeys/step-up/options', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  if (!optionsRes.ok) {
+    throw new Error(await errorMessage(optionsRes, 'failed to start passkey verification'));
+  }
+  const { options, challengeId } = await optionsRes.json();
+  const credential = await startAuthentication({ optionsJSON: options });
+  return { credential, challengeId };
 }
 
 export function useMfaFactors(userId: string | undefined) {
@@ -117,27 +143,12 @@ export function useMfaFactors(userId: string | undefined) {
    * Clear this session's MFA challenge with a passkey, in place — the
    * enrollment gate refuses a second factor from an unproved session, and
    * bouncing to /verify-2fa costs the user their open dialog.
-   *
-   * Uses `/api/passkeys/step-up/*`, NOT `/authenticate/*` (the pre-login route
-   * that mints a session).
    */
   const stepUpWithPasskey = useCallback(async () => {
-    const optionsRes = await fetch('/api/passkeys/step-up/options', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
-    });
-    if (!optionsRes.ok) {
-      throw new Error(await errorMessage(optionsRes, 'failed to start passkey verification'));
-    }
-    const { options, challengeId } = await optionsRes.json();
-
-    const credential = await startAuthentication({ optionsJSON: options });
-
     const verifyRes = await fetch('/api/passkeys/step-up/verify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ credential, challengeId }),
+      body: JSON.stringify(await passkeyAssertion()),
     });
     if (!verifyRes.ok) {
       throw new Error(await errorMessage(verifyRes, 'passkey verification failed'));
@@ -147,6 +158,35 @@ export function useMfaFactors(userId: string | undefined) {
     await refresh();
   }, [refresh]);
 
+  /**
+   * Mint a new sheet of backup codes, which retires the old one, and return its
+   * plaintext, shown once. `/api/mfa/backup-codes` demands live proof in the
+   * request: the code given, or with none a passkey prompt.
+   */
+  const createBackupCodes = useCallback(
+    async (proof?: MfaCodeProof): Promise<string[]> => {
+      const res = await fetch('/api/mfa/backup-codes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(proof ?? (await passkeyAssertion())),
+      });
+      if (!res.ok) {
+        throw new Error(await errorMessage(res, 'could not create backup codes'));
+      }
+      const data = (await res.json()) as { backupCodes?: unknown };
+      const codes = Array.isArray(data.backupCodes)
+        ? data.backupCodes.filter((code): code is string => typeof code === 'string')
+        : [];
+      if (codes.length === 0) {
+        throw new Error('your backup codes did not come through. try again.');
+      }
+
+      await refresh();
+      return codes;
+    },
+    [refresh],
+  );
+
   return {
     factors,
     loading,
@@ -154,5 +194,6 @@ export function useMfaFactors(userId: string | undefined) {
     refresh,
     removeTotp,
     stepUpWithPasskey,
+    createBackupCodes,
   };
 }

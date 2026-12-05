@@ -6,17 +6,19 @@ import { useViewerAppPlatform } from '@/hooks/useViewerAppPlatform';
 import type { MfaFactorInventory } from '@/lib/mfaFactors.server';
 import {
   passkeyElsewhereHint,
+  passkeyOnlyHint,
   secondFactorChoices,
   type SecondFactorChoices,
 } from '@/lib/secondFactors';
 
 /**
  * the second factors this page may ask this account for (`lib/secondFactors.ts`),
- * and, when its passkey cannot run here, the sentence that says how to use it.
+ * and, when its passkey cannot run here, the sentence that says how to use it,
+ * or, when the passkey is the only way in, the one that says what else there is.
  */
 export function useSecondFactorChoices(
   factors: MfaFactorInventory,
-): SecondFactorChoices & { passkeyHint: string | null } {
+): SecondFactorChoices & { passkeyHint: string | null; passkeyOnlyHint: string | null } {
   const passkeyPrompt = usePasskeyPrompt();
   const inApp = useInAppBrowser();
   const viewerApp = useViewerAppPlatform() !== null;
@@ -24,5 +26,6 @@ export function useSecondFactorChoices(
   return {
     ...choices,
     passkeyHint: choices.passkeyElsewhere ? passkeyElsewhereHint({ viewerApp, inApp }) : null,
+    passkeyOnlyHint: passkeyOnlyHint(choices),
   };
 }
