@@ -21,6 +21,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 - a backup code is accepted again at sign-in, in account settings and in swoop's check: the field cut it off four characters short.
 - passkey setup no longer offers to skip your backup codes.
 - swoop no longer sits on "connecting" when the machine is sending but no picture shows: it reconnects on its own. [more](https://owlette.app/docs/dashboard/swoop#when-the-picture-freezes)
+- swoop's picture arrives sooner when you first connect to a machine.
 
 ## [4.2.13] - 2026-12-01
 

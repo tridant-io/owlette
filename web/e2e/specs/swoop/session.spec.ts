@@ -788,6 +788,26 @@ test.describe('through a host', () => {
     }
   });
 
+  test('a machine that reaches the room after the page offered still gets every candidate the page gathered', async ({
+    page,
+    browser,
+  }) => {
+    const host = await FakeSwoopHost.start({ browser, viewer: page, siteId: SITE_ID, machineId: LIVE_ID, late: true });
+    try {
+      await signIn(page, watcher);
+      await page.goto(`/swoop/${SITE_ID}/${LIVE_ID}`);
+      await expectHostPicture(page);
+
+      // the browser gathers once: what went into the empty room reaches the
+      // machine only if the page sends it again with its offer.
+      expect(host.droppedCandidates.length).toBeGreaterThan(0);
+      expect(host.receivedCandidates).toEqual(expect.arrayContaining(host.droppedCandidates));
+      expect(host.problems).toEqual([]);
+    } finally {
+      await host.stop();
+    }
+  });
+
   test('the kill switch ends a live session, and the page does not take it back', async ({ page, browser }) => {
     const host = await FakeSwoopHost.start({ browser, viewer: page, siteId: SITE_ID, machineId: KILLED_ID });
     try {

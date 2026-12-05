@@ -406,6 +406,10 @@ export class FakeSwoopHost {
   readonly leases: VerifiedLease[] = [];
   /** every `swoop-input` message, in arrival order, which on an ordered channel is the order it was sent. */
   readonly inputs: ReceivedInput[] = [];
+  /** the viewer candidates the room dropped because no host was in it. */
+  readonly droppedCandidates: string[] = [];
+  /** the viewer candidates that reached the host. */
+  readonly receivedCandidates: string[] = [];
 
   private readonly sockets = new Set<RoomSocket>();
   /** the session the host is streaming, once its command landed; null when none is. */
@@ -414,6 +418,11 @@ export class FakeSwoopHost {
   /** each viewer's last offer and its answer: the host answers every copy of an offer. */
   private readonly answers = new Map<string, { offer: string; fingerprint: string; answer: Record<string, unknown> }>();
   private readonly handledCommands = new Set<string>();
+  /** with `late`, the session its command asked for, held until a viewer's offer went into the empty room. */
+  private heldSid: string | null = null;
+  private offerDropped = false;
+  /** the held session's start, a second after the offer went into the empty room. */
+  private releaseTimer: ReturnType<typeof setTimeout> | null = null;
   /** host work in arrival order: an offer's answer before the candidates behind it. */
   private queue: Promise<void> = Promise.resolve();
   private unsubscribe: () => void = () => {};
@@ -425,11 +434,15 @@ export class FakeSwoopHost {
     private readonly hostPage: Page,
     /** the relay the media path runs through, with `lossy`; null when it runs direct. */
     readonly link: LossyLink | null,
+    /** the streamer dials in only after the page has offered and trickled into the empty room. */
+    private readonly late: boolean,
   ) {}
 
   /**
    * a host for one machine, streaming at `size` (640x360 if none), and its room on the viewer
-   * page's socket. `lossy` puts one viewer behind a `LossyLink`.
+   * page's socket. `lossy` puts one viewer behind a `LossyLink`. `late` holds the
+   * streamer back until the page has offered into the empty room, the order a
+   * real first join takes: the ring spawns the streamer, and the page is faster.
    */
   static async start(args: {
     browser: Browser;
@@ -439,11 +452,12 @@ export class FakeSwoopHost {
     size?: FrameSize;
     detail?: boolean;
     lossy?: boolean;
+    late?: boolean;
   }): Promise<FakeSwoopHost> {
     const context = await args.browser.newContext();
     const hostPage = await context.newPage();
     const link = args.lossy ? await LossyLink.open() : null;
-    const host = new FakeSwoopHost(args.siteId, args.machineId, context, hostPage, link);
+    const host = new FakeSwoopHost(args.siteId, args.machineId, context, hostPage, link, !!args.late);
     await hostPage.exposeFunction('swoopHostOut', (message: HostOut) => host.fromHostPage(message));
     const setup: Parameters<typeof installHostPage>[0] = [HOST_COLOUR, 'swoopHostOut', args.size ?? DEFAULT_SIZE, !!args.detail];
     await hostPage.evaluate(installHostPage, setup);
@@ -493,6 +507,8 @@ export class FakeSwoopHost {
   }
 
   async stop(): Promise<void> {
+    if (this.releaseTimer !== null) clearTimeout(this.releaseTimer);
+    this.releaseTimer = null;
     this.unsubscribe();
     this.link?.close();
     await this.context.close();
@@ -548,11 +564,19 @@ export class FakeSwoopHost {
     const message = JSON.parse(raw) as { type?: string; sdp?: string } & RTCIceCandidateInit;
     if (message.type === 'offer' || message.type === 'candidate' || message.type === 'bye') {
       // an offer into a room with no host is dropped; `host-ready` asks for it again.
-      if (!this.hostSid) return;
+      if (!this.hostSid) {
+        if (message.type === 'candidate' && message.candidate) this.droppedCandidates.push(message.candidate);
+        if (message.type === 'offer' && this.late && !this.offerDropped) {
+          this.offerDropped = true;
+          this.releaseHeld();
+        }
+        return;
+      }
       if (message.type === 'offer') this.enqueue(() => this.onOffer(socket.id, message.sdp ?? ''));
       // through a lossy link the host knows the relay alone
       if (message.type === 'candidate' && !this.link) {
         const { candidate, sdpMid, sdpMLineIndex } = message;
+        if (candidate) this.receivedCandidates.push(candidate);
         const init: RTCIceCandidateInit = { candidate, sdpMid, sdpMLineIndex };
         this.enqueue(() =>
           this.hostPage.evaluate(([v, c]) => (window as unknown as HostWindow).swoopHost.candidate(v, c), [socket.id, init] as const),
@@ -581,12 +605,31 @@ export class FakeSwoopHost {
       const command = value as { type?: string; sid?: string };
       if (command.type === 'swoop_session_requested' && command.sid) {
         const sid = command.sid;
+        if (this.late && !this.hostSid) {
+          this.heldSid = sid;
+          this.releaseHeld();
+          continue;
+        }
         this.enqueue(() => this.startSession(sid));
       } else if (command.type === 'swoop_kill') {
         const sid = command.sid;
         this.enqueue(() => this.kill(sid));
       }
     }
+  }
+
+  /**
+   * a held session starts once its command is here and an offer was dropped,
+   * a second later, so the page's first trickle goes into the empty room too.
+   */
+  private releaseHeld(): void {
+    const sid = this.heldSid;
+    if (!sid || !this.offerDropped) return;
+    this.heldSid = null;
+    this.releaseTimer = setTimeout(() => {
+      this.releaseTimer = null;
+      this.enqueue(() => this.startSession(sid));
+    }, 1000);
   }
 
   /**
