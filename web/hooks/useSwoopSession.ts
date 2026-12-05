@@ -145,15 +145,35 @@ const KICKED = 'a site admin took you out of this session.';
 const LEFT_SITE = 'this machine has left the site.';
 
 /**
- * a frozen picture is replaced with a new session on its own at most this
- * often. past it a new session has not held, so the session stays up and the
- * operator decides: a loop of new sessions would only spend the machine's
+ * a frozen or missing picture is replaced with a new session on its own at
+ * most this often. past it a new session has not held, so the operator
+ * decides: a frozen picture's session stays up, and one that never showed a
+ * picture fails. a loop of new sessions would only spend the machine's
  * streamer spawns. a reattach is cheap and never counts.
  */
 const STALL_RECOVERY_CAP = 2;
 const STALL_RECOVERY_WINDOW_MS = 10 * 60 * 1000;
 /** how long a reattached element has to show a frame before the session is replaced. */
 const REATTACH_GRACE_MS = 2000;
+
+/**
+ * how long the first picture may take to show once the machine is heard
+ * sending it, with the link up and the tab in front; past it the session is
+ * replaced as a frozen picture's is, under the same cap. a frame record on
+ * `swoop-meta` goes out only for a frame written to the track, the first of
+ * them a recovery point, so a healthy picture shows within a second or two of
+ * it. 2026-12-04: the machine sent 60 fps for six minutes into a page that
+ * showed nothing, and a second session showed the picture.
+ */
+const FIRST_PICTURE_MS = 10_000;
+/**
+ * and how long, from the link coming up, while the machine has sent no frame
+ * at all: a Windows machine whose display is asleep sends its first one 18 to
+ * 77 s in until its streamer wakes the display itself, and a picture on its
+ * way must not be cut off by a reconnect.
+ */
+const FIRST_PICTURE_SILENT_MS = 90_000;
+const NO_FIRST_PICTURE = 'no picture showed from this machine, so swoop stopped trying. reconnect from the bar to try again.';
 
 /**
  * how far the page has got. `ended` and `error` count down to the next session
@@ -168,10 +188,11 @@ export type SwoopSessionState =
   | 'error';
 
 /**
- * what the page is doing about a frozen picture: nothing, reattaching the
- * element, waiting on the reconnect that replaces the session, or nothing
- * more, because `STALL_RECOVERY_CAP` was reached: the session stays up and the
- * operator decides.
+ * what the page is doing about a frozen or missing picture: nothing,
+ * reattaching the element, waiting on the reconnect that replaces the session,
+ * or nothing more, because `STALL_RECOVERY_CAP` was reached: a frozen
+ * picture's session stays up and the operator decides (a missing picture's
+ * fails instead, back at `none`).
  */
 export type SwoopStallRecovery = 'none' | 'reattaching' | 'reconnecting' | 'frozen';
 
@@ -1003,6 +1024,11 @@ export function useSwoopSession(
       // the element has counted a frame of this stream at least once.
       let counted = false;
       let rvfcWarned = false;
+      // the video track is on the receiver, so its first picture is awaited.
+      let trackAttached = false;
+      // when the first picture's wait began, and when the machine was first heard sending; see `FIRST_PICTURE_MS`.
+      let waitStart: { at: number; hostFrames: number } | null = null;
+      let heard: { at: number; hostFrames: number } | null = null;
 
       receiver = new SwoopReceiver({
         video,
@@ -1075,6 +1101,7 @@ export function useSwoopSession(
           // stream with no frames in it.
           if (rtpReceiver.track.kind !== 'video') return;
           detector.reset();
+          trackAttached = true;
           // `attachTrack` reads exactly these two fields off the track event,
           // and the peer has already split them apart for us.
           receiver?.attachTrack({
@@ -1230,9 +1257,10 @@ export function useSwoopSession(
       for (const feature of SWOOP_FEATURES) detachers.push(feature.attach(live));
       setSession(live);
 
-      // whether anything could be seen at all: a picture up, its link up, the tab in front.
-      const watchable = (): boolean =>
-        connected && peer?.linkUp() === true && document.visibilityState === 'visible';
+      // whether a picture could reach the screen: its link up, the tab in front.
+      const visibleLink = (): boolean => peer?.linkUp() === true && document.visibilityState === 'visible';
+      // whether anything could be seen at all: a picture up, and a picture could reach the screen.
+      const watchable = (): boolean => connected && visibleLink();
 
       // what the element can show: playing a frame in a box on screen. 2 is
       // HAVE_CURRENT_DATA, a frame in hand.
@@ -1284,13 +1312,17 @@ export function useSwoopSession(
         stallReconnectsRef.current.filter((when) => at - when < STALL_RECOVERY_WINDOW_MS);
 
       // a new session, and so a new decoder: the transient end the reconnect
-      // ladder answers. past the cap the session stays up instead, frozen,
-      // and the operator's reconnect is the way on.
+      // ladder answers. past the cap the operator's reconnect is the way on:
+      // a frozen picture's session stays up, and one with no picture fails.
       const replacePicture = () => {
         const at = Date.now();
         const recent = recentReconnects(at);
         if (recent.length >= STALL_RECOVERY_CAP) {
           stallReconnectsRef.current = recent;
+          if (!connected) {
+            fail(NO_FIRST_PICTURE, false);
+            return;
+          }
           frozen = true;
           setStall({ recovery: 'frozen' });
           return;
@@ -1353,9 +1385,15 @@ export function useSwoopSession(
       ) => {
         if (stallEpisode) return;
         stallEpisode = true;
+        const firstPicture = !connected;
         const [before, after] = await Promise.all([suspectStats, receiver?.inboundStats() ?? null]);
         suspectStats = null;
         if (disposed) return;
+        // the first picture showed while the counters were read: there is nothing to recover
+        if (firstPicture && connected) {
+          stallEpisode = false;
+          return;
+        }
 
         const kind = classifyStall(before, after);
         // chrome has no software fallback for h.265, so a dead hevc decoder
@@ -1364,8 +1402,10 @@ export function useSwoopSession(
         const hevc = after?.codecMimeType?.toLowerCase() === 'video/h265' || diagnostics.codec === 'hevc';
         if (kind === 'decode' && hevc) writeCodecChoice(siteId, machineId, 'h264');
 
+        // before the first picture there is no playing element to reload, and a
+        // reload would abort the play the first picture waits on
         const action: StallAction =
-          kind === 'render'
+          kind === 'render' && !firstPicture
             ? 'reattach'
             : recentReconnects(Date.now()).length < STALL_RECOVERY_CAP
               ? 'reconnect'
@@ -1422,10 +1462,38 @@ export function useSwoopSession(
         }
       };
 
+      /**
+       * the first picture's watchdog: the link can be up and the machine
+       * sending while the element never plays. it judges only while the track
+       * is on the receiver, the link is up and the tab is in front, where a
+       * picture could show, and starts again when that comes back.
+       */
+      const watchFirstPicture = (diagnostics: SwoopReceiverDiagnostics) => {
+        if (!trackAttached || !visibleLink()) {
+          waitStart = null;
+          heard = null;
+          return;
+        }
+        const at = performance.now();
+        const hostFrames = diagnostics.metaRecords;
+        const began = waitStart === null;
+        waitStart ??= { at, hostFrames };
+        const sending = heard === null && hostFrames > 0;
+        if (sending) heard = { at, hostFrames };
+        // the receiver's counters where the clock that judges it started
+        if (began || sending) suspectStats = receiver?.inboundStats() ?? null;
+        const from = heard ?? waitStart;
+        if (at - from.at < (heard ? FIRST_PICTURE_MS : FIRST_PICTURE_SILENT_MS)) return;
+        void declareStall({ windowMs: at - from.at, hostFrames: hostFrames - from.hostFrames }, diagnostics);
+      };
+
       statsTimer = setInterval(() => {
         if (disposed) return;
         const diagnostics = receiver?.diagnostics() ?? null;
-        if (diagnostics) watchPicture(diagnostics);
+        if (diagnostics) {
+          if (connected) watchPicture(diagnostics);
+          else watchFirstPicture(diagnostics);
+        }
         setStats((prev) => ({
           ...prev,
           presenter: presenter?.stats() ?? prev.presenter,

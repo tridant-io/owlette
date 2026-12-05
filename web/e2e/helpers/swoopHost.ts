@@ -695,6 +695,39 @@ export class FakeSwoopHost {
   }
 }
 
+/** the viewer page's player of the machine's frame records; see `installFrameRecordPlayer`. */
+export interface FrameRecordWindow {
+  /** plays a record every 33 ms into `channel` until it closes or the returned stop is called. */
+  playFrameRecords: (channel: RTCDataChannel) => () => void;
+}
+
+/**
+ * the fake host sends no `swoop-meta` records, and the picture watchdogs judge
+ * by them, so a spec plays them into the viewer's own channel as a real
+ * machine sends them. an init script (`page.addInitScript`), so it is in the
+ * page before anything a later init script or the spec runs there.
+ */
+export function installFrameRecordPlayer(): void {
+  (window as unknown as FrameRecordWindow).playFrameRecords = (channel) => {
+    let frameId = 0;
+    const timer = setInterval(() => {
+      if (channel.readyState !== 'open') {
+        clearInterval(timer);
+        return;
+      }
+      // PROTOCOL.md section 4: a frame record, header version 1, h.264, a recovery point, one fragment
+      const record = new DataView(new ArrayBuffer(48));
+      record.setUint8(0, 1);
+      record.setUint8(1, 1);
+      record.setUint8(3, 1);
+      record.setUint16(6, 1, true);
+      record.setUint32(8, frameId++, true);
+      channel.dispatchEvent(new MessageEvent('message', { data: record.buffer }));
+    }, 33);
+    return () => clearInterval(timer);
+  };
+}
+
 /** what the viewer page's `<video>` is presenting: its state, size, frame count and a pixel off the moving block. */
 export async function presentedPicture(page: Page): Promise<{
   playing: boolean;
