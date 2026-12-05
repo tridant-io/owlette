@@ -47,6 +47,11 @@ const picture = {
   presenter: null as { video: unknown; options: unknown } | null,
   presents: [] as unknown[][],
   drawnFrames: 0,
+  /** the element's first play waits for `firstPlay`: no picture shows until a test settles it. */
+  startHangs: false,
+  firstPlay: null as (() => void) | null,
+  /** while set, a `getStats()` read waits on it. */
+  statsHeld: null as Promise<void> | null,
 };
 
 jest.mock('@/contexts/AuthContext', () => ({
@@ -90,7 +95,12 @@ jest.mock('@/lib/swoop/video/receiver', () => ({
       picture.onPresent = options.onPresent ?? null;
     }
     attachTrack() {}
-    async start() {}
+    start() {
+      if (!picture.startHangs) return Promise.resolve();
+      return new Promise<void>((resolve) => {
+        picture.firstPlay = resolve;
+      });
+    }
     stop() {}
     handleMeta() {}
     diagnostics() {
@@ -102,6 +112,7 @@ jest.mock('@/lib/swoop/video/receiver', () => ({
       };
     }
     async inboundStats() {
+      if (picture.statsHeld) await picture.statsHeld;
       return picture.stats.shift() ?? null;
     }
     reattach() {
@@ -1474,7 +1485,7 @@ describe('useSwoopSession — a picture that froze', () => {
 
   beforeEach(() => {
     sessionStorage.clear();
-    Object.assign(picture, { metaRecords: 0, rvfcCallbacks: 0, codec: 'hevc', stats: [], drawnFrames: 0 });
+    Object.assign(picture, { metaRecords: 0, rvfcCallbacks: 0, codec: 'hevc', stats: [], drawnFrames: 0, startHangs: false, statsHeld: null });
     Object.assign(picture.element, { paused: false, readyState: 4 });
     picture.reattach.mockReset();
     picture.reattach.mockImplementation(async () => undefined);
@@ -1878,6 +1889,174 @@ describe('useSwoopSession — a picture that froze', () => {
     expect(deletes()).toHaveLength(0);
     expect(mintBody(1).continuity).toBe('continuity-1');
     expect(wired.peer!.codec).toBe('h264');
+  });
+
+  /**
+   * the link up, the track on the receiver, and the element's first play never
+   * settling (2026-12-04: six minutes on "connecting" while the machine sent 60
+   * fps). the host's frame records say whether it is sending.
+   */
+  describe('a first picture that never shows', () => {
+    beforeEach(() => {
+      picture.startHangs = true;
+    });
+
+    it('is replaced on the ladder ten seconds after the machine started sending, as a frozen picture is', async () => {
+      await open();
+      await connect();
+      expect(swoop.state).toBe('connecting');
+
+      await freeze(9);
+      expect(swoop.state).toBe('connecting');
+      expect(reports()).toHaveLength(0);
+
+      await freeze(2);
+      expect(swoop.state).toBe('ended');
+      expect(swoop.retryIn).not.toBeNull();
+      expect(swoop.stats.stall).toEqual({ recovery: 'reconnecting', episodes: 1, kind: 'nothing' });
+      expect(reports()).toEqual([
+        expect.objectContaining({ kind: 'nothing', action: 'reconnect', stalledMs: 10_000, hostFrames: 600 }),
+      ]);
+
+      // the next session shows its picture
+      picture.startHangs = false;
+      await advance(30_000);
+      expect(mints()).toHaveLength(2);
+      expect(deletes()).toHaveLength(0);
+      await connect();
+      expect(swoop.state).toBe('connected');
+      expect(swoop.stats.stall.recovery).toBe('none');
+    });
+
+    it('waits out a machine that has sent nothing yet, as a sleeping display does, and lets a late picture land', async () => {
+      await open();
+      await connect();
+      await advance(77_000);
+      expect(swoop.state).toBe('connecting');
+      expect(reports()).toHaveLength(0);
+
+      // its first frame at 77 s, and the picture a second later
+      picture.metaRecords = 2;
+      await advance(1000);
+      act(() => picture.firstPlay!());
+      await flush();
+      expect(swoop.state).toBe('connected');
+
+      await show(30);
+      expect(swoop.state).toBe('connected');
+      expect(mints()).toHaveLength(1);
+      expect(reports()).toHaveLength(0);
+    });
+
+    it('gives a machine first heard late its ten seconds from then', async () => {
+      await open();
+      await connect();
+      await advance(85_000);
+      picture.metaRecords = 2;
+      await advance(8000);
+      expect(swoop.state).toBe('connecting');
+
+      await advance(3000);
+      expect(swoop.state).toBe('ended');
+      expect(reports()).toEqual([expect.objectContaining({ action: 'reconnect', stalledMs: 10_000, hostFrames: 0 })]);
+    });
+
+    it('replaces the session when the machine has sent nothing for ninety seconds', async () => {
+      await open();
+      await connect();
+      await advance(88_000);
+      expect(swoop.state).toBe('connecting');
+
+      await advance(3000);
+      expect(swoop.state).toBe('ended');
+      expect(swoop.stats.stall.recovery).toBe('reconnecting');
+      expect(reports()).toEqual([expect.objectContaining({ kind: 'nothing', action: 'reconnect', hostFrames: 0 })]);
+    });
+
+    it('fails with the way to try again once the cap is spent, rather than connecting for ever', async () => {
+      await open();
+      for (let session = 1; session <= 2; session += 1) {
+        await connect();
+        await freeze(11);
+        expect(swoop.stats.stall.recovery).toBe('reconnecting');
+        await advance(30_000);
+        expect(mints()).toHaveLength(session + 1);
+      }
+
+      await connect();
+      await freeze(11);
+      expect(swoop.state).toBe('error');
+      expect(swoop.retryIn).toBeNull();
+      expect(swoop.error).toBe('no picture showed from this machine, so swoop stopped trying. reconnect from the bar to try again.');
+      expect(swoop.stats.stall.recovery).toBe('none');
+      expect(reports().map((report) => report.action)).toEqual(['reconnect', 'reconnect', 'none']);
+
+      await advance(60_000);
+      expect(mints()).toHaveLength(3);
+
+      // the operator's reconnect starts the cap again
+      act(() => swoop.reconnect());
+      await flush();
+      expect(mints()).toHaveLength(4);
+      expect(swoop.state).toBe('connecting');
+    });
+
+    it.each([
+      ['the tab is hidden', () => setVisibility('hidden')],
+      ['the link is down', () => (wired.linkUp = false)],
+    ])('does not judge while %s', async (_what, block) => {
+      await open();
+      await connect();
+      block();
+      await freeze(120);
+      expect(swoop.state).toBe('connecting');
+      expect(reports()).toHaveLength(0);
+    });
+
+    it.each([
+      ['the tab', () => setVisibility('hidden'), () => setVisibility('visible')],
+      ['the link', () => (wired.linkUp = false), () => (wired.linkUp = true)],
+    ])('starts its clock again when %s comes back, and fires ten seconds on', async (_what, block, unblock) => {
+      await open();
+      await connect();
+      await freeze(5);
+      block();
+      await freeze(30);
+      unblock();
+
+      await freeze(9);
+      expect(swoop.state).toBe('connecting');
+      expect(reports()).toHaveLength(0);
+      await freeze(2);
+      expect(swoop.state).toBe('ended');
+      expect(reports()).toEqual([expect.objectContaining({ action: 'reconnect', stalledMs: 10_000 })]);
+    });
+
+    it('drops the stall when the picture shows while the counters are read', async () => {
+      await open();
+      await connect();
+      await freeze(1);
+      let release!: () => void;
+      picture.statsHeld = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await freeze(10);
+      expect(swoop.state).toBe('connecting');
+
+      act(() => picture.firstPlay!());
+      await flush();
+      picture.statsHeld = null;
+      act(() => release());
+      await flush();
+      expect(swoop.state).toBe('connected');
+      expect(swoop.stats.stall).toEqual({ recovery: 'none', episodes: 0, kind: null });
+      expect(reports()).toHaveLength(0);
+      expect(mints()).toHaveLength(1);
+
+      // and the picture's own watchdog still judges it afterwards
+      await freeze(6);
+      expect(reports()).toHaveLength(1);
+    });
   });
 });
 
