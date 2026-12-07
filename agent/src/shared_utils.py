@@ -1570,6 +1570,43 @@ def get_api_base_url(environment=None):
 
     return api_base_url(environment)
 
+# one https session for the calls the service makes to the web api while someone
+# waits on a swoop session. a request on a new connection loads the ca bundle
+# again: 185 ms of the bundle fetch's 375 on TEC-B4A (2026-12-07). the doorbell's
+# token mint, every three or four minutes, is what keeps it open between rings.
+_api_session = None
+_api_session_lock = threading.Lock()
+
+
+def _get_api_session():
+    global _api_session
+    with _api_session_lock:
+        if _api_session is None:
+            import http.cookiejar
+            import requests
+            session = requests.Session()
+            # a cookie the edge sets is not carried: what leaves is what a one-off request sent
+            session.cookies.set_policy(http.cookiejar.DefaultCookiePolicy(allowed_domains=[]))
+            _api_session = session
+        return _api_session
+
+
+def api_post(url, **kwargs):
+    """POST to the web api on the kept connection: requests.post's arguments and result.
+
+    Only for a request that is safe to send twice. When the kept connection is
+    found gone as the request leaves, it is sent once more, on a new one.
+    """
+    import requests
+    session = _get_api_session()
+    try:
+        return session.post(url, **kwargs)
+    except requests.exceptions.ConnectionError as e:
+        # a timeout is the far end not answering, and waiting twice helps nobody
+        if isinstance(e, requests.exceptions.Timeout):
+            raise
+        return session.post(url, **kwargs)
+
 def get_configured_api_base(config=None):
     """firebase.api_base when it is an owlette API base, else the environment's.
 

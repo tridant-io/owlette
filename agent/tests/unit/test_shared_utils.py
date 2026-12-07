@@ -999,6 +999,56 @@ class TestConfiguredApiBase:
 # ─── external log rotation ───────────────────────────────────────────
 
 
+class TestApiPost:
+    """The web api's kept connection: one session, and one resend when it had gone."""
+
+    def test_every_call_goes_out_on_one_session(self, monkeypatch):
+        monkeypatch.setattr(shared_utils, '_api_session', None)
+        made = []
+
+        def make():
+            made.append(MagicMock())
+            return made[-1]
+
+        with patch('requests.Session', side_effect=make):
+            shared_utils.api_post('https://x/a', json={})
+            shared_utils.api_post('https://x/b', json={})
+        assert len(made) == 1
+        assert [call.args[0] for call in made[0].post.call_args_list] == ['https://x/a', 'https://x/b']
+
+    def test_a_cookie_the_edge_sets_is_not_kept(self, monkeypatch):
+        monkeypatch.setattr(shared_utils, '_api_session', None)
+        session = shared_utils._get_api_session()
+        assert session.cookies.get_policy().is_not_allowed('dev.owlette.app')
+
+    def test_a_connection_found_gone_is_tried_once_more(self, monkeypatch):
+        import requests
+        session = MagicMock()
+        session.post.side_effect = [requests.exceptions.ConnectionError('gone'), 'answer']
+        monkeypatch.setattr(shared_utils, '_api_session', session)
+        assert shared_utils.api_post('https://x/a', json={}, timeout=3) == 'answer'
+        first, second = session.post.call_args_list
+        assert first == second
+
+    def test_a_second_failure_is_the_callers(self, monkeypatch):
+        import requests
+        session = MagicMock()
+        session.post.side_effect = requests.exceptions.ConnectionError('down')
+        monkeypatch.setattr(shared_utils, '_api_session', session)
+        with pytest.raises(requests.exceptions.ConnectionError):
+            shared_utils.api_post('https://x/a', json={})
+        assert session.post.call_count == 2
+
+    def test_a_timeout_is_not_waited_on_twice(self, monkeypatch):
+        import requests
+        session = MagicMock()
+        session.post.side_effect = requests.exceptions.ConnectTimeout('slow')
+        monkeypatch.setattr(shared_utils, '_api_session', session)
+        with pytest.raises(requests.exceptions.ConnectTimeout):
+            shared_utils.api_post('https://x/a', json={})
+        assert session.post.call_count == 1
+
+
 class TestRotateLogIfOversized:
     """
     guards the installer's /LOG file, which Inno Setup appends to forever and
