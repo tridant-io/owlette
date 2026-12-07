@@ -62,8 +62,11 @@ jest.mock('@/lib/swoop/clientCaps', () => ({
   probeClientCaps: async () => ({ codecs: ['h264'], hardware: [], playoutDelay: true, webCodecsHevc: false }),
 }));
 
+/** the fingerprints the next certificates carry, one per run; `sha-256 AA:BB` once it is empty. */
+const identities = { fingerprints: [] as string[] };
+
 jest.mock('@/lib/swoop/peer', () => ({
-  createSwoopIdentity: async () => ({ certificate: {}, fingerprint: 'sha-256 AA:BB' }),
+  createSwoopIdentity: async () => ({ certificate: {}, fingerprint: identities.fingerprints.shift() ?? 'sha-256 AA:BB' }),
   createSwoopPeer: (options: SwoopPeerOptions) => {
     wired.peer = options;
     return {
@@ -181,7 +184,11 @@ let lease: Reply;
 /** the session record, read when a retry is due. */
 let record: Reply;
 
+/** while set, a lease ask waits on it. */
+let leaseHeld: Promise<void> | null = null;
+
 const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
+  if (leaseHeld && url.endsWith('/lease')) await leaseHeld;
   const reply =
     init?.method === 'DELETE'
       ? { status: 200 }
@@ -268,6 +275,8 @@ beforeEach(() => {
   mint = { status: 201, body: { data: GRANT } };
   lease = { status: 200, body: { data: { viewerJwt: 'renewed.jwt', expiresAt: Date.now() + 300_000 } } };
   record = { status: 404 };
+  identities.fingerprints = [];
+  leaseHeld = null;
   wired.peer = null;
   wired.signaling = null;
   wired.session = null;
@@ -871,6 +880,141 @@ describe('useSwoopSession — how a session ends', () => {
     expect(swoop.error).toBe('swoop is excluded on this machine.');
     expect(swoop.retryIn).toBeNull();
     expect(deletes()).toHaveLength(0);
+  });
+
+  /**
+   * the host sends nothing until the lease on `swoop-control` verifies, so the
+   * page asks for it while the dial runs rather than once the channel opens.
+   * `leaseToken` is what the peer calls when `swoop-control` opens.
+   */
+  describe('the first lease, asked for at the grant', () => {
+    const leaseAsks = () =>
+      fetchMock.mock.calls
+        .filter(([url]) => url.endsWith('/lease'))
+        .map(([, init]) => JSON.parse(String(init?.body)) as { viewerId: string; fp: string });
+    const leaseReply = (viewerJwt: string): Reply => ({
+      status: 200,
+      body: { data: { viewerJwt, expiresAt: Date.now() + 300_000 } },
+    });
+    /** the signalling dial, which spends the token the create route minted, as it does before any channel opens. */
+    const dial = async () => {
+      await act(async () => {
+        await wired.signaling!.mintToken();
+      });
+    };
+    const present = async () => {
+      let token: string | undefined;
+      await act(async () => {
+        token = await wired.peer!.leaseToken!();
+      });
+      return token;
+    };
+
+    it('is asked for with the grant, bound to this run’s fingerprint, and leaves the dial its own token', async () => {
+      await open();
+      expect(leaseAsks()).toEqual([{ viewerId: GRANT.viewerId, fp: 'sha-256 AA:BB' }]);
+      let dialled: string | undefined;
+      await act(async () => {
+        dialled = await wired.signaling!.mintToken();
+      });
+      expect(dialled).toBe(GRANT.viewerJwt);
+      expect(leaseAsks()).toHaveLength(1);
+    });
+
+    it('is the token presented when swoop-control opens, with no second ask', async () => {
+      lease = leaseReply('prefetched.jwt');
+      await open();
+      await dial();
+      lease = leaseReply('late.jwt');
+      expect(await present()).toBe('prefetched.jwt');
+      expect(leaseAsks()).toHaveLength(1);
+    });
+
+    it('is waited for when swoop-control opens before it is answered', async () => {
+      let answer!: () => void;
+      leaseHeld = new Promise<void>((resolve) => (answer = resolve));
+      lease = leaseReply('prefetched.jwt');
+      await open();
+      await dial();
+      let token: string | undefined;
+      const presented = act(async () => {
+        token = await wired.peer!.leaseToken!();
+      });
+      answer();
+      await presented;
+      expect(token).toBe('prefetched.jwt');
+      expect(leaseAsks()).toHaveLength(1);
+    });
+
+    it('is asked for again when it is 45 s old by the time swoop-control opens', async () => {
+      lease = leaseReply('prefetched.jwt');
+      await open();
+      await dial();
+      jest.setSystemTime(Date.now() + 46_000);
+      lease = leaseReply('fresh.jwt');
+      expect(await present()).toBe('fresh.jwt');
+      expect(leaseAsks()).toHaveLength(2);
+    });
+
+    it('is asked for once per peer connection, each for its own fingerprint, and never presented to another', async () => {
+      identities.fingerprints = ['sha-256 01:01', 'sha-256 02:02'];
+      lease = leaseReply('first.jwt');
+      await open();
+      const firstPeer = wired.peer!;
+
+      act(() => firstPeer.onClosed!('timeout'));
+      lease = leaseReply('second.jwt');
+      await advance(30_000);
+      expect(mints()).toHaveLength(2);
+      expect(wired.peer).not.toBe(firstPeer);
+      await dial();
+
+      expect(leaseAsks().map((ask) => ask.fp)).toEqual(['sha-256 01:01', 'sha-256 02:02']);
+      expect(await present()).toBe('second.jwt');
+      expect(leaseAsks()).toHaveLength(2);
+    });
+
+    it('that failed falls back to asking when swoop-control opens, and says nothing until then', async () => {
+      lease = { status: 503, body: { detail: 'unavailable' } };
+      await open();
+      await dial();
+      expect(swoop.state).toBe('connecting');
+      expect(swoop.error).toBeNull();
+
+      lease = leaseReply('fresh.jwt');
+      expect(await present()).toBe('fresh.jwt');
+      expect(leaseAsks()).toHaveLength(2);
+    });
+
+    it('that was refused ends the session only when swoop-control opens, on the same refusal as before', async () => {
+      lease = { status: 403, body: { code: 'machine_excluded', detail: 'swoop is excluded on this machine.' } };
+      await open();
+      await dial();
+      expect(swoop.state).toBe('connecting');
+      expect(swoop.refusal).toBeNull();
+
+      await act(async () => {
+        await expect(wired.peer!.leaseToken!()).rejects.toThrow('swoop is excluded on this machine.');
+      });
+      expect(leaseAsks()).toHaveLength(2);
+      expect(swoop.state).toBe('ended');
+      expect(swoop.error).toBe('swoop is excluded on this machine.');
+      expect(swoop.retryIn).toBeNull();
+    });
+
+    it('refused on the plan names the plan only when swoop-control opens', async () => {
+      lease = { status: 402, body: { code: 'plan_required', detail: "this site's plan doesn't include swoop. upgrade to continue." } };
+      await open();
+      await dial();
+      expect(swoop.refusal).toBeNull();
+
+      await act(async () => {
+        await expect(wired.peer!.leaseToken!()).rejects.toThrow("this site's plan doesn't include swoop. upgrade to continue.");
+      });
+      expect(swoop.state).toBe('ended');
+      expect(swoop.refusal).toBe('plan_required');
+      expect(swoop.retryIn).toBeNull();
+    });
   });
 
   describe('a machine that never answers', () => {
