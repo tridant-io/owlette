@@ -1347,9 +1347,15 @@ impl RtcPeer {
                 send_datagram(&self.socket, &mut self.stats, &framed, turn.server())
                     .then_some(framed.len())
             }
+            // str0m pairs the relay candidate with every candidate the viewer
+            // offered, its LAN and VPN ones too, and no relay reaches those:
+            // a check on such a pair is one that cannot work, not a fault, so
+            // it goes nowhere without a word (B4A, 2026-12-06: a relay-prflx
+            // pair to 192.168.88.10 on every same-LAN session)
+            None if !turn::reaches(peer.ip()) => None,
             None => {
                 if !turn.permit(peer.ip()) {
-                    drop_datagram(&mut self.stats, "the relay cannot reach that address", events);
+                    drop_datagram(&mut self.stats, "the relay allocation is over", events);
                 }
                 None
             }
@@ -2041,6 +2047,24 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(server.released, "the peer did not give its allocation back");
+    }
+
+    /// str0m pairs the relay candidate with the viewer's LAN address too, and
+    /// checks that pair: nothing a relay can carry, so it is not sent, asks
+    /// for no permission, and is neither a drop nor a warning.
+    #[test]
+    fn a_check_toward_a_private_address_from_the_relay_is_not_a_drop() {
+        let (mut peer, mut server) = peer_allocating_on_a_fake_relay();
+        trickled_until_relayed(&mut peer, &mut server);
+        let mut ev = events();
+        let sent_before = peer.stats().datagrams_sent;
+        assert_eq!(
+            peer.send_relayed("192.168.88.10:50552".parse().expect("an address"), &[0x00; 20], &mut ev),
+            None
+        );
+        assert_eq!(peer.stats().datagrams_dropped, 0);
+        assert_eq!(peer.stats().datagrams_sent, sent_before);
+        assert!(ev.is_empty(), "{ev:?}");
     }
 
     /// The allocation is lost under a live peer — a refresh refused once the

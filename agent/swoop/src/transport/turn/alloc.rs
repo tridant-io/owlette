@@ -735,7 +735,7 @@ fn granted(message: &Message) -> Duration {
 /// link-local, unspecified, multicast and reserved space is refused, and so
 /// is 100.64.0.0/10 — carrier-grade NAT, and the addresses Tailscale hands
 /// out, which turn up as host candidates and are reachable from no relay.
-fn public_ipv4(ip: IpAddr) -> Option<Ipv4Addr> {
+pub(super) fn public_ipv4(ip: IpAddr) -> Option<Ipv4Addr> {
     let IpAddr::V4(ip) = ip else {
         return None;
     };

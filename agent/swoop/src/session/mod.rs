@@ -2139,9 +2139,10 @@ mod host {
         /// §7.5's ICE decisions, per peer: a promotion attempt belongs to one
         /// ICE agent and a new peer gets a new one.
         ice: IcePolicy,
-        /// The selected pair is relayed, on either end. Status says `relay`
-        /// while any viewer is, and the governor caps that viewer's rate.
-        relayed: bool,
+        /// The selected pair is relayed, on either end; `None` until ICE has
+        /// selected one. Status says `relay` while any viewer is, and the
+        /// governor caps that viewer's rate.
+        relayed: Option<bool>,
         /// Per track. One shared sequencer would mark another viewer's delta as
         /// a recovery point the moment this one's pacer refused a frame.
         sequencer: FrameSequencer,
@@ -2166,7 +2167,7 @@ mod host {
                 lease: FirstLease::default(),
                 governor: Governor::new(GovernorConfig::new(auto_bps)),
                 ice: IcePolicy::new(),
-                relayed: false,
+                relayed: None,
                 sequencer: FrameSequencer::new(),
                 last_size: None,
                 frames_at_status: 0,
@@ -3233,13 +3234,15 @@ mod host {
             let down_for = v.ice.down_for(now);
             let action = v.ice.observe(now, event);
             if let IceEvent::Connected { relayed } | IceEvent::PairChanged { relayed } = event {
-                if v.relayed != relayed {
+                // the first path is said too, direct or not: a log that names
+                // only relayed ones reads as a fleet that mostly relays
+                if v.relayed != Some(relayed) {
                     ::log::info!(
                         "swoop: viewer {viewer} media path is {}",
                         if relayed { "relay" } else { "direct" }
                     );
                 }
-                v.relayed = relayed;
+                v.relayed = Some(relayed);
                 v.governor.set_path_profile(PathProfile::from_relayed(relayed));
             }
             match (event, down_for) {
@@ -4163,7 +4166,7 @@ mod host {
                 indicator: self.indicator,
                 bitrate_kbps,
                 fps,
-                path: if self.viewers.iter().any(|v| v.relayed) {
+                path: if self.viewers.iter().any(|v| v.relayed == Some(true)) {
                     MediaPath::Relay
                 } else {
                     MediaPath::Direct

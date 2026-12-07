@@ -36,6 +36,12 @@ pub struct TurnServer {
     pub password: Secret,
 }
 
+/// Whether a relay can reach `ip` at all: public IPv4, and nothing private,
+/// shared or reserved, which is what a permission is asked for.
+pub fn reaches(ip: std::net::IpAddr) -> bool {
+    alloc::public_ipv4(ip).is_some()
+}
+
 /// How long an Allocate may go without a word from the server before the next
 /// address is asked. A UDP flow to Cloudflare's relay is answered on its first
 /// request or not at all: from TEC-A4D on 2026-12-06 about one fresh flow in
