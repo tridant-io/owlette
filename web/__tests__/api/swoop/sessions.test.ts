@@ -14,6 +14,7 @@
  */
 
 import { generateKeyPairSync } from 'crypto';
+import { NextRequest } from 'next/server';
 import { createMockRequest, parseResponse } from '../helpers/utils';
 import { CORE_ENTITLEMENTS, FREE_ENTITLEMENTS, enforcePlans, stopEnforcingPlans } from '../helpers/planEnforcement';
 import {
@@ -173,6 +174,8 @@ import { mintContinuity, parseContinuity } from '@/lib/swoop/continuity.server';
 import { viewerKeyForResponse } from '@/lib/swoop/keys.server';
 import { STUN_ONLY, mintTurnCredentials } from '@/lib/swoop/turn.server';
 import logger from '@/lib/logger';
+import { ApiAuthError } from '@/lib/apiAuth.server';
+import { checkRateLimit } from '@/lib/rateLimit.server';
 
 const SITE = 'site-a';
 const MACHINE = 'machine-1';
@@ -2866,5 +2869,191 @@ describe('POST swoop/sessions — network binding', () => {
       expect((await controlFrom(HOME, { mfaProof: { code: '123456' } })).status).toBe(201);
       expect(mockSendEmail).not.toHaveBeenCalled();
     });
+  });
+});
+
+/**
+ * every way the route refuses, recorded whole: the status, the body as sent,
+ * the deny rows, what was spent and what was written. the snapshot was taken
+ * before the grant read anything ahead of its checks (820ab0f5), so a read
+ * started early may not change one byte of a refusal, nor add a write, a
+ * rate-limit spend, a ring or a relay credential to one.
+ */
+describe('POST swoop/sessions — every refusal, whole', () => {
+  afterEach(() => stopEnforcingPlans());
+
+  const post = (body: Record<string, unknown>, machineId = MACHINE, siteId = SITE) =>
+    POST(
+      createMockRequest(`http://localhost/api/sites/${siteId}/machines/${machineId}/swoop/sessions`, {
+        method: 'POST',
+        body,
+      }),
+      { params: Promise.resolve({ siteId, machineId }) },
+    );
+  const watch = () => post({ control: false, fp: FP });
+  const control = (extra: Record<string, unknown> = {}) => post({ control: true, fp: FP, ...extra });
+  const settings = (data: Record<string, unknown>) => staged.set(`sites/${SITE}/settings/swoop`, data);
+  const refuseAuth = (status: number, message: string, code?: string) =>
+    mockResolveAuth.mockRejectedValue(new ApiAuthError(status, message, code ? { code } : undefined));
+
+  const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
+  const MINTED_ID = /\b[0-9a-f]{32}\b/g;
+
+  async function recorded(res: Response) {
+    const headers = Object.fromEntries(
+      [...res.headers].filter(([name]) => name !== 'x-request-id' && name !== 'server-timing'),
+    );
+    const whole = {
+      status: res.status,
+      headers,
+      body: (await res.text()).replace(UUID, '<request id>'),
+      phases: (res.headers.get('Server-Timing') ?? '').split(', ').map((entry) => entry.split(';')[0]),
+      denyRows: writeAuditEntry.mock.calls,
+      blockingRows: writeAuditEntryBlocking.mock.calls,
+      rateLimitSpends: jest.mocked(checkRateLimit).mock.calls.map(([, capability, siteId]) => [capability, siteId]),
+      sets: mocks.set.mock.calls.length,
+      updates: mocks.update.mock.calls.length,
+      rings: mockRing.mock.calls.length,
+      relayMints: jest.mocked(mintTurnCredentials).mock.calls.length,
+    };
+    return JSON.parse(JSON.stringify(whole).replace(MINTED_ID, '<id>')) as typeof whole;
+  }
+
+  const refusals: Array<[string, () => Promise<Response>]> = [
+    ['no session', () => (refuseAuth(401, 'Unauthorized: No valid session'), watch())],
+    ['a revoked session', () => (refuseAuth(401, 'Unauthorized: Session revoked', 'session_revoked'), watch())],
+    [
+      'a session that owes its second factor',
+      () => (refuseAuth(403, 'complete two-factor verification first', 'mfa_challenge_required'), control()),
+    ],
+    ['a site id that is not one', () => post({ control: false, fp: FP }, MACHINE, 'not.a.site')],
+    ['a machine id firestore cannot hold', () => post({ control: false, fp: FP }, '__machine__')],
+    [
+      'a site the caller is not in',
+      () => {
+        signIn('user-stranger');
+        mocks.userDocs.set('user-stranger', { email: 'x@example.test', role: 'member', sites: [] });
+        return watch();
+      },
+    ],
+    ['a site that does not exist', () => (mocks.siteDocs.set(SITE, null), watch())],
+    [
+      'a deleted account',
+      () => {
+        // an account of its own: the user documents are not reset between tests
+        seedMember(SITE, 'user-gone', 'admin');
+        mocks.userDocs.set('user-gone', { email: 'gone@example.test', role: 'member', sites: [], deletedAt: 1 });
+        signIn('user-gone');
+        return control();
+      },
+    ],
+    [
+      'a superadmin with no member row',
+      () => {
+        signIn('user-staff');
+        mocks.userDocs.set('user-staff', { email: 'staff@example.test', role: 'superadmin', sites: [] });
+        return control();
+      },
+    ],
+    [
+      'a machine outside the caller scope',
+      () => {
+        const key = `${SITE}/${MEMBER}`;
+        mocks.memberDocs.set(key, { ...mocks.memberDocs.get(key), machineIds: ['machine-2'] });
+        signIn(MEMBER);
+        return watch();
+      },
+    ],
+    [
+      'an api key without the machine scope',
+      () => {
+        mockResolveAuth.mockResolvedValue({ ...apiKeyAuth(SITE_OWNER), keyContext: { ...apiKeyAuth().keyContext, scopes: [] } });
+        return watch();
+      },
+    ],
+    [
+      'a member set to none',
+      () => (seedMember(SITE, MEMBER, 'member', { swoop: 'none' }), signIn(MEMBER), control()),
+    ],
+    [
+      'a rate-limited caller',
+      () => {
+        jest.mocked(checkRateLimit).mockResolvedValueOnce({
+          ok: false,
+          reason: 'rate_limited',
+          retryAfterSec: 30,
+          limit: 20,
+          remaining: 0,
+          resetAtMs: 0,
+          rateLimitReason: 'endpoint-rate',
+        });
+        return watch();
+      },
+    ],
+    [
+      'a plan without swoop',
+      () => (enforcePlans(), mockGetSiteEntitlements.mockResolvedValue(FREE_ENTITLEMENTS), signIn(MEMBER), watch()),
+    ],
+    [
+      'an allow audit that cannot be written',
+      () => (writeAuditEntryBlocking.mockRejectedValueOnce(new Error('firestore down')), control()),
+    ],
+    ['an api key', () => (mockResolveAuth.mockResolvedValue(apiKeyAuth(SITE_OWNER)), control())],
+    [
+      'a body that is not json',
+      () =>
+        POST(
+          new NextRequest(url(), { method: 'POST', body: '{not json', headers: { 'content-type': 'application/json' } }),
+          routeContext(),
+        ),
+    ],
+    ['no fingerprint', () => post({ control: true })],
+    ['client caps that are not an object', () => post({ control: false, fp: FP, clientCaps: 'all of them' })],
+    ['a site with swoop off', () => (settings({ enabled: false }), control())],
+    ['an excluded machine', () => (settings({ enabled: true, excludedMachineIds: [MACHINE] }), watch())],
+    [
+      'a site that keeps its members from watching',
+      () => (settings({ enabled: true, membersMayWatch: false }), signIn(MEMBER), watch()),
+    ],
+    ['control with no step-up', () => control()],
+    [
+      'a proof from an account with no factor',
+      () => ((mfaFactors.totp = false), control({ mfaProof: { code: '123456' } })),
+    ],
+    ['a continuity token that is not one', () => control({ continuity: 'not a token' })],
+    ['a deployment with no signaling url', () => (delete process.env.SWOOP_SIGNAL_URL, watch())],
+    ['a machine that is not in the site', () => (staged.set(`sites/${SITE}/machines/${MACHINE}`, null), watch())],
+    [
+      'an offline machine',
+      () => (staged.set(`sites/${SITE}/machines/${MACHINE}`, { online: false, lastHeartbeat: 0 }), watch()),
+    ],
+    [
+      'a full session',
+      () => {
+        stageLiveSession({
+          viewers: ['u1', 'u2', 'u3', 'u4'].map((uid, i) => seat(uid, { viewerId: `viewer000000000000000000000${i}` })),
+        });
+        signIn(MEMBER);
+        return watch();
+      },
+    ],
+    [
+      'a grant that cannot be recorded',
+      () => {
+        writeAuditEntryBlocking.mockImplementation(async (...args: unknown[]) => {
+          const entry = args[1] as { metadata?: { event?: string } } | undefined;
+          if (entry?.metadata?.event === 'session_started') throw new Error('firestore down');
+          return undefined;
+        });
+        return watch();
+      },
+    ],
+  ];
+
+  it.each(refusals)('%s', async (_name, ask) => {
+    const res = await ask();
+
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(await recorded(res)).toMatchSnapshot();
   });
 });
