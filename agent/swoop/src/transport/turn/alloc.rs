@@ -201,6 +201,8 @@ pub struct Allocation {
     recent_permits: VecDeque<Instant>,
     /// The latest time the caller gave: work due at once is due then.
     now: Instant,
+    /// How many of its requests the server has answered.
+    answers: u32,
 }
 
 /// Leaves out the credentials, and the realm and nonce with them.
@@ -237,6 +239,7 @@ impl Allocation {
             next_channel: *CHANNELS.start(),
             recent_permits: VecDeque::with_capacity(NEW_PERMITS_PER_WINDOW),
             now,
+            answers: 0,
         };
         allocation.start(Purpose::Allocate, false);
         allocation
@@ -255,6 +258,20 @@ impl Allocation {
             State::Allocated { relayed, .. } => Some(relayed),
             _ => None,
         }
+    }
+
+    /// Whether the server has answered anything: its challenge, or the
+    /// allocation itself. A server's address that is heard is ranked in its
+    /// [`Race`](super::Race), to sign its Allocate in turn.
+    pub fn heard(&self) -> bool {
+        self.challenge.is_some() || self.is_allocated()
+    }
+
+    /// How many of its requests the server has answered: a 438 that earned a
+    /// retry counts, and a late duplicate or an answer that fails its
+    /// integrity check does not.
+    pub fn answers(&self) -> u32 {
+        self.answers
     }
 
     /// Keep a permission for `peer` for as long as the allocation lives,
@@ -595,6 +612,7 @@ impl Allocation {
             }
         }
         let transaction = self.transactions.remove(index);
+        self.answers += 1;
         match message.class() {
             Class::Success => self.on_success(&transaction, message),
             _ => self.on_error(&transaction, message),
@@ -720,7 +738,7 @@ fn granted(message: &Message) -> Duration {
 /// link-local, unspecified, multicast and reserved space is refused, and so
 /// is 100.64.0.0/10 — carrier-grade NAT, and the addresses Tailscale hands
 /// out, which turn up as host candidates and are reachable from no relay.
-fn public_ipv4(ip: IpAddr) -> Option<Ipv4Addr> {
+pub(super) fn public_ipv4(ip: IpAddr) -> Option<Ipv4Addr> {
     let IpAddr::V4(ip) = ip else {
         return None;
     };
@@ -914,11 +932,13 @@ mod tests {
         assert_eq!(first.lifetime(), Some(600));
         assert_eq!(first.attribute(USERNAME), None);
         assert_eq!(first.integrity_matches(&key()), None, "no credentials yet");
+        assert!(!allocation.heard());
 
         assert_eq!(
             allocation.on_datagram(&error(&first, 401, Some(NONCE_1))),
             Event::Consumed
         );
+        assert!(allocation.heard(), "the challenge is the server answering");
         assert_eq!(allocation.deadline(), Some(t0), "the retry is due at once");
         let second = one_send(allocation.poll(t0));
         let second = signed(&second, NONCE_1);
