@@ -2153,6 +2153,10 @@ mod host {
         frames_at_status: u64,
         /// `peer.stats().datagrams_received` at the last `status`.
         received_at_status: u64,
+        /// The highest sequence number the viewer's receiver reports named at
+        /// the last `status`: its advance, not its value, says whether media
+        /// still lands, since the sequence starts at a random number.
+        reported_seq_at_status: Option<u64>,
         feedback: FeedbackWatch,
     }
 
@@ -2174,6 +2178,7 @@ mod host {
                 last_size: None,
                 frames_at_status: 0,
                 received_at_status: 0,
+                reported_seq_at_status: None,
                 feedback: FeedbackWatch::new(Instant::now()),
             }
         }
@@ -4118,6 +4123,11 @@ mod host {
                 v.frames_at_status = stats.frames_written;
                 let received = stats.datagrams_received.saturating_sub(v.received_at_status);
                 v.received_at_status = stats.datagrams_received;
+                let reported_seq = stats.video_egress.receiver_max_seq;
+                let landed = reported_seq
+                    .zip(v.reported_seq_at_status)
+                    .map(|(seq, before)| seq.saturating_sub(before));
+                v.reported_seq_at_status = reported_seq;
                 fps = fps.max(per_second(written, elapsed));
                 if written == 0 {
                     v.feedback.idle(now);
@@ -4129,8 +4139,9 @@ mod host {
                     let pair = peer
                         .pair_kinds()
                         .map_or_else(|| "none".to_owned(), |(ours, theirs)| format!("{ours}-{theirs}"));
+                    let landed = landed.map_or_else(|| "unknown".to_owned(), |n| n.to_string());
                     ::log::warn!(
-                        "swoop: viewer {}: frames going out, no picture feedback for {} s; pair {pair}, {received} datagrams from the viewer in {} s, {}",
+                        "swoop: viewer {}: frames going out, no picture feedback for {} s; pair {pair}, in {} s {received} datagrams from the viewer and {landed} rtp packets its reports say arrived; {}",
                         v.id,
                         silence.as_secs(),
                         elapsed.as_secs(),
