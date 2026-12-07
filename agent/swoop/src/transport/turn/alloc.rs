@@ -258,18 +258,10 @@ impl Allocation {
     }
 
     /// Whether the server has answered anything: its challenge, or the
-    /// allocation itself. A flow it never answers is the reason to ask
-    /// another of its addresses.
+    /// allocation itself. The first of a server's addresses to be heard wins
+    /// its [`Race`](super::Race).
     pub fn heard(&self) -> bool {
         self.challenge.is_some() || self.is_allocated()
-    }
-
-    /// The peers a permission is kept or queued for, so an allocation that
-    /// replaces this one can be asked for the same.
-    pub fn permitted(&self) -> impl Iterator<Item = IpAddr> + '_ {
-        self.permissions
-            .iter()
-            .map(|permission| IpAddr::V4(permission.ip))
     }
 
     /// Keep a permission for `peer` for as long as the allocation lives,
@@ -1217,11 +1209,6 @@ mod tests {
         let t0 = Instant::now();
         let mut allocation = Allocation::new(server(), USER, PASS, t0);
         assert!(allocation.permit(ip(peer())));
-        assert_eq!(
-            allocation.permitted().collect::<Vec<_>>(),
-            [ip(peer())],
-            "queued, so an allocation replacing this one asks for it too"
-        );
         // one request per poll while allocating: the allocate alone
         let request = challenge(&mut allocation, t0);
         let answer = allocate_success(&signed(&request, NONCE_1));

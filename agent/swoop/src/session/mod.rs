@@ -5055,8 +5055,8 @@ mod host {
 
     /// The bundle's TURN server, resolved the same way, with the credentials
     /// the bundle carried for it: every one of its URLs, in the bundle's
-    /// order, so a peer asks the next when the one before it is silent
-    /// (`turn::Failover`).
+    /// order, and port 53 on each of their IPs, for a peer to ask all at
+    /// once (`turn::Race`).
     fn turn_thread(
         urls: &[(String, u16)],
         username: String,
@@ -5073,7 +5073,7 @@ mod host {
         }
         if !addrs.is_empty() {
             let _ = tx.send(TurnServer {
-                addrs,
+                addrs: turn::with_port_53(&addrs),
                 username,
                 password,
             });

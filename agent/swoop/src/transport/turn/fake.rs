@@ -58,6 +58,10 @@ impl FakeTurn {
         self.relayed.into()
     }
 
+    pub(crate) fn allocated(&self) -> bool {
+        self.allocated
+    }
+
     pub(crate) fn permitted(&self, ip: Ipv4Addr) -> bool {
         self.permissions.contains(&ip)
     }
