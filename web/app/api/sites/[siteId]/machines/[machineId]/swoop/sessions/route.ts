@@ -281,8 +281,9 @@ const coreHandler: SiteRouteHandler<SwoopRouteParams> = async (request, ctx, { p
         code: 'machine_not_found',
       });
     }
+    const machineData = machineSnap.data() ?? {};
     // read as the dashboard reads it: a flag stuck true over a dead agent, or an asleep machine, never rings
-    if (machineOnlineState(machineSnap.data() ?? {}, Math.floor(Date.now() / 1000)) !== 'online') {
+    if (machineOnlineState(machineData, Math.floor(Date.now() / 1000)) !== 'online') {
       return problem({
         type: ProblemType.Conflict,
         title: 'machine offline',
@@ -408,15 +409,19 @@ const coreHandler: SiteRouteHandler<SwoopRouteParams> = async (request, ctx, { p
       mintTurnCredentials({ siteId }),
       Promise.allSettled([
         ringDoorbell({ siteId, machineId, sid }),
-        requestSwoopSession({
-          type: 'swoop_session_requested',
-          sid,
-          siteId,
-          machineId,
-          actor: ctx.actor,
-          auditActor: `user:${userId}`,
-          correlationId: ctx.correlationId,
-        }),
+        // the machine as read above, so the queue does not read it again
+        requestSwoopSession(
+          {
+            type: 'swoop_session_requested',
+            sid,
+            siteId,
+            machineId,
+            actor: ctx.actor,
+            auditActor: `user:${userId}`,
+            correlationId: ctx.correlationId,
+          },
+          { machineData },
+        ),
       ]),
     ]);
     if (!turn.ok) {

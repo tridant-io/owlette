@@ -614,6 +614,19 @@ describe('POST swoop/sessions', () => {
     expect(serialized).not.toContain(String(data.k));
   });
 
+  it('reads the machine once: the queued command decides on the document the route read', async () => {
+    openWindow(ADMIN);
+
+    const res = await POST(
+      createMockRequest(url(), { method: 'POST', body: { control: true, fp: FP } }),
+      routeContext(),
+    );
+
+    expect(res.status).toBe(201);
+    expect(queuedCommands('swoop_session_requested')).toHaveLength(1);
+    expect(mocks.get.mock.calls.filter(([path]) => path === `sites/${SITE}/machines/${MACHINE}`)).toHaveLength(1);
+  });
+
   it('still returns the session when the doorbell ring fails', async () => {
     openWindow(ADMIN);
     mockRing.mockResolvedValue({ ok: false, reason: 'unreachable' });
