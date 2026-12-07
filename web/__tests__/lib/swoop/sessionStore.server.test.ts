@@ -592,7 +592,7 @@ describe('the machine viewer count and seats', () => {
     );
   });
 
-  it('enterSwoopSession recounts once, after the write it decided on', async () => {
+  it('enterSwoopSession leaves the recount to its caller, who knows when the seat is kept', async () => {
     await enterSwoopSession({
       siteId: SITE,
       machineId: MACHINE,
@@ -602,10 +602,10 @@ describe('the machine viewer count and seats', () => {
       nowMs: NOW,
     });
 
-    // the entry's own read of the machine's sessions, then the recount
-    expect(mockQueryGet).toHaveBeenCalledTimes(2);
-    expect(mockUpdate).toHaveBeenCalledTimes(1);
-    expect(mockSet.mock.invocationCallOrder[0]).toBeLessThan(mockQueryGet.mock.invocationCallOrder[1]);
+    // the entry's own read of the machine's sessions, and no other
+    expect(mockQueryGet).toHaveBeenCalledTimes(1);
+    expect(mockSet).toHaveBeenCalledTimes(1);
+    expect(mockUpdate).not.toHaveBeenCalled();
   });
 
   it('writes 0 and no seats when the machine\'s last session ends', async () => {

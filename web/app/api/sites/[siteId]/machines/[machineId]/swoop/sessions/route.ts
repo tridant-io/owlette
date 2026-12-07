@@ -74,6 +74,7 @@ import {
   getSwoopSession,
   markSwoopContinuityUsed,
   removeSwoopViewers,
+  syncMachineSwoopViewers,
   type SwoopSessionViewer,
 } from '@/lib/swoop/sessionStore.server';
 import { requestSwoopSession } from '@/lib/actions/requestSwoopSession.server';
@@ -117,6 +118,16 @@ function settledWithin(work: Promise<unknown>, ms: number): Promise<void> {
       resolve();
     });
   });
+}
+
+/** lets `work` finish after the answer has gone. it must not reject. */
+function finishAfterAnswer(work: Promise<unknown>): void {
+  try {
+    // keeps a serverless instance (vercel's waitUntil) alive until it lands
+    after(work);
+  } catch {
+    // outside a request scope (a test) nothing ends the process early, and the work is already on its way
+  }
 }
 
 /**
@@ -449,6 +460,13 @@ const coreHandler: SiteRouteHandler<SwoopRouteParams, SessionReads> = async (req
       });
     }
 
+    // the seat is kept, so the machine's badge counts it. not waited for: a
+    // whole recount, which every later session event makes again, so one lost
+    // with the process leaves the badge behind only until the next. started
+    // here and no earlier, so it never runs beside the give-up above, whose
+    // own recount it could land after.
+    finishAfterAnswer(syncMachineSwoopViewers(siteId, machineId));
+
     if (inheritedFrom) {
       // spent here and no earlier: a machine that read offline or an audit that
       // could not be written refused the request, and the page retries it with
@@ -490,12 +508,7 @@ const coreHandler: SiteRouteHandler<SwoopRouteParams, SessionReads> = async (req
       // it answers a typed failure and never throws; nothing is left unhandled if that changes
       () => undefined,
     );
-    try {
-      // keeps a serverless instance (vercel's waitUntil) alive until a slow ring lands
-      after(ring);
-    } catch {
-      // outside a request scope (a test) nothing ends the process early, and the ring is already on its way
-    }
+    finishAfterAnswer(ring);
     // `ring`, `command` and `turn` run side by side: their Server-Timing
     // phases overlap, so they do not add up to the total. `ring` is how long
     // the answer waited on it, never more than the bound.

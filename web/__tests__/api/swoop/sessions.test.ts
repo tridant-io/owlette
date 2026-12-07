@@ -819,6 +819,49 @@ describe('POST swoop/sessions', () => {
     });
   });
 
+  /**
+   * the count and seats mirrored onto the machine are a badge, recounted whole
+   * at every session event, so the answer does not wait for them. the recount
+   * is made once the session is on the record, never beside a seat that may
+   * still be given up: that give-up recounts too, and the two could land in
+   * either order.
+   */
+  describe('the viewer count on the machine', () => {
+    const watch = () =>
+      POST(createMockRequest(url(), { method: 'POST', body: { control: false, fp: FP } }), routeContext());
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+    it('answers without waiting for the recount', async () => {
+      // never lands
+      mocks.update.mockImplementationOnce(() => new Promise(() => undefined));
+
+      const res = await Promise.race([watch(), settle().then(() => settle()).then(() => 'waiting' as const)]);
+
+      expect(res).not.toBe('waiting');
+      expect((res as Response).status).toBe(201);
+      expect(mocks.update.mock.calls).toEqual([[{ swoopViewers: expect.any(Number), swoopSeats: expect.any(Array) }]]);
+    });
+
+    it('recounts once the session is on the record, and not before', async () => {
+      let record!: () => void;
+      const recorded = new Promise<void>((resolve) => (record = resolve));
+      writeAuditEntryBlocking.mockImplementation(async (...args: unknown[]) => {
+        const entry = args[1] as { metadata?: { event?: string } } | undefined;
+        if (entry?.metadata?.event === 'session_started') await recorded;
+        return undefined;
+      });
+
+      const request = watch();
+      await settle();
+      expect(mocks.update).not.toHaveBeenCalled();
+
+      record();
+      expect((await request).status).toBe(201);
+      await settle();
+      expect(mocks.update).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('offers stun only when turn is not configured', async () => {
     const res = await POST(
       createMockRequest(url(), { method: 'POST', body: { control: false, fp: FP } }),
@@ -1252,6 +1295,9 @@ describe('POST swoop/sessions — a machine someone is already in', () => {
     );
     expect(lastViewers()).toBeUndefined();
     expect(mockRing).not.toHaveBeenCalled();
+    // nobody was seated, so there is nothing to recount
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(mocks.update).not.toHaveBeenCalled();
   });
 
   // a closed tab's row stays until its lease runs out, so counting rows would
@@ -1321,6 +1367,8 @@ describe('POST swoop/sessions — a machine someone is already in', () => {
     expect(body.code).toBe('audit_unavailable');
     expect(lastViewers()).toEqual([expect.objectContaining({ viewerId: SEATED })]);
     expect(mockRing).not.toHaveBeenCalled();
+    // one recount, the give-up's: none was started beside the seat, to land after it
+    expect(mocks.update).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -2545,6 +2593,8 @@ describe('swoop audit trail', () => {
     expect(mockRing).not.toHaveBeenCalled();
     // its only seat given up, the record it started ends with it
     expect(setPayloads()).toContainEqual(expect.objectContaining({ viewers: [], state: 'ended', endReason: 'error' }));
+    // one recount, the give-up's: none was started beside the seat, to land after it
+    expect(mocks.update).toHaveBeenCalledTimes(1);
   });
 
   it('records the page\'s own reason beside the caller endReason', async () => {

@@ -481,7 +481,7 @@ exports[`POST swoop/sessions — every refusal, whole a grant that cannot be rec
   "rings": 0,
   "sets": 1,
   "status": 503,
-  "updates": 1,
+  "updates": 0,
 }
 `;
 
