@@ -1470,6 +1470,72 @@ describe('POST swoop/sessions — a control ask from someone who may only watch'
   });
 });
 
+describe('POST swoop/sessions — Server-Timing', () => {
+  /** the phase names, in order, after checking each is `name;dur=<ms>` and nothing more. */
+  const phases = (res: Response): string[] => {
+    const header = res.headers.get('Server-Timing') ?? '';
+    const entries = header.split(', ');
+    entries.forEach((entry) => expect(entry).toMatch(/^[a-z]+;dur=\d+\.\d$/));
+    return entries.map((entry) => entry.split(';')[0]);
+  };
+
+  it('names every phase of a granted session, and nothing else', async () => {
+    openWindow(ADMIN);
+
+    const res = await POST(
+      createMockRequest(url(), { method: 'POST', body: { control: true, fp: FP } }),
+      routeContext(),
+    );
+
+    expect(res.status).toBe(201);
+    expect(phases(res)).toEqual([
+      'auth',
+      'site',
+      'ratelimit',
+      'plan',
+      'allowaudit',
+      'gate',
+      'enter',
+      'audit',
+      'notify',
+      'total',
+    ]);
+  });
+
+  it('times the step-up a proof opens', async () => {
+    const res = await POST(
+      createMockRequest(url(), { method: 'POST', body: { control: true, fp: FP, mfaProof: { code: '123456' } } }),
+      routeContext(),
+    );
+
+    expect(res.status).toBe(201);
+    expect(phases(res)).toContain('stepup');
+  });
+
+  it('times a refusal in the handler as far as it got', async () => {
+    const res = await POST(
+      createMockRequest(url(), { method: 'POST', body: { control: true, fp: FP } }),
+      routeContext(),
+    );
+
+    expect(res.status).toBe(401);
+    expect(phases(res)).toEqual(['auth', 'site', 'ratelimit', 'plan', 'allowaudit', 'gate', 'total']);
+  });
+
+  it('times a refusal in the wrapper as far as it got', async () => {
+    signIn('user-stranger');
+    mocks.userDocs.set('user-stranger', { email: 'x@example.test', role: 'member', sites: [] });
+
+    const res = await POST(
+      createMockRequest(url(), { method: 'POST', body: { control: false, fp: FP } }),
+      routeContext(),
+    );
+
+    expect(res.status).toBe(404);
+    expect(phases(res)).toEqual(['auth', 'site', 'total']);
+  });
+});
+
 describe('POST swoop/sessions — the site plan', () => {
   beforeEach(() => enforcePlans());
   afterEach(() => stopEnforcingPlans());

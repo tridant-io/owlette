@@ -31,6 +31,7 @@ import { ApiAuthError } from '@/lib/apiAuth.server';
 import { authorizedSiteHandler, type SiteRouteHandler } from '@/lib/authorizedHandler.server';
 import { Capability, hasCapability } from '@/lib/capabilities';
 import logger from '@/lib/logger';
+import { measured } from '@/lib/serverTiming';
 import { machineOnlineState } from '@/lib/machineOnline';
 import {
   evaluateSwoopAccess,
@@ -165,11 +166,15 @@ const coreHandler: SiteRouteHandler<SwoopRouteParams> = async (request, ctx, { p
     // state at all. No read here waits on another's answer, so they run
     // together; the checks below still refuse in their own order.
     const machineRef = getAdminDb().collection('sites').doc(siteId).collection('machines').doc(machineId);
-    const [gate, control, machineSnap] = await Promise.all([
-      swoopGate({ ctx, machineId, intent }),
-      intent === 'control' ? controlReads(request, { userId, siteId, machineId }) : null,
-      machineRef.get(),
-    ]);
+    const [gate, control, machineSnap] = await measured(
+      ctx.timing,
+      'gate',
+      Promise.all([
+        swoopGate({ ctx, machineId, intent }),
+        intent === 'control' ? controlReads(request, { userId, siteId, machineId }) : null,
+        machineRef.get(),
+      ]),
+    );
     const ceremony = control?.ceremony ?? null;
     const binding = control?.binding ?? null;
     const stepUpWindow = control?.stepUpWindow ?? null;
@@ -236,13 +241,17 @@ const coreHandler: SiteRouteHandler<SwoopRouteParams> = async (request, ctx, { p
     // The one refusal the caller can answer inside this same request: a live
     // ceremony opens the window and the decision is taken again.
     if (!decision.ok && decision.code === 'step_up_required' && body.mfaProof !== undefined) {
-      const opened = await openStepUpFromProof({
-        userId,
-        siteId,
-        machineId,
-        proof: body.mfaProof,
-        network: binding?.network ?? null,
-      });
+      const opened = await measured(
+        ctx.timing,
+        'stepup',
+        openStepUpFromProof({
+          userId,
+          siteId,
+          machineId,
+          proof: body.mfaProof,
+          network: binding?.network ?? null,
+        }),
+      );
       if (!opened.ok) {
         recordSwoopDenied({
           ...auditBase,
@@ -316,15 +325,19 @@ const coreHandler: SiteRouteHandler<SwoopRouteParams> = async (request, ctx, { p
       minted.set(forSid, held);
       return held;
     };
-    const entry = await enterSwoopSession({
-      siteId,
-      machineId,
-      viewer,
-      createdBy: `user:${userId}`,
-      newSid: mintSwoopId(),
-      ...(decision.ctl ? { continuityHash: (forSid: string) => continuityFor(forSid).hash } : {}),
-      nowMs: now,
-    });
+    const entry = await measured(
+      ctx.timing,
+      'enter',
+      enterSwoopSession({
+        siteId,
+        machineId,
+        viewer,
+        createdBy: `user:${userId}`,
+        newSid: mintSwoopId(),
+        ...(decision.ctl ? { continuityHash: (forSid: string) => continuityFor(forSid).hash } : {}),
+        nowMs: now,
+      }),
+    );
     if (entry.outcome === 'full') {
       recordSwoopDenied({ ...auditBase, event: 'session_denied', denyReason: 'session_full', ctl: decision.ctl });
       // a 409, which the page waits out on its reconnect ladder: a seat comes back when someone leaves.
@@ -345,7 +358,11 @@ const coreHandler: SiteRouteHandler<SwoopRouteParams> = async (request, ctx, { p
     // unrecorded is the failure this trail exists to prevent, so an audit that
     // cannot be written refuses the session instead.
     try {
-      await recordSwoopSessionStarted({ ...auditBase, sid, viewerId, ctl: decision.ctl, joined });
+      await measured(
+        ctx.timing,
+        'audit',
+        recordSwoopSessionStarted({ ...auditBase, sid, viewerId, ctl: decision.ctl, joined }),
+      );
     } catch (err) {
       logger.error('[swoop/sessions] session audit write failed; refusing to start', {
         context: 'swoop/sessions',
@@ -405,25 +422,29 @@ const coreHandler: SiteRouteHandler<SwoopRouteParams> = async (request, ctx, { p
     // restarted under the session, an update, has no streamer for the sid its
     // viewers come back to until it is asked. The turn mint rides beside them:
     // it never throws, and nothing waits on it but the response.
-    const [turn, [ring, queued]] = await Promise.all([
-      mintTurnCredentials({ siteId }),
-      Promise.allSettled([
-        ringDoorbell({ siteId, machineId, sid }),
-        // the machine as read above, so the queue does not read it again
-        requestSwoopSession(
-          {
-            type: 'swoop_session_requested',
-            sid,
-            siteId,
-            machineId,
-            actor: ctx.actor,
-            auditActor: `user:${userId}`,
-            correlationId: ctx.correlationId,
-          },
-          { machineData },
-        ),
+    const [turn, [ring, queued]] = await measured(
+      ctx.timing,
+      'notify',
+      Promise.all([
+        mintTurnCredentials({ siteId }),
+        Promise.allSettled([
+          ringDoorbell({ siteId, machineId, sid }),
+          // the machine as read above, so the queue does not read it again
+          requestSwoopSession(
+            {
+              type: 'swoop_session_requested',
+              sid,
+              siteId,
+              machineId,
+              actor: ctx.actor,
+              auditActor: `user:${userId}`,
+              correlationId: ctx.correlationId,
+            },
+            { machineData },
+          ),
+        ]),
       ]),
-    ]);
+    );
     if (!turn.ok) {
       logger.warn('[swoop/sessions] turn mint failed; offering stun only', {
         context: 'swoop/sessions',
@@ -490,6 +511,8 @@ const coreHandler: SiteRouteHandler<SwoopRouteParams> = async (request, ctx, { p
 
 const sharedHandlerOptions = {
   siteIdParam: 'path' as const,
+  // phase timings for measuring this route from a real browser; names only
+  serverTiming: true,
   targetKind: 'machine' as const,
   targetIdParam: 'machineId',
   apiKeyScope: {

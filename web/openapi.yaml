@@ -8941,6 +8941,11 @@ paths:
         never asked for a step-up and never refused for it, so read `ctl`
         rather than what was asked.
 
+        Every response, refusals included, carries a `Server-Timing` header:
+        how long each phase of the request took, by name only (`auth`,
+        `site`, `ratelimit`, `plan`, `allowaudit`, `gate`, `stepup`,
+        `enter`, `audit`, `notify`, `total`), as far as the request got.
+
         A machine outside the caller's machine scope answers `404` before any
         of the refusals below; inside it, the caller's swoop mode applies.
 

@@ -105,6 +105,7 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import logger from '@/lib/logger';
 import { isMachineDocumentId, MACHINE_DOCUMENT_ID_RULE } from '@/lib/machineAccess';
 import { emitSecurityBoundaryMetric } from '@/lib/securityBoundaryMetrics.server';
+import { measured, ServerTiming } from '@/lib/serverTiming';
 
 /** Source of `siteId`. `'body'` is deliberately absent — using it won't compile. */
 export type SiteIdSource = 'path' | 'query';
@@ -175,6 +176,8 @@ export interface SiteHandlerContext {
   scopeCheck: ScopeCheckResult;
   /** the site's plan, when the plan lockout resolved it for this request: reuse it rather than read it again. */
   plan?: Plan;
+  /** the request's phase timings, on a route that sets `serverTiming`. */
+  timing?: ServerTiming;
 }
 
 export interface PlatformHandlerContext {
@@ -256,6 +259,13 @@ export interface SiteHandlerOptions {
    * token; killing or kicking a swoop session.
    */
   admitsNonMembers?: boolean;
+  /**
+   * answer with a `Server-Timing` header, refusals included: `auth`, `site`,
+   * `ratelimit`, `plan` and `allowaudit` as they ran, the handler's own phases
+   * (`ctx.timing`) and `total`. only swoop's session route sets it, to measure
+   * where its time goes from a real browser.
+   */
+  serverTiming?: boolean;
 }
 
 export interface PlatformHandlerOptions {
@@ -559,9 +569,10 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
   options: SiteHandlerOptions,
 ) {
   return function wrap(handler: SiteRouteHandler<TParams>) {
-    return async function authorizedRoute(
+    async function runRoute(
       request: NextRequest,
-      routeContext?: { params: Promise<TParams> },
+      routeContext: { params: Promise<TParams> } | undefined,
+      timing: ServerTiming | undefined,
     ): Promise<NextResponse> {
       const correlationId = generateCorrelationId();
       let actor: UserActor | null = null;
@@ -583,7 +594,7 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
       // 1. Resolve auth.
       let auth: ResolvedAuth;
       try {
-        auth = await resolveAuth(request);
+        auth = await measured(timing, 'auth', resolveAuth(request));
       } catch (err) {
         if (err instanceof ApiAuthError) return authErrorToResponse(err);
         throw err;
@@ -667,7 +678,7 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
       // is what lets the parity matrix stay green across this extraction.
       let outcome: SiteAccessOutcome;
       try {
-        outcome = await resolveSiteAccess(auth.userId, siteId);
+        outcome = await measured(timing, 'site', resolveSiteAccess(auth.userId, siteId));
       } catch (err) {
         logger.error('[authorizedSiteHandler] failed to resolve site access', {
           context: 'authorizedHandler',
@@ -833,7 +844,7 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
       let rateLimitBypassed = false;
       let rateLimitResult: RateLimitResult | null = null;
       if (config.rate_limit_enforcement) {
-        const rl = await checkRateLimit(actor as Actor, capability, siteId);
+        const rl = await measured(timing, 'ratelimit', checkRateLimit(actor as Actor, capability, siteId));
         rateLimitResult = rl;
         if (!rl.ok) {
           denyAudit(siteId, {
@@ -873,7 +884,7 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
       let plan: Plan | undefined;
       if (planKeys.length > 0) {
         // site data in hand, so the owner costs no read and enforcement off costs none at all.
-        const resolved = await resolveSitePlan(siteId, outcome.facts.siteData);
+        const resolved = await measured(timing, 'plan', resolveSitePlan(siteId, outcome.facts.siteData));
         plan = resolved;
         const missing = planKeys.find((key) => !entitled(resolved, key));
         if (missing) {
@@ -898,7 +909,7 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
       if (capability !== options.capability) bypassMeta.asked = options.capability;
 
       try {
-        await writeAuditEntryBlocking(siteId, {
+        await measured(timing, 'allowaudit', writeAuditEntryBlocking(siteId, {
           correlationId,
           actor,
           capability,
@@ -906,7 +917,7 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
           outcome: 'allow',
           metadata: bypassMeta,
           enforcementBypassed: Boolean(enforcementBypassed) || rateLimitBypassed,
-        });
+        }));
       } catch (err) {
         logger.error('[authorizedSiteHandler] allow-audit write failed; refusing handler', {
           context: 'authorizedHandler',
@@ -921,7 +932,7 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
 
       // 11. Invoke handler.
       try {
-        const ctx: SiteHandlerContext = { actor, siteId, correlationId, auth, scopeCheck, plan };
+        const ctx: SiteHandlerContext = { actor, siteId, correlationId, auth, scopeCheck, plan, timing };
         const response = await handler(request, ctx, { params: routeParamsPromise as Promise<TParams> });
         if (rateLimitResult) {
           Object.entries(headersForRateLimit(rateLimitResult)).forEach(([key, value]) => {
@@ -942,6 +953,18 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
         });
         throw err;
       }
+    }
+
+    return async function authorizedRoute(
+      request: NextRequest,
+      routeContext?: { params: Promise<TParams> },
+    ): Promise<NextResponse> {
+      if (!options.serverTiming) return runRoute(request, routeContext, undefined);
+      // refusals carry it too: where a refused request spent its time is half the point
+      const timing = new ServerTiming();
+      const response = await runRoute(request, routeContext, timing);
+      response.headers.set('Server-Timing', timing.header());
+      return response;
     };
   };
 }

@@ -312,6 +312,35 @@ describe('authorizedSiteHandler — happy path', () => {
     expect(ctx.correlationId).toMatch(/^[0-9a-f]{22}$/);
   });
 
+  it('sends no Server-Timing and hands the handler no timing unless the route opts in', async () => {
+    const handler = makeSiteHandler(async () => NextResponse.json({ ok: true }));
+    const wrapped = authorizedSiteHandler({ capability: 'MACHINE_EXEC_COMMAND', siteIdParam: 'path' })(handler);
+
+    const res = await wrapped(makeRequest(), pathParamsFor('site-a'));
+
+    expect(res.headers.get('Server-Timing')).toBeNull();
+    expect(handler.mock.calls[0][1].timing).toBeUndefined();
+  });
+
+  it('times its own phases and the handler’s when the route opts in', async () => {
+    const handler = makeSiteHandler(async (_request, ctx) => {
+      await ctx.timing!.measure('work', Promise.resolve());
+      return NextResponse.json({ ok: true });
+    });
+    const wrapped = authorizedSiteHandler({
+      capability: 'MACHINE_EXEC_COMMAND',
+      siteIdParam: 'path',
+      serverTiming: true,
+    })(handler);
+
+    const res = await wrapped(makeRequest(), pathParamsFor('site-a'));
+
+    expect(res.status).toBe(200);
+    const names = (res.headers.get('Server-Timing') ?? '').split(', ').map((entry) => entry.split(';')[0]);
+    // MACHINE_EXEC_COMMAND is not plan-gated, so no plan is read
+    expect(names).toEqual(['auth', 'site', 'ratelimit', 'allowaudit', 'work', 'total']);
+  });
+
   it('passes API-key identity into the capability rate-limit actor', async () => {
     resolveAuthResult = {
       userId: 'uid_alice',
