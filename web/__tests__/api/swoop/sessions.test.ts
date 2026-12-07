@@ -1579,8 +1579,15 @@ describe('POST swoop/sessions — a control ask from someone who may only watch'
     expect(data.ctl).toBe(false);
     expect(data).not.toHaveProperty('continuity');
     expect(claimsOf(String(data.viewerJwt)).ctl).toBe(false);
-    // a watch reads no login session, window or network, and refuses nothing on the way
-    expect(getSessionFromRequest).not.toHaveBeenCalled();
+    // a watch reads no ceremony off the login session, no window and no network,
+    // and refuses nothing on the way. the one read of the cookie is the wrapper
+    // asking who to read ahead for, as auth (mocked here) does on every request.
+    expect(getSessionFromRequest).toHaveBeenCalledTimes(1);
+    expect(
+      mocks.get.mock.calls
+        .map(([path]) => path as string)
+        .filter((path) => path.includes('swoop_step_up') || path.includes('verified_networks')),
+    ).toEqual([]);
     expect(rows(writeAuditEntry).filter((row) => row.outcome === 'deny')).toEqual([]);
     // the wrapper's row says the watch bar let it in and that control was asked;
     // the session's own row says it was a watch session
@@ -2869,6 +2876,124 @@ describe('POST swoop/sessions — network binding', () => {
       expect((await controlFrom(HOME, { mfaProof: { code: '123456' } })).status).toBe(201);
       expect(mockSendEmail).not.toHaveBeenCalled();
     });
+  });
+});
+
+/**
+ * the grant's reads start while auth is still being checked, so they overlap
+ * it and the rate limit instead of following them. only reads: nothing is
+ * written, spent, rung or minted before the checks have passed in their order.
+ */
+describe('POST swoop/sessions — reading ahead', () => {
+  const SETTINGS = `sites/${SITE}/settings/swoop`;
+  const MACHINE_DOC = `sites/${SITE}/machines/${MACHINE}`;
+  const readPaths = () => mocks.get.mock.calls.map(([path]) => path as string);
+  const reads = (path: string) => readPaths().filter((read) => read === path);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+  const ask = (body: Record<string, unknown>, headers?: Record<string, string>) =>
+    POST(createMockRequest(url(), { method: 'POST', body: { fp: FP, ...body }, headers }), routeContext());
+
+  /** makes `mock` answer `value` only when told. */
+  function hold<T>(mock: jest.Mock, value: T): () => void {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    mock.mockImplementationOnce(async () => {
+      await released;
+      return value;
+    });
+    return release;
+  }
+
+  function expectNothingDone(): void {
+    expect(mocks.set).not.toHaveBeenCalled();
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(writeAuditEntry).not.toHaveBeenCalled();
+    expect(writeAuditEntryBlocking).not.toHaveBeenCalled();
+    expect(mockRing).not.toHaveBeenCalled();
+    expect(mintTurnCredentials).not.toHaveBeenCalled();
+  }
+
+  it('has the site, the swoop settings and the machine being read while auth is pending, with nothing done', async () => {
+    const siteRead = jest.spyOn(mocks.siteDocs, 'has');
+    const admit = hold(mockResolveAuth, { userId: ADMIN, keyContext: null });
+
+    const answer = ask({ control: false });
+    await settle();
+
+    expect(siteRead).toHaveBeenCalledWith(SITE);
+    expect(readPaths()).toEqual(expect.arrayContaining([SETTINGS, MACHINE_DOC]));
+    expect(checkRateLimit).not.toHaveBeenCalled();
+    expectNothingDone();
+
+    admit();
+    expect((await answer).status).toBe(201);
+    // read once each: the handler decides on what was read ahead
+    expect(reads(SETTINGS)).toHaveLength(1);
+    expect(reads(MACHINE_DOC)).toHaveLength(1);
+    siteRead.mockRestore();
+  });
+
+  it('reads the step-up window once the caller is known to hold control, while the rate limit is still pending', async () => {
+    openWindow(ADMIN);
+    const WINDOW = `users/${ADMIN}/swoop_step_up/${stepUpMachineBinding({ userId: ADMIN, siteId: SITE, machineId: MACHINE })}`;
+    const admit = hold(mockResolveAuth, { userId: ADMIN, keyContext: null });
+    const pass = hold(jest.mocked(checkRateLimit) as unknown as jest.Mock, { ok: true });
+
+    const answer = ask({ control: true });
+    await settle();
+    // nobody is known to hold control yet
+    expect(reads(WINDOW)).toHaveLength(0);
+
+    admit();
+    await settle();
+    expect(checkRateLimit).toHaveBeenCalledTimes(1);
+    expect(reads(WINDOW)).toHaveLength(1);
+    expectNothingDone();
+
+    pass();
+    const { status, body } = await parseResponse(await answer);
+    expect(status).toBe(201);
+    expect((body.data as { ctl: boolean }).ctl).toBe(true);
+    expect(reads(WINDOW)).toHaveLength(1);
+  });
+
+  it('never reads a window for a watch ask, nor for a control ask from someone who may only watch', async () => {
+    expect((await ask({ control: false })).status).toBe(201);
+
+    seedMember(SITE, 'user-viewer', 'admin', { swoop: 'view' });
+    signIn('user-viewer');
+    const { status, body } = await parseResponse(await ask({ control: true }));
+
+    expect(status).toBe(201);
+    expect((body.data as { ctl: boolean }).ctl).toBe(false);
+    expect(readPaths().filter((path) => path.includes('swoop_step_up'))).toEqual([]);
+  });
+
+  it('reads nothing ahead for a request that carries an api key', async () => {
+    const siteRead = jest.spyOn(mocks.siteDocs, 'has');
+    const admit = hold(mockResolveAuth, apiKeyAuth(SITE_OWNER));
+
+    const answer = ask({ control: false }, { 'x-api-key': 'owk_not_a_real_key' });
+    await settle();
+
+    expect(siteRead).not.toHaveBeenCalled();
+    expect(readPaths()).toEqual([]);
+
+    admit();
+    const { status, body } = await parseResponse(await answer);
+    expect(status).toBe(403);
+    expect(body.code).toBe('api_key_not_permitted');
+    siteRead.mockRestore();
+  });
+
+  it('answers for the caller auth names when the cookie names someone else', async () => {
+    mocks.userDocs.set('user-stranger', { email: 'x@example.test', role: 'member', sites: [] });
+    mockLogin.userId = 'user-stranger';
+
+    const { status, body } = await parseResponse(await ask({ control: false }));
+
+    expect(status).toBe(201);
+    expect(claimsOf((body.data as { viewerJwt: string }).viewerJwt).uid).toBe(ADMIN);
   });
 });
 

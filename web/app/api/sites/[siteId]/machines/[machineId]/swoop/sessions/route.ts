@@ -30,7 +30,11 @@ import {
 } from '@/lib/apiErrors';
 import { applyAuthDeprecations, readAndParseJsonBody } from '@/app/api/_shared';
 import { ApiAuthError } from '@/lib/apiAuth.server';
-import { authorizedSiteHandler, type SiteRouteHandler } from '@/lib/authorizedHandler.server';
+import {
+  authorizedSiteHandler,
+  type ReadAheadTarget,
+  type SiteRouteHandler,
+} from '@/lib/authorizedHandler.server';
 import { Capability, hasCapability } from '@/lib/capabilities';
 import logger from '@/lib/logger';
 import { measured } from '@/lib/serverTiming';
@@ -42,6 +46,7 @@ import {
   stepUpWindowState,
   SWOOP_LEASE_SECONDS,
   SWOOP_MAX_VIEWERS,
+  loadSwoopSettings,
   type SwoopIntent,
 } from '@/lib/swoop/policy.server';
 import {
@@ -131,7 +136,28 @@ async function controlReads(
   return { ceremony, binding, stepUpWindow };
 }
 
-const coreHandler: SiteRouteHandler<SwoopRouteParams> = async (request, ctx, { params }) => {
+/**
+ * everything the decision reads, started together: no read here waits on
+ * another's answer. only reads, so the wrapper may start them while it is still
+ * checking the caller (`readAhead`), and the handler starts them itself for a
+ * caller nothing was read ahead for.
+ */
+function sessionReads(target: Omit<ReadAheadTarget, 'machineId'> & { machineId: string }) {
+  const { request, userId, siteId, machineId } = target;
+  return {
+    settings: loadSwoopSettings(siteId, target.plan),
+    machine: getAdminDb().collection('sites').doc(siteId).collection('machines').doc(machineId).get(),
+    // Only control reads the window, and a watch request never opens, extends,
+    // touches one or even reads the login session — the two intents share no
+    // state at all. So these wait to hear that the caller holds control.
+    control: target.capability.then((held) =>
+      held === Capability.MACHINE_REMOTE_CONTROL ? controlReads(request, { userId, siteId, machineId }) : null,
+    ),
+  };
+}
+type SessionReads = ReturnType<typeof sessionReads>;
+
+const coreHandler: SiteRouteHandler<SwoopRouteParams, SessionReads> = async (request, ctx, { params }) => {
   try {
     const { machineId } = await params;
     const siteId = ctx.siteId;
@@ -177,23 +203,31 @@ const coreHandler: SiteRouteHandler<SwoopRouteParams> = async (request, ctx, { p
         ? 'control'
         : 'view';
 
-    // Only control reads the window, and a watch request never opens, extends,
-    // touches one or even reads the login session — the two intents share no
-    // state at all. No read here waits on another's answer, so they run
-    // together; the checks below still refuse in their own order.
-    const machineRef = getAdminDb().collection('sites').doc(siteId).collection('machines').doc(machineId);
-    const [gate, control, machineSnap] = await measured(
+    // read ahead of the checks for a signed-in caller, and here for anyone
+    // else; either way the checks below still refuse in their own order.
+    const control = intent === 'control';
+    const reads =
+      ctx.ahead ??
+      sessionReads({
+        request,
+        userId,
+        siteId,
+        machineId,
+        plan: ctx.plan === undefined ? undefined : Promise.resolve(ctx.plan),
+        capability: Promise.resolve(control ? Capability.MACHINE_REMOTE_CONTROL : null),
+      });
+    const [gate, controlState, machineSnap] = await measured(
       ctx.timing,
       'gate',
       Promise.all([
-        swoopGate({ ctx, machineId, intent }),
-        intent === 'control' ? controlReads(request, { userId, siteId, machineId }) : null,
-        machineRef.get(),
+        swoopGate({ ctx, machineId, intent, settings: reads.settings }),
+        control ? reads.control.then((read) => read ?? controlReads(request, { userId, siteId, machineId })) : null,
+        reads.machine,
       ]),
     );
-    const ceremony = control?.ceremony ?? null;
-    const binding = control?.binding ?? null;
-    const stepUpWindow = control?.stepUpWindow ?? null;
+    const ceremony = controlState?.ceremony ?? null;
+    const binding = controlState?.binding ?? null;
+    const stepUpWindow = controlState?.stepUpWindow ?? null;
     // An open window counts only from a network this user verified, once the
     // binding is enforced; until then the check is only recorded.
     if (binding?.network && binding.mode !== 'off') {
@@ -284,7 +318,7 @@ const coreHandler: SiteRouteHandler<SwoopRouteParams> = async (request, ctx, { p
         ...auditBase,
         event: 'session_denied',
         denyReason: decision.code,
-        ctl: intent === 'control',
+        ctl: control,
       });
       return decisionProblem(decision);
     }
@@ -542,6 +576,10 @@ const coreHandler: SiteRouteHandler<SwoopRouteParams> = async (request, ctx, { p
 };
 
 const sharedHandlerOptions = {
+  // a grant is one click, and it is waited on: its reads overlap its checks
+  readAhead: (target: ReadAheadTarget) =>
+    // this route's path always names a machine
+    sessionReads({ ...target, machineId: target.machineId as string }),
   siteIdParam: 'path' as const,
   // phase timings for measuring this route from a real browser; names only
   serverTiming: true,
@@ -555,13 +593,13 @@ const sharedHandlerOptions = {
 };
 
 // someone who may only watch is let in on the watch bar and given a watch session
-const controlHandler = authorizedSiteHandler<SwoopRouteParams>({
+const controlHandler = authorizedSiteHandler<SwoopRouteParams, SessionReads>({
   capability: Capability.MACHINE_REMOTE_CONTROL,
   fallbackCapability: Capability.MACHINE_REMOTE_VIEW,
   ...sharedHandlerOptions,
 })(coreHandler);
 
-const viewHandler = authorizedSiteHandler<SwoopRouteParams>({
+const viewHandler = authorizedSiteHandler<SwoopRouteParams, SessionReads>({
   capability: Capability.MACHINE_REMOTE_VIEW,
   ...sharedHandlerOptions,
 })(coreHandler);

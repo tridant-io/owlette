@@ -397,6 +397,22 @@ export async function resolveAuth(request: NextRequest): Promise<ResolvedAuth> {
 }
 
 /**
+ * The uid `resolveAuth` is about to check, read off the session cookie alone:
+ * no read, and it authenticates nothing. Null for an api key, which
+ * `resolveAuth` prefers over a cookie, and for a missing, unreadable or expired
+ * cookie. For starting reads beside `resolveAuth`, never in its place.
+ */
+export async function sessionUserIdHint(request: NextRequest): Promise<string | null> {
+  if (extractApiKey(request)) return null;
+  try {
+    const session = await getSessionFromRequest(request);
+    return session.userId && session.expiresAt && Date.now() <= session.expiresAt ? session.userId : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Enforce the required scope. Session / ID-token auth is bypassed (per-resource
  * access is enforced elsewhere); a scoped API key needs a matching
  * (resource, id, permission) entry, with a stored id of '*' matching anything.
