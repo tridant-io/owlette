@@ -1445,7 +1445,9 @@ impl RtcPeer {
                 };
                 ::log::log!(
                     level,
-                    "swoop: the relay never answered the {method:?} on any of its addresses;                      no relay candidate yet, asking again in {} s. this network may not allow                      udp out to the relay",
+                    "swoop: the relay never answered the {method:?} on any of its addresses; \
+                     no relay candidate yet, asking again in {} s. this network may not allow \
+                     udp out to the relay",
                     wait.as_secs()
                 );
             }

@@ -5049,13 +5049,13 @@ mod host {
         }
     }
 
-    /// The bundle's TURN server, resolved the same way, with the credentials
-    /// the bundle carried for it.
     /// A relay's `turn:` URLs over UDP, as host and port, in the bundle's order.
     type TurnUrls = Vec<(String, u16)>;
 
-    /// Every one of its URLs, in the bundle's order: a peer asks the next
-    /// when the one before it is silent (`turn::Failover`).
+    /// The bundle's TURN server, resolved the same way, with the credentials
+    /// the bundle carried for it: every one of its URLs, in the bundle's
+    /// order, so a peer asks the next when the one before it is silent
+    /// (`turn::Failover`).
     fn turn_thread(
         urls: &[(String, u16)],
         username: String,
