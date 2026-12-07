@@ -1088,6 +1088,30 @@ describe('POST swoop/sessions', () => {
     expect(continuitySpent()).toBe(true);
   });
 
+  // a reconnecting tab is the grant that is waited on most: the machine is told
+  // as soon as the session is on the record, not a round trip later.
+  it('rings and queues the command while the continuity token is being spent', async () => {
+    signIn(ADMIN, 'device-trust');
+    const continuity = stageContinuedSession();
+    let spend!: () => void;
+    const spent = new Promise<void>((resolve) => (spend = resolve));
+    mocks.set.mockImplementation(async (payload: Record<string, unknown>) => {
+      const grants = Object.values((payload.continuity ?? {}) as Record<string, { usedAt?: unknown }>);
+      if (grants.some((grant) => typeof grant.usedAt === 'number')) await spent;
+    });
+
+    const request = POST(continuityRequest(continuity.token), routeContext());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(continuitySpent()).toBe(true);
+    expect(mockRing).toHaveBeenCalledTimes(1);
+    expect(mockRing.mock.invocationCallOrder[0]).toBeGreaterThan(writeAuditEntryBlocking.mock.invocationCallOrder.at(-1)!);
+    expect(queuedCommands('swoop_session_requested')).toHaveLength(1);
+
+    spend();
+    expect((await request).status).toBe(201);
+  });
+
   // a kill closes only the records still open, and this one had already ended for
   // a transient reason: the kill's own timestamp is what has to reach it.
   it('refuses a continuity token from a session a kill came after', async () => {

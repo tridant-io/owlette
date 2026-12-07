@@ -467,35 +467,16 @@ const coreHandler: SiteRouteHandler<SwoopRouteParams, SessionReads> = async (req
     // own recount it could land after.
     finishAfterAnswer(syncMachineSwoopViewers(siteId, machineId));
 
-    if (inheritedFrom) {
-      // spent here and no earlier: a machine that read offline or an audit that
-      // could not be written refused the request, and the page retries it with
-      // the same token.
-      await markSwoopContinuityUsed(siteId, machineId, inheritedFrom.sid, inheritedFrom.viewerId, Date.now());
-      logger.info('[swoop/sessions] step-up inherited from the tab\'s previous session', {
-        context: 'swoop/sessions',
-        data: { siteId, machineId, sid, from: inheritedFrom.sid },
-      });
-    }
-    const viewerClaims = { uid: userId, site: siteId, machine: machineId, sid, viewer: viewerId, ctl: decision.ctl, fp };
-    const viewerToken = mintViewerToken(viewerClaims);
-    // the first lease the page presents when `swoop-control` opens (PROTOCOL.md
-    // §10), minted here rather than asked of the lease route a round trip
-    // later: the viewer row was seated just now with its lease, which is all a
-    // renewal would check again. a jti of its own, so neither token is a replay
-    // of the other wherever each is verified.
-    const leaseToken = mintViewerToken(viewerClaims);
-
     // Both notifications carry the sid alone, and both are best effort: the
     // ring is the fast path and the queued command is the 2-5 s fallback, so
     // one failing still leaves the other (plan.md D11). A join sends them too.
     // The agent returns at once for the sid it is running, and an agent that
     // restarted under the session, an update, has no streamer for the sid its
-    // viewers come back to until it is asked. Started only now, after the
-    // record and its audit, and together. The command is the durable one, a
-    // ring misses a doorbell that is reconnecting and dies with the process on
-    // a deploy, so the answer waits for its write; the ring gets a moment, and
-    // is logged whenever it lands.
+    // viewers come back to until it is asked. Started here, as soon as the
+    // record and its audit are down, and together. The command is the durable
+    // one, a ring misses a doorbell that is reconnecting and dies with the
+    // process on a deploy, so the answer waits for its write; the ring gets a
+    // moment, and is logged whenever it lands.
     const ring = ringDoorbell({ siteId, machineId, sid }).then(
       (rung) => {
         if (!rung.ok) {
@@ -511,8 +492,8 @@ const coreHandler: SiteRouteHandler<SwoopRouteParams, SessionReads> = async (req
     finishAfterAnswer(ring);
     // `ring`, `command` and `turn` run side by side: their Server-Timing
     // phases overlap, so they do not add up to the total. `ring` is how long
-    // the answer waited on it, never more than the bound.
-    await Promise.all([
+    // the answer waited on it, never more than the bound. neither part rejects.
+    const notified = Promise.all([
       measured(ctx.timing, 'ring', settledWithin(ring, RING_WAIT_MS)),
       measured(
         ctx.timing,
@@ -538,6 +519,26 @@ const coreHandler: SiteRouteHandler<SwoopRouteParams, SessionReads> = async (req
       ),
     ]);
 
+    if (inheritedFrom) {
+      // spent here and no earlier: a machine that read offline or an audit that
+      // could not be written refused the request, and the page retries it with
+      // the same token.
+      await markSwoopContinuityUsed(siteId, machineId, inheritedFrom.sid, inheritedFrom.viewerId, Date.now());
+      logger.info('[swoop/sessions] step-up inherited from the tab\'s previous session', {
+        context: 'swoop/sessions',
+        data: { siteId, machineId, sid, from: inheritedFrom.sid },
+      });
+    }
+    const viewerClaims = { uid: userId, site: siteId, machine: machineId, sid, viewer: viewerId, ctl: decision.ctl, fp };
+    const viewerToken = mintViewerToken(viewerClaims);
+    // the first lease the page presents when `swoop-control` opens (PROTOCOL.md
+    // §10), minted here rather than asked of the lease route a round trip
+    // later: the viewer row was seated just now with its lease, which is all a
+    // renewal would check again. a jti of its own, so neither token is a replay
+    // of the other wherever each is verified.
+    const leaseToken = mintViewerToken(viewerClaims);
+
+    await notified;
     const turn = await turnMint;
     if (!turn.ok) {
       logger.warn('[swoop/sessions] turn mint failed; offering stun only', {
