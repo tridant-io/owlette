@@ -11,23 +11,23 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+## [4.2.14] - 2026-12-07
+
 ### added
 
 - account settings counts your backup codes, warns when you have none, and creates a new sheet. [more](https://owlette.app/docs/dashboard/account-settings#security)
 
 ### fixed
 
-- the two-factor prompt says how to get in when your passkey is on another device and you have no backup codes. [more](https://owlette.app/docs/troubleshooting#passkey-is-on-another-device)
-- a backup code is accepted again at sign-in, in account settings and in swoop's check: the field cut it off four characters short.
+- swoop's picture arrives sooner, most of all on a first connection or with view-only access.
+- swoop reconnects on its own instead of sitting on "connecting" with no picture. [more](https://owlette.app/docs/dashboard/swoop#when-the-picture-freezes)
+- on Windows, swoop wakes an asleep display and keeps it on while someone is connected. [more](https://owlette.app/docs/dashboard/swoop#agent-versions)
+- swoop reaches a machine on a network where the relay's usual port goes unanswered.
+- a backup code is accepted again at sign-in, in account settings and in swoop's check.
+- the two-factor prompt says how to get in when your passkey is on another device. [more](https://owlette.app/docs/troubleshooting#passkey-is-on-another-device)
 - passkey setup no longer offers to skip your backup codes.
-- swoop no longer sits on "connecting" when the machine is sending but no picture shows: it reconnects on its own. [more](https://owlette.app/docs/dashboard/swoop#when-the-picture-freezes)
-- swoop's picture arrives sooner when you first connect to a machine.
-- the alert digest counts every offline machine in its subject, past the first 25 too, and its list says how many are offline and how many asleep.
-- on Windows, swoop wakes an asleep display and keeps it on while someone is connected, so the picture no longer waits for something else to wake it. [more](https://owlette.app/docs/dashboard/swoop#agent-versions)
-- a process that runs for an hour gets its relaunch attempts back, so crashes days apart no longer add up to a machine restart. [more](https://owlette.app/docs/agent/process-monitoring#relaunch-limits)
-- swoop opens sooner, most of all when your access is view only.
-- swoop finds its relay on networks where the relay's usual port goes unanswered, and asks again later when none answers, so a machine behind a strict router stays reachable.
-- swoop connects about a second sooner when you view a machine from another network.
+- a process that runs for an hour gets its relaunch attempts back: crashes days apart no longer restart the machine. [more](https://owlette.app/docs/agent/process-monitoring#relaunch-limits)
+- the alert digest counts every offline machine in its subject, past the first 25 too.
 
 ## [4.2.13] - 2026-12-01
 
