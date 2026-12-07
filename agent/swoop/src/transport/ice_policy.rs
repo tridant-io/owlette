@@ -893,15 +893,15 @@ mod tests {
         assert!(needs_lookup(&mdns_line()));
         for line in [
             "candidate:1 1 udp 2122260223 192.168.1.9 51234 typ host",
-            "candidate:2 1 udp 1677729535 47.146.118.47 54519 typ srflx raddr 0.0.0.0 rport 0",
-            "candidate:3 1 udp 41885439 104.30.148.138 17158 typ relay raddr 47.146.118.47 rport 54519",
+            "candidate:2 1 udp 1677729535 198.51.100.47 54519 typ srflx raddr 0.0.0.0 rport 0",
+            "candidate:3 1 udp 41885439 203.0.113.138 17158 typ relay raddr 198.51.100.47 rport 54519",
             "candidate:4 1 tcp 1518280447 192.168.1.9 9 typ host tcptype active",
             "not a candidate",
         ] {
             assert!(!needs_lookup(line), "{line}");
         }
         assert_eq!(
-            admit_remote("candidate:2 1 udp 1677729535 47.146.118.47 54519 typ srflx", &NoLookup),
+            admit_remote("candidate:2 1 udp 1677729535 198.51.100.47 54519 typ srflx", &NoLookup),
             Admission::Accept
         );
     }
