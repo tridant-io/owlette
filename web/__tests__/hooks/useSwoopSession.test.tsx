@@ -1066,6 +1066,64 @@ describe('useSwoopSession — how a session ends', () => {
       expect(swoop.refusal).toBe('plan_required');
       expect(swoop.retryIn).toBeNull();
     });
+
+    /**
+     * a server that mints the first lease beside the connect token: the page
+     * asks the lease route for nothing before the first renewal. a grant with
+     * none, an older server's, takes the path above.
+     */
+    describe('carried in the grant', () => {
+      beforeEach(() => {
+        mint = { status: 201, body: { data: { ...GRANT, leaseJwt: 'granted.jwt' } } };
+      });
+
+      it('is the token presented when swoop-control opens, and the lease route is never asked', async () => {
+        await open();
+        await dial();
+        expect(await present()).toBe('granted.jwt');
+        expect(leaseAsks()).toEqual([]);
+      });
+
+      it('leaves the dial the connect token', async () => {
+        await open();
+        let dialled: string | undefined;
+        await act(async () => {
+          dialled = await wired.signaling!.mintToken();
+        });
+        expect(dialled).toBe(GRANT.viewerJwt);
+      });
+
+      it('is presented once: a second ask goes to the lease route', async () => {
+        await open();
+        await dial();
+        expect(await present()).toBe('granted.jwt');
+        lease = leaseReply('renewed-on-reopen.jwt');
+        expect(await present()).toBe('renewed-on-reopen.jwt');
+        expect(leaseAsks()).toHaveLength(1);
+      });
+
+      it('is used on a run the reconnect ladder started too', async () => {
+        identities.fingerprints = ['sha-256 01:01', 'sha-256 02:02'];
+        await open();
+        const firstPeer = wired.peer!;
+        act(() => firstPeer.onClosed!('timeout'));
+        await advance(30_000);
+        expect(mints()).toHaveLength(2);
+        expect(wired.peer).not.toBe(firstPeer);
+        await dial();
+        expect(await present()).toBe('granted.jwt');
+        expect(leaseAsks()).toEqual([]);
+      });
+
+      it('is set aside for the lease route when it is 45 s old by the time swoop-control opens', async () => {
+        await open();
+        await dial();
+        jest.setSystemTime(Date.now() + 46_000);
+        lease = leaseReply('fresh.jwt');
+        expect(await present()).toBe('fresh.jwt');
+        expect(leaseAsks()).toHaveLength(1);
+      });
+    });
   });
 
   describe('a machine that never answers', () => {

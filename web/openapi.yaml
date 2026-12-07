@@ -8944,7 +8944,9 @@ paths:
         Every response, refusals included, carries a `Server-Timing` header:
         how long each phase of the request took, by name only (`auth`,
         `site`, `ratelimit`, `plan`, `allowaudit`, `gate`, `stepup`,
-        `enter`, `audit`, `notify`, `total`), as far as the request got.
+        `turn`, `enter`, `audit`, `ring`, `command`, `total`), as far as the
+        request got. `turn`, `ring` and `command` run beside other phases, so
+        the phases do not add up to `total`.
 
         A machine outside the caller's machine scope answers `404` before any
         of the refusals below; inside it, the caller's swoop mode applies.
@@ -9016,6 +9018,13 @@ paths:
                       viewerId: { type: string, description: Opaque id for this viewer within the session. }
                       ctl: { type: boolean, description: Whether this viewer holds input control. }
                       viewerJwt: { type: string, description: Short-lived viewer token, spent once at connect. }
+                      leaseJwt:
+                        type: string
+                        description: |
+                          The first lease: a viewer token with the same claims and a jti of its
+                          own, presented to the machine on `swoop-control` when it opens
+                          (PROTOCOL.md §10), so the page need not ask the lease route first.
+                          Lives 60 s, like `viewerJwt`.
                       k: { type: string, description: This viewer's own key. Never the session key. }
                       iceServers:
                         type: array

@@ -11,6 +11,10 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+### fixed
+
+- swoop opens sooner after you click connect.
+
 ## [4.2.14] - 2026-12-07
 
 ### added

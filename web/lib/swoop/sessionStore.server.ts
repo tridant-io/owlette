@@ -519,7 +519,7 @@ export interface SwoopSeatMirror {
  * the seats in its live sessions whose lease has not lapsed, and `swoopSeats`,
  * those seats. the dashboard reads the machine, never a session, so this is
  * how they reach it. every mutator that changes who is watching calls it after
- * its own write.
+ * its own write, but for `enterSwoopSession`, whose caller does.
  *
  * a seat carries its person's display name, for the picker's cards, and never
  * an email: every member of the site reads the machine's record.
@@ -598,6 +598,11 @@ export interface SwoopEntry {
  *
  * `continuityHash` gives a control viewer's grant for whichever session it
  * lands in. The decision may run more than once, so it only computes.
+ *
+ * The one mutator that does not recount the machine's viewers itself: its
+ * caller may still give the seat up, which recounts, and a recount started here
+ * could land after that one and put the seat back on the badge. The caller
+ * calls `syncMachineSwoopViewers` once the seat is kept.
  */
 export async function enterSwoopSession(args: {
   siteId: string;
@@ -611,7 +616,7 @@ export async function enterSwoopSession(args: {
   nowMs: number;
 }): Promise<SwoopEntry> {
   const { siteId, machineId, viewer, nowMs } = args;
-  const entry = await getAdminDb().runTransaction(async (tx): Promise<SwoopEntry> => {
+  return getAdminDb().runTransaction(async (tx): Promise<SwoopEntry> => {
     const snap = await tx.get(unendedSessionsOf(siteId, machineId));
     const live = liveSessionToJoin(machineSessions(snap.docs, siteId, machineId), nowMs);
     if (live) {
@@ -643,8 +648,6 @@ export async function enterSwoopSession(args: {
     );
     return { outcome: 'created', sid: args.newSid };
   });
-  if (entry.outcome !== 'full') await syncMachineSwoopViewers(siteId, machineId);
-  return entry;
 }
 
 /**

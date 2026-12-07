@@ -147,6 +147,7 @@ jest.mock('@/lib/planTrial.server', () => ({
 
 import logger from '@/lib/logger';
 import { transferSiteOwnership } from '@/lib/actions/transferSiteOwnership.server';
+import { __resetForTests as resetPlanCaches } from '@/lib/plan.server';
 
 const SITE = 'site-a';
 const OWNER = 'uid_owner';
@@ -315,6 +316,8 @@ describe("transferSiteOwnership — the successor's free site", () => {
     transferSiteOwnership({ ...base, successorUid: ALICE, actorUid: OWNER, actorIsSuperadmin: false, ...over });
 
   beforeEach(() => {
+    // a role read in one test is held for a minute, and the next may change it
+    resetPlanCaches();
     // the successor already owns one site.
     docs.set('sites/site-b', { owner: ALICE, name: 'Site B' });
   });

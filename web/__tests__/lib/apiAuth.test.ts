@@ -252,6 +252,31 @@ describe('the second factor', () => {
       await expect(requireSession(makeRequest())).resolves.toBe('user-123');
     });
 
+    it('asks for the factors of a session that cleared no challenge beside its cutoffs, not after them', async () => {
+      mockGetSession.mockResolvedValue(validSession());
+      let answer!: () => void;
+      const held = new Promise<void>((resolve) => (answer = resolve));
+      mockDocGet.mockImplementation(async () => {
+        await held;
+        return { exists: true, data: () => NO_FACTOR };
+      });
+
+      const pending = requireSession(makeRequest());
+      await new Promise((resolve) => setImmediate(resolve));
+      // the account and its factors, both asked for while neither has answered
+      expect(mockDocGet).toHaveBeenCalledTimes(2);
+
+      answer();
+      await expect(pending).resolves.toBe('user-123');
+    });
+
+    it('answers a revoked session as revoked, whatever its factors say', async () => {
+      const cutoff = Date.now() - 60_000;
+      mockGetSession.mockResolvedValue(validSession({ issuedAt: cutoff - 1 }));
+      mockDocGet.mockImplementation(userDoc({ ...ENROLLED, sessionsValidAfter: cutoff }));
+      expect(await codeOf(requireSession(makeRequest()))).toEqual({ status: 401, code: 'session_revoked' });
+    });
+
     it('refuses a cookie when the account lookup fails', async () => {
       mockGetSession.mockResolvedValue(validSession({ mfaRequired: undefined, mfaVerified: undefined }));
       mockDocGet.mockRejectedValue(new Error('firestore down'));

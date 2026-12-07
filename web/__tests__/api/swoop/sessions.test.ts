@@ -14,6 +14,7 @@
  */
 
 import { generateKeyPairSync } from 'crypto';
+import { NextRequest } from 'next/server';
 import { createMockRequest, parseResponse } from '../helpers/utils';
 import { CORE_ENTITLEMENTS, FREE_ENTITLEMENTS, enforcePlans, stopEnforcingPlans } from '../helpers/planEnforcement';
 import {
@@ -172,6 +173,9 @@ import { stepUpMachineBinding } from '@/lib/swoop/policy.server';
 import { mintContinuity, parseContinuity } from '@/lib/swoop/continuity.server';
 import { viewerKeyForResponse } from '@/lib/swoop/keys.server';
 import { STUN_ONLY, mintTurnCredentials } from '@/lib/swoop/turn.server';
+import logger from '@/lib/logger';
+import { ApiAuthError } from '@/lib/apiAuth.server';
+import { checkRateLimit } from '@/lib/rateLimit.server';
 
 const SITE = 'site-a';
 const MACHINE = 'machine-1';
@@ -614,6 +618,40 @@ describe('POST swoop/sessions', () => {
     expect(serialized).not.toContain(String(data.k));
   });
 
+  // PROTOCOL.md §10: the host sends nothing until a first lease verifies, and
+  // asked of the lease route once `swoop-control` opened it cost a round trip.
+  it('hands over the first lease with the grant: the connect token claims under a jti of its own', async () => {
+    openWindow(ADMIN);
+
+    const { status, body } = await parseResponse(
+      await POST(createMockRequest(url(), { method: 'POST', body: { control: true, fp: FP } }), routeContext()),
+    );
+
+    expect(status).toBe(201);
+    const data = body.data as Record<string, unknown>;
+    expect(typeof data.leaseJwt).toBe('string');
+    const connect = claimsOf(String(data.viewerJwt));
+    const lease = claimsOf(String(data.leaseJwt));
+    const { jti: connectJti, iat: _connectIat, exp: _connectExp, ...connectRest } = connect;
+    const { jti: leaseJti, iat: _leaseIat, exp: _leaseExp, ...leaseRest } = lease;
+    expect(leaseRest).toEqual(connectRest);
+    expect(lease).toMatchObject({ sid: data.sid, viewer: data.viewerId, uid: ADMIN, ctl: true, fp: FP });
+    expect(leaseJti).not.toBe(connectJti);
+    // a member-readable document must never carry it
+    for (const command of queuedCommands('swoop_session_requested')) {
+      expect(JSON.stringify(command)).not.toContain(String(data.leaseJwt));
+    }
+  });
+
+  it('hands a watch grant its first lease too, held to watching', async () => {
+    const { status, body } = await parseResponse(
+      await POST(createMockRequest(url(), { method: 'POST', body: { control: false, fp: FP } }), routeContext()),
+    );
+
+    expect(status).toBe(201);
+    expect(claimsOf(String((body.data as Record<string, unknown>).leaseJwt))).toMatchObject({ ctl: false, fp: FP });
+  });
+
   it('reads the machine once: the queued command decides on the document the route read', async () => {
     openWindow(ADMIN);
 
@@ -637,6 +675,191 @@ describe('POST swoop/sessions', () => {
     );
 
     expect(res.status).toBe(201);
+  });
+
+  /**
+   * the queued command is the one durable ask: a ring misses an agent whose
+   * doorbell is reconnecting, and a ring still in flight dies with the process
+   * on a deploy. so the answer waits for the command to be written, and for
+   * the ring only a moment.
+   */
+  describe('the notifications', () => {
+    /** a promise that settles only when told, and a POST raced against a second of waiting. */
+    const held = () => {
+      let release!: () => void;
+      const promise = new Promise<void>((resolve) => (release = resolve));
+      return { promise, release };
+    };
+    const answered = async (request: Promise<Response>) =>
+      Promise.race([request, new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 1000))]);
+    const ringWarnings = (warn: jest.SpyInstance) =>
+      warn.mock.calls.filter(([message]) => String(message).includes('doorbell ring failed'));
+
+    it('waits for the queued command to be written before it answers', async () => {
+      const write = held();
+      mocks.set.mockImplementation(async (payload: Record<string, unknown>) => {
+        if (Object.keys(payload).some((key) => key.startsWith('cmd_'))) await write.promise;
+      });
+
+      const request = POST(
+        createMockRequest(url(), { method: 'POST', body: { control: false, fp: FP } }),
+        routeContext(),
+      );
+
+      expect(await answered(request)).toBe('waiting');
+      expect(queuedCommands('swoop_session_requested')).toHaveLength(1);
+      write.release();
+      expect((await request).status).toBe(201);
+    });
+
+    it('still answers 201 when the command cannot be queued, and says so', async () => {
+      const warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
+      mocks.set.mockImplementation(async (payload: Record<string, unknown>) => {
+        if (Object.keys(payload).some((key) => key.startsWith('cmd_'))) throw new Error('unavailable');
+      });
+
+      const res = await POST(
+        createMockRequest(url(), { method: 'POST', body: { control: false, fp: FP } }),
+        routeContext(),
+      );
+
+      expect(res.status).toBe(201);
+      expect(warn.mock.calls.filter(([message]) => String(message).includes('could not be queued'))).toHaveLength(1);
+      warn.mockRestore();
+    });
+
+    it('waits on the doorbell ring only a moment, having started it after the grant was recorded', async () => {
+      const ring = held();
+      mockRing.mockImplementation(async () => {
+        await ring.promise;
+        return { ok: true };
+      });
+
+      const res = await answered(
+        POST(createMockRequest(url(), { method: 'POST', body: { control: false, fp: FP } }), routeContext()),
+      );
+
+      expect(res).not.toBe('waiting');
+      expect((res as Response).status).toBe(201);
+      expect(mockRing).toHaveBeenCalledTimes(1);
+      const recorded = writeAuditEntryBlocking.mock.invocationCallOrder.at(-1)!;
+      expect(mockRing.mock.invocationCallOrder[0]).toBeGreaterThan(recorded);
+      ring.release();
+    });
+
+    it('starts the ring and the command together: neither waits for the other', async () => {
+      const ring = held();
+      mockRing.mockImplementation(async () => {
+        await ring.promise;
+        return { ok: true };
+      });
+      const write = held();
+      mocks.set.mockImplementation(async (payload: Record<string, unknown>) => {
+        if (Object.keys(payload).some((key) => key.startsWith('cmd_'))) await write.promise;
+      });
+
+      const request = POST(
+        createMockRequest(url(), { method: 'POST', body: { control: false, fp: FP } }),
+        routeContext(),
+      );
+
+      expect(await answered(request)).toBe('waiting');
+      expect(mockRing).toHaveBeenCalledTimes(1);
+      expect(queuedCommands('swoop_session_requested')).toHaveLength(1);
+      ring.release();
+      write.release();
+      expect((await request).status).toBe(201);
+    });
+
+    it('logs a ring that fails after the answer has gone', async () => {
+      const warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
+      const ring = held();
+      mockRing.mockImplementation(async () => {
+        await ring.promise;
+        return { ok: false, reason: 'no_doorbell' };
+      });
+
+      const res = await POST(
+        createMockRequest(url(), { method: 'POST', body: { control: false, fp: FP } }),
+        routeContext(),
+      );
+
+      expect(res.status).toBe(201);
+      expect(ringWarnings(warn)).toHaveLength(0);
+      ring.release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(ringWarnings(warn)).toEqual([
+        [expect.any(String), expect.objectContaining({ data: { siteId: SITE, machineId: MACHINE, reason: 'no_doorbell' } })],
+      ]);
+      warn.mockRestore();
+    });
+
+    it('asks for the relay credentials beside the entry and its record, not after them', async () => {
+      const res = await POST(
+        createMockRequest(url(), { method: 'POST', body: { control: false, fp: FP } }),
+        routeContext(),
+      );
+
+      expect(res.status).toBe(201);
+      const minted = jest.mocked(mintTurnCredentials).mock.invocationCallOrder[0];
+      const recorded = writeAuditEntryBlocking.mock.invocationCallOrder.at(-1)!;
+      expect(minted).toBeLessThan(recorded);
+    });
+
+    it('mints no relay credentials for a machine it refuses as offline', async () => {
+      staged.set(`sites/${SITE}/machines/${MACHINE}`, { online: false, lastHeartbeat: 0 });
+
+      const res = await POST(
+        createMockRequest(url(), { method: 'POST', body: { control: false, fp: FP } }),
+        routeContext(),
+      );
+
+      expect(res.status).toBe(409);
+      expect(mintTurnCredentials).not.toHaveBeenCalled();
+    });
+  });
+
+  /**
+   * the count and seats mirrored onto the machine are a badge, recounted whole
+   * at every session event, so the answer does not wait for them. the recount
+   * is made once the session is on the record, never beside a seat that may
+   * still be given up: that give-up recounts too, and the two could land in
+   * either order.
+   */
+  describe('the viewer count on the machine', () => {
+    const watch = () =>
+      POST(createMockRequest(url(), { method: 'POST', body: { control: false, fp: FP } }), routeContext());
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+    it('answers without waiting for the recount', async () => {
+      // never lands
+      mocks.update.mockImplementationOnce(() => new Promise(() => undefined));
+
+      const res = await Promise.race([watch(), settle().then(() => settle()).then(() => 'waiting' as const)]);
+
+      expect(res).not.toBe('waiting');
+      expect((res as Response).status).toBe(201);
+      expect(mocks.update.mock.calls).toEqual([[{ swoopViewers: expect.any(Number), swoopSeats: expect.any(Array) }]]);
+    });
+
+    it('recounts once the session is on the record, and not before', async () => {
+      let record!: () => void;
+      const recorded = new Promise<void>((resolve) => (record = resolve));
+      writeAuditEntryBlocking.mockImplementation(async (...args: unknown[]) => {
+        const entry = args[1] as { metadata?: { event?: string } } | undefined;
+        if (entry?.metadata?.event === 'session_started') await recorded;
+        return undefined;
+      });
+
+      const request = watch();
+      await settle();
+      expect(mocks.update).not.toHaveBeenCalled();
+
+      record();
+      expect((await request).status).toBe(201);
+      await settle();
+      expect(mocks.update).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('offers stun only when turn is not configured', async () => {
@@ -865,6 +1088,30 @@ describe('POST swoop/sessions', () => {
     expect(continuitySpent()).toBe(true);
   });
 
+  // a reconnecting tab is the grant that is waited on most: the machine is told
+  // as soon as the session is on the record, not a round trip later.
+  it('rings and queues the command while the continuity token is being spent', async () => {
+    signIn(ADMIN, 'device-trust');
+    const continuity = stageContinuedSession();
+    let spend!: () => void;
+    const spent = new Promise<void>((resolve) => (spend = resolve));
+    mocks.set.mockImplementation(async (payload: Record<string, unknown>) => {
+      const grants = Object.values((payload.continuity ?? {}) as Record<string, { usedAt?: unknown }>);
+      if (grants.some((grant) => typeof grant.usedAt === 'number')) await spent;
+    });
+
+    const request = POST(continuityRequest(continuity.token), routeContext());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(continuitySpent()).toBe(true);
+    expect(mockRing).toHaveBeenCalledTimes(1);
+    expect(mockRing.mock.invocationCallOrder[0]).toBeGreaterThan(writeAuditEntryBlocking.mock.invocationCallOrder.at(-1)!);
+    expect(queuedCommands('swoop_session_requested')).toHaveLength(1);
+
+    spend();
+    expect((await request).status).toBe(201);
+  });
+
   // a kill closes only the records still open, and this one had already ended for
   // a transient reason: the kill's own timestamp is what has to reach it.
   it('refuses a continuity token from a session a kill came after', async () => {
@@ -1072,6 +1319,9 @@ describe('POST swoop/sessions — a machine someone is already in', () => {
     );
     expect(lastViewers()).toBeUndefined();
     expect(mockRing).not.toHaveBeenCalled();
+    // nobody was seated, so there is nothing to recount
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(mocks.update).not.toHaveBeenCalled();
   });
 
   // a closed tab's row stays until its lease runs out, so counting rows would
@@ -1141,6 +1391,8 @@ describe('POST swoop/sessions — a machine someone is already in', () => {
     expect(body.code).toBe('audit_unavailable');
     expect(lastViewers()).toEqual([expect.objectContaining({ viewerId: SEATED })]);
     expect(mockRing).not.toHaveBeenCalled();
+    // one recount, the give-up's: none was started beside the seat, to land after it
+    expect(mocks.update).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -1399,8 +1651,15 @@ describe('POST swoop/sessions — a control ask from someone who may only watch'
     expect(data.ctl).toBe(false);
     expect(data).not.toHaveProperty('continuity');
     expect(claimsOf(String(data.viewerJwt)).ctl).toBe(false);
-    // a watch reads no login session, window or network, and refuses nothing on the way
-    expect(getSessionFromRequest).not.toHaveBeenCalled();
+    // a watch reads no ceremony off the login session, no window and no network,
+    // and refuses nothing on the way. the one read of the cookie is the wrapper
+    // asking who to read ahead for, as auth (mocked here) does on every request.
+    expect(getSessionFromRequest).toHaveBeenCalledTimes(1);
+    expect(
+      mocks.get.mock.calls
+        .map(([path]) => path as string)
+        .filter((path) => path.includes('swoop_step_up') || path.includes('verified_networks')),
+    ).toEqual([]);
     expect(rows(writeAuditEntry).filter((row) => row.outcome === 'deny')).toEqual([]);
     // the wrapper's row says the watch bar let it in and that control was asked;
     // the session's own row says it was a watch session
@@ -1488,7 +1747,11 @@ describe('POST swoop/sessions — Server-Timing', () => {
     );
 
     expect(res.status).toBe(201);
-    expect(phases(res)).toEqual([
+    const names = phases(res);
+    // the relay credentials, the ring and the command run side by side, so each lands where it finishes
+    const beside = ['turn', 'ring', 'command'];
+    expect(names.filter((name) => beside.includes(name)).sort()).toEqual([...beside].sort());
+    expect(names.filter((name) => !beside.includes(name))).toEqual([
       'auth',
       'site',
       'ratelimit',
@@ -1497,7 +1760,6 @@ describe('POST swoop/sessions — Server-Timing', () => {
       'gate',
       'enter',
       'audit',
-      'notify',
       'total',
     ]);
   });
@@ -2355,6 +2617,8 @@ describe('swoop audit trail', () => {
     expect(mockRing).not.toHaveBeenCalled();
     // its only seat given up, the record it started ends with it
     expect(setPayloads()).toContainEqual(expect.objectContaining({ viewers: [], state: 'ended', endReason: 'error' }));
+    // one recount, the give-up's: none was started beside the seat, to land after it
+    expect(mocks.update).toHaveBeenCalledTimes(1);
   });
 
   it('records the page\'s own reason beside the caller endReason', async () => {
@@ -2686,5 +2950,309 @@ describe('POST swoop/sessions — network binding', () => {
       expect((await controlFrom(HOME, { mfaProof: { code: '123456' } })).status).toBe(201);
       expect(mockSendEmail).not.toHaveBeenCalled();
     });
+  });
+});
+
+/**
+ * the grant's reads start while auth is still being checked, so they overlap
+ * it and the rate limit instead of following them. only reads: nothing is
+ * written, spent, rung or minted before the checks have passed in their order.
+ */
+describe('POST swoop/sessions — reading ahead', () => {
+  const SETTINGS = `sites/${SITE}/settings/swoop`;
+  const MACHINE_DOC = `sites/${SITE}/machines/${MACHINE}`;
+  const readPaths = () => mocks.get.mock.calls.map(([path]) => path as string);
+  const reads = (path: string) => readPaths().filter((read) => read === path);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+  const ask = (body: Record<string, unknown>, headers?: Record<string, string>) =>
+    POST(createMockRequest(url(), { method: 'POST', body: { fp: FP, ...body }, headers }), routeContext());
+
+  /** makes `mock` answer `value` only when told. */
+  function hold<T>(mock: jest.Mock, value: T): () => void {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    mock.mockImplementationOnce(async () => {
+      await released;
+      return value;
+    });
+    return release;
+  }
+
+  function expectNothingDone(): void {
+    expect(mocks.set).not.toHaveBeenCalled();
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(writeAuditEntry).not.toHaveBeenCalled();
+    expect(writeAuditEntryBlocking).not.toHaveBeenCalled();
+    expect(mockRing).not.toHaveBeenCalled();
+    expect(mintTurnCredentials).not.toHaveBeenCalled();
+  }
+
+  it('has the site, the swoop settings and the machine being read while auth is pending, with nothing done', async () => {
+    const siteRead = jest.spyOn(mocks.siteDocs, 'has');
+    const admit = hold(mockResolveAuth, { userId: ADMIN, keyContext: null });
+
+    const answer = ask({ control: false });
+    await settle();
+
+    expect(siteRead).toHaveBeenCalledWith(SITE);
+    expect(readPaths()).toEqual(expect.arrayContaining([SETTINGS, MACHINE_DOC]));
+    expect(checkRateLimit).not.toHaveBeenCalled();
+    expectNothingDone();
+
+    admit();
+    expect((await answer).status).toBe(201);
+    // read once each: the handler decides on what was read ahead
+    expect(reads(SETTINGS)).toHaveLength(1);
+    expect(reads(MACHINE_DOC)).toHaveLength(1);
+    siteRead.mockRestore();
+  });
+
+  it('reads the step-up window once the caller is known to hold control, while the rate limit is still pending', async () => {
+    openWindow(ADMIN);
+    const WINDOW = `users/${ADMIN}/swoop_step_up/${stepUpMachineBinding({ userId: ADMIN, siteId: SITE, machineId: MACHINE })}`;
+    const admit = hold(mockResolveAuth, { userId: ADMIN, keyContext: null });
+    const pass = hold(jest.mocked(checkRateLimit) as unknown as jest.Mock, { ok: true });
+
+    const answer = ask({ control: true });
+    await settle();
+    // nobody is known to hold control yet
+    expect(reads(WINDOW)).toHaveLength(0);
+
+    admit();
+    await settle();
+    expect(checkRateLimit).toHaveBeenCalledTimes(1);
+    expect(reads(WINDOW)).toHaveLength(1);
+    expectNothingDone();
+
+    pass();
+    const { status, body } = await parseResponse(await answer);
+    expect(status).toBe(201);
+    expect((body.data as { ctl: boolean }).ctl).toBe(true);
+    expect(reads(WINDOW)).toHaveLength(1);
+  });
+
+  it('never reads a window for a watch ask, nor for a control ask from someone who may only watch', async () => {
+    expect((await ask({ control: false })).status).toBe(201);
+
+    seedMember(SITE, 'user-viewer', 'admin', { swoop: 'view' });
+    signIn('user-viewer');
+    const { status, body } = await parseResponse(await ask({ control: true }));
+
+    expect(status).toBe(201);
+    expect((body.data as { ctl: boolean }).ctl).toBe(false);
+    expect(readPaths().filter((path) => path.includes('swoop_step_up'))).toEqual([]);
+  });
+
+  it('reads nothing ahead for a request that carries an api key', async () => {
+    const siteRead = jest.spyOn(mocks.siteDocs, 'has');
+    const admit = hold(mockResolveAuth, apiKeyAuth(SITE_OWNER));
+
+    const answer = ask({ control: false }, { 'x-api-key': 'owk_not_a_real_key' });
+    await settle();
+
+    expect(siteRead).not.toHaveBeenCalled();
+    expect(readPaths()).toEqual([]);
+
+    admit();
+    const { status, body } = await parseResponse(await answer);
+    expect(status).toBe(403);
+    expect(body.code).toBe('api_key_not_permitted');
+    siteRead.mockRestore();
+  });
+
+  it('answers for the caller auth names when the cookie names someone else', async () => {
+    mocks.userDocs.set('user-stranger', { email: 'x@example.test', role: 'member', sites: [] });
+    mockLogin.userId = 'user-stranger';
+
+    const { status, body } = await parseResponse(await ask({ control: false }));
+
+    expect(status).toBe(201);
+    expect(claimsOf((body.data as { viewerJwt: string }).viewerJwt).uid).toBe(ADMIN);
+  });
+});
+
+/**
+ * every way the route refuses, recorded whole: the status, the body as sent,
+ * the deny rows, what was spent and what was written. the snapshot was taken
+ * before the grant read anything ahead of its checks (820ab0f5), so a read
+ * started early may not change one byte of a refusal, nor add a write, a
+ * rate-limit spend, a ring or a relay credential to one.
+ */
+describe('POST swoop/sessions — every refusal, whole', () => {
+  afterEach(() => stopEnforcingPlans());
+
+  const post = (body: Record<string, unknown>, machineId = MACHINE, siteId = SITE) =>
+    POST(
+      createMockRequest(`http://localhost/api/sites/${siteId}/machines/${machineId}/swoop/sessions`, {
+        method: 'POST',
+        body,
+      }),
+      { params: Promise.resolve({ siteId, machineId }) },
+    );
+  const watch = () => post({ control: false, fp: FP });
+  const control = (extra: Record<string, unknown> = {}) => post({ control: true, fp: FP, ...extra });
+  const settings = (data: Record<string, unknown>) => staged.set(`sites/${SITE}/settings/swoop`, data);
+  const refuseAuth = (status: number, message: string, code?: string) =>
+    mockResolveAuth.mockRejectedValue(new ApiAuthError(status, message, code ? { code } : undefined));
+
+  const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
+  const MINTED_ID = /\b[0-9a-f]{32}\b/g;
+
+  async function recorded(res: Response) {
+    const headers = Object.fromEntries(
+      [...res.headers].filter(([name]) => name !== 'x-request-id' && name !== 'server-timing'),
+    );
+    const whole = {
+      status: res.status,
+      headers,
+      body: (await res.text()).replace(UUID, '<request id>'),
+      phases: (res.headers.get('Server-Timing') ?? '').split(', ').map((entry) => entry.split(';')[0]),
+      denyRows: writeAuditEntry.mock.calls,
+      blockingRows: writeAuditEntryBlocking.mock.calls,
+      rateLimitSpends: jest.mocked(checkRateLimit).mock.calls.map(([, capability, siteId]) => [capability, siteId]),
+      sets: mocks.set.mock.calls.length,
+      updates: mocks.update.mock.calls.length,
+      rings: mockRing.mock.calls.length,
+      relayMints: jest.mocked(mintTurnCredentials).mock.calls.length,
+    };
+    return JSON.parse(JSON.stringify(whole).replace(MINTED_ID, '<id>')) as typeof whole;
+  }
+
+  const refusals: Array<[string, () => Promise<Response>]> = [
+    ['no session', () => (refuseAuth(401, 'Unauthorized: No valid session'), watch())],
+    ['a revoked session', () => (refuseAuth(401, 'Unauthorized: Session revoked', 'session_revoked'), watch())],
+    [
+      'a session that owes its second factor',
+      () => (refuseAuth(403, 'complete two-factor verification first', 'mfa_challenge_required'), control()),
+    ],
+    ['a site id that is not one', () => post({ control: false, fp: FP }, MACHINE, 'not.a.site')],
+    ['a machine id firestore cannot hold', () => post({ control: false, fp: FP }, '__machine__')],
+    [
+      'a site the caller is not in',
+      () => {
+        signIn('user-stranger');
+        mocks.userDocs.set('user-stranger', { email: 'x@example.test', role: 'member', sites: [] });
+        return watch();
+      },
+    ],
+    ['a site that does not exist', () => (mocks.siteDocs.set(SITE, null), watch())],
+    [
+      'a deleted account',
+      () => {
+        // an account of its own: the user documents are not reset between tests
+        seedMember(SITE, 'user-gone', 'admin');
+        mocks.userDocs.set('user-gone', { email: 'gone@example.test', role: 'member', sites: [], deletedAt: 1 });
+        signIn('user-gone');
+        return control();
+      },
+    ],
+    [
+      'a superadmin with no member row',
+      () => {
+        signIn('user-staff');
+        mocks.userDocs.set('user-staff', { email: 'staff@example.test', role: 'superadmin', sites: [] });
+        return control();
+      },
+    ],
+    [
+      'a machine outside the caller scope',
+      () => {
+        const key = `${SITE}/${MEMBER}`;
+        mocks.memberDocs.set(key, { ...mocks.memberDocs.get(key), machineIds: ['machine-2'] });
+        signIn(MEMBER);
+        return watch();
+      },
+    ],
+    [
+      'an api key without the machine scope',
+      () => {
+        mockResolveAuth.mockResolvedValue({ ...apiKeyAuth(SITE_OWNER), keyContext: { ...apiKeyAuth().keyContext, scopes: [] } });
+        return watch();
+      },
+    ],
+    [
+      'a member set to none',
+      () => (seedMember(SITE, MEMBER, 'member', { swoop: 'none' }), signIn(MEMBER), control()),
+    ],
+    [
+      'a rate-limited caller',
+      () => {
+        jest.mocked(checkRateLimit).mockResolvedValueOnce({
+          ok: false,
+          reason: 'rate_limited',
+          retryAfterSec: 30,
+          limit: 20,
+          remaining: 0,
+          resetAtMs: 0,
+          rateLimitReason: 'endpoint-rate',
+        });
+        return watch();
+      },
+    ],
+    [
+      'a plan without swoop',
+      () => (enforcePlans(), mockGetSiteEntitlements.mockResolvedValue(FREE_ENTITLEMENTS), signIn(MEMBER), watch()),
+    ],
+    [
+      'an allow audit that cannot be written',
+      () => (writeAuditEntryBlocking.mockRejectedValueOnce(new Error('firestore down')), control()),
+    ],
+    ['an api key', () => (mockResolveAuth.mockResolvedValue(apiKeyAuth(SITE_OWNER)), control())],
+    [
+      'a body that is not json',
+      () =>
+        POST(
+          new NextRequest(url(), { method: 'POST', body: '{not json', headers: { 'content-type': 'application/json' } }),
+          routeContext(),
+        ),
+    ],
+    ['no fingerprint', () => post({ control: true })],
+    ['client caps that are not an object', () => post({ control: false, fp: FP, clientCaps: 'all of them' })],
+    ['a site with swoop off', () => (settings({ enabled: false }), control())],
+    ['an excluded machine', () => (settings({ enabled: true, excludedMachineIds: [MACHINE] }), watch())],
+    [
+      'a site that keeps its members from watching',
+      () => (settings({ enabled: true, membersMayWatch: false }), signIn(MEMBER), watch()),
+    ],
+    ['control with no step-up', () => control()],
+    [
+      'a proof from an account with no factor',
+      () => ((mfaFactors.totp = false), control({ mfaProof: { code: '123456' } })),
+    ],
+    ['a continuity token that is not one', () => control({ continuity: 'not a token' })],
+    ['a deployment with no signaling url', () => (delete process.env.SWOOP_SIGNAL_URL, watch())],
+    ['a machine that is not in the site', () => (staged.set(`sites/${SITE}/machines/${MACHINE}`, null), watch())],
+    [
+      'an offline machine',
+      () => (staged.set(`sites/${SITE}/machines/${MACHINE}`, { online: false, lastHeartbeat: 0 }), watch()),
+    ],
+    [
+      'a full session',
+      () => {
+        stageLiveSession({
+          viewers: ['u1', 'u2', 'u3', 'u4'].map((uid, i) => seat(uid, { viewerId: `viewer000000000000000000000${i}` })),
+        });
+        signIn(MEMBER);
+        return watch();
+      },
+    ],
+    [
+      'a grant that cannot be recorded',
+      () => {
+        writeAuditEntryBlocking.mockImplementation(async (...args: unknown[]) => {
+          const entry = args[1] as { metadata?: { event?: string } } | undefined;
+          if (entry?.metadata?.event === 'session_started') throw new Error('firestore down');
+          return undefined;
+        });
+        return watch();
+      },
+    ],
+  ];
+
+  it.each(refusals)('%s', async (_name, ask) => {
+    const res = await ask();
+
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(await recorded(res)).toMatchSnapshot();
   });
 });

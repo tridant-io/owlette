@@ -1,0 +1,1917 @@
+// Jest Snapshot v1, https://goo.gl/fbAQLP
+
+exports[`POST swoop/sessions — every refusal, whole a body that is not json 1`] = `
+{
+  "blockingRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "admin",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-admin",
+        },
+        "capability": "MACHINE_REMOTE_VIEW",
+        "correlationId": "corr-test",
+        "enforcementBypassed": false,
+        "metadata": {
+          "method": "POST",
+          "route": "/api/sites/site-a/machines/machine-1/swoop/sessions",
+        },
+        "outcome": "allow",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+        },
+      },
+    ],
+  ],
+  "body": "{"type":"https://owlette.app/problems/validation-failed","title":"validation failed","status":400,"detail":"request body is not valid json","code":"validation_failed","docsUrl":"https://owlette.app/docs/api/errors#validation_failed","requestId":"<request id>"}",
+  "denyRows": [],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "site",
+    "ratelimit",
+    "plan",
+    "allowaudit",
+    "total",
+  ],
+  "rateLimitSpends": [
+    [
+      "MACHINE_REMOTE_VIEW",
+      "site-a",
+    ],
+  ],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 400,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole a continuity token that is not one 1`] = `
+{
+  "blockingRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "admin",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-admin",
+        },
+        "capability": "MACHINE_REMOTE_CONTROL",
+        "correlationId": "corr-test",
+        "enforcementBypassed": false,
+        "metadata": {
+          "method": "POST",
+          "route": "/api/sites/site-a/machines/machine-1/swoop/sessions",
+        },
+        "outcome": "allow",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+        },
+      },
+    ],
+  ],
+  "body": "{"type":"https://owlette.app/problems/unauthorized","title":"step-up required","status":401,"detail":"confirm your identity to take control.","code":"step_up_required","docsUrl":"https://owlette.app/docs/api/errors#step_up_required","requestId":"<request id>"}",
+  "denyRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "admin",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-admin",
+        },
+        "capability": "MACHINE_REMOTE_CONTROL",
+        "correlationId": "corr-test",
+        "metadata": {
+          "event": "step_up_network_check",
+          "key": "unknown",
+          "match": false,
+          "mode": "log",
+          "prefix": null,
+          "viaEdge": false,
+          "windowNetwork": null,
+        },
+        "outcome": "allow",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+          "machineId": "machine-1",
+        },
+      },
+    ],
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "admin",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-admin",
+        },
+        "capability": "MACHINE_REMOTE_CONTROL",
+        "correlationId": "corr-test",
+        "denyReason": "continuity_malformed",
+        "metadata": {
+          "event": "step_up_failed",
+        },
+        "outcome": "deny",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+          "machineId": "machine-1",
+        },
+      },
+    ],
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "admin",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-admin",
+        },
+        "capability": "MACHINE_REMOTE_CONTROL",
+        "correlationId": "corr-test",
+        "denyReason": "step_up_required",
+        "metadata": {
+          "event": "session_denied",
+        },
+        "outcome": "deny",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+          "machineId": "machine-1",
+        },
+      },
+    ],
+  ],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "site",
+    "ratelimit",
+    "plan",
+    "allowaudit",
+    "gate",
+    "total",
+  ],
+  "rateLimitSpends": [
+    [
+      "MACHINE_REMOTE_CONTROL",
+      "site-a",
+    ],
+  ],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 401,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole a deleted account 1`] = `
+{
+  "blockingRows": [],
+  "body": "{"type":"https://owlette.app/problems/forbidden","title":"forbidden","status":403,"detail":"Forbidden: User is deleted or inactive","code":"forbidden","docsUrl":"https://owlette.app/docs/api/errors#forbidden","requestId":"<request id>"}",
+  "denyRows": [],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "site",
+    "total",
+  ],
+  "rateLimitSpends": [],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 403,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole a deployment with no signaling url 1`] = `
+{
+  "blockingRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "admin",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-admin",
+        },
+        "capability": "MACHINE_REMOTE_VIEW",
+        "correlationId": "corr-test",
+        "enforcementBypassed": false,
+        "metadata": {
+          "method": "POST",
+          "route": "/api/sites/site-a/machines/machine-1/swoop/sessions",
+        },
+        "outcome": "allow",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+        },
+      },
+    ],
+  ],
+  "body": "{"type":"https://owlette.app/problems/service-unavailable","title":"service unavailable","status":503,"detail":"swoop signaling is not configured for this deployment.","code":"swoop_not_configured","docsUrl":"https://owlette.app/docs/api/errors#swoop_not_configured","requestId":"<request id>"}",
+  "denyRows": [],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "site",
+    "ratelimit",
+    "plan",
+    "allowaudit",
+    "gate",
+    "total",
+  ],
+  "rateLimitSpends": [
+    [
+      "MACHINE_REMOTE_VIEW",
+      "site-a",
+    ],
+  ],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 503,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole a full session 1`] = `
+{
+  "blockingRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "member",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-member",
+        },
+        "capability": "MACHINE_REMOTE_VIEW",
+        "correlationId": "corr-test",
+        "enforcementBypassed": false,
+        "metadata": {
+          "method": "POST",
+          "route": "/api/sites/site-a/machines/machine-1/swoop/sessions",
+        },
+        "outcome": "allow",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+        },
+      },
+    ],
+  ],
+  "body": "{"type":"https://owlette.app/problems/conflict","title":"session full","status":409,"detail":"4 people are already in this machine's swoop session, the most it serves at once. you'll be let in when one of them leaves.","code":"session_full","docsUrl":"https://owlette.app/docs/api/errors#session_full","requestId":"<request id>"}",
+  "denyRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "member",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-member",
+        },
+        "capability": "MACHINE_REMOTE_VIEW",
+        "correlationId": "corr-test",
+        "denyReason": "session_full",
+        "metadata": {
+          "event": "session_denied",
+        },
+        "outcome": "deny",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+          "machineId": "machine-1",
+        },
+      },
+    ],
+  ],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "site",
+    "ratelimit",
+    "plan",
+    "allowaudit",
+    "gate",
+    "turn",
+    "enter",
+    "total",
+  ],
+  "rateLimitSpends": [
+    [
+      "MACHINE_REMOTE_VIEW",
+      "site-a",
+    ],
+  ],
+  "relayMints": 1,
+  "rings": 0,
+  "sets": 0,
+  "status": 409,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole a grant that cannot be recorded 1`] = `
+{
+  "blockingRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "admin",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-admin",
+        },
+        "capability": "MACHINE_REMOTE_VIEW",
+        "correlationId": "corr-test",
+        "enforcementBypassed": false,
+        "metadata": {
+          "method": "POST",
+          "route": "/api/sites/site-a/machines/machine-1/swoop/sessions",
+        },
+        "outcome": "allow",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+        },
+      },
+    ],
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "admin",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-admin",
+        },
+        "capability": "MACHINE_REMOTE_VIEW",
+        "correlationId": "corr-test",
+        "metadata": {
+          "ctl": false,
+          "event": "session_started",
+          "sid": "<id>",
+          "viewerId": "<id>",
+        },
+        "outcome": "allow",
+        "target": {
+          "id": "<id>",
+          "kind": "swoop_session",
+          "machineId": "machine-1",
+        },
+      },
+    ],
+  ],
+  "body": "{"type":"https://owlette.app/problems/service-unavailable","title":"service unavailable","status":503,"detail":"audit log unavailable; refusing to start a swoop session.","code":"audit_unavailable","docsUrl":"https://owlette.app/docs/api/errors#audit_unavailable","requestId":"<request id>"}",
+  "denyRows": [],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "site",
+    "ratelimit",
+    "plan",
+    "allowaudit",
+    "gate",
+    "turn",
+    "enter",
+    "audit",
+    "total",
+  ],
+  "rateLimitSpends": [
+    [
+      "MACHINE_REMOTE_VIEW",
+      "site-a",
+    ],
+  ],
+  "relayMints": 1,
+  "rings": 0,
+  "sets": 1,
+  "status": 503,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole a machine id firestore cannot hold 1`] = `
+{
+  "blockingRows": [],
+  "body": "{"type":"https://owlette.app/problems/validation-failed","title":"validation failed","status":400,"detail":"invalid machineId format","errors":{"machineId":["must be a document id: no slash, not . or .., nor __name__, at most 1,500 bytes"]},"code":"validation_failed","docsUrl":"https://owlette.app/docs/api/errors#validation_failed","requestId":"<request id>"}",
+  "denyRows": [],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "total",
+  ],
+  "rateLimitSpends": [],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 400,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole a machine outside the caller scope 1`] = `
+{
+  "blockingRows": [],
+  "body": "{"type":"https://owlette.app/problems/not-found","title":"not found","status":404,"detail":"machine not found or no access","code":"not_found","docsUrl":"https://owlette.app/docs/api/errors#not_found","requestId":"<request id>"}",
+  "denyRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": [
+              "machine-2",
+            ],
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "member",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-member",
+        },
+        "capability": "MACHINE_REMOTE_VIEW",
+        "correlationId": "corr-test",
+        "denyReason": "machine_out_of_scope",
+        "metadata": {
+          "machineId": "machine-1",
+          "method": "POST",
+          "route": "/api/sites/site-a/machines/machine-1/swoop/sessions",
+        },
+        "outcome": "deny",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+        },
+      },
+    ],
+  ],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "site",
+    "total",
+  ],
+  "rateLimitSpends": [],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 404,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole a machine that is not in the site 1`] = `
+{
+  "blockingRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "admin",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-admin",
+        },
+        "capability": "MACHINE_REMOTE_VIEW",
+        "correlationId": "corr-test",
+        "enforcementBypassed": false,
+        "metadata": {
+          "method": "POST",
+          "route": "/api/sites/site-a/machines/machine-1/swoop/sessions",
+        },
+        "outcome": "allow",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+        },
+      },
+    ],
+  ],
+  "body": "{"type":"https://owlette.app/problems/not-found","title":"not found","status":404,"detail":"machine not found","code":"machine_not_found","docsUrl":"https://owlette.app/docs/api/errors#machine_not_found","requestId":"<request id>"}",
+  "denyRows": [],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "site",
+    "ratelimit",
+    "plan",
+    "allowaudit",
+    "gate",
+    "total",
+  ],
+  "rateLimitSpends": [
+    [
+      "MACHINE_REMOTE_VIEW",
+      "site-a",
+    ],
+  ],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 404,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole a member set to none 1`] = `
+{
+  "blockingRows": [],
+  "body": "{"type":"https://owlette.app/problems/forbidden","title":"forbidden","status":403,"detail":"capability not granted","code":"capability_missing","docsUrl":"https://owlette.app/docs/api/errors#capability_missing","requestId":"<request id>"}",
+  "denyRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "member",
+          },
+          "swoopModes": {
+            "site-a": "none",
+          },
+          "type": "user",
+          "userId": "user-member",
+        },
+        "capability": "MACHINE_REMOTE_CONTROL",
+        "correlationId": "corr-test",
+        "denyReason": "capability_missing",
+        "metadata": {
+          "method": "POST",
+          "route": "/api/sites/site-a/machines/machine-1/swoop/sessions",
+        },
+        "outcome": "deny",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+        },
+      },
+    ],
+  ],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "site",
+    "total",
+  ],
+  "rateLimitSpends": [],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 403,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole a plan without swoop 1`] = `
+{
+  "blockingRows": [],
+  "body": "{"type":"https://owlette.app/problems/plan-required","title":"plan required","status":402,"detail":"this site's plan doesn't include swoop. upgrade to continue.","entitlement":"owlette.swoop","upgradeUrl":"/settings/plan","code":"plan_required","docsUrl":"https://owlette.app/docs/api/errors#plan_required","requestId":"<request id>"}",
+  "denyRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "member",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-member",
+        },
+        "capability": "MACHINE_REMOTE_VIEW",
+        "correlationId": "corr-test",
+        "denyReason": "plan_locked",
+        "metadata": {
+          "entitlement": "owlette.swoop",
+          "method": "POST",
+          "route": "/api/sites/site-a/machines/machine-1/swoop/sessions",
+        },
+        "outcome": "deny",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+        },
+      },
+    ],
+  ],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "site",
+    "ratelimit",
+    "plan",
+    "total",
+  ],
+  "rateLimitSpends": [
+    [
+      "MACHINE_REMOTE_VIEW",
+      "site-a",
+    ],
+  ],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 402,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole a proof from an account with no factor 1`] = `
+{
+  "blockingRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "admin",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-admin",
+        },
+        "capability": "MACHINE_REMOTE_CONTROL",
+        "correlationId": "corr-test",
+        "enforcementBypassed": false,
+        "metadata": {
+          "method": "POST",
+          "route": "/api/sites/site-a/machines/machine-1/swoop/sessions",
+        },
+        "outcome": "allow",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+        },
+      },
+    ],
+  ],
+  "body": "{"type":"https://owlette.app/problems/unauthorized","title":"step-up required","status":401,"detail":"enroll a passkey or an authenticator app before taking control of a machine. signing in with google or a password is not a second factor.","code":"step_up_required","docsUrl":"https://owlette.app/docs/api/errors#step_up_required","requestId":"<request id>"}",
+  "denyRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "admin",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-admin",
+        },
+        "capability": "MACHINE_REMOTE_CONTROL",
+        "correlationId": "corr-test",
+        "metadata": {
+          "event": "step_up_network_check",
+          "key": "unknown",
+          "match": false,
+          "mode": "log",
+          "prefix": null,
+          "viaEdge": false,
+          "windowNetwork": null,
+        },
+        "outcome": "allow",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+          "machineId": "machine-1",
+        },
+      },
+    ],
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "admin",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-admin",
+        },
+        "capability": "MACHINE_REMOTE_CONTROL",
+        "correlationId": "corr-test",
+        "denyReason": "no_enrolled_factor",
+        "metadata": {
+          "event": "step_up_failed",
+        },
+        "outcome": "deny",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+          "machineId": "machine-1",
+        },
+      },
+    ],
+  ],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "site",
+    "ratelimit",
+    "plan",
+    "allowaudit",
+    "gate",
+    "stepup",
+    "total",
+  ],
+  "rateLimitSpends": [
+    [
+      "MACHINE_REMOTE_CONTROL",
+      "site-a",
+    ],
+  ],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 401,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole a rate-limited caller 1`] = `
+{
+  "blockingRows": [],
+  "body": "{"type":"https://owlette.app/problems/rate-limited","title":"rate limited","status":429,"detail":"try again in 30 seconds","retryAfter":30,"code":"rate_limited","docsUrl":"https://owlette.app/docs/api/errors#rate_limited","requestId":"<request id>"}",
+  "denyRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "admin",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-admin",
+        },
+        "capability": "MACHINE_REMOTE_VIEW",
+        "correlationId": "corr-test",
+        "denyReason": "rate_limited",
+        "metadata": {
+          "method": "POST",
+          "retryAfterSec": 30,
+          "route": "/api/sites/site-a/machines/machine-1/swoop/sessions",
+        },
+        "outcome": "deny",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+        },
+      },
+    ],
+  ],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+    "retry-after": "30",
+  },
+  "phases": [
+    "auth",
+    "site",
+    "ratelimit",
+    "total",
+  ],
+  "rateLimitSpends": [
+    [
+      "MACHINE_REMOTE_VIEW",
+      "site-a",
+    ],
+  ],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 429,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole a revoked session 1`] = `
+{
+  "blockingRows": [],
+  "body": "{"type":"https://owlette.app/problems/unauthorized","title":"unauthorized","status":401,"detail":"Unauthorized: Session revoked","code":"unauthorized","docsUrl":"https://owlette.app/docs/api/errors#unauthorized","requestId":"<request id>"}",
+  "denyRows": [],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "total",
+  ],
+  "rateLimitSpends": [],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 401,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole a session that owes its second factor 1`] = `
+{
+  "blockingRows": [],
+  "body": "{"type":"https://owlette.app/problems/forbidden","title":"forbidden","status":403,"detail":"complete two-factor verification first","code":"mfa_challenge_required","docsUrl":"https://owlette.app/docs/api/errors#mfa_challenge_required","requestId":"<request id>"}",
+  "denyRows": [],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "total",
+  ],
+  "rateLimitSpends": [],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 403,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole a site id that is not one 1`] = `
+{
+  "blockingRows": [],
+  "body": "{"type":"https://owlette.app/problems/validation-failed","title":"validation failed","status":400,"detail":"invalid siteId format","errors":{"siteId":["must be 1-128 chars: letters, digits, underscore, hyphen"]},"code":"validation_failed","docsUrl":"https://owlette.app/docs/api/errors#validation_failed","requestId":"<request id>"}",
+  "denyRows": [],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "total",
+  ],
+  "rateLimitSpends": [],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 400,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole a site that does not exist 1`] = `
+{
+  "blockingRows": [],
+  "body": "{"type":"https://owlette.app/problems/not-found","title":"not found","status":404,"detail":"site not found or no access","code":"not_found","docsUrl":"https://owlette.app/docs/api/errors#not_found","requestId":"<request id>"}",
+  "denyRows": [],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "site",
+    "total",
+  ],
+  "rateLimitSpends": [],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 404,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole a site that keeps its members from watching 1`] = `
+{
+  "blockingRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "member",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-member",
+        },
+        "capability": "MACHINE_REMOTE_VIEW",
+        "correlationId": "corr-test",
+        "enforcementBypassed": false,
+        "metadata": {
+          "method": "POST",
+          "route": "/api/sites/site-a/machines/machine-1/swoop/sessions",
+        },
+        "outcome": "allow",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+        },
+      },
+    ],
+  ],
+  "body": "{"type":"https://owlette.app/problems/forbidden","title":"forbidden","status":403,"detail":"this site does not allow members to watch.","code":"members_may_not_watch","docsUrl":"https://owlette.app/docs/api/errors#members_may_not_watch","requestId":"<request id>"}",
+  "denyRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "member",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-member",
+        },
+        "capability": "MACHINE_REMOTE_VIEW",
+        "correlationId": "corr-test",
+        "denyReason": "members_may_not_watch",
+        "metadata": {
+          "event": "session_denied",
+        },
+        "outcome": "deny",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+          "machineId": "machine-1",
+        },
+      },
+    ],
+  ],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "site",
+    "ratelimit",
+    "plan",
+    "allowaudit",
+    "gate",
+    "total",
+  ],
+  "rateLimitSpends": [
+    [
+      "MACHINE_REMOTE_VIEW",
+      "site-a",
+    ],
+  ],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 403,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole a site the caller is not in 1`] = `
+{
+  "blockingRows": [],
+  "body": "{"type":"https://owlette.app/problems/not-found","title":"not found","status":404,"detail":"site not found or no access","code":"not_found","docsUrl":"https://owlette.app/docs/api/errors#not_found","requestId":"<request id>"}",
+  "denyRows": [],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "site",
+    "total",
+  ],
+  "rateLimitSpends": [],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 404,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole a site with swoop off 1`] = `
+{
+  "blockingRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "admin",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-admin",
+        },
+        "capability": "MACHINE_REMOTE_CONTROL",
+        "correlationId": "corr-test",
+        "enforcementBypassed": false,
+        "metadata": {
+          "method": "POST",
+          "route": "/api/sites/site-a/machines/machine-1/swoop/sessions",
+        },
+        "outcome": "allow",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+        },
+      },
+    ],
+  ],
+  "body": "{"type":"https://owlette.app/problems/forbidden","title":"forbidden","status":403,"detail":"swoop is not enabled for this site.","code":"swoop_disabled","docsUrl":"https://owlette.app/docs/api/errors#swoop_disabled","requestId":"<request id>"}",
+  "denyRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "admin",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-admin",
+        },
+        "capability": "MACHINE_REMOTE_CONTROL",
+        "correlationId": "corr-test",
+        "metadata": {
+          "event": "step_up_network_check",
+          "key": "unknown",
+          "match": false,
+          "mode": "log",
+          "prefix": null,
+          "viaEdge": false,
+          "windowNetwork": null,
+        },
+        "outcome": "allow",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+          "machineId": "machine-1",
+        },
+      },
+    ],
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "admin",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-admin",
+        },
+        "capability": "MACHINE_REMOTE_CONTROL",
+        "correlationId": "corr-test",
+        "denyReason": "swoop_disabled",
+        "metadata": {
+          "event": "session_denied",
+        },
+        "outcome": "deny",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+          "machineId": "machine-1",
+        },
+      },
+    ],
+  ],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "site",
+    "ratelimit",
+    "plan",
+    "allowaudit",
+    "gate",
+    "total",
+  ],
+  "rateLimitSpends": [
+    [
+      "MACHINE_REMOTE_CONTROL",
+      "site-a",
+    ],
+  ],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 403,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole a superadmin with no member row 1`] = `
+{
+  "blockingRows": [],
+  "body": "{"type":"https://owlette.app/problems/forbidden","title":"forbidden","status":403,"detail":"only the site's members can change this site or its machines. add yourself to the site from the admin users page first; the site's audit log records it","code":"members_only","docsUrl":"https://owlette.app/docs/api/errors#members_only","requestId":"<request id>"}",
+  "denyRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {},
+          "role": "superadmin",
+          "siteRoles": {},
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-staff",
+        },
+        "capability": "MACHINE_REMOTE_CONTROL",
+        "correlationId": "corr-test",
+        "denyReason": "members_only",
+        "metadata": {
+          "method": "POST",
+          "route": "/api/sites/site-a/machines/machine-1/swoop/sessions",
+        },
+        "outcome": "deny",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+        },
+      },
+    ],
+  ],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "site",
+    "total",
+  ],
+  "rateLimitSpends": [],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 403,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole an allow audit that cannot be written 1`] = `
+{
+  "blockingRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "admin",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-admin",
+        },
+        "capability": "MACHINE_REMOTE_CONTROL",
+        "correlationId": "corr-test",
+        "enforcementBypassed": false,
+        "metadata": {
+          "method": "POST",
+          "route": "/api/sites/site-a/machines/machine-1/swoop/sessions",
+        },
+        "outcome": "allow",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+        },
+      },
+    ],
+  ],
+  "body": "{"type":"https://owlette.app/problems/service-unavailable","title":"service unavailable","status":503,"detail":"audit log unavailable; refusing privileged action","code":"service_unavailable","docsUrl":"https://owlette.app/docs/api/errors#service_unavailable","requestId":"<request id>"}",
+  "denyRows": [],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "site",
+    "ratelimit",
+    "plan",
+    "allowaudit",
+    "total",
+  ],
+  "rateLimitSpends": [
+    [
+      "MACHINE_REMOTE_CONTROL",
+      "site-a",
+    ],
+  ],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 503,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole an api key 1`] = `
+{
+  "blockingRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "apiKeyId": "key-billing-test",
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "owner",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-1",
+        },
+        "capability": "MACHINE_REMOTE_CONTROL",
+        "correlationId": "corr-test",
+        "enforcementBypassed": false,
+        "metadata": {
+          "method": "POST",
+          "route": "/api/sites/site-a/machines/machine-1/swoop/sessions",
+        },
+        "outcome": "allow",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+        },
+      },
+    ],
+  ],
+  "body": "{"type":"https://owlette.app/problems/forbidden","title":"forbidden","status":403,"detail":"swoop sessions cannot be started with an api key.","code":"api_key_not_permitted","docsUrl":"https://owlette.app/docs/api/errors#api_key_not_permitted","requestId":"<request id>"}",
+  "denyRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "apiKeyId": "key-billing-test",
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "owner",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-1",
+        },
+        "capability": "MACHINE_REMOTE_VIEW",
+        "correlationId": "corr-test",
+        "denyReason": "api_key_not_permitted",
+        "metadata": {
+          "event": "session_denied",
+        },
+        "outcome": "deny",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+          "machineId": "machine-1",
+        },
+      },
+    ],
+  ],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "site",
+    "ratelimit",
+    "plan",
+    "allowaudit",
+    "total",
+  ],
+  "rateLimitSpends": [
+    [
+      "MACHINE_REMOTE_CONTROL",
+      "site-a",
+    ],
+  ],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 403,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole an api key without the machine scope 1`] = `
+{
+  "blockingRows": [],
+  "body": "{"type":"https://owlette.app/problems/scope-insufficient","title":"insufficient scope","status":403,"detail":"insufficient scope: requires write on machine:machine-1","code":"scope_insufficient","required":{"resource":"machine","id":"machine-1","permission":"write"},"docsUrl":"https://owlette.app/docs/api/errors#scope_insufficient","requestId":"<request id>"}",
+  "denyRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "apiKeyId": "key-billing-test",
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "owner",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-1",
+        },
+        "capability": "MACHINE_REMOTE_VIEW",
+        "correlationId": "corr-test",
+        "denyReason": "scope_insufficient",
+        "metadata": {
+          "method": "POST",
+          "route": "/api/sites/site-a/machines/machine-1/swoop/sessions",
+        },
+        "outcome": "deny",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+        },
+      },
+    ],
+  ],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "site",
+    "total",
+  ],
+  "rateLimitSpends": [],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 403,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole an excluded machine 1`] = `
+{
+  "blockingRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "admin",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-admin",
+        },
+        "capability": "MACHINE_REMOTE_VIEW",
+        "correlationId": "corr-test",
+        "enforcementBypassed": false,
+        "metadata": {
+          "method": "POST",
+          "route": "/api/sites/site-a/machines/machine-1/swoop/sessions",
+        },
+        "outcome": "allow",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+        },
+      },
+    ],
+  ],
+  "body": "{"type":"https://owlette.app/problems/forbidden","title":"forbidden","status":403,"detail":"swoop is excluded on this machine.","code":"machine_excluded","docsUrl":"https://owlette.app/docs/api/errors#machine_excluded","requestId":"<request id>"}",
+  "denyRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "admin",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-admin",
+        },
+        "capability": "MACHINE_REMOTE_VIEW",
+        "correlationId": "corr-test",
+        "denyReason": "machine_excluded",
+        "metadata": {
+          "event": "session_denied",
+        },
+        "outcome": "deny",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+          "machineId": "machine-1",
+        },
+      },
+    ],
+  ],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "site",
+    "ratelimit",
+    "plan",
+    "allowaudit",
+    "gate",
+    "total",
+  ],
+  "rateLimitSpends": [
+    [
+      "MACHINE_REMOTE_VIEW",
+      "site-a",
+    ],
+  ],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 403,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole an offline machine 1`] = `
+{
+  "blockingRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "admin",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-admin",
+        },
+        "capability": "MACHINE_REMOTE_VIEW",
+        "correlationId": "corr-test",
+        "enforcementBypassed": false,
+        "metadata": {
+          "method": "POST",
+          "route": "/api/sites/site-a/machines/machine-1/swoop/sessions",
+        },
+        "outcome": "allow",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+        },
+      },
+    ],
+  ],
+  "body": "{"type":"https://owlette.app/problems/conflict","title":"machine offline","status":409,"detail":"this machine is offline; swoop cannot reach it until it reconnects.","code":"machine_offline","docsUrl":"https://owlette.app/docs/api/errors#machine_offline","requestId":"<request id>"}",
+  "denyRows": [],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "site",
+    "ratelimit",
+    "plan",
+    "allowaudit",
+    "gate",
+    "total",
+  ],
+  "rateLimitSpends": [
+    [
+      "MACHINE_REMOTE_VIEW",
+      "site-a",
+    ],
+  ],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 409,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole client caps that are not an object 1`] = `
+{
+  "blockingRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "admin",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-admin",
+        },
+        "capability": "MACHINE_REMOTE_VIEW",
+        "correlationId": "corr-test",
+        "enforcementBypassed": false,
+        "metadata": {
+          "method": "POST",
+          "route": "/api/sites/site-a/machines/machine-1/swoop/sessions",
+        },
+        "outcome": "allow",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+        },
+      },
+    ],
+  ],
+  "body": "{"type":"https://owlette.app/problems/validation-failed","title":"validation failed","status":400,"detail":"field \`clientCaps\` must be an object","errors":{"clientCaps":["expected the result of the browser capability probe"]},"code":"validation_failed","docsUrl":"https://owlette.app/docs/api/errors#validation_failed","requestId":"<request id>"}",
+  "denyRows": [],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "site",
+    "ratelimit",
+    "plan",
+    "allowaudit",
+    "total",
+  ],
+  "rateLimitSpends": [
+    [
+      "MACHINE_REMOTE_VIEW",
+      "site-a",
+    ],
+  ],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 400,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole control with no step-up 1`] = `
+{
+  "blockingRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "admin",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-admin",
+        },
+        "capability": "MACHINE_REMOTE_CONTROL",
+        "correlationId": "corr-test",
+        "enforcementBypassed": false,
+        "metadata": {
+          "method": "POST",
+          "route": "/api/sites/site-a/machines/machine-1/swoop/sessions",
+        },
+        "outcome": "allow",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+        },
+      },
+    ],
+  ],
+  "body": "{"type":"https://owlette.app/problems/unauthorized","title":"step-up required","status":401,"detail":"confirm your identity to take control.","code":"step_up_required","docsUrl":"https://owlette.app/docs/api/errors#step_up_required","requestId":"<request id>"}",
+  "denyRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "admin",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-admin",
+        },
+        "capability": "MACHINE_REMOTE_CONTROL",
+        "correlationId": "corr-test",
+        "metadata": {
+          "event": "step_up_network_check",
+          "key": "unknown",
+          "match": false,
+          "mode": "log",
+          "prefix": null,
+          "viaEdge": false,
+          "windowNetwork": null,
+        },
+        "outcome": "allow",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+          "machineId": "machine-1",
+        },
+      },
+    ],
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "admin",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-admin",
+        },
+        "capability": "MACHINE_REMOTE_CONTROL",
+        "correlationId": "corr-test",
+        "denyReason": "step_up_required",
+        "metadata": {
+          "event": "session_denied",
+        },
+        "outcome": "deny",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+          "machineId": "machine-1",
+        },
+      },
+    ],
+  ],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "site",
+    "ratelimit",
+    "plan",
+    "allowaudit",
+    "gate",
+    "total",
+  ],
+  "rateLimitSpends": [
+    [
+      "MACHINE_REMOTE_CONTROL",
+      "site-a",
+    ],
+  ],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 401,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole no fingerprint 1`] = `
+{
+  "blockingRows": [
+    [
+      "site-a",
+      {
+        "actor": {
+          "machineScopes": {
+            "site-a": null,
+          },
+          "role": "member",
+          "siteRoles": {
+            "site-a": "admin",
+          },
+          "swoopModes": {},
+          "type": "user",
+          "userId": "user-admin",
+        },
+        "capability": "MACHINE_REMOTE_CONTROL",
+        "correlationId": "corr-test",
+        "enforcementBypassed": false,
+        "metadata": {
+          "method": "POST",
+          "route": "/api/sites/site-a/machines/machine-1/swoop/sessions",
+        },
+        "outcome": "allow",
+        "target": {
+          "id": "machine-1",
+          "kind": "machine",
+        },
+      },
+    ],
+  ],
+  "body": "{"type":"https://owlette.app/problems/validation-failed","title":"validation failed","status":400,"detail":"field \`fp\` is required","errors":{"fp":["the browser dtls fingerprint, as \`<hash-func> <HEX:WITH:COLONS>\`"]},"code":"validation_failed","docsUrl":"https://owlette.app/docs/api/errors#validation_failed","requestId":"<request id>"}",
+  "denyRows": [],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "site",
+    "ratelimit",
+    "plan",
+    "allowaudit",
+    "total",
+  ],
+  "rateLimitSpends": [
+    [
+      "MACHINE_REMOTE_CONTROL",
+      "site-a",
+    ],
+  ],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 400,
+  "updates": 0,
+}
+`;
+
+exports[`POST swoop/sessions — every refusal, whole no session 1`] = `
+{
+  "blockingRows": [],
+  "body": "{"type":"https://owlette.app/problems/unauthorized","title":"unauthorized","status":401,"detail":"Unauthorized: No valid session","code":"unauthorized","docsUrl":"https://owlette.app/docs/api/errors#unauthorized","requestId":"<request id>"}",
+  "denyRows": [],
+  "headers": {
+    "content-type": "application/problem+json; charset=utf-8",
+  },
+  "phases": [
+    "auth",
+    "total",
+  ],
+  "rateLimitSpends": [],
+  "relayMints": 0,
+  "rings": 0,
+  "sets": 0,
+  "status": 401,
+  "updates": 0,
+}
+`;
