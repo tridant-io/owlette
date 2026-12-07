@@ -95,7 +95,8 @@ const PORT_53_AFTER: Duration = Duration::from_millis(300);
 
 /// Which of a server's addresses a peer allocates on: every bundle address is
 /// sent the first, unauthenticated Allocate at once, port 53 only after
-/// [`PORT_53_AFTER`] without a challenge, and every address that answers its
+/// [`PORT_53_AFTER`] without a challenge or once every bundle address that
+/// answered has gone quiet or been refused, and every address that answers its
 /// challenge is kept, ranked: bundle addresses in the order they answered,
 /// then port 53. The best signs its Allocate alone, and one that stays
 /// unheard for [`SIGNED_WAIT`] or is refused gives way to the next; a round
@@ -142,6 +143,8 @@ pub struct Race {
     /// When port 53 is asked in the round on, unless a bundle address
     /// answers its challenge first.
     ask_53_at: Option<Instant>,
+    /// Port 53 was asked in the round on.
+    asked_53: bool,
     /// An allocation was handed over: the peer has its relay.
     granted: bool,
     /// When the round on was started.
@@ -209,6 +212,7 @@ impl Race {
             mismatched: Vec::new(),
             round_on: false,
             ask_53_at: None,
+            asked_53: false,
             granted: false,
             started: now,
             first_answer: None,
@@ -246,9 +250,15 @@ impl Race {
         }
         if self.ask_53_at.is_some_and(|at| at <= now) {
             self.ask_53_at = None;
-            self.ask(now, on_port_53);
+            self.ask_53(now);
         }
         let mut out = Vec::new();
+        // before the racers are polled, so 53 asked in its place goes now
+        if let Some((quiet, _)) = self.signing.take_if(|(_, quiet_at)| *quiet_at <= now) {
+            out.push(Round::Quiet(quiet.server()));
+            self.abandon(quiet);
+            self.out_of_turn(now);
+        }
         self.racers.retain_mut(|racer| {
             let to = racer.server();
             let mut unanswered = false;
@@ -262,11 +272,6 @@ impl Race {
             }
             !unanswered
         });
-        if let Some((quiet, _)) = self.signing.take_if(|(_, quiet_at)| *quiet_at <= now) {
-            out.push(Round::Quiet(quiet.server()));
-            self.abandon(quiet);
-            self.out_of_turn();
-        }
         self.take_turn(now);
         if let Some((signer, _)) = self.signing.as_mut() {
             let to = signer.server();
@@ -324,7 +329,7 @@ impl Race {
                 }
                 Event::Failed(failure) => {
                     self.signing = None;
-                    self.out_of_turn();
+                    self.out_of_turn(now);
                     return self.refused(source, failure, now);
                 }
                 // an answer that moved it along, a stale nonce's that it
@@ -428,12 +433,22 @@ impl Race {
 
     /// The address signing is out, quiet or refused. An address still to
     /// answer its challenge by then is a dead flow, so with none that
-    /// answered left the round is over.
-    fn out_of_turn(&mut self) {
+    /// answered left the round is over, unless port 53 was kept out of it by
+    /// a bundle address's answer: 53 is asked now instead.
+    fn out_of_turn(&mut self, now: Instant) {
         if self.answered.is_empty() {
             self.racers.clear();
             self.ask_53_at = None;
+            if !self.asked_53 {
+                self.ask_53(now);
+            }
         }
+    }
+
+    /// Port 53 joins the round.
+    fn ask_53(&mut self, now: Instant) {
+        self.asked_53 = true;
+        self.ask(now, on_port_53);
     }
 
     /// `source` refused an Allocate. A 437 drops the address for good and
@@ -487,12 +502,13 @@ impl Race {
         self.started = now;
         self.first_answer = None;
         self.round_on = true;
+        self.asked_53 = false;
         self.racers.clear();
         self.ask(now, |addr| !on_port_53(addr));
         let mut port_53 = self.server.addrs.iter().filter(|addr| on_port_53(**addr));
         if port_53.any(|addr| !self.mismatched.contains(addr)) {
             if self.racers.is_empty() {
-                self.ask(now, on_port_53);
+                self.ask_53(now);
             } else {
                 self.ask_53_at = Some(now + PORT_53_AFTER);
             }
@@ -985,6 +1001,65 @@ mod race_tests {
             asked.extend(sent(&race.poll(at)).into_iter().map(|(to, _)| to));
         }
         assert!(!asked.contains(&addr(DNS)), "{asked:?}");
+    }
+
+    /// The only bundle address to answer its challenge goes quiet, and 53
+    /// was kept out of the round by that answer: 53 is asked then, and the
+    /// rounds wait only once it too comes to nothing.
+    #[test]
+    fn port_53_is_asked_when_the_answered_bundle_goes_quiet() {
+        let t0 = Instant::now();
+        let mut race = Race::start(server(&[PRIMARY, DNS]), t0).expect("an address");
+        let first = race.poll(t0);
+        let answered = t0 + Duration::from_millis(30);
+        assert!(race
+            .on_datagram(addr(PRIMARY), &challenge_to(&request_to(&first, PRIMARY)), answered)
+            .is_none());
+        race.poll(answered);
+        race.poll(answered + Duration::from_millis(500));
+
+        let quiet = race.poll(answered + SIGNED_WAIT);
+        assert!(quiet.contains(&Round::Quiet(addr(PRIMARY))), "{quiet:?}");
+        assert!(
+            !quiet.iter().any(|round| matches!(round, Round::Unanswered { .. })),
+            "{quiet:?}"
+        );
+        let asked_53 = request_to(&quiet, DNS);
+        assert!(signed_to(&quiet, DNS).is_none(), "unsigned, for its challenge");
+
+        let dns = answered + SIGNED_WAIT + Duration::from_millis(20);
+        assert!(race.on_datagram(addr(DNS), &challenge_to(&asked_53), dns).is_none());
+        assert!(signed_to(&race.poll(dns), DNS).is_some(), "53 signs at once");
+    }
+
+    /// A 437 on the only answered bundle address asks 53 too.
+    #[test]
+    fn port_53_is_asked_when_the_answered_bundle_is_mismatched() {
+        let t0 = Instant::now();
+        let mut race = Race::start(server(&[PRIMARY, DNS]), t0).expect("an address");
+        let first = race.poll(t0);
+        assert!(race
+            .on_datagram(addr(PRIMARY), &challenge_to(&request_to(&first, PRIMARY)), t0)
+            .is_none());
+        let signed = signed_to(&race.poll(t0), PRIMARY).expect("signed");
+        let mismatch = race.on_datagram(addr(PRIMARY), &error_to(&signed, 437), t0);
+        assert!(matches!(mismatch, Some(Answer::Mismatch(_))), "{mismatch:?}");
+        let to: Vec<_> = sent(&race.poll(t0)).into_iter().map(|(to, _)| to).collect();
+        assert_eq!(to, [addr(DNS)]);
+    }
+
+    /// With 53 asked late and silent as well, the round ends as any other.
+    #[test]
+    fn a_late_53_that_never_answers_ends_the_round() {
+        let t0 = Instant::now();
+        let mut race = Race::start(server(&[PRIMARY, DNS]), t0).expect("an address");
+        let first = race.poll(t0);
+        assert!(race
+            .on_datagram(addr(PRIMARY), &challenge_to(&request_to(&first, PRIMARY)), t0)
+            .is_none());
+        let (ended, wait) = wait_out_the_round(&mut race);
+        assert_eq!(ended, t0 + SIGNED_WAIT + Duration::from_millis(39_500), "53's own schedule");
+        assert_eq!(wait, FIRST_RETRY);
     }
 
     /// A back-off round asks as the first did: the bundle first, 53 later.
