@@ -1328,27 +1328,38 @@ impl RtcPeer {
     }
 
     /// A datagram from one of the relay's raced addresses. The race hands
-    /// over the first allocation one grants; anything else from them — a
-    /// challenge, silence, a refusal while another may answer, a late answer
-    /// — is the race's and goes nowhere, uncounted, since a healthy session
-    /// draws a late answer or two.
+    /// over the first allocation one grants, and gives back a grant that
+    /// comes after that; anything else from them — a challenge, silence, a
+    /// refusal while another may answer, a late answer — is the race's and
+    /// goes nowhere, uncounted, since a healthy session draws a late answer
+    /// or two.
     fn on_race_datagram(&mut self, len: usize, source: SocketAddr) {
         let Some(race) = self.race.as_mut() else {
             return;
         };
         match race.on_datagram(source, &self.buf[..len], Instant::now()) {
-            Some(Ok((allocation, after))) => {
+            Some(turn::Answer::Allocated(allocation, after)) => {
                 ::log::info!(
                     "swoop: the relay allocated on {source}, {} ms after it was asked",
                     after.as_millis()
                 );
                 let relayed = allocation.relayed_addr();
-                self.turn = Some(allocation);
+                self.turn = Some(*allocation);
                 if let Some(relayed) = relayed {
                     self.on_relay_allocated(relayed);
                 }
             }
-            Some(Err(failure)) => self.on_relay_never_allocated(failure),
+            Some(turn::Answer::Release(release)) => {
+                ::log::info!(
+                    "swoop: the relay granted {source} after it was given up on; giving it back"
+                );
+                send_datagram(&self.socket, &mut self.stats, &release, source);
+            }
+            Some(turn::Answer::Mismatch(addr)) => ::log::info!(
+                "swoop: the relay already holds an allocation for this socket on {addr}; \
+                 not asking there again"
+            ),
+            Some(turn::Answer::Refused(failure)) => self.on_relay_never_allocated(failure),
             None => {}
         }
     }
@@ -2353,6 +2364,104 @@ mod tests {
             .expect("poll");
         assert!(
             ev.iter().any(|e| matches!(e, PeerEvent::LocalCandidate(c) if c.contains(" 203.0.113.6 40000 typ relay"))),
+            "{ev:?}"
+        );
+    }
+
+    /// The quiet address's grant comes after all, once the peer holds its
+    /// relay on the next one: the allocation it holds for this socket is
+    /// given back at once, so a later session's Allocate there is not met
+    /// with a 437, and the relay in use stays the next one's.
+    #[test]
+    fn a_late_grant_after_the_relay_is_held_is_given_back() {
+        let mut quiet = turn::fake::FakeTurn::new(
+            FAKE_TURN_USER,
+            FAKE_TURN_PASS,
+            "203.0.113.5:40000".parse().expect("an address"),
+        );
+        quiet.quiet_after_challenge = true;
+        let mut next = turn::fake::FakeTurn::new(
+            FAKE_TURN_USER,
+            FAKE_TURN_PASS,
+            "203.0.113.6:40000".parse().expect("an address"),
+        );
+        let mut peer = RtcPeer::bind(PeerConfig {
+            turn_server: Some(TurnServer {
+                addrs: vec![quiet.addr(), next.addr()],
+                username: FAKE_TURN_USER.to_owned(),
+                password: crate::bundle::Secret::for_tests(FAKE_TURN_PASS),
+            }),
+            ..loopback_config()
+        })
+        .expect("bind on loopback");
+
+        let mut ev = events();
+        let give_up = Instant::now() + Duration::from_secs(5);
+        let started = Instant::now();
+        while !peer.holds_relay() && Instant::now() < give_up {
+            peer.poll(Instant::now(), Duration::from_millis(5), &mut ev)
+                .expect("poll");
+            quiet.pump();
+            if started.elapsed() > Duration::from_millis(100) {
+                next.pump();
+            }
+        }
+        assert!(peer.holds_relay(), "never moved on from the quiet address");
+
+        quiet.answer_held();
+        while !quiet.released && Instant::now() < give_up {
+            peer.poll(Instant::now(), Duration::from_millis(5), &mut ev)
+                .expect("poll");
+            quiet.pump();
+        }
+        assert!(quiet.released, "the late allocation was never given back");
+        assert_eq!(peer.turn.as_ref().map(Allocation::server), Some(next.addr()));
+        assert!(next.allocated());
+    }
+
+    /// The only address goes quiet after its challenge and the rounds wait;
+    /// its grant then comes late, and is the peer's relay.
+    #[test]
+    fn a_late_grant_with_no_relay_yet_becomes_the_relay() {
+        let mut quiet = turn::fake::FakeTurn::new(
+            FAKE_TURN_USER,
+            FAKE_TURN_PASS,
+            "203.0.113.5:40000".parse().expect("an address"),
+        );
+        quiet.quiet_after_challenge = true;
+        let mut peer = RtcPeer::bind(PeerConfig {
+            turn_server: Some(TurnServer {
+                addrs: vec![quiet.addr()],
+                username: FAKE_TURN_USER.to_owned(),
+                password: crate::bundle::Secret::for_tests(FAKE_TURN_PASS),
+            }),
+            ..loopback_config()
+        })
+        .expect("bind on loopback");
+
+        let mut ev = events();
+        let started = Instant::now();
+        // past the second the signed allocate gets, so the rounds wait
+        while started.elapsed() < Duration::from_millis(1_300) {
+            peer.poll(Instant::now(), Duration::from_millis(5), &mut ev)
+                .expect("poll");
+            quiet.pump();
+        }
+        assert!(quiet.signed_requests > 0 && !peer.holds_relay());
+
+        quiet.answer_held();
+        let give_up = Instant::now() + Duration::from_secs(2);
+        while !peer.holds_relay() && Instant::now() < give_up {
+            peer.poll(Instant::now(), Duration::from_millis(5), &mut ev)
+                .expect("poll");
+            quiet.pump();
+        }
+        assert!(peer.holds_relay(), "the late grant was not taken");
+        assert_eq!(peer.turn.as_ref().map(Allocation::server), Some(quiet.addr()));
+        peer.poll(Instant::now(), Duration::from_millis(1), &mut ev)
+            .expect("poll");
+        assert!(
+            ev.iter().any(|e| matches!(e, PeerEvent::LocalCandidate(c) if c.contains(" 203.0.113.5 40000 typ relay"))),
             "{ev:?}"
         );
     }

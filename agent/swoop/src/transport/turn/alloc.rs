@@ -201,6 +201,8 @@ pub struct Allocation {
     recent_permits: VecDeque<Instant>,
     /// The latest time the caller gave: work due at once is due then.
     now: Instant,
+    /// How many of its requests the server has answered.
+    answers: u32,
 }
 
 /// Leaves out the credentials, and the realm and nonce with them.
@@ -237,6 +239,7 @@ impl Allocation {
             next_channel: *CHANNELS.start(),
             recent_permits: VecDeque::with_capacity(NEW_PERMITS_PER_WINDOW),
             now,
+            answers: 0,
         };
         allocation.start(Purpose::Allocate, false);
         allocation
@@ -262,6 +265,13 @@ impl Allocation {
     /// [`Race`](super::Race), to sign its Allocate in turn.
     pub fn heard(&self) -> bool {
         self.challenge.is_some() || self.is_allocated()
+    }
+
+    /// How many of its requests the server has answered: a 438 that earned a
+    /// retry counts, and a late duplicate or an answer that fails its
+    /// integrity check does not.
+    pub fn answers(&self) -> u32 {
+        self.answers
     }
 
     /// Keep a permission for `peer` for as long as the allocation lives,
@@ -602,6 +612,7 @@ impl Allocation {
             }
         }
         let transaction = self.transactions.remove(index);
+        self.answers += 1;
         match message.class() {
             Class::Success => self.on_success(&transaction, message),
             _ => self.on_error(&transaction, message),

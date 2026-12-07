@@ -30,6 +30,9 @@ pub(crate) struct FakeTurn {
     pub quiet_after_challenge: bool,
     /// Signed requests that reached the server, answered or not.
     pub signed_requests: usize,
+    /// The signed requests `quiet_after_challenge` left unanswered, for
+    /// [`answer_held`](Self::answer_held).
+    held: Vec<Vec<u8>>,
     permissions: Vec<Ipv4Addr>,
     channels: Vec<(u16, SocketAddrV4)>,
     /// What the client relayed out, per peer, in order.
@@ -50,6 +53,7 @@ impl FakeTurn {
             released: false,
             quiet_after_challenge: false,
             signed_requests: 0,
+            held: Vec::new(),
             permissions: Vec::new(),
             channels: Vec::new(),
             to_peers: VecDeque::new(),
@@ -119,6 +123,21 @@ impl FakeTurn {
         let _ = self.socket.send_to(&framed, client);
     }
 
+    /// Answer, late, every signed request held unanswered so far, and answer
+    /// what comes after them.
+    pub(crate) fn answer_held(&mut self) {
+        self.quiet_after_challenge = false;
+        let Some(client) = self.client else {
+            return;
+        };
+        for request in std::mem::take(&mut self.held) {
+            let message = Message::parse(&request).expect("a held request parsed once");
+            let method = message.method().expect("and had a method");
+            let reply = self.answer(method, &message, client);
+            let _ = self.socket.send_to(&reply, client);
+        }
+    }
+
     fn on_datagram(&mut self, datagram: &[u8], client: SocketAddr) {
         if let Some((number, payload)) = wire::read_channel_data(datagram) {
             if let Some((_, peer)) = self.channels.iter().find(|(n, _)| *n == number) {
@@ -146,6 +165,7 @@ impl FakeTurn {
                 if message.attribute(USERNAME).is_some() {
                     self.signed_requests += 1;
                     if self.quiet_after_challenge {
+                        self.held.push(datagram.to_vec());
                         return;
                     }
                 }
