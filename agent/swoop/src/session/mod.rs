@@ -2151,6 +2151,8 @@ mod host {
         last_size: Option<(u16, u16)>,
         /// `peer.stats().frames_written` at the last `status`.
         frames_at_status: u64,
+        /// `peer.stats().datagrams_received` at the last `status`.
+        received_at_status: u64,
         feedback: FeedbackWatch,
     }
 
@@ -2171,6 +2173,7 @@ mod host {
                 sequencer: FrameSequencer::new(),
                 last_size: None,
                 frames_at_status: 0,
+                received_at_status: 0,
                 feedback: FeedbackWatch::new(Instant::now()),
             }
         }
@@ -2198,6 +2201,9 @@ mod host {
         keyframes_forced: u64,
         /// PLI and FIR, from every viewer.
         keyframes_requested: u64,
+        /// `idr` on `swoop-control`: a page that saw a gap, apart from the
+        /// browser's own PLI and FIR.
+        keyframes_asked_by_page: u64,
         /// Deltas a viewer's send pacer refused.
         pacer_refusals: u64,
         /// The longest turn of the session loop, and the longest stdout write
@@ -2213,6 +2219,7 @@ mod host {
                 since: now,
                 keyframes_forced: 0,
                 keyframes_requested: 0,
+                keyframes_asked_by_page: 0,
                 pacer_refusals: 0,
                 longest_turn: Duration::ZERO,
                 longest_emit: Duration::ZERO,
@@ -3541,6 +3548,9 @@ mod host {
                 ),
                 // Never fires: BWE is off. Named so it is not a silent arm.
                 PeerEvent::BitrateEstimate(_) => {}
+                PeerEvent::FirstKeyframe { bytes, rtp_90k } => ::log::info!(
+                    "swoop: viewer {viewer}: first keyframe written, {bytes} bytes at rtp {rtp_90k}"
+                ),
             }
         }
 
@@ -3664,6 +3674,7 @@ mod host {
                 // and keeps asking, so a request the cooldown turned down is
                 // asked again on the next frame rather than lost.
                 ControlMessage::Idr => {
+                    self.window.keyframes_asked_by_page += 1;
                     if let Some(v) = self.viewer_mut(viewer) {
                         if let Some(peer) = v.peer.as_mut() {
                             peer.hold_for_irap();
@@ -4102,17 +4113,28 @@ mod host {
                 };
                 bitrate_kbps = bitrate_kbps.saturating_add((peer.sent_bps() / 1000) as u32);
                 target_kbps = target_kbps.saturating_add(v.governor.target_bps() / 1000);
-                let frames = peer.stats().frames_written;
-                let written = frames.saturating_sub(v.frames_at_status);
-                v.frames_at_status = frames;
+                let stats = peer.stats();
+                let written = stats.frames_written.saturating_sub(v.frames_at_status);
+                v.frames_at_status = stats.frames_written;
+                let received = stats.datagrams_received.saturating_sub(v.received_at_status);
+                v.received_at_status = stats.datagrams_received;
                 fps = fps.max(per_second(written, elapsed));
                 if written == 0 {
                     v.feedback.idle(now);
                 } else if let Some(silence) = v.feedback.sending(now) {
+                    // what tells "not receiving" from "receiving and not
+                    // showing": the pair, whether anything still comes back
+                    // on it, and what the receiver reports say (A4D,
+                    // 2026-12-04: six minutes at 60 fps and a black page)
+                    let pair = peer
+                        .pair_kinds()
+                        .map_or_else(|| "none".to_owned(), |(ours, theirs)| format!("{ours}-{theirs}"));
                     ::log::warn!(
-                        "swoop: viewer {}: frames going out, no picture feedback for {} s",
+                        "swoop: viewer {}: frames going out, no picture feedback for {} s; pair {pair}, {received} datagrams from the viewer in {} s, {}",
                         v.id,
-                        silence.as_secs()
+                        silence.as_secs(),
+                        elapsed.as_secs(),
+                        stats.video_egress
                     );
                 }
             }
@@ -4147,7 +4169,7 @@ mod host {
                     let rung = v.governor.rung();
                     let window = std::mem::replace(&mut self.window, Window::new(now));
                     ::log::info!(
-                        "swoop: {fps} fps sent, {bitrate_kbps} kbps on the wire, target {target_kbps} kbps, rung {}fps/{}, {} cuts, {} gaps, governor {:?}; in {} s: {} keyframes forced, {} requested by viewers, {} pacer refusals, {} capture drops, longest turn {} ms, longest stdout write {} ms",
+                        "swoop: {fps} fps sent, {bitrate_kbps} kbps on the wire, target {target_kbps} kbps, rung {}fps/{}, {} cuts, {} gaps, governor {:?}; in {} s: {} keyframes forced, {} requested by viewers, {} asked by the page, {} pacer refusals, {} capture drops, longest turn {} ms, longest stdout write {} ms",
                         rung.fps,
                         rung.resolution.wire_name(),
                         stats.cuts,
@@ -4156,6 +4178,7 @@ mod host {
                         now.duration_since(window.since).as_secs(),
                         window.keyframes_forced,
                         window.keyframes_requested,
+                        window.keyframes_asked_by_page,
                         window.pacer_refusals,
                         self.capture_drops.swap(0, Ordering::Relaxed),
                         window.longest_turn.as_millis(),

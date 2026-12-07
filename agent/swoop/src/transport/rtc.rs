@@ -167,6 +167,15 @@ const MIN_POLL_WAIT: Duration = Duration::from_micros(200);
 /// input and it is held for the life of the peer.
 const MAX_TRACKED_RELAYS: usize = 32;
 
+/// How many of the viewer's candidates are remembered by kind, for naming the
+/// pair media goes out on. The oldest goes first: a restart's candidates are
+/// the ones the pair is chosen from.
+const MAX_TRACKED_REMOTES: usize = 32;
+
+/// How often str0m reports what the picture's RTP stream did, and what the
+/// viewer's receiver reports said about it.
+const EGRESS_STATS_INTERVAL: Duration = Duration::from_secs(1);
+
 // --------------------------------------------------------------- config ---
 
 /// Everything one viewer's peer needs to exist.
@@ -271,6 +280,9 @@ pub enum PeerEvent {
         dropped: u64,
         reason: String,
     },
+    /// The first IRAP this peer put on the wire: from here a viewer can
+    /// decode. Once per peer.
+    FirstKeyframe { bytes: usize, rtp_90k: u32 },
 }
 
 /// A permission or channel the relay dropped: the peer's address goes on
@@ -368,6 +380,71 @@ pub struct PeerStats {
     /// `audio-opus` feature, and 0 with it on a machine that has no render
     /// endpoint — the two are told apart by `status`, not by this.
     pub audio_packets_written: u64,
+    /// Datagrams from the viewer's side: on the socket from anyone but the
+    /// STUN and TURN servers, and relayed to us through the allocation.
+    pub datagrams_received: u64,
+    /// The picture's RTP stream as str0m last reported it.
+    pub video_egress: VideoEgress,
+}
+
+/// The picture's RTP stream once a second, from str0m's egress stats: what
+/// went out, what the viewer asked back, and what its receiver reports said.
+/// A viewer that shows nothing while this counts packets and its reports
+/// follow the sequence is receiving and not decoding; one whose reports stop
+/// is not receiving at all.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VideoEgress {
+    /// RTP packets sent, retransmissions included.
+    pub packets: u64,
+    pub plis: u64,
+    pub firs: u64,
+    pub nacks: u64,
+    /// Fraction lost in the receiver reports of the last interval, in
+    /// thousandths; `None` when none came in it.
+    pub loss_permille: Option<u16>,
+    pub rtt: Option<Duration>,
+    /// The highest sequence number and the cumulative loss the viewer's
+    /// last receiver report gave; `None` before its first.
+    pub receiver_max_seq: Option<u64>,
+    pub receiver_lost: Option<u64>,
+}
+
+impl VideoEgress {
+    fn from_stats(stats: &str0m::stats::MediaEgressStats) -> Self {
+        Self {
+            packets: stats.packets,
+            plis: stats.plis,
+            firs: stats.firs,
+            nacks: stats.nacks,
+            loss_permille: stats
+                .loss
+                .map(|fraction| (fraction.clamp(0.0, 1.0) * 1000.0).round() as u16),
+            rtt: stats.rtt,
+            receiver_max_seq: stats.remote.as_ref().map(|r| *r.maximum_sequence_number),
+            receiver_lost: stats.remote.as_ref().map(|r| r.packets_lost),
+        }
+    }
+}
+
+impl std::fmt::Display for VideoEgress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} rtp packets out, {} pli, {} fir, {} nack",
+            self.packets, self.plis, self.firs, self.nacks
+        )?;
+        match (self.receiver_max_seq, self.receiver_lost) {
+            (Some(seq), Some(lost)) => write!(f, ", receiver report at seq {seq} with {lost} lost")?,
+            _ => write!(f, ", no receiver report yet")?,
+        }
+        if let Some(loss) = self.loss_permille {
+            write!(f, ", {}.{}% lost lately", loss / 10, loss % 10)?;
+        }
+        if let Some(rtt) = self.rtt {
+            write!(f, ", rtt {} ms", rtt.as_millis())?;
+        }
+        Ok(())
+    }
 }
 
 // ------------------------------------------------------------ out queue ---
@@ -555,6 +632,9 @@ pub struct RtcPeer {
     /// of the pair classification below, `relay` and `sending_from` being the
     /// local half.
     remote_relays: Vec<SocketAddr>,
+    /// Every trickled viewer candidate's address and kind, newest last, for
+    /// [`pair_kinds`](RtcPeer::pair_kinds).
+    remote_kinds: VecDeque<(SocketAddr, &'static str)>,
     /// Where str0m last asked for a packet to go. See [`RtcPeer::on_send_addr`].
     sending_to: Option<SocketAddr>,
     /// The STUN binding that learns this socket's server-reflexive address.
@@ -616,6 +696,7 @@ impl RtcPeer {
         exts.set(EXT_ID_TWCC, Extension::TransportSequenceNumber);
 
         let mut builder = RtcConfig::new()
+            .set_stats_interval(Some(EGRESS_STATS_INTERVAL))
             .clear_codecs()
             .enable_h264(cfg.codec == Codec::H264)
             .enable_h265(cfg.codec == Codec::H265)
@@ -698,6 +779,7 @@ impl RtcPeer {
             channels: Vec::new(),
             closed_channels: Vec::new(),
             remote_relays: Vec::new(),
+            remote_kinds: VecDeque::new(),
             sending_to: None,
             stun,
             turn,
@@ -795,17 +877,28 @@ impl RtcPeer {
         let parsed = SdpOffer::from_sdp_string(offer).map_err(|e| anyhow!("parse offer: {e}"))?;
         // the candidates an offer carries go into str0m with it and never
         // through `add_remote_candidate`, so their relay permissions are
-        // asked for here
-        if let Some(turn) = self.turn.as_mut() {
-            for line in offer.lines() {
-                if let Some(candidate) = line.trim_end().strip_prefix("a=candidate:") {
-                    if let Some(parsed) = ice_policy::parse_candidate(candidate) {
-                        if let Ok(ip) = parsed.address.parse::<std::net::IpAddr>() {
-                            turn.permit(ip);
-                        }
-                    }
-                }
+        // asked for here, and their kinds noted
+        for line in offer.lines() {
+            let Some(parsed) = line
+                .trim_end()
+                .strip_prefix("a=candidate:")
+                .and_then(ice_policy::parse_candidate)
+            else {
+                continue;
+            };
+            let Ok(ip) = parsed.address.parse::<std::net::IpAddr>() else {
+                continue;
+            };
+            if let Some(turn) = self.turn.as_mut() {
+                turn.permit(ip);
             }
+            let kind = match parsed.kind {
+                ice_policy::CandidateKind::Host => "host",
+                ice_policy::CandidateKind::Srflx => "srflx",
+                ice_policy::CandidateKind::Prflx => "prflx",
+                ice_policy::CandidateKind::Relay => "relay",
+            };
+            self.note_remote(SocketAddr::new(ip, parsed.port), kind);
         }
         if self.stats.negotiations == 0 {
             let candidate = Candidate::host(self.local_addr, ice_policy::LOCAL_TRANSPORT)
@@ -859,6 +952,13 @@ impl RtcPeer {
         {
             self.remote_relays.push(parsed.addr());
         }
+        let kind = match parsed.kind() {
+            CandidateKind::Host => "host",
+            CandidateKind::ServerReflexive => "srflx",
+            CandidateKind::Relayed => "relay",
+            _ => "prflx",
+        };
+        self.note_remote(parsed.addr(), kind);
         // the relay drops anything for a peer it has no permission for, so
         // every address the viewer offers is permitted as it arrives, ahead
         // of the first check str0m sends it through the relay. queued until
@@ -884,6 +984,34 @@ impl RtcPeer {
         self.sending_to
             .is_some_and(|addr| self.remote_relays.contains(&addr))
             || (self.relay.is_some() && self.sending_from == self.relay)
+    }
+
+    /// The kinds of the pair media goes out on, ours and the viewer's, once
+    /// there is one: no addresses, so it can be logged. Ours is `relay` or
+    /// `host` (a server-reflexive candidate sends from the host socket); the
+    /// viewer's is the kind it trickled that address as, or `prflx` for one
+    /// str0m learned from a check and was never told about.
+    pub fn pair_kinds(&self) -> Option<(&'static str, &'static str)> {
+        let to = self.sending_to?;
+        let local = if self.relay.is_some() && self.sending_from == self.relay {
+            "relay"
+        } else {
+            "host"
+        };
+        let remote = self
+            .remote_kinds
+            .iter()
+            .rev()
+            .find(|(addr, _)| *addr == to)
+            .map_or("prflx", |(_, kind)| *kind);
+        Some((local, remote))
+    }
+
+    fn note_remote(&mut self, addr: SocketAddr, kind: &'static str) {
+        if self.remote_kinds.len() == MAX_TRACKED_REMOTES {
+            self.remote_kinds.pop_front();
+        }
+        self.remote_kinds.push_back((addr, kind));
     }
 
     /// One nominated-pair datagram's source and destination. A change of
@@ -1031,6 +1159,7 @@ impl RtcPeer {
             Ok((n, source)) if self.is_server(source) => self.on_server_datagram(n, source, events)?,
             Ok((n, source)) => match self.buf[..n].try_into() {
                 Ok(contents) => {
+                    self.stats.datagrams_received += 1;
                     self.rtc
                         .handle_input(Input::Receive(
                             Instant::now(),
@@ -1220,6 +1349,7 @@ impl RtcPeer {
                 let Some(destination) = *relay else {
                     return Ok(());
                 };
+                stats.datagrams_received += 1;
                 match payload.try_into() {
                     Ok(contents) => rtc
                         .handle_input(Input::Receive(
@@ -1456,6 +1586,9 @@ impl RtcPeer {
                     });
                 }
             }
+            Event::MediaEgressStats(egress) if Some(egress.mid) == self.mid => {
+                self.stats.video_egress = VideoEgress::from_stats(&egress);
+            }
             Event::KeyframeRequest(_) => {
                 self.gate.hole();
                 self.stats.keyframe_requests += 1;
@@ -1619,6 +1752,12 @@ impl VideoSink for RtcPeer {
 
         self.last_rtp_90k = Some(rtp as u32);
         self.stats.frames_written += 1;
+        if frame.is_irap && !self.gate.irap_sent {
+            self.pending_events.push_back(PeerEvent::FirstKeyframe {
+                bytes: frame.data.len(),
+                rtp_90k: rtp as u32,
+            });
+        }
         self.gate.written(frame.is_irap);
         Ok(())
     }
@@ -3016,6 +3155,181 @@ mod tests {
         );
         assert!(stats.datagrams_sent > 0);
         assert!(host.last_rtp_timestamp_90k().is_some());
+    }
+
+    /// A bare str0m viewer on loopback, driven by hand, that counts the
+    /// picture's media it receives.
+    struct LoopViewer {
+        rtc: Rtc,
+        socket: UdpSocket,
+        addr: SocketAddr,
+        buf: Vec<u8>,
+        connected: bool,
+        media: u64,
+    }
+
+    impl LoopViewer {
+        fn new() -> Self {
+            let socket = UdpSocket::bind("127.0.0.1:0").expect("bind viewer");
+            socket
+                .set_read_timeout(Some(Duration::from_millis(1)))
+                .expect("read timeout");
+            let addr = socket.local_addr().expect("viewer addr");
+            let mut exts = ExtensionMap::standard();
+            exts.set(EXT_ID_PLAYOUT_DELAY, Extension::PlayoutDelay);
+            exts.set(EXT_ID_TWCC, Extension::TransportSequenceNumber);
+            let mut rtc = RtcConfig::new()
+                .clear_codecs()
+                .enable_h264(true)
+                .set_extension_map(exts)
+                .build(Instant::now());
+            rtc.add_local_candidate(Candidate::host(addr, "udp").expect("viewer candidate"));
+            Self {
+                rtc,
+                socket,
+                addr,
+                buf: vec![0u8; RECV_BUF_BYTES],
+                connected: false,
+                media: 0,
+            }
+        }
+
+        /// The first offer, or an ICE restart, answered by `host`.
+        fn negotiate(&mut self, host: &mut RtcPeer, restart: bool) {
+            use str0m::media::{Direction, MediaKind};
+            let mut api = self.rtc.sdp_api();
+            if restart {
+                api.ice_restart(true);
+            } else {
+                api.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
+                api.add_channel("swoop-meta".to_string());
+            }
+            let (offer, pending) = api.apply().expect("the offer has changes");
+            let answer = host
+                .accept_offer(&offer.to_sdp_string())
+                .expect("the host answers");
+            self.rtc
+                .sdp_api()
+                .accept_answer(
+                    pending,
+                    str0m::change::SdpAnswer::from_sdp_string(&answer).expect("parse answer"),
+                )
+                .expect("the viewer applies the answer");
+        }
+
+        fn turn(&mut self) {
+            loop {
+                match self.rtc.poll_output().expect("viewer poll_output") {
+                    Output::Timeout(_) => break,
+                    Output::Transmit(t) => {
+                        let _ = self.socket.send_to(&t.contents, t.destination);
+                    }
+                    Output::Event(Event::Connected) => self.connected = true,
+                    Output::Event(Event::MediaData(_)) => self.media += 1,
+                    Output::Event(_) => {}
+                }
+            }
+            let input = match self.socket.recv_from(&mut self.buf) {
+                Ok((n, source)) => Input::Receive(
+                    Instant::now(),
+                    Receive {
+                        proto: Protocol::Udp,
+                        source,
+                        destination: self.addr,
+                        contents: self.buf[..n].try_into().expect("a datagram"),
+                    },
+                ),
+                Err(_) => Input::Timeout(Instant::now()),
+            };
+            self.rtc.handle_input(input).expect("viewer handle_input");
+        }
+    }
+
+    fn loopback_frame(frame_id: u64, is_irap: bool) -> EncodedFrame {
+        EncodedFrame {
+            data: vec![0u8; 4_000],
+            is_irap,
+            codec: Codec::H264,
+            width: 1280,
+            height: 720,
+            frame_id,
+            captured_qpc: (frame_id as i64) * 166_667,
+            encoded_qpc: (frame_id as i64) * 166_667,
+        }
+    }
+
+    /// Turns both ends for `run`, sending a frame every 16 ms once both are
+    /// up, a keyframe first; the host's events go into `ev`.
+    fn stream_for(host: &mut RtcPeer, viewer: &mut LoopViewer, run: Duration, ev: &mut Vec<PeerEvent>) {
+        let until = Instant::now() + run;
+        let mut next_frame_at = Instant::now();
+        while Instant::now() < until {
+            host.poll(Instant::now(), Duration::from_millis(1), ev)
+                .expect("host poll");
+            viewer.turn();
+            if host.state() == PeerState::Connected && viewer.connected && Instant::now() >= next_frame_at {
+                let id = host.stats().frames_written;
+                host.send(&loopback_frame(id, id == 0)).expect("write the frame");
+                next_frame_at = Instant::now() + Duration::from_millis(16);
+            }
+        }
+    }
+
+    /// What the "no picture feedback" warning says comes from here: the
+    /// picture's RTP counted once a second, the viewer's receiver reports
+    /// following it, datagrams coming back, the pair's kinds, and the first
+    /// keyframe said once. Loopback, about 2.5 s.
+    #[test]
+    fn a_streaming_peer_reports_its_egress_its_pair_and_its_first_keyframe() {
+        let mut host = RtcPeer::bind(loopback_config()).expect("bind host");
+        let mut viewer = LoopViewer::new();
+        viewer.negotiate(&mut host, false);
+        let mut ev = events();
+        stream_for(&mut host, &mut viewer, Duration::from_millis(2_500), &mut ev);
+
+        assert!(viewer.media > 0, "the viewer received no media");
+        let stats = host.stats();
+        assert!(stats.datagrams_received > 0);
+        assert!(stats.video_egress.packets > 0, "{:?}", stats.video_egress);
+        assert!(
+            stats.video_egress.receiver_max_seq.is_some(),
+            "no receiver report reached the host: {:?}",
+            stats.video_egress
+        );
+        // the viewer's candidate came inside its offer
+        assert_eq!(host.pair_kinds(), Some(("host", "host")));
+        let firsts: Vec<_> = ev
+            .iter()
+            .filter(|e| matches!(e, PeerEvent::FirstKeyframe { .. }))
+            .collect();
+        assert_eq!(firsts.len(), 1, "{firsts:?}");
+        assert!(stats.video_egress.to_string().contains("rtp packets out"));
+    }
+
+    /// The hung session of 2026-12-04 on A4D: a restart asked before the
+    /// first frame existed, then six minutes at 60 fps that the page never
+    /// showed. Here the restart lands before any frame and the picture still
+    /// reaches the viewer afterwards, so str0m's restart alone does not send
+    /// media somewhere the viewer is not. Loopback, about 3 s.
+    #[test]
+    fn media_reaches_the_viewer_after_a_restart_before_the_first_frame() {
+        let mut host = RtcPeer::bind(loopback_config()).expect("bind host");
+        let mut viewer = LoopViewer::new();
+        viewer.negotiate(&mut host, false);
+        let mut ev = events();
+        let until = Instant::now() + Duration::from_secs(2);
+        while !(host.state() == PeerState::Connected && viewer.connected) && Instant::now() < until {
+            host.poll(Instant::now(), Duration::from_millis(1), &mut ev)
+                .expect("host poll");
+            viewer.turn();
+        }
+        assert!(viewer.connected, "never connected");
+        assert_eq!(host.stats().frames_written, 0);
+
+        viewer.negotiate(&mut host, true);
+        stream_for(&mut host, &mut viewer, Duration::from_millis(1_500), &mut ev);
+        assert!(host.stats().frames_written > 0);
+        assert!(viewer.media > 0, "the picture never reached the viewer after the restart");
     }
 
     /// Audio arrives faster than the session polls: five 10 ms frames per
