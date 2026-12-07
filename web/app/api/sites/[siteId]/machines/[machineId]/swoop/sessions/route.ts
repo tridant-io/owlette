@@ -18,7 +18,7 @@
  * neither one failing withholds a session the caller is entitled to.
  */
 
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import {
   problem,
@@ -302,6 +302,11 @@ const coreHandler: SiteRouteHandler<SwoopRouteParams> = async (request, ctx, { p
       });
     }
 
+    // asked for now, beside the entry and its record: nothing it returns is
+    // handed over unless both land, and it never throws. it is the one slow
+    // call the answer needs.
+    const turnMint = measured(ctx.timing, 'turn', mintTurnCredentials({ siteId }));
+
     const now = Date.now();
     const viewerId = mintSwoopId();
     const viewer: SwoopSessionViewer = {
@@ -419,51 +424,55 @@ const coreHandler: SiteRouteHandler<SwoopRouteParams> = async (request, ctx, { p
     // one failing still leaves the other (plan.md D11). A join sends them too.
     // The agent returns at once for the sid it is running, and an agent that
     // restarted under the session, an update, has no streamer for the sid its
-    // viewers come back to until it is asked. The turn mint rides beside them:
-    // it never throws, and nothing waits on it but the response.
-    const [turn, [ring, queued]] = await measured(
-      ctx.timing,
-      'notify',
-      Promise.all([
-        mintTurnCredentials({ siteId }),
-        Promise.allSettled([
-          ringDoorbell({ siteId, machineId, sid }),
-          // the machine as read above, so the queue does not read it again
-          requestSwoopSession(
-            {
-              type: 'swoop_session_requested',
-              sid,
-              siteId,
-              machineId,
-              actor: ctx.actor,
-              auditActor: `user:${userId}`,
-              correlationId: ctx.correlationId,
-            },
-            { machineData },
-          ),
-        ]),
-      ]),
-    );
+    // viewers come back to until it is asked. Started only now, after the
+    // record and its audit, and never waited on: the page reads neither, and
+    // the agent refuses a sid that has ended or that it already served, so one
+    // landing late changes nothing (`_do_ensure` in agent/src/swoop_manager.py).
+    const notified = Promise.allSettled([
+      ringDoorbell({ siteId, machineId, sid }),
+      // the machine as read above, so the queue does not read it again
+      requestSwoopSession(
+        {
+          type: 'swoop_session_requested',
+          sid,
+          siteId,
+          machineId,
+          actor: ctx.actor,
+          auditActor: `user:${userId}`,
+          correlationId: ctx.correlationId,
+        },
+        { machineData },
+      ),
+    ]).then(([ring, queued]) => {
+      if (ring.status === 'fulfilled' && !ring.value.ok) {
+        logger.warn('[swoop/sessions] doorbell ring failed; falling back to the polled command', {
+          context: 'swoop/sessions',
+          data: { siteId, machineId, reason: ring.value.reason },
+        });
+      }
+      if (queued.status === 'rejected') {
+        logger.warn('[swoop/sessions] fallback command could not be queued', {
+          context: 'swoop/sessions',
+          data: {
+            siteId,
+            machineId,
+            err: queued.reason instanceof Error ? queued.reason.message : String(queued.reason),
+          },
+        });
+      }
+    });
+    try {
+      // keeps a serverless instance (vercel's waitUntil) alive until both settle
+      after(notified);
+    } catch {
+      // outside a request scope (a test) nothing ends the process early, and both are already running
+    }
+
+    const turn = await turnMint;
     if (!turn.ok) {
       logger.warn('[swoop/sessions] turn mint failed; offering stun only', {
         context: 'swoop/sessions',
         data: { siteId, machineId, reason: turn.reason },
-      });
-    }
-    if (ring.status === 'fulfilled' && !ring.value.ok) {
-      logger.warn('[swoop/sessions] doorbell ring failed; falling back to the polled command', {
-        context: 'swoop/sessions',
-        data: { siteId, machineId, reason: ring.value.reason },
-      });
-    }
-    if (queued.status === 'rejected') {
-      logger.warn('[swoop/sessions] fallback command could not be queued', {
-        context: 'swoop/sessions',
-        data: {
-          siteId,
-          machineId,
-          err: queued.reason instanceof Error ? queued.reason.message : String(queued.reason),
-        },
       });
     }
 

@@ -673,6 +673,82 @@ describe('POST swoop/sessions', () => {
     expect(res.status).toBe(201);
   });
 
+  /**
+   * the ring and the queued command are notifications the page never reads:
+   * the session record they name is written before either starts, and the
+   * agent refuses a sid that has ended or that it has served. the answer waits
+   * on neither.
+   */
+  describe('the notifications', () => {
+    /** a promise that settles only when told, and a POST raced against a second of waiting. */
+    const held = () => {
+      let release!: () => void;
+      const promise = new Promise<void>((resolve) => (release = resolve));
+      return { promise, release };
+    };
+    const answered = async (request: Promise<Response>) =>
+      Promise.race([request, new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 1000))]);
+
+    it('answers before the doorbell ring settles, having started it after the grant was recorded', async () => {
+      const ring = held();
+      mockRing.mockImplementation(async () => {
+        await ring.promise;
+        return { ok: true };
+      });
+
+      const res = await answered(
+        POST(createMockRequest(url(), { method: 'POST', body: { control: false, fp: FP } }), routeContext()),
+      );
+
+      expect(res).not.toBe('waiting');
+      expect((res as Response).status).toBe(201);
+      expect(mockRing).toHaveBeenCalledTimes(1);
+      const recorded = writeAuditEntryBlocking.mock.invocationCallOrder.at(-1)!;
+      expect(mockRing.mock.invocationCallOrder[0]).toBeGreaterThan(recorded);
+      ring.release();
+    });
+
+    it('answers before the queued command is written, having started that write too', async () => {
+      const write = held();
+      mocks.set.mockImplementation(async (payload: Record<string, unknown>) => {
+        if (Object.keys(payload).some((key) => key.startsWith('cmd_'))) await write.promise;
+      });
+
+      const res = await answered(
+        POST(createMockRequest(url(), { method: 'POST', body: { control: false, fp: FP } }), routeContext()),
+      );
+
+      expect(res).not.toBe('waiting');
+      expect((res as Response).status).toBe(201);
+      expect(queuedCommands('swoop_session_requested')).toHaveLength(1);
+      write.release();
+    });
+
+    it('asks for the relay credentials beside the entry and its record, not after them', async () => {
+      const res = await POST(
+        createMockRequest(url(), { method: 'POST', body: { control: false, fp: FP } }),
+        routeContext(),
+      );
+
+      expect(res.status).toBe(201);
+      const minted = jest.mocked(mintTurnCredentials).mock.invocationCallOrder[0];
+      const recorded = writeAuditEntryBlocking.mock.invocationCallOrder.at(-1)!;
+      expect(minted).toBeLessThan(recorded);
+    });
+
+    it('mints no relay credentials for a machine it refuses as offline', async () => {
+      staged.set(`sites/${SITE}/machines/${MACHINE}`, { online: false, lastHeartbeat: 0 });
+
+      const res = await POST(
+        createMockRequest(url(), { method: 'POST', body: { control: false, fp: FP } }),
+        routeContext(),
+      );
+
+      expect(res.status).toBe(409);
+      expect(mintTurnCredentials).not.toHaveBeenCalled();
+    });
+  });
+
   it('offers stun only when turn is not configured', async () => {
     const res = await POST(
       createMockRequest(url(), { method: 'POST', body: { control: false, fp: FP } }),
@@ -1522,7 +1598,10 @@ describe('POST swoop/sessions — Server-Timing', () => {
     );
 
     expect(res.status).toBe(201);
-    expect(phases(res)).toEqual([
+    const names = phases(res);
+    // the relay credentials are asked for beside `enter` and `audit`, so they land wherever they finish
+    expect(names.filter((name) => name === 'turn')).toHaveLength(1);
+    expect(names.filter((name) => name !== 'turn')).toEqual([
       'auth',
       'site',
       'ratelimit',
@@ -1531,7 +1610,6 @@ describe('POST swoop/sessions — Server-Timing', () => {
       'gate',
       'enter',
       'audit',
-      'notify',
       'total',
     ]);
   });
