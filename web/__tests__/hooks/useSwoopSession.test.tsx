@@ -962,9 +962,9 @@ describe('useSwoopSession — how a session ends', () => {
       await open();
       const firstPeer = wired.peer!;
 
-      act(() => firstPeer.onClosed!('timeout'));
       lease = leaseReply('second.jwt');
-      await advance(30_000);
+      act(() => swoop.reconnect());
+      await flush();
       expect(mints()).toHaveLength(2);
       expect(wired.peer).not.toBe(firstPeer);
       await dial();
@@ -972,6 +972,57 @@ describe('useSwoopSession — how a session ends', () => {
       expect(leaseAsks().map((ask) => ask.fp)).toEqual(['sha-256 01:01', 'sha-256 02:02']);
       expect(await present()).toBe('second.jwt');
       expect(leaseAsks()).toHaveLength(2);
+    });
+
+    /**
+     * the ask shares the create's per-minute budget, so a run the ladder
+     * started on its own leaves it to the create and asks when the channel
+     * opens, as it did before the ask moved to the grant.
+     */
+    describe('on a run the reconnect ladder started', () => {
+      /** the first run's path drops, and the ladder's next run gets as far as its grant. */
+      const ladderRun = async () => {
+        await open();
+        const firstPeer = wired.peer!;
+        act(() => firstPeer.onClosed!('timeout'));
+        await advance(30_000);
+        expect(mints()).toHaveLength(2);
+        expect(wired.peer).not.toBe(firstPeer);
+      };
+
+      it('is not asked for at the grant', async () => {
+        identities.fingerprints = ['sha-256 01:01', 'sha-256 02:02'];
+        await ladderRun();
+        await dial();
+        expect(leaseAsks().map((ask) => ask.fp)).toEqual(['sha-256 01:01']);
+      });
+
+      it('is asked for when swoop-control opens, for that run’s fingerprint', async () => {
+        identities.fingerprints = ['sha-256 01:01', 'sha-256 02:02'];
+        await ladderRun();
+        await dial();
+        lease = leaseReply('on-open.jwt');
+        expect(await present()).toBe('on-open.jwt');
+        expect(leaseAsks().map((ask) => ask.fp)).toEqual(['sha-256 01:01', 'sha-256 02:02']);
+      });
+
+      it('is asked for at the grant again on the operator’s reconnect after it', async () => {
+        identities.fingerprints = ['sha-256 01:01', 'sha-256 02:02', 'sha-256 03:03'];
+        await ladderRun();
+        act(() => swoop.reconnect());
+        await flush();
+        expect(mints()).toHaveLength(3);
+        expect(leaseAsks().map((ask) => ask.fp)).toEqual(['sha-256 01:01', 'sha-256 03:03']);
+      });
+    });
+
+    it('is asked for at the grant on the quality menu’s restart', async () => {
+      identities.fingerprints = ['sha-256 01:01', 'sha-256 02:02'];
+      await open();
+      act(() => wired.session!.restart());
+      await flush();
+      expect(mints()).toHaveLength(2);
+      expect(leaseAsks().map((ask) => ask.fp)).toEqual(['sha-256 01:01', 'sha-256 02:02']);
     });
 
     it('that failed falls back to asking when swoop-control opens, and says nothing until then', async () => {
@@ -1532,6 +1583,13 @@ describe('useSwoopSession — the step-up answer', () => {
     expect(mintBody(1).mfaProof).toEqual({ code: '123456' });
     expect(swoop.stepUp.required).toBe(false);
     expect(wired.session).not.toBeNull();
+  });
+
+  it('the run a proof rides on asks for its first lease at the grant', async () => {
+    await open();
+    mint = { status: 201, body: { data: GRANT } };
+    await answer({ code: '123456' });
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/lease'))).toHaveLength(1);
   });
 
   it('a window opened in the browser retries the create once, with no proof in it', async () => {

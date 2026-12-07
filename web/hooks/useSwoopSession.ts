@@ -24,9 +24,10 @@
  * - **the viewer token reaches the host as the first frame on
  *   `swoop-control`**, because the `offer` message has no field for it.
  *   `peer.ts` does that through `leaseToken`; §10's renewal is the same path.
- *   the host sends nothing until that first lease verifies, so it is asked
- *   for as soon as the peer connection exists and presented when the channel
- *   opens (`firstLease`); every other token comes from `mintViewerToken`.
+ *   the host sends nothing until that first lease verifies, so unless the
+ *   reconnect ladder started the run, it is asked for as soon as the peer
+ *   connection exists and presented when the channel opens (`firstLease`);
+ *   every other token comes from `mintViewerToken`.
  * - **a refused websocket upgrade is invisible here.** it arrives as close 1006
  *   with nothing in it, so "the room was full" and "the room is not the one you
  *   were given" are indistinguishable. every failure message below says what
@@ -432,6 +433,9 @@ export function useSwoopSession(
   // bumped whenever the ladder is cleared, so a record read still in flight
   // when the operator reconnects or ends cannot act on a run it no longer owns.
   const retryGenRef = useRef(0);
+  // the next run is the ladder's own, not the first or one somebody asked for;
+  // see `prefetchLease`. the run reads it once and clears it.
+  const automaticRef = useRef(false);
   // how the session before this one ended at the machine's hand, for the
   // reasons that stop the ladder only on the second in a row.
   const lastMachineFailureRef = useRef<string | null>(null);
@@ -504,8 +508,9 @@ export function useSwoopSession(
     setRetryAt(null);
   }, []);
 
-  const startNext = useCallback(() => {
+  const startNext = useCallback((automatic = false) => {
     clearRetry();
+    automaticRef.current = automatic;
     stoppedRef.current = false;
     proofRef.current = null;
     setError(null);
@@ -612,7 +617,7 @@ export function useSwoopSession(
               ? machineFailureCopy(reason)
               : null;
         if (reason === null || why === null) {
-          startNext();
+          startNext(true);
           return;
         }
         if (kicked) lastSidRef.current = null;
@@ -669,6 +674,8 @@ export function useSwoopSession(
   useEffect(() => clearRetry, [clearRetry]);
 
   useEffect(() => {
+    const automatic = automaticRef.current;
+    automaticRef.current = false;
     if (!siteId || !machineId) return;
     if (stoppedRef.current) return;
 
@@ -862,6 +869,9 @@ export function useSwoopSession(
 
     // asked for once per run, as soon as its peer connection exists. a failure
     // decides nothing here: `firstLease` asks again, and acts on that answer.
+    // the ask shares a per-minute budget with the create, so a run the ladder
+    // started on its own asks for no lease until `swoop-control` opens: on a
+    // bad network a fast ladder must not spend the budget its own creates need.
     const prefetchLease = (fp: string) => {
       prefetchedLease = {
         fp,
@@ -1250,7 +1260,7 @@ export function useSwoopSession(
         },
       });
 
-      prefetchLease(identity.fingerprint);
+      if (!automatic) prefetchLease(identity.fingerprint);
       await signaling.connect();
       if (disposed) return;
       await peer.start();
