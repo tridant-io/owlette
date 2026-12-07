@@ -238,7 +238,8 @@ str0m = { version = "=0.23.1", default-features = false, features = ["wincrypto-
 # injection, StationsAndDesktops for the secure desktop, DataExchange + Memory
 # for the clipboard and Graphics_Imaging (WIC) for its png compression both
 # ways, Media_Audio for the WASAPI loopback capture, LibraryLoader for the DLL
-# search path, Performance for QPC timestamps.
+# search path, Performance for QPC timestamps, Power for a session's hold on
+# the display.
 #
 # Com_StructuredStorage and Variant are not subsystems this crate calls: both
 # `IMMDevice::Activate` and `ActivateAudioInterfaceAsync` are generated behind
@@ -263,6 +264,7 @@ windows = { version = "=0.62.2", features = [
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Performance",
+    "Win32_System_Power",
     "Win32_System_Shutdown",
     "Win32_System_StationsAndDesktops",
     "Win32_System_Threading",

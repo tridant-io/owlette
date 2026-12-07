@@ -148,7 +148,10 @@
 //! (1920, 1080) -> (1920, 1080) hevc, 180 frames (1 irap, 3074722 bytes),
 //! 227 cpos, 28 cshape` — three seconds at 60 fps, **exactly one** IRAP
 //! (a second one means the startup rebuild came back), and a cursor stream
-//! that answers the pointer moves the test injects.
+//! that answers the pointer moves the test injects. An asleep display needs
+//! no waking first: the session wakes it, and while it runs an elevated
+//! `powercfg /requests` lists `owlette swoop session` under `DISPLAY` for the
+//! test binary, gone once it ends.
 //!
 //! On a Mac, run the same command with `CMAKE_POLICY_VERSION_MINIMUM=3.5` and
 //! `--no-default-features --features encode-videotoolbox,audio-opus`, from a
