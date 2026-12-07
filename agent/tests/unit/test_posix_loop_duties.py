@@ -261,6 +261,7 @@ def test_a_running_managed_process_never_launches_the_scout(
             'pid': child.pid,
             'time': datetime.datetime.now() - datetime.timedelta(hours=1),
         }},
+        relaunch_attempts={},
         launch_python_script_as_user=lambda script, args=None: launched.append(script),
         handle_unresponsive_process=lambda pid, process: None,
     )

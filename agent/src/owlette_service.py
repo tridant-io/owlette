@@ -85,6 +85,11 @@ TIME_TO_INIT = 60
 # executable) is started once a minute rather than every tick.
 QUICK_EXIT_SECONDS = 60
 
+# An hour up since its last launch gives a process its relaunch budget back.
+# The budget is for a crash loop; without a reset, crashes days apart spent it
+# too and the last one rebooted a machine that had run for days between them.
+STEADY_RUN_SECONDS = 3600
+
 # Marker the desktop app writes to tmp/app_states.json just before terminating a
 # PID for the operator. It has no Firebase client, so without this the service
 # would read the vanished PID as a `process_crash`; KILLED would silence the
@@ -4955,6 +4960,12 @@ class OwletteService:
                 # an adopted pid never passed through _record_launch.
                 osadapter.watch_exit(last_pid)
                 last_time = last_info.get('time')
+                if last_time and (self.current_time - last_time).total_seconds() >= STEADY_RUN_SECONDS:
+                    process_name = Util.get_process_name(process)
+                    if self.relaunch_attempts.pop(process_name, None) is not None:
+                        logging.info(
+                            f"'{process_name}' has run for an hour since its last launch "
+                            f"- its relaunch attempts start over")
                 time_to_init = _seconds(process.get('time_to_init') or TIME_TO_INIT, TIME_TO_INIT)
                 if last_time and (self.current_time - last_time).total_seconds() < time_to_init:
                     shared_utils.update_process_status_in_json(last_pid, 'LAUNCHING', self.firebase_client, process_id=process_list_id)

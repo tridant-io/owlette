@@ -217,6 +217,7 @@ def test_an_adopted_process_is_watched_on_the_first_tick_that_sees_it(
         first_start=False,
         current_time=now,
         last_started={'kiosk': {'pid': os.getpid(), 'time': now - _AN_HOUR}},
+        relaunch_attempts={},
         firebase_client=None,
         launch_python_script_as_user=lambda *args: None,
         handle_unresponsive_process=lambda pid, process: None,

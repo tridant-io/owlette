@@ -324,7 +324,7 @@ describe('summarizeDigest (repeats collapse into one line)', () => {
     const states = new Map(rows.map((r) => [`site-a/${r.machineId}`, down] as const));
     const s = summarize(rows, states);
     expect(s.offlineNow).toHaveLength(25);
-    expect(s.moreOffline).toBe(5);
+    expect([s.offlineCount, s.asleepCount]).toEqual([30, 0]);
   });
 
   it('caps the lines of one machine, and takes tighter caps when asked', () => {
@@ -375,6 +375,24 @@ describe('buildAlertDigestEmail', () => {
     expect(build({ mode: 'immediate' }).subject).toMatch(/^owlette alert digest · /);
   });
 
+  it('counts what is offline and what is asleep apart, past the cap included', () => {
+    const asleep: DigestMachineState = { online: true, asleep: true, lastHeartbeatMs: now, asleepSinceMs: now - 3_600_000 };
+    const down: DigestMachineState = { online: false, asleep: false, lastHeartbeatMs: now - 3_600_000, asleepSinceMs: 0 };
+    const rows = Array.from({ length: 30 }, (_, i) => row(`m${i}`, { machineId: `kiosk-${i}` }));
+    const { subject, html } = build({
+      summary: summarizeDigest({
+        rows,
+        states: new Map(rows.map((r, i) => [`site-a/${r.machineId}`, i === 0 ? asleep : down] as const)),
+        siteLabels: new Map(),
+        timezone: 'UTC',
+        now,
+      }),
+    });
+    expect(subject).toBe('owlette daily digest · 29 machines offline now · 30 events in 1 site');
+    expect(html).toContain('offline now (29) · asleep now (1)');
+    expect(html).toContain('and 5 more machines');
+  });
+
   it('names the zone and links manage alerts, the dashboard and the unsubscribe page', () => {
     const { html } = build();
     // a zone id and UTC keep their case: identifiers and acronyms are not lowercased
@@ -393,7 +411,7 @@ describe('buildAlertDigestEmail', () => {
   });
 
   it('says how many more machines are offline than it lists', () => {
-    const { html } = build({ summary: { ...summary, moreOffline: 7 } });
+    const { html } = build({ summary: { ...summary, offlineCount: summary.offlineCount + 7 } });
     expect(html).toContain('and 7 more machines');
   });
 
