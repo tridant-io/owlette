@@ -22,6 +22,10 @@ All notable changes to owlette are documented here. The format is based on [Keep
 - passkey setup no longer offers to skip your backup codes.
 - swoop no longer sits on "connecting" when the machine is sending but no picture shows: it reconnects on its own. [more](https://owlette.app/docs/dashboard/swoop#when-the-picture-freezes)
 - swoop's picture arrives sooner when you first connect to a machine.
+- the alert digest counts every offline machine in its subject, past the first 25 too, and its list says how many are offline and how many asleep.
+- on Windows, swoop wakes an asleep display and keeps it on while someone is connected, so the picture no longer waits for something else to wake it. [more](https://owlette.app/docs/dashboard/swoop#agent-versions)
+- a process that runs for an hour gets its relaunch attempts back, so crashes days apart no longer add up to a machine restart. [more](https://owlette.app/docs/agent/process-monitoring#relaunch-limits)
+- swoop opens sooner, most of all when your access is view only.
 - swoop finds its relay on networks where the relay's usual port goes unanswered, and asks again later when none answers, so a machine behind a strict router stays reachable.
 - swoop connects about a second sooner when you view a machine from another network.
 

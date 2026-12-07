@@ -47,6 +47,8 @@ interface SetCall {
 
 interface FakeDb {
   setCalls: SetCall[];
+  /** reads of the machine document. */
+  readonly machineReads: number;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   db: any;
 }
@@ -56,6 +58,7 @@ const live = () => ({ online: true, lastHeartbeat: Timestamp.now() });
 
 function buildFakeDb(machineData: Record<string, unknown> | null = live()): FakeDb {
   const setCalls: SetCall[] = [];
+  let machineReads = 0;
 
   function makeDocRef(docPath: string): unknown {
     return {
@@ -67,6 +70,7 @@ function buildFakeDb(machineData: Record<string, unknown> | null = live()): Fake
           docPath.includes('/machines/') &&
           !docPath.includes('/commands/')
         ) {
+          machineReads += 1;
           if (machineData === null) return { exists: false, data: () => undefined };
           return { exists: true, data: () => machineData };
         }
@@ -82,7 +86,13 @@ function buildFakeDb(machineData: Record<string, unknown> | null = live()): Fake
     return { doc: (id: string) => makeDocRef(`${colPath}/${id}`) };
   }
 
-  return { setCalls, db: { collection: (name: string) => makeCollectionRef(name) } };
+  return {
+    setCalls,
+    get machineReads() {
+      return machineReads;
+    },
+    db: { collection: (name: string) => makeCollectionRef(name) },
+  };
 }
 
 const SITE = 'site-alpha';
@@ -433,6 +443,24 @@ describe('requestSwoopSession — machine doc gating', () => {
       code: 'machine_offline',
     });
     expect(fake.setCalls).toHaveLength(0);
+  });
+
+  describe('with the machine document the caller already read', () => {
+    it('queues on it without reading the machine again', async () => {
+      const fake = buildFakeDb();
+      await requestSwoopSession(inputFor(), { db: fake.db, machineData: live() });
+      expect(writtenEntry(fake).type).toBe('swoop_session_requested');
+      expect(fake.machineReads).toBe(0);
+    });
+
+    it('still refuses on it when it says the machine is offline', async () => {
+      const fake = buildFakeDb();
+      await expect(
+        requestSwoopSession(inputFor(), { db: fake.db, machineData: { online: false } }),
+      ).rejects.toMatchObject({ status: 409, code: 'machine_offline' });
+      expect(fake.setCalls).toHaveLength(0);
+      expect(fake.machineReads).toBe(0);
+    });
   });
 });
 

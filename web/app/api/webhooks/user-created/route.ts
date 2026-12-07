@@ -73,7 +73,7 @@ export async function POST(request: NextRequest) {
     const adminEmailResult = await resendClient.emails.send({
       from: FROM_EMAIL,
       to: ADMIN_EMAIL,
-      subject: `[${ENV_LABEL}] new owlette user signup`,
+      subject: 'new owlette user signup',
       html: wrapEmailLayout(adminContent),
     });
 

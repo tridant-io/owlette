@@ -19,7 +19,8 @@
  *      is off.
  *   6. capability — skipped when `capability_enforcement === false`, EXCEPT for
  *      BYPASS_EXEMPT_CAPABILITIES; bypass recorded in the audit row so the
- *      trail survives the kill switch.
+ *      trail survives the kill switch. a route's `fallbackCapability` stands
+ *      in when it is the only one held, and the steps after this name it.
  *   7. rate limit — skipped when `rate_limit_enforcement === false`, logged
  *      the same way.
  *   8. plan lockout — writes (POST/PUT/PATCH) whose capability is in
@@ -97,12 +98,14 @@ import {
   entitled,
   PLAN_REQUIRED_DETAIL,
   resolveSitePlan,
+  type Plan,
   type PlanFlag,
 } from '@/lib/plan.server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import logger from '@/lib/logger';
 import { isMachineDocumentId, MACHINE_DOCUMENT_ID_RULE } from '@/lib/machineAccess';
 import { emitSecurityBoundaryMetric } from '@/lib/securityBoundaryMetrics.server';
+import { measured, ServerTiming } from '@/lib/serverTiming';
 
 /** Source of `siteId`. `'body'` is deliberately absent — using it won't compile. */
 export type SiteIdSource = 'path' | 'query';
@@ -171,6 +174,10 @@ export interface SiteHandlerContext {
   correlationId: string;
   auth: ResolvedAuth;
   scopeCheck: ScopeCheckResult;
+  /** the site's plan, when the plan lockout resolved it for this request: reuse it rather than read it again. */
+  plan?: Plan;
+  /** the request's phase timings, on a route that sets `serverTiming`. */
+  timing?: ServerTiming;
 }
 
 export interface PlatformHandlerContext {
@@ -182,6 +189,16 @@ export interface PlatformHandlerContext {
 
 export interface SiteHandlerOptions {
   capability: Capability;
+  /**
+   * a lesser capability a caller who lacks `capability` may run under instead.
+   * every step after the capability check (rate limit, plan, the allow and
+   * error audits) then names this one, and the allow row says `asked:
+   * <capability>`; the handler tells which by asking `hasCapability` itself.
+   * checked only where the capability step runs, so the kill switch never
+   * widens it. only swoop's session route sets it: a control ask from someone
+   * who may only watch is answered with a watch session in the same request.
+   */
+  fallbackCapability?: Capability;
   siteIdParam: SiteIdSource;
   /** Audit `target.kind`, default `'site'`; pass the nested kind where it applies. */
   targetKind?: AuditTargetKind;
@@ -242,6 +259,13 @@ export interface SiteHandlerOptions {
    * token; killing or kicking a swoop session.
    */
   admitsNonMembers?: boolean;
+  /**
+   * answer with a `Server-Timing` header, refusals included: `auth`, `site`,
+   * `ratelimit`, `plan` and `allowaudit` as they ran, the handler's own phases
+   * (`ctx.timing`) and `total`. only swoop's session route sets it, to measure
+   * where its time goes from a real browser.
+   */
+  serverTiming?: boolean;
 }
 
 export interface PlatformHandlerOptions {
@@ -545,9 +569,10 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
   options: SiteHandlerOptions,
 ) {
   return function wrap(handler: SiteRouteHandler<TParams>) {
-    return async function authorizedRoute(
+    async function runRoute(
       request: NextRequest,
-      routeContext?: { params: Promise<TParams> },
+      routeContext: { params: Promise<TParams> } | undefined,
+      timing: ServerTiming | undefined,
     ): Promise<NextResponse> {
       const correlationId = generateCorrelationId();
       let actor: UserActor | null = null;
@@ -569,7 +594,7 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
       // 1. Resolve auth.
       let auth: ResolvedAuth;
       try {
-        auth = await resolveAuth(request);
+        auth = await measured(timing, 'auth', resolveAuth(request));
       } catch (err) {
         if (err instanceof ApiAuthError) return authErrorToResponse(err);
         throw err;
@@ -653,7 +678,7 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
       // is what lets the parity matrix stay green across this extraction.
       let outcome: SiteAccessOutcome;
       try {
-        outcome = await resolveSiteAccess(auth.userId, siteId);
+        outcome = await measured(timing, 'site', resolveSiteAccess(auth.userId, siteId));
       } catch (err) {
         logger.error('[authorizedSiteHandler] failed to resolve site access', {
           context: 'authorizedHandler',
@@ -787,6 +812,9 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
       const capabilityExempt = BYPASS_EXEMPT_CAPABILITIES.has(options.capability);
       const enforcementBypassed: 'capability' | 'rate_limit' | undefined =
         !config.capability_enforcement && !capabilityExempt ? 'capability' : undefined;
+      // the capability this request runs under from here on: `capability`, or
+      // the route's fallback when only that one is held.
+      let capability = options.capability;
       if (config.capability_enforcement || capabilityExempt) {
         // No ownership short-circuit. It existed because self-serve owners are
         // created with global role `member` (lib/actions/bootstrapUser.server.ts),
@@ -794,8 +822,11 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
         // site. The matrix is keyed on per-site standing now, and `owner` is a
         // row in it — so ownership is granted by the matrix rather than routed
         // around it, and `sites/{siteId}.owner` is no longer read here at all.
-        const ok = hasCapability(actor as Actor, options.capability, siteId, routeMachineId ?? undefined);
-        if (!ok) {
+        const holds = (c: Capability) => hasCapability(actor as Actor, c, siteId, routeMachineId ?? undefined);
+        if (!holds(options.capability) && options.fallbackCapability && holds(options.fallbackCapability)) {
+          capability = options.fallbackCapability;
+        }
+        if (!holds(capability)) {
           denyAudit(siteId, {
             correlationId,
             actor,
@@ -813,13 +844,13 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
       let rateLimitBypassed = false;
       let rateLimitResult: RateLimitResult | null = null;
       if (config.rate_limit_enforcement) {
-        const rl = await checkRateLimit(actor as Actor, options.capability, siteId);
+        const rl = await measured(timing, 'ratelimit', checkRateLimit(actor as Actor, capability, siteId));
         rateLimitResult = rl;
         if (!rl.ok) {
           denyAudit(siteId, {
             correlationId,
             actor,
-            capability: options.capability,
+            capability,
             target: { kind: targetKind, id: targetId } as AuditTarget,
             outcome: 'deny',
             denyReason: 'rate_limited',
@@ -845,20 +876,22 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
       const capabilityPlanKey =
         options.planExempt || !PLAN_GATED_METHODS.has(request.method.toUpperCase())
           ? undefined
-          : PLAN_GATED_CAPABILITIES.get(options.capability);
+          : PLAN_GATED_CAPABILITIES.get(capability);
       const planKeys: PlanFlag[] = [
         ...(auth.keyContext ? (['owlette.api_keys'] as const) : []),
         ...(capabilityPlanKey ? [capabilityPlanKey] : []),
       ];
+      let plan: Plan | undefined;
       if (planKeys.length > 0) {
         // site data in hand, so the owner costs no read and enforcement off costs none at all.
-        const plan = await resolveSitePlan(siteId, outcome.facts.siteData);
-        const missing = planKeys.find((key) => !entitled(plan, key));
+        const resolved = await measured(timing, 'plan', resolveSitePlan(siteId, outcome.facts.siteData));
+        plan = resolved;
+        const missing = planKeys.find((key) => !entitled(resolved, key));
         if (missing) {
           denyAudit(siteId, {
             correlationId,
             actor,
-            capability: options.capability,
+            capability,
             target: { kind: targetKind, id: targetId } as AuditTarget,
             outcome: 'deny',
             denyReason: 'plan_locked',
@@ -872,17 +905,19 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
       const bypassMeta: Record<string, unknown> = { route: request.nextUrl.pathname, method: request.method };
       if (enforcementBypassed) bypassMeta.enforcement_bypassed = enforcementBypassed;
       else if (rateLimitBypassed) bypassMeta.enforcement_bypassed = 'rate_limit';
+      // let in on the fallback: the row says what was asked beside what was held
+      if (capability !== options.capability) bypassMeta.asked = options.capability;
 
       try {
-        await writeAuditEntryBlocking(siteId, {
+        await measured(timing, 'allowaudit', writeAuditEntryBlocking(siteId, {
           correlationId,
           actor,
-          capability: options.capability,
+          capability,
           target: { kind: targetKind, id: targetId } as AuditTarget,
           outcome: 'allow',
           metadata: bypassMeta,
           enforcementBypassed: Boolean(enforcementBypassed) || rateLimitBypassed,
-        });
+        }));
       } catch (err) {
         logger.error('[authorizedSiteHandler] allow-audit write failed; refusing handler', {
           context: 'authorizedHandler',
@@ -897,7 +932,7 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
 
       // 11. Invoke handler.
       try {
-        const ctx: SiteHandlerContext = { actor, siteId, correlationId, auth, scopeCheck };
+        const ctx: SiteHandlerContext = { actor, siteId, correlationId, auth, scopeCheck, plan, timing };
         const response = await handler(request, ctx, { params: routeParamsPromise as Promise<TParams> });
         if (rateLimitResult) {
           Object.entries(headersForRateLimit(rateLimitResult)).forEach(([key, value]) => {
@@ -910,7 +945,7 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
         denyAudit(siteId, {
           correlationId,
           actor,
-          capability: options.capability,
+          capability,
           target: { kind: targetKind, id: targetId } as AuditTarget,
           outcome: 'error',
           errorCode: err instanceof Error ? err.name : 'handler_error',
@@ -918,6 +953,18 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
         });
         throw err;
       }
+    }
+
+    return async function authorizedRoute(
+      request: NextRequest,
+      routeContext?: { params: Promise<TParams> },
+    ): Promise<NextResponse> {
+      if (!options.serverTiming) return runRoute(request, routeContext, undefined);
+      // refusals carry it too: where a refused request spent its time is half the point
+      const timing = new ServerTiming();
+      const response = await runRoute(request, routeContext, timing);
+      response.headers.set('Server-Timing', timing.header());
+      return response;
     };
   };
 }

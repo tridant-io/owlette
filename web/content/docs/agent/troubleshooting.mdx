@@ -198,7 +198,7 @@ if pairing fails, check `pairing_debug.log` in the data root's `logs/` folder: i
 **check**:
 
 1. `launch_mode` is `always`, or `scheduled` with the current time inside a configured schedule window.
-2. whether the `relaunch_attempts` limit has been reached. the counter resets on a manual restart.
+2. whether the `relaunch_attempts` limit has been reached. the counter resets on a manual restart, and after the process has run for an hour.
 3. the `exe_path` exists and is correct.
 4. `service.log` for launch errors.
 5. `time_delay` and `time_to_init`, if restarts are delayed after a failure.

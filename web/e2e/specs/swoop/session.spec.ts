@@ -621,10 +621,16 @@ test.describe('swoop mode', () => {
     expect((await ended).status()).toBe(200);
   });
 
-  test('an admin held to watch gets view only, with no ceremony', async ({ page }) => {
+  test('an admin held to watch gets view only in one ask, with no ceremony', async ({ page }) => {
     // the sign-in is dated back, so a dialog would mean the control ask got as far as the step-up
     await signIn(page, heldAdmin, heldAdminSecret);
     const seen = recordSwoopResponses(page);
+    const asks: Array<{ control: unknown; status: number }> = [];
+    page.on('response', (r) => {
+      if (r.request().method() === 'POST' && r.url().endsWith(`/machines/${MODE_VIEW_ID}/swoop/sessions`)) {
+        asks.push({ control: (r.request().postDataJSON() as { control?: unknown } | null)?.control, status: r.status() });
+      }
+    });
     const minted = page.waitForResponse(
       (r) =>
         r.url().endsWith(`/machines/${MODE_VIEW_ID}/swoop/sessions`) &&
@@ -637,6 +643,8 @@ test.describe('swoop mode', () => {
     expect(mintResponse, `swoop responses seen: ${seen.join(' | ')}`).not.toBeNull();
     const grant = ((await mintResponse!.json()) as { data: { sid: string; ctl: boolean } }).data;
     expect(grant.ctl).toBe(false);
+    // the page asks for control and the api answers with the watch: no 403 first, no second ask
+    expect(asks, `swoop responses seen: ${seen.join(' | ')}`).toEqual([{ control: true, status: 201 }]);
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page.getByText(/view only/i)).toBeVisible();
 
@@ -661,7 +669,7 @@ test.describe('swoop mode', () => {
 
     // the retry ladder's first rungs fall inside this wait, so a refusal that was not final would have asked again
     await page.waitForTimeout(5_000);
-    expect(asksForControl, `swoop responses seen: ${seen.join(' | ')}`).toEqual([true, false]);
+    expect(asksForControl, `swoop responses seen: ${seen.join(' | ')}`).toEqual([true]);
     await expect(page.getByText(/reconnecting in/)).toHaveCount(0);
   });
 });
