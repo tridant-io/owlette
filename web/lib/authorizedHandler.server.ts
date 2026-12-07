@@ -19,7 +19,8 @@
  *      is off.
  *   6. capability — skipped when `capability_enforcement === false`, EXCEPT for
  *      BYPASS_EXEMPT_CAPABILITIES; bypass recorded in the audit row so the
- *      trail survives the kill switch.
+ *      trail survives the kill switch. a route's `fallbackCapability` stands
+ *      in when it is the only one held, and the steps after this name it.
  *   7. rate limit — skipped when `rate_limit_enforcement === false`, logged
  *      the same way.
  *   8. plan lockout — writes (POST/PUT/PATCH) whose capability is in
@@ -182,6 +183,16 @@ export interface PlatformHandlerContext {
 
 export interface SiteHandlerOptions {
   capability: Capability;
+  /**
+   * a lesser capability a caller who lacks `capability` may run under instead.
+   * every step after the capability check (rate limit, plan, the allow and
+   * error audits) then names this one, and the allow row says `asked:
+   * <capability>`; the handler tells which by asking `hasCapability` itself.
+   * checked only where the capability step runs, so the kill switch never
+   * widens it. only swoop's session route sets it: a control ask from someone
+   * who may only watch is answered with a watch session in the same request.
+   */
+  fallbackCapability?: Capability;
   siteIdParam: SiteIdSource;
   /** Audit `target.kind`, default `'site'`; pass the nested kind where it applies. */
   targetKind?: AuditTargetKind;
@@ -787,6 +798,9 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
       const capabilityExempt = BYPASS_EXEMPT_CAPABILITIES.has(options.capability);
       const enforcementBypassed: 'capability' | 'rate_limit' | undefined =
         !config.capability_enforcement && !capabilityExempt ? 'capability' : undefined;
+      // the capability this request runs under from here on: `capability`, or
+      // the route's fallback when only that one is held.
+      let capability = options.capability;
       if (config.capability_enforcement || capabilityExempt) {
         // No ownership short-circuit. It existed because self-serve owners are
         // created with global role `member` (lib/actions/bootstrapUser.server.ts),
@@ -794,8 +808,11 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
         // site. The matrix is keyed on per-site standing now, and `owner` is a
         // row in it — so ownership is granted by the matrix rather than routed
         // around it, and `sites/{siteId}.owner` is no longer read here at all.
-        const ok = hasCapability(actor as Actor, options.capability, siteId, routeMachineId ?? undefined);
-        if (!ok) {
+        const holds = (c: Capability) => hasCapability(actor as Actor, c, siteId, routeMachineId ?? undefined);
+        if (!holds(options.capability) && options.fallbackCapability && holds(options.fallbackCapability)) {
+          capability = options.fallbackCapability;
+        }
+        if (!holds(capability)) {
           denyAudit(siteId, {
             correlationId,
             actor,
@@ -813,13 +830,13 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
       let rateLimitBypassed = false;
       let rateLimitResult: RateLimitResult | null = null;
       if (config.rate_limit_enforcement) {
-        const rl = await checkRateLimit(actor as Actor, options.capability, siteId);
+        const rl = await checkRateLimit(actor as Actor, capability, siteId);
         rateLimitResult = rl;
         if (!rl.ok) {
           denyAudit(siteId, {
             correlationId,
             actor,
-            capability: options.capability,
+            capability,
             target: { kind: targetKind, id: targetId } as AuditTarget,
             outcome: 'deny',
             denyReason: 'rate_limited',
@@ -845,7 +862,7 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
       const capabilityPlanKey =
         options.planExempt || !PLAN_GATED_METHODS.has(request.method.toUpperCase())
           ? undefined
-          : PLAN_GATED_CAPABILITIES.get(options.capability);
+          : PLAN_GATED_CAPABILITIES.get(capability);
       const planKeys: PlanFlag[] = [
         ...(auth.keyContext ? (['owlette.api_keys'] as const) : []),
         ...(capabilityPlanKey ? [capabilityPlanKey] : []),
@@ -858,7 +875,7 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
           denyAudit(siteId, {
             correlationId,
             actor,
-            capability: options.capability,
+            capability,
             target: { kind: targetKind, id: targetId } as AuditTarget,
             outcome: 'deny',
             denyReason: 'plan_locked',
@@ -872,12 +889,14 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
       const bypassMeta: Record<string, unknown> = { route: request.nextUrl.pathname, method: request.method };
       if (enforcementBypassed) bypassMeta.enforcement_bypassed = enforcementBypassed;
       else if (rateLimitBypassed) bypassMeta.enforcement_bypassed = 'rate_limit';
+      // let in on the fallback: the row says what was asked beside what was held
+      if (capability !== options.capability) bypassMeta.asked = options.capability;
 
       try {
         await writeAuditEntryBlocking(siteId, {
           correlationId,
           actor,
-          capability: options.capability,
+          capability,
           target: { kind: targetKind, id: targetId } as AuditTarget,
           outcome: 'allow',
           metadata: bypassMeta,
@@ -910,7 +929,7 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
         denyAudit(siteId, {
           correlationId,
           actor,
-          capability: options.capability,
+          capability,
           target: { kind: targetKind, id: targetId } as AuditTarget,
           outcome: 'error',
           errorCode: err instanceof Error ? err.name : 'handler_error',

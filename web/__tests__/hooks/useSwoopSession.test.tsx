@@ -175,8 +175,8 @@ interface Reply {
   body?: unknown;
 }
 
-/** the create's answer, or one per ask: control first, then the watch it steps down to. */
-let mint: Reply | ((ask: { control?: unknown }) => Reply);
+/** the create's answer. */
+let mint: Reply;
 let lease: Reply;
 /** the session record, read when a retry is due. */
 let record: Reply;
@@ -189,9 +189,7 @@ const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
         ? lease
         : url === `${SESSIONS}/${GRANT.sid}`
           ? record
-          : typeof mint === 'function'
-            ? mint(JSON.parse(String(init?.body ?? '{}')) as { control?: unknown })
-            : mint;
+          : mint;
   return { ok: reply.status < 400, status: reply.status, json: async () => reply.body ?? {} } as Response;
 });
 
@@ -453,7 +451,6 @@ describe('useSwoopSession — how a session ends', () => {
   describe('a revocation of this user', () => {
     /** the asks this page made, control or watch, in order. */
     const asks = () => mints().map(([, init]) => (JSON.parse(String(init?.body)) as { control?: unknown }).control);
-    const CAPABILITY_REFUSAL: Reply = { status: 403, body: { code: 'forbidden', detail: 'capability not granted' } };
 
     it.each([
       ['the record names this user', ended('revoked', 'user-me')],
@@ -486,11 +483,10 @@ describe('useSwoopSession — how a session ends', () => {
       act(() => wired.peer!.onClosed!('kill'));
       await flush();
 
-      mint = (ask) =>
-        ask.control === true ? CAPABILITY_REFUSAL : { status: 201, body: { data: { ...GRANT, sid: 'sid-2', ctl: false } } };
+      // the api answers their control ask with the watch they still hold
+      mint = { status: 201, body: { data: { ...GRANT, sid: 'sid-2', ctl: false } } };
       await advance(30_000);
-      // the control ask is refused for the capability they lost, and the watch ask follows at once
-      expect(asks()).toEqual([true, true, false]);
+      expect(asks()).toEqual([true, true]);
       expect(swoop.state).toBe('connecting');
       expect(swoop.error).toBeNull();
       expect(swoop.refusal).toBeNull();
@@ -503,12 +499,9 @@ describe('useSwoopSession — how a session ends', () => {
       act(() => wired.peer!.onClosed!('kill'));
       await flush();
 
-      mint = (ask) =>
-        ask.control === true
-          ? CAPABILITY_REFUSAL
-          : { status: 403, body: { code: 'members_may_not_watch', detail: 'this site does not let members watch.' } };
+      mint = { status: 403, body: { code: 'members_may_not_watch', detail: 'this site does not let members watch.' } };
       await advance(30_000);
-      expect(asks()).toEqual([true, true, false]);
+      expect(asks()).toEqual([true, true]);
       expect(swoop.state).toBe('error');
       expect(swoop.error).toBe('your access to this machine was removed.');
     });
@@ -804,34 +797,41 @@ describe('useSwoopSession — how a session ends', () => {
     expect(mints()).toHaveLength(1);
   });
 
-  describe('a person with no swoop', () => {
-    /** what each session POST asked for: control first, then the watch ask it steps down to. */
+  describe('one ask', () => {
+    /** what each session POST asked for. */
     const asks = () => mints().map(([, init]) => (JSON.parse(String(init?.body)) as { control: boolean }).control);
 
-    it('is refused on the control ask and then the watch ask, and the viewer stops there', async () => {
+    it('someone who may only watch asks once, and takes the watch session the api answers with', async () => {
+      mint = { status: 201, body: { data: { ...GRANT, ctl: false } } };
+      await open();
+      expect(asks()).toEqual([true]);
+      expect(swoop.state).toBe('connecting');
+      expect(swoop.refusal).toBeNull();
+    });
+
+    it('a person with no swoop is refused on that ask, and the viewer stops there', async () => {
       mint = { status: 403, body: { code: 'capability_missing', detail: 'capability not granted' } };
       await open();
-      expect(asks()).toEqual([true, false]);
+      expect(asks()).toEqual([true]);
       expect(swoop.state).toBe('error');
       expect(swoop.refusal).toBe('capability_missing');
       expect(swoop.retryIn).toBeNull();
 
       await advance(60_000);
-      expect(mints()).toHaveLength(2);
+      expect(mints()).toHaveLength(1);
     });
 
-    it('a watch ask refused with no code is still retried on the ladder', async () => {
-      // the same sentence without the api's code: the control ask still steps down on it
+    it('an ask refused with no code is retried on the ladder, as the same ask', async () => {
       mint = { status: 403, body: { detail: 'capability not granted' } };
       await open();
-      expect(asks()).toEqual([true, false]);
+      expect(asks()).toEqual([true]);
       expect(swoop.state).toBe('error');
       expect(swoop.refusal).toBeNull();
       expect(swoop.retryIn).not.toBeNull();
 
       mint = { status: 201, body: { data: GRANT } };
       await advance(30_000);
-      expect(mints()).toHaveLength(3);
+      expect(asks()).toEqual([true, true]);
       expect(wired.session).not.toBeNull();
     });
   });

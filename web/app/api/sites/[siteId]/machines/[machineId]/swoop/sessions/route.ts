@@ -29,7 +29,7 @@ import {
 import { applyAuthDeprecations, readAndParseJsonBody } from '@/app/api/_shared';
 import { ApiAuthError } from '@/lib/apiAuth.server';
 import { authorizedSiteHandler, type SiteRouteHandler } from '@/lib/authorizedHandler.server';
-import { Capability } from '@/lib/capabilities';
+import { Capability, hasCapability } from '@/lib/capabilities';
 import logger from '@/lib/logger';
 import { machineOnlineState } from '@/lib/machineOnline';
 import {
@@ -97,6 +97,23 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+/**
+ * what a control decision reads: the login session's ceremony, then the
+ * network and the window side by side, since the window needs only the
+ * ceremony's answer and the network needs neither.
+ */
+async function controlReads(
+  request: NextRequest,
+  target: { userId: string; siteId: string; machineId: string },
+) {
+  const ceremony = await requestSignInCeremony(request, target.userId);
+  const [binding, stepUpWindow] = await Promise.all([
+    controlNetwork(request, target.userId),
+    stepUpWindowState({ ...target, sessionPassedCeremony: ceremony.sessionPassedCeremony }),
+  ]);
+  return { ceremony, binding, stepUpWindow };
+}
+
 const coreHandler: SiteRouteHandler<SwoopRouteParams> = async (request, ctx, { params }) => {
   try {
     const { machineId } = await params;
@@ -135,22 +152,27 @@ const coreHandler: SiteRouteHandler<SwoopRouteParams> = async (request, ctx, { p
       });
     }
 
-    const intent: SwoopIntent = body.control === true ? 'control' : 'view';
-    const gate = await swoopGate({ ctx, machineId, intent });
+    // a control ask from someone who may only watch came in on the watch bar
+    // (the control handler's fallback) and is answered as the watch it is, in
+    // this one request, rather than refused for the page to ask again.
+    const intent: SwoopIntent =
+      body.control === true && hasCapability(ctx.actor, Capability.MACHINE_REMOTE_CONTROL, siteId, machineId)
+        ? 'control'
+        : 'view';
 
     // Only control reads the window, and a watch request never opens, extends,
     // touches one or even reads the login session — the two intents share no
-    // state at all.
-    const ceremony = intent === 'control' ? await requestSignInCeremony(request, userId) : null;
-    const binding = ceremony ? await controlNetwork(request, userId) : null;
-    const stepUpWindow = ceremony
-      ? await stepUpWindowState({
-          userId,
-          siteId,
-          machineId,
-          sessionPassedCeremony: ceremony.sessionPassedCeremony,
-        })
-      : null;
+    // state at all. No read here waits on another's answer, so they run
+    // together; the checks below still refuse in their own order.
+    const machineRef = getAdminDb().collection('sites').doc(siteId).collection('machines').doc(machineId);
+    const [gate, control, machineSnap] = await Promise.all([
+      swoopGate({ ctx, machineId, intent }),
+      intent === 'control' ? controlReads(request, { userId, siteId, machineId }) : null,
+      machineRef.get(),
+    ]);
+    const ceremony = control?.ceremony ?? null;
+    const binding = control?.binding ?? null;
+    const stepUpWindow = control?.stepUpWindow ?? null;
     // An open window counts only from a network this user verified, once the
     // binding is enforced; until then the check is only recorded.
     if (binding?.network && binding.mode !== 'off') {
@@ -248,12 +270,6 @@ const coreHandler: SiteRouteHandler<SwoopRouteParams> = async (request, ctx, { p
     // Never ring a machine that has not dialled in: whoever names a room first
     // homes its durable object permanently, so a ring to an absent agent pins
     // the room next to this api's colo forever (spike 0.4 §7).
-    const machineSnap = await getAdminDb()
-      .collection('sites')
-      .doc(siteId)
-      .collection('machines')
-      .doc(machineId)
-      .get();
     // removed from the site, or left it from its own tray: the page says the
     // machine has left on this code, rather than retrying or echoing the sentence.
     if (!machineSnap.exists) {
@@ -381,32 +397,34 @@ const coreHandler: SiteRouteHandler<SwoopRouteParams> = async (request, ctx, { p
       fp,
     });
 
-    const turn = await mintTurnCredentials({ siteId });
+    // Both notifications carry the sid alone, and both are best effort: the
+    // ring is the fast path and the queued command is the 2-5 s fallback, so
+    // one failing still leaves the other (plan.md D11). A join sends them too.
+    // The agent returns at once for the sid it is running, and an agent that
+    // restarted under the session, an update, has no streamer for the sid its
+    // viewers come back to until it is asked. The turn mint rides beside them:
+    // it never throws, and nothing waits on it but the response.
+    const [turn, [ring, queued]] = await Promise.all([
+      mintTurnCredentials({ siteId }),
+      Promise.allSettled([
+        ringDoorbell({ siteId, machineId, sid }),
+        requestSwoopSession({
+          type: 'swoop_session_requested',
+          sid,
+          siteId,
+          machineId,
+          actor: ctx.actor,
+          auditActor: `user:${userId}`,
+          correlationId: ctx.correlationId,
+        }),
+      ]),
+    ]);
     if (!turn.ok) {
       logger.warn('[swoop/sessions] turn mint failed; offering stun only', {
         context: 'swoop/sessions',
         data: { siteId, machineId, reason: turn.reason },
       });
     }
-
-    // Both notifications carry the sid alone, and both are best effort: the
-    // ring is the fast path and the queued command is the 2-5 s fallback, so
-    // one failing still leaves the other (plan.md D11). A join sends them too.
-    // The agent returns at once for the sid it is running, and an agent that
-    // restarted under the session, an update, has no streamer for the sid its
-    // viewers come back to until it is asked.
-    const [ring, queued] = await Promise.allSettled([
-      ringDoorbell({ siteId, machineId, sid }),
-      requestSwoopSession({
-        type: 'swoop_session_requested',
-        sid,
-        siteId,
-        machineId,
-        actor: ctx.actor,
-        auditActor: `user:${userId}`,
-        correlationId: ctx.correlationId,
-      }),
-    ]);
     if (ring.status === 'fulfilled' && !ring.value.ok) {
       logger.warn('[swoop/sessions] doorbell ring failed; falling back to the polled command', {
         context: 'swoop/sessions',
@@ -476,8 +494,10 @@ const sharedHandlerOptions = {
   },
 };
 
+// someone who may only watch is let in on the watch bar and given a watch session
 const controlHandler = authorizedSiteHandler<SwoopRouteParams>({
   capability: Capability.MACHINE_REMOTE_CONTROL,
+  fallbackCapability: Capability.MACHINE_REMOTE_VIEW,
   ...sharedHandlerOptions,
 })(coreHandler);
 

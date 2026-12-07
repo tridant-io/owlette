@@ -73,7 +73,7 @@ a site owner or admin can give anyone else on the site a [swoop mode](/docs/dash
 
 all of this applies on each machine your access covers. someone [limited to some machines](/docs/dashboard/admin/member-management#machine-scope) watches and controls by their role and swoop mode on those machines, and any other machine of the site answers `404` (see [refusal codes](#refusal-codes)).
 
-the viewer always asks for control when your site role or swoop mode allows it, and falls back to watching only when it does not.
+the viewer always asks for control. when your site role or swoop mode allows only watching, that same ask is answered with a watch session, with no second factor and no second ask.
 
 a viewer that started watch-only stays watch-only. renewing its lease cannot promote it.
 
@@ -372,7 +372,7 @@ a refused session arrives as a [problem](/docs/api/errors) with a `code`. the vi
 | `api_key_not_permitted` | 403 | the caller used an API key | stops |
 | `swoop_disabled` | 403 | the site has swoop off | stops, and offers a site owner or admin **open swoop settings**; a member is told to ask one |
 | `machine_excluded` | 403 | the machine is in `excludedMachineIds` | stops |
-| `capability_missing` | 403 | at the start of a session: your site role or swoop mode doesn't include what was asked. a control ask then asks to watch instead; a watch ask stops, and the viewer says **you can't use swoop on this site** | asks to watch instead, then stops |
+| `capability_missing` | 403 | at the start of a session: your site role or swoop mode doesn't let you watch. the viewer says **you can't use swoop on this site** | stops |
 | `capability_missing` | 403 | the same, caught at a lease renewal: you lost control or access during the session | stops |
 | `members_only` | 403 | you are an owlette superadmin who is not a member of the site, at the start of a session or at a lease renewal ([why](/docs/api/errors#members_only)) | stops |
 | `members_may_not_watch` | 403 | you are a member with no swoop mode of your own, and `membersMayWatch` is off | stops |

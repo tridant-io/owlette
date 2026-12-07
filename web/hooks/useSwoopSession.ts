@@ -45,7 +45,6 @@ import { leaseFailure, SwoopLeaseRefused } from '@/lib/swoop/lease';
 import { createSwoopIdentity, createSwoopPeer, type SwoopNoPath, type SwoopPeer } from '@/lib/swoop/peer';
 import { backoffDelayMs, isPlanRefusal, isTransientEnd, isWithdrawal } from '@/lib/swoop/backoff';
 import { MACHINE_FAILURE_REASONS, machineFailureCopy, machineFailureStops } from '@/lib/swoop/machineFailure';
-import { controlRefusedForCapability } from '@/lib/swoop/intent';
 import { probeClientCaps } from '@/lib/swoop/clientCaps';
 import { clearThisMachine, markThisMachine } from '@/lib/swoop/thisMachine';
 import { readContinuity, writeContinuity } from '@/lib/swoop/continuityStore';
@@ -840,7 +839,9 @@ export function useSwoopSession(
       }
     };
 
-    const createSession = async (fp: string, wantControl = control): Promise<SessionGrant | null> => {
+    // one ask: the api answers a control ask from someone who may only watch
+    // with a watch session, so nothing here steps down.
+    const createSession = async (fp: string): Promise<SessionGrant | null> => {
       const clientCaps = await probeClientCaps();
       // a proof only ever belongs to the run the ceremony asked for; the first
       // attempt cannot have one.
@@ -849,7 +850,7 @@ export function useSwoopSession(
       const answering = answersDialog();
       // no proof in hand: the last control session's continuity stands in,
       // and the server decides whether it still counts.
-      const continuity = proof || !wantControl ? null : readContinuity(siteId, machineId);
+      const continuity = proof || !control ? null : readContinuity(siteId, machineId);
 
       let res: Response;
       try {
@@ -860,7 +861,7 @@ export function useSwoopSession(
             headers: { 'Content-Type': 'application/json' },
             // the proof crosses exactly as the ceremony produced it.
             body: JSON.stringify({
-              control: wantControl,
+              control,
               fp,
               clientCaps,
               ...(proof ? { mfaProof: proof } : {}),
@@ -901,12 +902,6 @@ export function useSwoopSession(
         const detail = badMachineId
           ? "this machine's id is not one swoop can use. leave the site from its tray, then pair it again."
           : problem.detail || problem.error || 'this swoop session could not be started.';
-        // the control ask is refused with `capability_missing` when the
-        // person's site role or swoop mode does not include control, and the
-        // viewer then asks to watch. once, and only for that refusal.
-        if (wantControl && controlRefusedForCapability(res.status, code, detail)) {
-          return createSession(fp, false);
-        }
         if (revokedRef.current && code !== null && REVOKED_REFUSALS.has(code)) {
           if (!disposed) setRefusal('revoked');
           fail(ACCESS_REMOVED, false);

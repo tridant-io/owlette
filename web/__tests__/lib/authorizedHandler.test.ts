@@ -586,6 +586,59 @@ describe.each([
     expect(res.status).toBe(200);
     expect(handler).toHaveBeenCalledTimes(1);
   });
+
+  // swoop's session route: a control ask from someone who may only watch is a watch
+  describe('a route that falls back to MACHINE_REMOTE_VIEW', () => {
+    async function callWithFallback() {
+      const handler = makeSiteHandler(async () => NextResponse.json({ ok: true }));
+      const wrapped = authorizedSiteHandler({
+        capability: 'MACHINE_REMOTE_CONTROL',
+        fallbackCapability: 'MACHINE_REMOTE_VIEW',
+        siteIdParam: 'path',
+      })(handler);
+      const res = await wrapped(makeRequest(), pathParamsFor('site-a'));
+      return { res, handler };
+    }
+
+    const allowRow = () =>
+      setCalls.find((c) => (c.payload as { outcome?: string }).outcome === 'allow')?.payload as
+        | { capability?: string; metadata?: Record<string, unknown> }
+        | undefined;
+
+    it('lets an admin held to view through under the watch capability, and the row says control was asked', async () => {
+      setMember('admin', { swoop: 'view' });
+      const { res, handler } = await callWithFallback();
+
+      expect(res.status).toBe(200);
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(denyReason()).toBeUndefined();
+      expect(allowRow()).toMatchObject({
+        capability: 'MACHINE_REMOTE_VIEW',
+        metadata: expect.objectContaining({ asked: 'MACHINE_REMOTE_CONTROL' }),
+      });
+    });
+
+    it('still refuses a member set to none, naming the capability asked for', async () => {
+      setMember('member', { swoop: 'none' });
+      const { res, handler } = await callWithFallback();
+
+      expect(res.status).toBe(403);
+      expect((await res.json()).code).toBe('capability_missing');
+      expect(handler).not.toHaveBeenCalled();
+      expect(denyReason()).toBe('capability_missing');
+      const deny = setCalls.find((c) => (c.payload as { outcome?: string }).outcome === 'deny');
+      expect((deny!.payload as { capability?: string }).capability).toBe('MACHINE_REMOTE_CONTROL');
+    });
+
+    it('positive control: runs someone who holds control under it, with nothing said of a fallback', async () => {
+      setMember('member', { swoop: 'control' });
+      const { res } = await callWithFallback();
+
+      expect(res.status).toBe(200);
+      expect(allowRow()?.capability).toBe('MACHINE_REMOTE_CONTROL');
+      expect(allowRow()?.metadata).not.toHaveProperty('asked');
+    });
+  });
 });
 
 describe('authorizedSiteHandler — a swoop mode reaches nothing outside swoop', () => {

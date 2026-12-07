@@ -405,7 +405,7 @@ describe('POST swoop/sessions', () => {
     expect(mockVerifyMfaProof).not.toHaveBeenCalled();
   });
 
-  it('with capability_enforcement false, a member without MACHINE_REMOTE_CONTROL is still refused for capability_missing', async () => {
+  it('with capability_enforcement false, a member without MACHINE_REMOTE_CONTROL still never gets control', async () => {
     capabilityEnforcement.value = false;
     signIn(MEMBER);
     openWindow(MEMBER);
@@ -414,10 +414,31 @@ describe('POST swoop/sessions', () => {
       createMockRequest(url(), { method: 'POST', body: { control: true, fp: FP } }),
       routeContext(),
     );
+    const { status, body } = await parseResponse(res);
 
     // The kill switch does not reach swoop's capabilities
-    // (`BYPASS_EXEMPT_CAPABILITIES`), so the wrapper answers before the handler
-    // and the reason is on the deny audit rather than in the problem body.
+    // (`BYPASS_EXEMPT_CAPABILITIES`): the control ask is answered as the watch
+    // the member holds, under the watch bar, and never as control.
+    expect(status).toBe(201);
+    expect((body.data as Record<string, unknown>).ctl).toBe(false);
+    expect(writeAuditEntryBlocking).toHaveBeenCalledWith(
+      SITE,
+      expect.objectContaining({ outcome: 'allow', capability: 'MACHINE_REMOTE_VIEW', enforcementBypassed: false }),
+    );
+  });
+
+  it('with capability_enforcement false, a member set to none is still refused for capability_missing', async () => {
+    capabilityEnforcement.value = false;
+    seedMember(SITE, MEMBER, 'member', { swoop: 'none' });
+    signIn(MEMBER);
+
+    const res = await POST(
+      createMockRequest(url(), { method: 'POST', body: { control: true, fp: FP } }),
+      routeContext(),
+    );
+
+    // the wrapper answers before the handler, and the reason is on the deny
+    // audit rather than in the problem body.
     expect(res.status).toBe(403);
     expect(writeAuditEntry).toHaveBeenCalledWith(
       SITE,
@@ -1321,6 +1342,114 @@ describe('POST swoop/sessions — a machine scope', () => {
   });
 });
 
+/**
+ * the page asks for control first. someone who may only watch is answered with
+ * a watch session in that same request, never refused and made to ask again.
+ */
+describe('POST swoop/sessions — a control ask from someone who may only watch', () => {
+  const ADMIN_HELD = 'user-admin-held-to-view';
+
+  interface AuditRow {
+    outcome: string;
+    denyReason?: string;
+    capability?: string;
+    metadata?: Record<string, unknown>;
+  }
+  const rows = (mock: jest.Mock): AuditRow[] => (mock.mock.calls as [string, AuditRow][]).map(([, row]) => row);
+
+  const askControl = () =>
+    POST(createMockRequest(url(), { method: 'POST', body: { control: true, fp: FP } }), routeContext());
+
+  it.each([
+    ['a member', MEMBER, 'member', {}],
+    ['an admin held to view', ADMIN_HELD, 'admin', { swoop: 'view' }],
+  ] as const)('gives %s a watch session in the one request, with no step-up', async (_who, uid, role, extra) => {
+    seedMember(SITE, uid, role, extra);
+    signIn(uid);
+    openWindow(uid);
+    const { getSessionFromRequest } = jest.requireMock('@/lib/sessionManager.server') as {
+      getSessionFromRequest: jest.Mock;
+    };
+    getSessionFromRequest.mockClear();
+
+    const { status, body } = await parseResponse(await askControl());
+
+    expect(status).toBe(201);
+    const data = body.data as Record<string, unknown>;
+    expect(data.ctl).toBe(false);
+    expect(data).not.toHaveProperty('continuity');
+    expect(claimsOf(String(data.viewerJwt)).ctl).toBe(false);
+    // a watch reads no login session, window or network, and refuses nothing on the way
+    expect(getSessionFromRequest).not.toHaveBeenCalled();
+    expect(rows(writeAuditEntry).filter((row) => row.outcome === 'deny')).toEqual([]);
+    // the wrapper's row says the watch bar let it in and that control was asked;
+    // the session's own row says it was a watch session
+    expect(rows(writeAuditEntryBlocking)).toEqual([
+      expect.objectContaining({
+        outcome: 'allow',
+        capability: 'MACHINE_REMOTE_VIEW',
+        metadata: expect.objectContaining({ asked: 'MACHINE_REMOTE_CONTROL' }),
+      }),
+      expect.objectContaining({
+        outcome: 'allow',
+        capability: 'MACHINE_REMOTE_VIEW',
+        metadata: expect.objectContaining({ event: 'session_started', ctl: false }),
+      }),
+    ]);
+  });
+
+  it('still refuses a member set to none, with capability_missing', async () => {
+    seedMember(SITE, MEMBER, 'member', { swoop: 'none' });
+    signIn(MEMBER);
+
+    const { status, body } = await parseResponse(await askControl());
+
+    expect(status).toBe(403);
+    expect(body.code).toBe('capability_missing');
+    expect(writeAuditEntryBlocking).not.toHaveBeenCalled();
+    expect(mockRing).not.toHaveBeenCalled();
+  });
+
+  it('answers a member on a site that keeps members from watching with that refusal, at once', async () => {
+    staged.set(`sites/${SITE}/settings/swoop`, { enabled: true, membersMayWatch: false });
+    signIn(MEMBER);
+
+    const { status, body } = await parseResponse(await askControl());
+
+    expect(status).toBe(403);
+    expect(body.code).toBe('members_may_not_watch');
+    expect(rows(writeAuditEntry)).toContainEqual(
+      expect.objectContaining({
+        denyReason: 'members_may_not_watch',
+        capability: 'MACHINE_REMOTE_VIEW',
+        metadata: expect.objectContaining({ event: 'session_denied' }),
+      }),
+    );
+  });
+
+  it('positive control: someone who holds control is still asked for the step-up', async () => {
+    seedMember(SITE, MEMBER, 'member', { swoop: 'control' });
+    signIn(MEMBER);
+
+    const { status, body } = await parseResponse(await askControl());
+
+    expect(status).toBe(401);
+    expect(body.code).toBe('step_up_required');
+  });
+
+  it('positive control: someone who holds control runs under the control bar, and the row says nothing was asked above it', async () => {
+    openWindow(ADMIN);
+
+    const { status, body } = await parseResponse(await askControl());
+
+    expect(status).toBe(201);
+    expect((body.data as Record<string, unknown>).ctl).toBe(true);
+    const wrapperRow = rows(writeAuditEntryBlocking)[0];
+    expect(wrapperRow).toMatchObject({ outcome: 'allow', capability: 'MACHINE_REMOTE_CONTROL' });
+    expect(wrapperRow.metadata).not.toHaveProperty('asked');
+  });
+});
+
 describe('GET / DELETE swoop/sessions/{sid}', () => {
   beforeEach(() => {
     staged.set(`sites/${SITE}/machines/${MACHINE}/swoop_sessions/${SID}`, {
@@ -1563,12 +1692,12 @@ describe('GET / DELETE swoop/sessions/{sid}', () => {
       ]);
       // and every kick but of their own seat
       expect(viewers.map((viewer) => viewer.kickable)).toEqual([false, true, true, true]);
-      // the hold is in force: the same admin may not take control
+      // the hold is in force: the same admin's control ask is answered with a watch
       const { status, body } = await parseResponse(
         await POST(createMockRequest(url(), { method: 'POST', body: { control: true, fp: FP } }), routeContext()),
       );
-      expect(status).toBe(403);
-      expect(body.code).toBe('capability_missing');
+      expect(status).toBe(201);
+      expect((body.data as Record<string, unknown>).ctl).toBe(false);
     });
 
     it.each([
