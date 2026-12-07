@@ -614,6 +614,40 @@ describe('POST swoop/sessions', () => {
     expect(serialized).not.toContain(String(data.k));
   });
 
+  // PROTOCOL.md §10: the host sends nothing until a first lease verifies, and
+  // asked of the lease route once `swoop-control` opened it cost a round trip.
+  it('hands over the first lease with the grant: the connect token claims under a jti of its own', async () => {
+    openWindow(ADMIN);
+
+    const { status, body } = await parseResponse(
+      await POST(createMockRequest(url(), { method: 'POST', body: { control: true, fp: FP } }), routeContext()),
+    );
+
+    expect(status).toBe(201);
+    const data = body.data as Record<string, unknown>;
+    expect(typeof data.leaseJwt).toBe('string');
+    const connect = claimsOf(String(data.viewerJwt));
+    const lease = claimsOf(String(data.leaseJwt));
+    const { jti: connectJti, iat: _connectIat, exp: _connectExp, ...connectRest } = connect;
+    const { jti: leaseJti, iat: _leaseIat, exp: _leaseExp, ...leaseRest } = lease;
+    expect(leaseRest).toEqual(connectRest);
+    expect(lease).toMatchObject({ sid: data.sid, viewer: data.viewerId, uid: ADMIN, ctl: true, fp: FP });
+    expect(leaseJti).not.toBe(connectJti);
+    // a member-readable document must never carry it
+    for (const command of queuedCommands('swoop_session_requested')) {
+      expect(JSON.stringify(command)).not.toContain(String(data.leaseJwt));
+    }
+  });
+
+  it('hands a watch grant its first lease too, held to watching', async () => {
+    const { status, body } = await parseResponse(
+      await POST(createMockRequest(url(), { method: 'POST', body: { control: false, fp: FP } }), routeContext()),
+    );
+
+    expect(status).toBe(201);
+    expect(claimsOf(String((body.data as Record<string, unknown>).leaseJwt))).toMatchObject({ ctl: false, fp: FP });
+  });
+
   it('reads the machine once: the queued command decides on the document the route read', async () => {
     openWindow(ADMIN);
 

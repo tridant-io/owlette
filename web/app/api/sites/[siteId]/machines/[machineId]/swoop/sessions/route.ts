@@ -405,15 +405,14 @@ const coreHandler: SiteRouteHandler<SwoopRouteParams> = async (request, ctx, { p
         data: { siteId, machineId, sid, from: inheritedFrom.sid },
       });
     }
-    const viewerToken = mintViewerToken({
-      uid: userId,
-      site: siteId,
-      machine: machineId,
-      sid,
-      viewer: viewerId,
-      ctl: decision.ctl,
-      fp,
-    });
+    const viewerClaims = { uid: userId, site: siteId, machine: machineId, sid, viewer: viewerId, ctl: decision.ctl, fp };
+    const viewerToken = mintViewerToken(viewerClaims);
+    // the first lease the page presents when `swoop-control` opens (PROTOCOL.md
+    // §10), minted here rather than asked of the lease route a round trip
+    // later: the viewer row was seated just now with its lease, which is all a
+    // renewal would check again. a jti of its own, so neither token is a replay
+    // of the other wherever each is verified.
+    const leaseToken = mintViewerToken(viewerClaims);
 
     // Both notifications carry the sid alone, and both are best effort: the
     // ring is the fast path and the queued command is the 2-5 s fallback, so
@@ -477,6 +476,7 @@ const coreHandler: SiteRouteHandler<SwoopRouteParams> = async (request, ctx, { p
             viewerId,
             ctl: decision.ctl,
             viewerJwt: viewerToken.token,
+            leaseJwt: leaseToken.token,
             k: viewerKeyForResponse(sid, viewerId),
             iceServers: turn.ok ? turn.iceServers : STUN_ONLY,
             signalUrl,

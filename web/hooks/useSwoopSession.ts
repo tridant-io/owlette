@@ -24,10 +24,11 @@
  * - **the viewer token reaches the host as the first frame on
  *   `swoop-control`**, because the `offer` message has no field for it.
  *   `peer.ts` does that through `leaseToken`; §10's renewal is the same path.
- *   the host sends nothing until that first lease verifies, so unless the
- *   reconnect ladder started the run, it is asked for as soon as the peer
- *   connection exists and presented when the channel opens (`firstLease`);
- *   every other token comes from `mintViewerToken`.
+ *   the host sends nothing until that first lease verifies, so the grant
+ *   carries it, and it is presented when the channel opens (`firstLease`).
+ *   from a server whose grant has none it is asked for as soon as the peer
+ *   connection exists, unless the reconnect ladder started the run; every
+ *   other token comes from `mintViewerToken`.
  * - **a refused websocket upgrade is invisible here.** it arrives as close 1006
  *   with nothing in it, so "the room was full" and "the room is not the one you
  *   were given" are indistinguishable. every failure message below says what
@@ -178,9 +179,10 @@ const FIRST_PICTURE_SILENT_MS = 90_000;
 const NO_FIRST_PICTURE = 'no picture showed from this machine, so swoop stopped trying. reconnect from the bar to try again.';
 
 /**
- * how old the lease asked for at the grant may be when `swoop-control` opens.
- * a viewer token lives 60 s (PROTOCOL.md §8), and its age is counted from the
- * ask rather than the mint, so the host still has 15 s or more to verify it.
+ * how old the first lease may be when `swoop-control` opens, whether the grant
+ * carried it or it was asked for at the grant. a viewer token lives 60 s
+ * (PROTOCOL.md §8), and its age is counted from the ask that brought it rather
+ * than the mint, so the host still has 15 s or more to verify it.
  */
 const PREFETCHED_LEASE_MS = 45_000;
 
@@ -332,6 +334,8 @@ interface SessionGrant {
   viewerId: string;
   ctl: boolean;
   viewerJwt: string;
+  /** the first lease, minted beside `viewerJwt`; absent from an older server, whose page asks the lease route. */
+  leaseJwt?: string;
   k: string;
   iceServers: RTCIceServer[];
   signalUrl: string;
@@ -696,8 +700,9 @@ export function useSwoopSession(
     // the create route already minted one, good for 60 s. spend it on the first
     // dial rather than asking the lease route for a second.
     let pendingJwt: string | null = null;
-    // the lease this run's peer presents first, asked for while the dial runs:
-    // the host sends nothing until one verifies, and asked for only once
+    // the lease this run's peer presents first: the one the grant carried, or,
+    // from a server that sends none, one asked for while the dial runs. the
+    // host sends nothing until one verifies, and asked for only once
     // `swoop-control` opened, the route's round trip (about a second) stood in
     // front of the first picture. it binds this run's fingerprint, so no other
     // peer connection ever sees it, and it is taken once, used or not.
@@ -1018,12 +1023,17 @@ export function useSwoopSession(
       const identity = await createSwoopIdentity();
       if (disposed) return;
 
+      // before the create is sent, so a first lease in the grant is never judged younger than it is
+      const askedAt = Date.now();
       grant = await createSession(identity.fingerprint);
       if (!grant || disposed) return;
       lastSidRef.current = grant.sid;
 
       pendingJwt = grant.viewerJwt;
       leaseExpiresAt = grant.expiresAt;
+      if (grant.leaseJwt) {
+        prefetchedLease = { fp: identity.fingerprint, at: askedAt, token: Promise.resolve(grant.leaseJwt) };
+      }
 
       const viewerKey = base64UrlDecode(grant.k);
       if (!viewerKey) {
@@ -1260,7 +1270,7 @@ export function useSwoopSession(
         },
       });
 
-      if (!automatic) prefetchLease(identity.fingerprint);
+      if (!automatic && !grant.leaseJwt) prefetchLease(identity.fingerprint);
       await signaling.connect();
       if (disposed) return;
       await peer.start();
