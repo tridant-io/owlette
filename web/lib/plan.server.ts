@@ -121,13 +121,39 @@ async function readSite(siteId: string, siteData?: SiteData): Promise<SiteData> 
   return (await getAdminDb().collection('sites').doc(siteId).get()).data() ?? null;
 }
 
+/**
+ * an owner's superadmin role, as last read, per process: every gated request
+ * read the owner's user document, a round trip on each swoop grant. a minute,
+ * as the site's entitlements are held, so a role change lands within the same
+ * minute a plan change does.
+ */
+const SUPERADMIN_CACHE_MS = 60_000;
+const superadminCache = new Map<string, { expiresAt: number; superadmin: boolean }>();
+
 /** a failed read is "no": the owner is then held to what tridant says, where a throw would be a 500 on every gate. */
 async function isSuperadmin(uid: string): Promise<boolean> {
+  // uncached under the e2e seam, as entitlements are, so a spec can change a role between steps
+  const cache = process.env.OWLETTE_E2E !== '1';
+  const now = Date.now();
+  const hit = cache ? superadminCache.get(uid) : undefined;
+  if (hit && hit.expiresAt > now) return hit.superadmin;
+  let superadmin: boolean;
   try {
-    return (await getAdminDb().collection('users').doc(uid).get()).data()?.role === 'superadmin';
+    superadmin = (await getAdminDb().collection('users').doc(uid).get()).data()?.role === 'superadmin';
   } catch {
+    // not remembered: the next gate asks again
     return false;
   }
+  if (cache) {
+    // delete then set keeps the map in expiry order, so the sweep stops at the first live entry
+    superadminCache.delete(uid);
+    superadminCache.set(uid, { expiresAt: now + SUPERADMIN_CACHE_MS, superadmin });
+    for (const [key, entry] of superadminCache) {
+      if (entry.expiresAt > now) break;
+      superadminCache.delete(key);
+    }
+  }
+  return superadmin;
 }
 
 /** tridant's answer as a plan. a failed read fails open. */
@@ -382,4 +408,5 @@ export async function siteCreation(ownerUid: string): Promise<AccountPlanSiteCre
 
 export function __resetForTests(): void {
   loggedOnce.clear();
+  superadminCache.clear();
 }
