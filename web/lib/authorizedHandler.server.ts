@@ -98,6 +98,7 @@ import {
   entitled,
   PLAN_REQUIRED_DETAIL,
   resolveSitePlan,
+  type Plan,
   type PlanFlag,
 } from '@/lib/plan.server';
 import { getAdminDb } from '@/lib/firebase-admin';
@@ -172,6 +173,8 @@ export interface SiteHandlerContext {
   correlationId: string;
   auth: ResolvedAuth;
   scopeCheck: ScopeCheckResult;
+  /** the site's plan, when the plan lockout resolved it for this request: reuse it rather than read it again. */
+  plan?: Plan;
 }
 
 export interface PlatformHandlerContext {
@@ -867,10 +870,12 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
         ...(auth.keyContext ? (['owlette.api_keys'] as const) : []),
         ...(capabilityPlanKey ? [capabilityPlanKey] : []),
       ];
+      let plan: Plan | undefined;
       if (planKeys.length > 0) {
         // site data in hand, so the owner costs no read and enforcement off costs none at all.
-        const plan = await resolveSitePlan(siteId, outcome.facts.siteData);
-        const missing = planKeys.find((key) => !entitled(plan, key));
+        const resolved = await resolveSitePlan(siteId, outcome.facts.siteData);
+        plan = resolved;
+        const missing = planKeys.find((key) => !entitled(resolved, key));
         if (missing) {
           denyAudit(siteId, {
             correlationId,
@@ -916,7 +921,7 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
 
       // 11. Invoke handler.
       try {
-        const ctx: SiteHandlerContext = { actor, siteId, correlationId, auth, scopeCheck };
+        const ctx: SiteHandlerContext = { actor, siteId, correlationId, auth, scopeCheck, plan };
         const response = await handler(request, ctx, { params: routeParamsPromise as Promise<TParams> });
         if (rateLimitResult) {
           Object.entries(headersForRateLimit(rateLimitResult)).forEach(([key, value]) => {

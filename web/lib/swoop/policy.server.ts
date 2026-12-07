@@ -60,7 +60,7 @@ import {
 import { deriveMfaEnrolled, readMfaFactors } from '@/lib/mfaFactors.server';
 import type { MfaProofOutcome } from '@/lib/mfaProof.server';
 import { networkRecord, type RequestNetwork } from '@/lib/network.server';
-import { requireEntitlement } from '@/lib/plan.server';
+import { entitled, resolveSitePlan, type Plan } from '@/lib/plan.server';
 import { createHash } from 'crypto';
 
 /** `sites/{siteId}/settings/swoop`. */
@@ -170,7 +170,8 @@ export function parseSwoopSettings(data: unknown): SwoopSiteSettings {
   };
 }
 
-export async function loadSwoopSettings(siteId: string): Promise<SwoopSiteSettings> {
+/** `plan` is the site's plan when the caller already resolved it, so it is not read twice. */
+export async function loadSwoopSettings(siteId: string, plan?: Plan): Promise<SwoopSiteSettings> {
   const snap = await getAdminDb()
     .collection('sites')
     .doc(siteId)
@@ -181,7 +182,7 @@ export async function loadSwoopSettings(siteId: string): Promise<SwoopSiteSettin
   // a site whose plan has no swoop reads as off, so every disabled path refuses, the
   // agent doorbell's designed 403 included. the stored switch is left alone so
   // an upgrade brings swoop back as the site had it.
-  if (settings.enabled && (await requireEntitlement(siteId, 'owlette.swoop'))) {
+  if (settings.enabled && !entitled(plan ?? (await resolveSitePlan(siteId)), 'owlette.swoop')) {
     return { ...settings, enabled: false };
   }
   return settings;

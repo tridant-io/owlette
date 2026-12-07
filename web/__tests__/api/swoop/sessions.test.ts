@@ -15,6 +15,7 @@
 
 import { generateKeyPairSync } from 'crypto';
 import { createMockRequest, parseResponse } from '../helpers/utils';
+import { CORE_ENTITLEMENTS, FREE_ENTITLEMENTS, enforcePlans, stopEnforcingPlans } from '../helpers/planEnforcement';
 import {
   mocks,
   mockDbFactory,
@@ -153,6 +154,12 @@ jest.mock('@/lib/swoop/signal.server', () => ({
 jest.mock('@/lib/swoop/turn.server', () => ({
   ...jest.requireActual('@/lib/swoop/turn.server'),
   mintTurnCredentials: jest.fn(async () => ({ ok: false, reason: 'not_configured' })),
+}));
+
+// read only while a suite enforces plans (`enforcePlans`)
+const mockGetSiteEntitlements = jest.fn();
+jest.mock('@/lib/tridantEntitlements.server', () => ({
+  getSiteEntitlements: (siteId: string) => mockGetSiteEntitlements(siteId),
 }));
 
 import { POST } from '@/app/api/sites/[siteId]/machines/[machineId]/swoop/sessions/route';
@@ -1447,6 +1454,39 @@ describe('POST swoop/sessions — a control ask from someone who may only watch'
     const wrapperRow = rows(writeAuditEntryBlocking)[0];
     expect(wrapperRow).toMatchObject({ outcome: 'allow', capability: 'MACHINE_REMOTE_CONTROL' });
     expect(wrapperRow.metadata).not.toHaveProperty('asked');
+  });
+});
+
+describe('POST swoop/sessions — the site plan', () => {
+  beforeEach(() => enforcePlans());
+  afterEach(() => stopEnforcingPlans());
+
+  const siteReads = () => mocks.get.mock.calls.filter(([path]) => path === `sites/${SITE}`);
+  const watch = () =>
+    POST(createMockRequest(url(), { method: 'POST', body: { control: false, fp: FP } }), routeContext());
+
+  it('is resolved once per ask: the swoop gate reuses the plan the wrapper checked', async () => {
+    mockGetSiteEntitlements.mockResolvedValue(CORE_ENTITLEMENTS);
+    signIn(MEMBER);
+
+    const { status } = await parseResponse(await watch());
+
+    expect(status).toBe(201);
+    expect(mockGetSiteEntitlements).toHaveBeenCalledTimes(1);
+    // the wrapper reads the site with the member row, in one batch; nothing reads it again
+    expect(siteReads()).toEqual([]);
+  });
+
+  it('still refuses a plan without swoop with 402 plan_required, before any session', async () => {
+    mockGetSiteEntitlements.mockResolvedValue(FREE_ENTITLEMENTS);
+    signIn(MEMBER);
+
+    const { status, body } = await parseResponse(await watch());
+
+    expect(status).toBe(402);
+    expect(body.code).toBe('plan_required');
+    expect(mockRing).not.toHaveBeenCalled();
+    expect(mocks.set).not.toHaveBeenCalled();
   });
 });
 
