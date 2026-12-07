@@ -114,7 +114,7 @@ use crate::signal::messages::channel::Channel;
 use crate::transport::ice_policy::{self, IceEvent};
 use crate::transport::pacer::{Admission, PacerStats, SendPacer};
 use crate::transport::stun::{self, Binding};
-use crate::transport::turn::{self, Allocation, TurnServer};
+use crate::transport::turn::{self, Allocation, Failover, TurnServer};
 use crate::transport::VideoSink;
 
 /// Chrome's low-latency render path needs `min = 0` and `max ≤ 500 ms`; the
@@ -565,6 +565,9 @@ pub struct RtcPeer {
     /// before str0m, as the binding's are, and what it relays is fed to str0m
     /// as if it had arrived at the relayed address.
     turn: Option<Allocation>,
+    /// Which of the relay's addresses the allocation is asked on, and when a
+    /// round that got no answer is asked again, until there is a relay.
+    failover: Option<Failover>,
     /// The relayed address, once allocated: str0m's local relay candidate, and
     /// the `source` of every transmit that must go through the server. Kept
     /// after the allocation is lost, so those transmits are still known for
@@ -668,16 +671,14 @@ impl RtcPeer {
             .map(|server| Binding::new(server, Instant::now()));
         // the allocation too is this socket's, so it starts here: a viewer
         // behind a symmetric nat can only ever reach the relayed address.
-        let turn = cfg
+        let (failover, turn) = cfg
             .turn_server
-            .filter(|server| reachable(server.addr))
-            .map(|server| {
-                Allocation::new(
-                    server.addr,
-                    server.username,
-                    server.password.expose(),
-                    Instant::now(),
-                )
+            .and_then(|mut server| {
+                server.addrs.retain(|addr| reachable(*addr));
+                Failover::start(server, Instant::now())
+            })
+            .map_or((None, None), |(failover, allocation)| {
+                (Some(failover), Some(allocation))
             });
 
         Ok(Self {
@@ -700,6 +701,7 @@ impl RtcPeer {
             sending_to: None,
             stun,
             turn,
+            failover,
             relay: None,
             sending_from: None,
             pending_events: VecDeque::new(),
@@ -945,6 +947,7 @@ impl RtcPeer {
         events.extend(self.pending_events.drain(..));
         self.drain_out(events);
         self.send_stun(now);
+        self.tend_relay(now);
         self.send_turn(now);
 
         // str0m does not packetise on `write`: a write is queued per media
@@ -1010,6 +1013,12 @@ impl RtcPeer {
             .and_then(Binding::deadline)
             .into_iter()
             .chain(self.turn.as_ref().and_then(Allocation::deadline))
+            .chain(
+                self.failover
+                    .as_ref()
+                    .filter(|_| self.relay.is_none())
+                    .and_then(Failover::deadline),
+            )
             .fold(deadline, Instant::min);
         let wait = deadline
             .saturating_duration_since(now)
@@ -1139,6 +1148,43 @@ impl RtcPeer {
         true
     }
 
+    /// Until there is a relay: the next address when the allocation out has
+    /// heard nothing from its server for a while, or a new round once the
+    /// wait after a failed one is over.
+    fn tend_relay(&mut self, now: Instant) {
+        if self.relay.is_some() {
+            return;
+        }
+        let Some(failover) = self.failover.as_mut() else {
+            return;
+        };
+        let next = match self.turn.as_ref() {
+            Some(current) => failover.on_silence(now, current),
+            None => failover.poll(now),
+        };
+        if let Some(next) = next {
+            if self.turn.is_some() {
+                ::log::info!(
+                    "swoop: the relay is silent on one address; asking it on {}",
+                    next.server()
+                );
+            }
+            self.replace_allocation(next);
+        }
+    }
+
+    /// Hand the allocation out over to `next`, with the permissions asked of
+    /// it so far: what the viewer offered before the switch is still to be
+    /// reached through the relay.
+    fn replace_allocation(&mut self, mut next: Allocation) {
+        if let Some(previous) = self.turn.as_ref() {
+            for peer in previous.permitted() {
+                next.permit(peer);
+            }
+        }
+        self.turn = Some(next);
+    }
+
     /// The allocation's requests that are due — the Allocate and its signed
     /// retry, refreshes, permissions, channel bindings, retransmits — from
     /// this peer's own socket, and what it gave up on.
@@ -1231,24 +1277,52 @@ impl RtcPeer {
     /// (`send_relayed` drops what str0m still hands it). What is said here is
     /// why, for the operator reading a session that never got a relay.
     fn on_relay_lost(&mut self, failure: turn::Failure) {
+        let Some(relayed) = self.relay else {
+            return self.on_relay_never_allocated(failure);
+        };
         self.turn = None;
-        let had_relay = self.relay.is_some();
-        if let Some(relayed) = self.relay {
-            if let Ok(candidate) =
-                Candidate::relayed(relayed, self.local_addr, ice_policy::LOCAL_TRANSPORT)
-            {
-                self.rtc.direct_api().invalidate_candidate(&candidate);
-            }
+        if let Ok(candidate) =
+            Candidate::relayed(relayed, self.local_addr, ice_policy::LOCAL_TRANSPORT)
+        {
+            self.rtc.direct_api().invalidate_candidate(&candidate);
         }
-        match failure {
-            turn::Failure::Unanswered(method) if !had_relay => ::log::warn!(
-                "swoop: the relay never answered the {method:?}; no relay candidate. \
-                 this network may not allow udp out to the relay"
-            ),
-            turn::Failure::Refused { method, code } if !had_relay => ::log::warn!(
+        ::log::warn!("swoop: the relay allocation is lost ({failure:?})");
+    }
+
+    /// The allocation failed before there was a relay: the server's next
+    /// address, or every address again later, or nothing when the server
+    /// refused. Only the first round that comes to nothing is a warning; the
+    /// rounds after it would be one every few minutes for a whole session.
+    fn on_relay_never_allocated(&mut self, failure: turn::Failure) {
+        let (outcome, next) = match self.failover.as_mut() {
+            Some(failover) => failover.on_failed(Instant::now(), failure),
+            None => (turn::Outcome::GiveUp, None),
+        };
+        if let Some(next) = next {
+            ::log::info!(
+                "swoop: the relay never answered the Allocate on one address; asking it on {}",
+                next.server()
+            );
+            return self.replace_allocation(next);
+        }
+        self.turn = None;
+        match (failure, outcome) {
+            (turn::Failure::Unanswered(method), turn::Outcome::RetryIn(wait)) => {
+                let level = if wait == turn::FIRST_RETRY {
+                    ::log::Level::Warn
+                } else {
+                    ::log::Level::Debug
+                };
+                ::log::log!(
+                    level,
+                    "swoop: the relay never answered the {method:?} on any of its addresses;                      no relay candidate yet, asking again in {} s. this network may not allow                      udp out to the relay",
+                    wait.as_secs()
+                );
+            }
+            (turn::Failure::Refused { method, code }, _) => ::log::warn!(
                 "swoop: the relay refused the {method:?} with {code}; no relay candidate"
             ),
-            failure => ::log::warn!("swoop: the relay allocation is lost ({failure:?})"),
+            (failure, _) => ::log::warn!("swoop: no relay candidate ({failure:?})"),
         }
     }
 
@@ -1904,7 +1978,7 @@ mod tests {
         );
         let peer = RtcPeer::bind(PeerConfig {
             turn_server: Some(TurnServer {
-                addr: server.addr(),
+                addrs: vec![server.addr()],
                 username: FAKE_TURN_USER.to_owned(),
                 password: crate::bundle::Secret::for_tests(FAKE_TURN_PASS),
             }),
@@ -1999,6 +2073,44 @@ mod tests {
         assert_eq!(peer.relay, Some(relayed), "the dead address stays known");
     }
 
+    /// The relay's first address is a dead flow, as one in three fresh flows
+    /// to Cloudflare's 3478 was from TEC-A4D on 2026-12-06: the peer asks the
+    /// next address the bundle named, from the same socket, and gets its
+    /// relay there in seconds rather than none after 39.5 s.
+    #[test]
+    fn a_silent_relay_address_gives_way_to_the_next_one() {
+        let silent = UdpSocket::bind("127.0.0.1:0").expect("bind a silent server");
+        let mut server = turn::fake::FakeTurn::new(
+            FAKE_TURN_USER,
+            FAKE_TURN_PASS,
+            "203.0.113.5:40000".parse().expect("an address"),
+        );
+        let mut peer = RtcPeer::bind(PeerConfig {
+            turn_server: Some(TurnServer {
+                addrs: vec![silent.local_addr().expect("address"), server.addr()],
+                username: FAKE_TURN_USER.to_owned(),
+                password: crate::bundle::Secret::for_tests(FAKE_TURN_PASS),
+            }),
+            ..loopback_config()
+        })
+        .expect("bind on loopback");
+
+        let mut ev = events();
+        let give_up = Instant::now() + turn::SILENCE_BEFORE_FAILOVER + Duration::from_secs(2);
+        while !peer.holds_relay() && Instant::now() < give_up {
+            peer.poll(Instant::now(), Duration::from_millis(5), &mut ev)
+                .expect("poll");
+            server.pump();
+        }
+        assert!(peer.holds_relay(), "the second address was never asked");
+        peer.poll(Instant::now(), Duration::from_millis(1), &mut ev)
+            .expect("poll");
+        assert!(
+            ev.iter().any(|e| matches!(e, PeerEvent::LocalCandidate(c) if c.contains(" 203.0.113.5 40000 typ relay"))),
+            "{ev:?}"
+        );
+    }
+
     /// A relay the peer cannot reach is said once and costs the session
     /// nothing but the candidate: no relay, no drop, no error.
     #[test]
@@ -2006,7 +2118,7 @@ mod tests {
         let silent = UdpSocket::bind("127.0.0.1:0").expect("bind a silent server");
         let mut peer = RtcPeer::bind(PeerConfig {
             turn_server: Some(TurnServer {
-                addr: silent.local_addr().expect("address"),
+                addrs: vec![silent.local_addr().expect("address")],
                 username: FAKE_TURN_USER.to_owned(),
                 password: crate::bundle::Secret::for_tests(FAKE_TURN_PASS),
             }),

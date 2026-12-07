@@ -1635,10 +1635,10 @@ mod host {
         // relay candidate, which the log says once here.
         let (turn_tx, turn_rx) = bounded::<TurnServer>(1);
         match turn_server_in(&bundle) {
-            Some((host, port, username, password)) => {
+            Some((urls, username, password)) => {
                 thread::Builder::new()
                     .name("swoop-turn".into())
-                    .spawn(move || turn_thread(&host, port, username, password, turn_tx))
+                    .spawn(move || turn_thread(&urls, username, password, turn_tx))
                     .ok();
             }
             None => ::log::info!(
@@ -4998,10 +4998,28 @@ mod host {
 
     /// The bundle's TURN server, resolved the same way, with the credentials
     /// the bundle carried for it.
-    fn turn_thread(host: &str, port: u16, username: String, password: Secret, tx: Sender<TurnServer>) {
-        if let Some(addr) = resolve_server("turn", host, port, "relay") {
+    /// A relay's `turn:` URLs over UDP, as host and port, in the bundle's order.
+    type TurnUrls = Vec<(String, u16)>;
+
+    /// Every one of its URLs, in the bundle's order: a peer asks the next
+    /// when the one before it is silent (`turn::Failover`).
+    fn turn_thread(
+        urls: &[(String, u16)],
+        username: String,
+        password: Secret,
+        tx: Sender<TurnServer>,
+    ) {
+        let mut addrs: Vec<SocketAddr> = Vec::new();
+        for (host, port) in urls {
+            if let Some(addr) = resolve_server("turn", host, *port, "relay") {
+                if !addrs.contains(&addr) {
+                    addrs.push(addr);
+                }
+            }
+        }
+        if !addrs.is_empty() {
             let _ = tx.send(TurnServer {
-                addr,
+                addrs,
                 username,
                 password,
             });
@@ -5029,15 +5047,21 @@ mod host {
         }
     }
 
-    /// The first `turn:` server over UDP the bundle names with credentials:
-    /// its host and port to resolve, and the username and password. A relay
-    /// entry without credentials is no relay: the server would refuse it.
-    fn turn_server_in(bundle: &Bundle) -> Option<(String, u16, String, Secret)> {
+    /// The first server the bundle names with credentials and a `turn:` URL
+    /// over UDP: the host and port of each such URL it lists, to resolve,
+    /// and the username and password. A relay entry without credentials is
+    /// no relay: the server would refuse it.
+    fn turn_server_in(bundle: &Bundle) -> Option<(TurnUrls, String, Secret)> {
         bundle.ice_servers.iter().find_map(|server| {
             let username = server.username.as_ref()?;
             let password = server.credential.as_ref()?;
-            let (host, port) = server.urls.iter().find_map(|url| turn::server_host_port(url))?;
-            Some((host.to_owned(), port, username.clone(), password.clone()))
+            let urls: TurnUrls = server
+                .urls
+                .iter()
+                .filter_map(|url| turn::server_host_port(url))
+                .map(|(host, port)| (host.to_owned(), port))
+                .collect();
+            (!urls.is_empty()).then(|| (urls, username.clone(), password.clone()))
         })
     }
 
@@ -5218,6 +5242,49 @@ mod host {
             a=candidate:4 1 udp 2122260223 abcd-1234.local 51236 typ host\r\n\
             a=candidate:5 1 tcp 1518280447 192.168.1.44 9 typ host tcptype active\r\n\
             a=candidate:6 1 udp 41885439 198.51.100.7 3478 typ relay raddr 203.0.113.9 rport 51234\r\n";
+
+        /// Cloudflare's list names the relay on 3478 and 53 over UDP, and a
+        /// peer needs both: one flow in three to 3478 went unanswered from
+        /// TEC-A4D on 2026-12-06 while 53 answered from the same socket.
+        #[test]
+        fn every_udp_relay_url_is_taken_in_the_bundles_order() {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("testdata/protocol/bundle/bundle-valid.json");
+            let mut line: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(path).expect("the vector reads"))
+                    .expect("json");
+            line["iceServers"] = serde_json::json!([
+                { "urls": ["stun:stun.cloudflare.com:3478", "stun:stun.cloudflare.com:53"] },
+                {
+                    "urls": [
+                        "turn:turn.cloudflare.com:3478?transport=udp",
+                        "turn:turn.cloudflare.com:53?transport=udp",
+                        "turn:turn.cloudflare.com:3478?transport=tcp",
+                        "turns:turn.cloudflare.com:5349?transport=tcp"
+                    ],
+                    "username": "FAKE-TURN-USERNAME",
+                    "credential": "FAKE-TURN-CREDENTIAL"
+                }
+            ]);
+            let agent_version = line["agentVersion"].as_str().expect("version").to_owned();
+            let bundle = Bundle::parse(
+                &line.to_string(),
+                crate::bundle::BuildVersions {
+                    protocol_version: crate::bundle::SWOOP_PROTOCOL_VERSION,
+                    agent_version: &agent_version,
+                },
+            )
+            .unwrap_or_else(|_| panic!("the bundle parses"));
+            let (urls, username, _) = turn_server_in(&bundle).expect("a relay");
+            assert_eq!(
+                urls,
+                [
+                    ("turn.cloudflare.com".to_owned(), 3478),
+                    ("turn.cloudflare.com".to_owned(), 53)
+                ]
+            );
+            assert_eq!(username, "FAKE-TURN-USERNAME");
+        }
 
         #[test]
         fn an_offers_udp_host_candidates_come_first_then_srflx_and_nothing_else() {

@@ -257,6 +257,21 @@ impl Allocation {
         }
     }
 
+    /// Whether the server has answered anything: its challenge, or the
+    /// allocation itself. A flow it never answers is the reason to ask
+    /// another of its addresses.
+    pub fn heard(&self) -> bool {
+        self.challenge.is_some() || self.is_allocated()
+    }
+
+    /// The peers a permission is kept or queued for, so an allocation that
+    /// replaces this one can be asked for the same.
+    pub fn permitted(&self) -> impl Iterator<Item = IpAddr> + '_ {
+        self.permissions
+            .iter()
+            .map(|permission| IpAddr::V4(permission.ip))
+    }
+
     /// Keep a permission for `peer` for as long as the allocation lives,
     /// asked for once allocated and at most four new IPs a second. `false`,
     /// with nothing asked, for anything but a public IPv4 address — the relay
@@ -914,11 +929,13 @@ mod tests {
         assert_eq!(first.lifetime(), Some(600));
         assert_eq!(first.attribute(USERNAME), None);
         assert_eq!(first.integrity_matches(&key()), None, "no credentials yet");
+        assert!(!allocation.heard());
 
         assert_eq!(
             allocation.on_datagram(&error(&first, 401, Some(NONCE_1))),
             Event::Consumed
         );
+        assert!(allocation.heard(), "the challenge is the server answering");
         assert_eq!(allocation.deadline(), Some(t0), "the retry is due at once");
         let second = one_send(allocation.poll(t0));
         let second = signed(&second, NONCE_1);
@@ -1200,6 +1217,11 @@ mod tests {
         let t0 = Instant::now();
         let mut allocation = Allocation::new(server(), USER, PASS, t0);
         assert!(allocation.permit(ip(peer())));
+        assert_eq!(
+            allocation.permitted().collect::<Vec<_>>(),
+            [ip(peer())],
+            "queued, so an allocation replacing this one asks for it too"
+        );
         // one request per poll while allocating: the allocate alone
         let request = challenge(&mut allocation, t0);
         let answer = allocate_success(&signed(&request, NONCE_1));
