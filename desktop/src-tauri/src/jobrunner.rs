@@ -668,7 +668,7 @@ mod tests {
     use serde_json::json;
     use std::io::Read;
     use std::os::unix::fs::symlink;
-    use std::os::unix::net::UnixListener;
+    use std::os::unix::net::{UnixDatagram, UnixListener};
     use std::sync::atomic::AtomicUsize;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -838,8 +838,12 @@ mod tests {
     #[test]
     fn a_failed_connect_or_spawn_is_launch_failed() {
       let root = data_root("fail");
-      // a socket nobody listens on any more: the file stays, the connect fails
-      drop(listen(&root.join(SWOOP_IPC_REL).join("s.sock")));
+      // a socket that never takes a stream connect, whoever holds it. not a
+      // dropped listener: a child another test forks holds a copy of the
+      // listening fd until its exec, and a connect in that window succeeds.
+      let socket = root.join(SWOOP_IPC_REL).join("s.sock");
+      let _socket = UnixDatagram::bind(&socket).expect("a socket");
+      fs::set_permissions(&socket, fs::Permissions::from_mode(0o660)).unwrap();
       assert_refused(&launch_with(&root, "args", json!(["run"])), "launch_failed", "no listener");
 
       let root = data_root("fail-spawn");
