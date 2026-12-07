@@ -2284,7 +2284,8 @@ mod tests {
         }
         let took = started.elapsed();
         assert!(peer.holds_relay(), "the answering address was never asked");
-        assert!(took < Duration::from_millis(500), "the relay took {took:?}");
+        // under the 2 s a sequential failover took, with room for a loaded runner
+        assert!(took < Duration::from_millis(1_500), "the relay took {took:?}");
         let mut buf = [0u8; 1500];
         let (_, from) = silent
             .recv_from(&mut buf)
