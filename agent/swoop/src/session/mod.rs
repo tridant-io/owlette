@@ -642,9 +642,11 @@ pub fn settles(moved_at: Option<Instant>, now: Instant) -> bool {
 }
 
 /// When the last frame was handed to the encoder, and whether the floor is due.
-#[derive(Debug)]
+/// One whose encoder was handed nothing yet is due at once: a new tier's first
+/// picture is the one already captured, and a still desktop brings no other.
+#[derive(Debug, Default)]
 pub struct FloorTimer {
-    last: Instant,
+    last: Option<Instant>,
     /// The screen's last three fresh frames, oldest first.
     recent: [Option<Instant>; 3],
     /// The end of the refinement window the last motion opened.
@@ -652,16 +654,14 @@ pub struct FloorTimer {
 }
 
 impl FloorTimer {
-    pub fn new(now: Instant) -> Self {
-        Self {
-            last: now,
-            recent: [None; 3],
-            refine_until: None,
-        }
+    pub fn fed(&mut self, now: Instant) {
+        self.last = Some(now);
     }
 
-    pub fn fed(&mut self, now: Instant) {
-        self.last = now;
+    /// Whether `interval` has passed since the encoder was last handed a frame.
+    fn waited(&self, now: Instant, interval: Duration) -> bool {
+        self.last
+            .is_none_or(|last| now.saturating_duration_since(last) >= interval)
     }
 
     /// A fresh frame from the screen, whether or not the rate gate passes it.
@@ -675,7 +675,7 @@ impl FloorTimer {
     }
 
     pub fn due(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.last) >= FLOOR_INTERVAL
+        self.waited(now, FLOOR_INTERVAL)
     }
 
     /// Whether a refining repeat is due: inside the window, once no fresh frame
@@ -687,7 +687,7 @@ impl FloorTimer {
         };
         now < until
             && now.saturating_duration_since(seen) >= QUIET_MIN.max(interval * 2)
-            && now.saturating_duration_since(self.last) >= interval
+            && self.waited(now, interval)
     }
 }
 
@@ -4417,7 +4417,7 @@ mod host {
     }
 
     impl TierPass {
-        fn new(want: TierEncode, now: Instant) -> Self {
+        fn new(want: TierEncode) -> Self {
             Self {
                 want,
                 encoder: None,
@@ -4426,7 +4426,9 @@ mod host {
                 // A new tier's first frame is a recovery point or its viewers
                 // see nothing at all.
                 force_irap: true,
-                floor: FloorTimer::new(now),
+                // due at once: the picture already captured goes out on the
+                // next turn, not a floor interval after the viewer verified
+                floor: FloorTimer::default(),
                 gate: RateGate::default(),
             }
         }
@@ -4469,7 +4471,7 @@ mod host {
     /// Apply a new tier set to the running encoders, keeping every one whose
     /// codec, size and frame rate are unchanged. A tier the set does not name has lost its
     /// last viewer and its encoder closes here.
-    fn apply_tiers(tiers: &mut Vec<TierPass>, wanted: &[TierEncode], now: Instant) {
+    fn apply_tiers(tiers: &mut Vec<TierPass>, wanted: &[TierEncode]) {
         let mut next: Vec<TierPass> = Vec::with_capacity(wanted.len());
         for want in wanted {
             match tiers.iter().position(|tier| tier.want.codec == want.codec) {
@@ -4478,7 +4480,7 @@ mod host {
                     tier.retarget(*want);
                     next.push(tier);
                 }
-                None => next.push(TierPass::new(*want, now)),
+                None => next.push(TierPass::new(*want)),
             }
         }
         *tiers = next;
@@ -4569,7 +4571,7 @@ mod host {
         // — a pass that starts after a pause inherits the governors' current
         // word rather than the config's defaults.
         let mut tiers: Vec<TierPass> = Vec::new();
-        apply_tiers(&mut tiers, &ctx.wanted, Instant::now());
+        apply_tiers(&mut tiers, &ctx.wanted);
         // The last **captured** picture, for the floor. The surface behind it
         // belongs to the duplication, which reuses one texture and overwrites it
         // on the next frame that carries a picture — so the handle stays
@@ -4583,7 +4585,7 @@ mod host {
                 match ctx.rx.try_recv() {
                     Ok(ToCapture::Tiers(wanted)) => {
                         ctx.wanted = wanted;
-                        apply_tiers(&mut tiers, &ctx.wanted, Instant::now());
+                        apply_tiers(&mut tiers, &ctx.wanted);
                         share_among(&mut tiers);
                     }
                     Ok(ToCapture::Idr(codec)) => {
@@ -5287,7 +5289,7 @@ mod host {
                 bitrate_bps: 20_000_000,
                 fps: 60,
             };
-            let mut tier = TierPass::new(want, Instant::now());
+            let mut tier = TierPass::new(want);
             tier.force_irap = false;
 
             tier.retarget(TierEncode {
@@ -5303,6 +5305,32 @@ mod host {
             });
             assert!(tier.force_irap, "a frame rate is a new encoder, opened at it");
             assert_eq!(tier.want.fps, 30);
+        }
+
+        /// A new tier is handed the picture already captured on the loop's very
+        /// next turn. A still desktop brings nothing fresh, and waiting out a
+        /// floor interval held every session's first frame back by half a
+        /// second (TEC-B4A, 2026-12-06: the viewer verified, then `encoding on
+        /// nvenc` 521 ms later).
+        #[test]
+        fn a_new_tier_takes_the_last_picture_on_its_first_turn() {
+            let want = TierEncode {
+                codec: Codec::H264,
+                width: 1920,
+                height: 1080,
+                bitrate_bps: 20_000_000,
+                fps: 60,
+            };
+            let now = Instant::now();
+            let mut tier = TierPass::new(want);
+            assert!(feeds(
+                &mut tier.floor,
+                &mut tier.gate,
+                false,
+                now,
+                frame_interval(want.fps),
+                true,
+            ));
         }
 
         /// One tier at the session's own defaults, for the hardware tests that
@@ -6646,13 +6674,12 @@ mod host {
                 fps: 60,
             };
             let told = |record: &Arc<Mutex<Vec<usize>>>| record.lock().expect("the record").clone();
-            let now = Instant::now();
             let mut tiers = Vec::new();
-            apply_tiers(&mut tiers, &[want(Codec::H264)], now);
+            apply_tiers(&mut tiers, &[want(Codec::H264)]);
             let h264 = Arc::new(Mutex::new(Vec::new()));
             tiers[0].encoder = Some(Box::new(Told(Arc::clone(&h264))));
 
-            apply_tiers(&mut tiers, &[want(Codec::H264), want(Codec::H265)], now);
+            apply_tiers(&mut tiers, &[want(Codec::H264), want(Codec::H265)]);
             share_among(&mut tiers);
             assert_eq!(told(&h264), vec![2]);
             // the new hevc tier has no encoder yet: it is skipped here and told
@@ -6665,7 +6692,7 @@ mod host {
             assert_eq!(told(&h264), vec![2, 2]);
             assert_eq!(told(&h265), vec![2]);
 
-            apply_tiers(&mut tiers, &[want(Codec::H264)], now);
+            apply_tiers(&mut tiers, &[want(Codec::H264)]);
             share_among(&mut tiers);
             assert_eq!(told(&h264), vec![2, 2, 1]);
             assert_eq!(told(&h265), vec![2], "a closed encoder is told nothing");
@@ -7010,7 +7037,8 @@ mod tests {
     #[test]
     fn the_floor_feeds_the_encoder_on_a_timeout_only_capture_loop() {
         let start = Instant::now();
-        let mut floor = FloorTimer::new(start);
+        let mut floor = FloorTimer::default();
+        floor.fed(start);
         let mut fed = 0;
         // Two and a half seconds of 8 ms acquires, none of which carried a
         // frame.
@@ -7051,7 +7079,8 @@ mod tests {
         refine: bool,
     ) -> (Vec<Duration>, Vec<Duration>) {
         let t0 = Instant::now();
-        let mut floor = FloorTimer::new(t0);
+        let mut floor = FloorTimer::default();
+        floor.fed(t0);
         let mut gate = RateGate::default();
         let mut ticks: Vec<Duration> = (0..=end.as_millis() as u64)
             .map(Duration::from_millis)
