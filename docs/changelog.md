@@ -22,6 +22,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 - passkey setup no longer offers to skip your backup codes.
 - swoop no longer sits on "connecting" when the machine is sending but no picture shows: it reconnects on its own. [more](https://owlette.app/docs/dashboard/swoop#when-the-picture-freezes)
 - swoop's picture arrives sooner when you first connect to a machine.
+- on Windows, swoop wakes an asleep display and keeps it on while someone is connected, so the picture no longer waits for something else to wake it. [more](https://owlette.app/docs/dashboard/swoop#agent-versions)
 
 ## [4.2.13] - 2026-12-01
 
