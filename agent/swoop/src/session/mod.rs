@@ -1227,8 +1227,8 @@ mod host {
         Governor, GovernorConfig, GovernorState, UplinkBudget, UplinkClaim,
     };
     use crate::transport::ice_policy::{
-        admit_remote, ifwatch::InterfaceWatcher, Admission, DropReason, IceAction, IceEvent,
-        IcePolicy, SystemResolver, DISCONNECTED_LIMIT,
+        admit_remote, ifwatch::InterfaceWatcher, needs_lookup, Admission, DropReason, IceAction,
+        IceEvent, IcePolicy, NoLookup, SystemResolver, DISCONNECTED_LIMIT,
     };
     use crate::transport::rtc::{PeerConfig, PeerEvent, PeerState, RtcPeer};
     use crate::transport::budget::PathProfile;
@@ -3114,17 +3114,24 @@ mod host {
             None
         }
 
-        /// One candidate the viewer trickled, handed to the resolver thread.
+        /// One candidate the viewer trickled.
         ///
-        /// Never admitted here: `admit_remote` resolves `.local` names through
-        /// the machine's resolver, which **blocks** for as long as that resolver
-        /// takes to give up, and this is the thread that turns the peer every
-        /// 2 ms. A full queue means the resolver is still inside a lookup; the
-        /// candidate is refused rather than queued behind it, which costs one
-        /// pair and never a turn.
+        /// An address is admitted here, at once. A `.local` name goes to the
+        /// resolver thread: `admit_remote` looks it up through the machine's
+        /// resolver, which **blocks** for as long as that resolver takes (on
+        /// Windows a second, found or not), and this is the thread that turns
+        /// the peer every 2 ms. Only names queue there, so a viewer's
+        /// server-reflexive and relay candidates never wait out a lookup. A
+        /// full queue means the resolver is still inside one; the name is
+        /// refused rather than queued behind it, which costs one pair and
+        /// never a turn.
         fn admit_candidate(&mut self, viewer: String, candidate: String) {
             if !self.is_viewer(&viewer) {
                 return;
+            }
+            if !needs_lookup(&candidate) {
+                let admitted = admitted(candidate.clone(), admit_remote(&candidate, &NoLookup));
+                return self.add_admitted(&viewer, admitted);
             }
             if self
                 .resolver_tx
@@ -3146,22 +3153,26 @@ mod host {
                 let Ok(answer) = self.resolved_rx.try_recv() else {
                     return;
                 };
-                if !self.is_viewer(&answer.viewer) {
-                    continue;
+                if self.is_viewer(&answer.viewer) {
+                    self.add_admitted(&answer.viewer, answer.admitted);
                 }
-                // The reason and never the attribute: a candidate's address has
-                // no business in a log line.
-                let candidate = match answer.admitted {
-                    Ok(candidate) => candidate,
-                    Err(reason) => {
-                        ::log::debug!("swoop: remote candidate refused ({reason:?})");
-                        continue;
-                    }
-                };
-                if let Some(peer) = self.viewer_mut(&answer.viewer).and_then(|v| v.peer.as_mut()) {
-                    if let Err(e) = peer.add_remote_candidate(&candidate) {
-                        ::log::warn!("swoop: bad remote candidate: {e}");
-                    }
+            }
+        }
+
+        /// One admitted candidate to the viewer's ICE agent. The reason and
+        /// never the attribute when it is refused: a candidate's address has
+        /// no business in a log line.
+        fn add_admitted(&mut self, viewer: &str, admitted: Result<String, DropReason>) {
+            let candidate = match admitted {
+                Ok(candidate) => candidate,
+                Err(reason) => {
+                    ::log::debug!("swoop: remote candidate refused ({reason:?})");
+                    return;
+                }
+            };
+            if let Some(peer) = self.viewer_mut(viewer).and_then(|v| v.peer.as_mut()) {
+                if let Err(e) = peer.add_remote_candidate(&candidate) {
+                    ::log::warn!("swoop: bad remote candidate: {e}");
                 }
             }
         }
@@ -4973,20 +4984,25 @@ mod host {
     fn resolver_thread(rx: Receiver<ToResolver>, tx: Sender<FromResolver>) {
         let resolver = SystemResolver;
         while let Ok(work) = rx.recv() {
-            let admitted = match admit_remote(&work.candidate, &resolver) {
-                Admission::Accept => Ok(work.candidate),
-                // str0m parses a candidate into a `SocketAddr`, so the name has
-                // to be gone by the time it sees the attribute.
-                Admission::Resolved(rewritten) => Ok(rewritten),
-                Admission::Drop(reason) => Err(reason),
-            };
+            let admission = admit_remote(&work.candidate, &resolver);
             let answer = FromResolver {
                 viewer: work.viewer,
-                admitted,
+                admitted: admitted(work.candidate, admission),
             };
             if tx.send(answer).is_err() {
                 return;
             }
+        }
+    }
+
+    /// The attribute to hand the ICE agent, or why there is none.
+    fn admitted(candidate: String, admission: Admission) -> Result<String, DropReason> {
+        match admission {
+            Admission::Accept => Ok(candidate),
+            // str0m parses a candidate into a `SocketAddr`, so the name has
+            // to be gone by the time it sees the attribute.
+            Admission::Resolved(rewritten) => Ok(rewritten),
+            Admission::Drop(reason) => Err(reason),
         }
     }
 

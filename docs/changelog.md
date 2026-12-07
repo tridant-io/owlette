@@ -23,6 +23,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 - swoop no longer sits on "connecting" when the machine is sending but no picture shows: it reconnects on its own. [more](https://owlette.app/docs/dashboard/swoop#when-the-picture-freezes)
 - swoop's picture arrives sooner when you first connect to a machine.
 - swoop finds its relay on networks where the relay's usual port goes unanswered, and asks again later when none answers, so a machine behind a strict router stays reachable.
+- swoop connects about a second sooner when you view a machine from another network.
 
 ## [4.2.13] - 2026-12-01
 
