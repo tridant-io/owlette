@@ -584,7 +584,6 @@ export interface IssueEmailInput {
   siteId: string | null;
   appVersion: string | null;
   source: string;
-  envLabel: string;
   attachments: { screenshots: number; videos: number; logs: boolean };
   issueUrl: string;
 }
@@ -610,7 +609,7 @@ export function buildIssueEmail(issue: IssueEmailInput): { subject: string; html
   const C = EMAIL_COLORS;
   const label = `issue #${issue.number}`;
   const subject = safeEmailSubject(
-    `[${issue.envLabel}] ${label} · ${issue.categoryLabel} — ${issue.title}`,
+    `${label} · ${issue.categoryLabel} — ${issue.title}`,
   );
 
   const excerpt = issueTextExcerpt(issue.text);
@@ -744,13 +743,12 @@ function activityHeading(title: string, pill: string): string {
  * unsubscribe and no manage-alerts link, because the recipient is not a site user.
  */
 export function buildActivityFindingEmail(args: {
-  envLabel: string;
   finding: ActivityEmailFinding;
   activityUrl: string;
 }): { subject: string; html: string } {
   const C = EMAIL_COLORS;
   const { finding: f } = args;
-  const subject = safeEmailSubject(`[${args.envLabel}] owlette activity · ${f.title} — ${f.subject}`);
+  const subject = safeEmailSubject(`owlette activity · ${f.title} — ${f.subject}`);
   const url = escapeHtml(args.activityUrl);
 
   const content =
@@ -771,7 +769,6 @@ export function buildActivityFindingEmail(args: {
  * like the finding email.
  */
 export function buildActivityDigestEmail(args: {
-  envLabel: string;
   findings: ActivityEmailFinding[];
   alreadyEmailed: ActivityEmailFinding[];
   periodEnd: number;
@@ -779,7 +776,7 @@ export function buildActivityDigestEmail(args: {
 }): { subject: string; html: string } {
   const C = EMAIL_COLORS;
   const n = args.findings.length;
-  const subject = safeEmailSubject(`[${args.envLabel}] owlette activity · daily digest — ${n} to review`);
+  const subject = safeEmailSubject(`owlette activity · daily digest — ${n} to review`);
   const url = escapeHtml(args.activityUrl);
   const periodLine =
     `the last 24 hours, to ${utcClock(args.periodEnd)} on ${new Date(args.periodEnd).toISOString().slice(0, 10)}. ` +
@@ -867,10 +864,9 @@ export function buildAlertDigestEmail(args: {
   const C = EMAIL_COLORS;
   const { mode, timezone, summary: s, baseUrl } = args;
   const title = DIGEST_TITLE[mode];
-  const offline = s.offlineNow.filter((m) => m.state === 'offline').length;
   const counts = `${plural(s.eventCount, 'event')} in ${plural(s.siteCount, 'site')}`;
   const subject = safeEmailSubject(
-    [`owlette ${title}`, ...(offline > 0 ? [`${plural(offline, 'machine')} offline now`] : []), counts].join(' · '),
+    [`owlette ${title}`, ...(s.offlineCount > 0 ? [`${plural(s.offlineCount, 'machine')} offline now`] : []), counts].join(' · '),
   );
   const manageUrl = `${baseUrl}/settings/alerts`;
   const link = (href: string, label: string) =>
@@ -883,9 +879,8 @@ export function buildAlertDigestEmail(args: {
 
   const more = (n: number, what: string, style: string) =>
     n ? `<p style="${style}font-size:12px;color:${C.muted};">and ${plural(n, `more ${what}`)}</p>` : '';
-  const offlineCount = s.offlineNow.length + s.moreOffline;
   const offlineNow = s.offlineNow.length
-    ? `<p style="margin:0 0 6px;color:${C.red};font-size:13px;font-weight:700;text-transform:lowercase;">offline now (${offlineCount})</p>` +
+    ? `<p style="margin:0 0 6px;color:${C.red};font-size:13px;font-weight:700;text-transform:lowercase;">${[s.offlineCount && `offline now (${s.offlineCount})`, s.asleepCount && `asleep now (${s.asleepCount})`].filter(Boolean).join(' · ')}</p>` +
       emailMachineTable(
         'since',
         s.offlineNow.map((m) => ({
@@ -893,7 +888,7 @@ export function buildAlertDigestEmail(args: {
           value: `${m.state}${m.since ? ` since ${m.since}` : ''}`,
         })),
       ) +
-      more(s.moreOffline, 'machine', 'margin:8px 0 0;')
+      more(s.offlineCount + s.asleepCount - s.offlineNow.length, 'machine', 'margin:8px 0 0;')
     : '';
 
   const sites = s.sites
