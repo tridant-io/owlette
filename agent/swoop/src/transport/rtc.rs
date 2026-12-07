@@ -660,13 +660,13 @@ pub struct RtcPeer {
     /// It stays after it is answered, so a retransmit's second answer is
     /// still recognised and kept away from str0m.
     stun: Option<Binding>,
-    /// This socket's TURN allocation, once one of the relay's addresses has
-    /// won the race. Its datagrams are taken off the socket before str0m, as
+    /// This socket's TURN allocation, once the race has one granted. Its
+    /// datagrams are taken off the socket before str0m, as
     /// the binding's are, and what it relays is fed to str0m as if it had
     /// arrived at the relayed address.
     turn: Option<Allocation>,
     /// Every address of the relay asked at once, and asked again later when
-    /// none answers, until one wins. Kept for the peer's life, so a loser's
+    /// none answers, until one grants an allocation. Kept for the peer's life, so a loser's
     /// late answer is still known for the relay's and never reaches str0m.
     race: Option<Race>,
     /// The relayed address, once allocated: str0m's local relay candidate, and
@@ -1307,7 +1307,8 @@ impl RtcPeer {
     }
 
     /// The race's requests that are due, every address's from this peer's
-    /// own socket, and a round that came to nothing.
+    /// own socket, an address that went quiet after its challenge, and a
+    /// round that came to nothing.
     fn tend_relay(&mut self, now: Instant) {
         let Some(race) = self.race.as_mut() else {
             return;
@@ -1317,15 +1318,19 @@ impl RtcPeer {
                 turn::Round::Send { to, request } => {
                     send_datagram(&self.socket, &mut self.stats, &request, to);
                 }
+                turn::Round::Quiet(addr) => ::log::info!(
+                    "swoop: the relay answered on {addr} and then went quiet; \
+                     allocating on the next address that answered, if any"
+                ),
                 turn::Round::Unanswered { retry_in } => relay_unanswered(retry_in),
             }
         }
     }
 
-    /// A datagram from one of the relay's raced addresses. The first that
-    /// answers is where the allocation goes on; anything else from them —
-    /// silence, a refusal while another may answer, a loser's late answer —
-    /// is the race's and goes nowhere, uncounted, since a healthy session
+    /// A datagram from one of the relay's raced addresses. The race hands
+    /// over the first allocation one grants; anything else from them — a
+    /// challenge, silence, a refusal while another may answer, a late answer
+    /// — is the race's and goes nowhere, uncounted, since a healthy session
     /// draws a late answer or two.
     fn on_race_datagram(&mut self, len: usize, source: SocketAddr) {
         let Some(race) = self.race.as_mut() else {
@@ -1334,7 +1339,7 @@ impl RtcPeer {
         match race.on_datagram(source, &self.buf[..len], Instant::now()) {
             Some(Ok((allocation, after))) => {
                 ::log::info!(
-                    "swoop: the relay answered first on {source}, after {} ms; allocating there",
+                    "swoop: the relay allocated on {source}, {} ms after it was asked",
                     after.as_millis()
                 );
                 let relayed = allocation.relayed_addr();
@@ -1348,8 +1353,8 @@ impl RtcPeer {
         }
     }
 
-    /// The allocation's requests that are due — the Allocate and its signed
-    /// retry, refreshes, permissions, channel bindings, retransmits — from
+    /// The allocation's requests that are due — refreshes, permissions,
+    /// channel bindings, retransmits — from
     /// this peer's own socket, and what it gave up on.
     fn send_turn(&mut self, now: Instant) {
         let Some(turn) = self.turn.as_mut() else {
@@ -1378,7 +1383,7 @@ impl RtcPeer {
         let Some(turn) = turn.as_mut() else {
             return Ok(());
         };
-        let outcome = match turn.on_datagram(&buf[..len]) {
+        let failure = match turn.on_datagram(&buf[..len]) {
             turn::Event::Relayed { peer, payload } => {
                 let Some(destination) = *relay else {
                     return Ok(());
@@ -1400,22 +1405,20 @@ impl RtcPeer {
                 }
                 return Ok(());
             }
-            turn::Event::Allocated { relayed, .. } => Some(Ok(relayed)),
-            turn::Event::Failed(failure) => Some(Err(failure)),
+            turn::Event::Failed(failure) => Some(failure),
             turn::Event::Dropped { peer, failure } => {
                 permission_dropped(peer, failure);
                 None
             }
-            turn::Event::Consumed => None,
+            // the race hands the allocation over already granted
+            turn::Event::Allocated { .. } | turn::Event::Consumed => None,
             turn::Event::Foreign => {
                 drop_datagram(stats, "not the relay's", events);
                 None
             }
         };
-        match outcome {
-            Some(Ok(relayed)) => self.on_relay_allocated(relayed),
-            Some(Err(failure)) => self.on_relay_lost(failure),
-            None => {}
+        if let Some(failure) = failure {
+            self.on_relay_lost(failure);
         }
         Ok(())
     }
@@ -1453,8 +1456,8 @@ impl RtcPeer {
         ::log::warn!("swoop: the relay allocation is lost ({failure:?})");
     }
 
-    /// The allocation failed before there was a relay, or the server refused
-    /// it on every address: every address again later, or nothing when the
+    /// The allocation failed before there was a relay, or the race ended on
+    /// the server's refusal: every address again later, or nothing when the
     /// server refused.
     fn on_relay_never_allocated(&mut self, failure: turn::Failure) {
         self.turn = None;
@@ -2295,6 +2298,61 @@ mod tests {
             .expect("poll");
         assert!(
             ev.iter().any(|e| matches!(e, PeerEvent::LocalCandidate(c) if c.contains(" 203.0.113.5 40000 typ relay"))),
+            "{ev:?}"
+        );
+    }
+
+    /// The first address to answer its challenge lets nothing signed through
+    /// after it, as a site firewall or dns proxy can do to a flow: about a
+    /// second on, the peer allocates on the next address that answered its
+    /// challenge, instead of waiting out the signed Allocate's 39.5 s.
+    #[test]
+    fn a_relay_address_quiet_after_its_challenge_gives_way_to_the_next_answered_one() {
+        let mut quiet = turn::fake::FakeTurn::new(
+            FAKE_TURN_USER,
+            FAKE_TURN_PASS,
+            "203.0.113.5:40000".parse().expect("an address"),
+        );
+        quiet.quiet_after_challenge = true;
+        let mut next = turn::fake::FakeTurn::new(
+            FAKE_TURN_USER,
+            FAKE_TURN_PASS,
+            "203.0.113.6:40000".parse().expect("an address"),
+        );
+        let mut peer = RtcPeer::bind(PeerConfig {
+            turn_server: Some(TurnServer {
+                addrs: vec![quiet.addr(), next.addr()],
+                username: FAKE_TURN_USER.to_owned(),
+                password: crate::bundle::Secret::for_tests(FAKE_TURN_PASS),
+            }),
+            ..loopback_config()
+        })
+        .expect("bind on loopback");
+
+        let mut ev = events();
+        let started = Instant::now();
+        let give_up = started + Duration::from_secs(5);
+        while !peer.holds_relay() && Instant::now() < give_up {
+            peer.poll(Instant::now(), Duration::from_millis(5), &mut ev)
+                .expect("poll");
+            quiet.pump();
+            // the quiet address answers its challenge first, so it wins
+            if started.elapsed() > Duration::from_millis(100) {
+                next.pump();
+            }
+        }
+        let took = started.elapsed();
+        assert!(peer.holds_relay(), "never moved on from the quiet address");
+        assert!(quiet.signed_requests > 0, "the quiet address never won");
+        assert!(!quiet.allocated());
+        assert_eq!(peer.turn.as_ref().map(Allocation::server), Some(next.addr()));
+        // a second of silence, with room for a loaded runner, against 39.5 s
+        assert!(took >= Duration::from_secs(1), "the relay took {took:?}");
+        assert!(took < Duration::from_secs(3), "the relay took {took:?}");
+        peer.poll(Instant::now(), Duration::from_millis(1), &mut ev)
+            .expect("poll");
+        assert!(
+            ev.iter().any(|e| matches!(e, PeerEvent::LocalCandidate(c) if c.contains(" 203.0.113.6 40000 typ relay"))),
             "{ev:?}"
         );
     }

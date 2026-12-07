@@ -25,6 +25,11 @@ pub(crate) struct FakeTurn {
     allocated: bool,
     /// The client gave the allocation back with a zero-lifetime Refresh.
     pub released: bool,
+    /// Answers the challenge and nothing signed, as a flow a firewall lets
+    /// through once and then drops does.
+    pub quiet_after_challenge: bool,
+    /// Signed requests that reached the server, answered or not.
+    pub signed_requests: usize,
     permissions: Vec<Ipv4Addr>,
     channels: Vec<(u16, SocketAddrV4)>,
     /// What the client relayed out, per peer, in order.
@@ -43,6 +48,8 @@ impl FakeTurn {
             client: None,
             allocated: false,
             released: false,
+            quiet_after_challenge: false,
+            signed_requests: 0,
             permissions: Vec::new(),
             channels: Vec::new(),
             to_peers: VecDeque::new(),
@@ -136,6 +143,12 @@ impl FakeTurn {
                 }
             }
             (_, Class::Request) => {
+                if message.attribute(USERNAME).is_some() {
+                    self.signed_requests += 1;
+                    if self.quiet_after_challenge {
+                        return;
+                    }
+                }
                 let reply = self.answer(method, &message, client);
                 let _ = self.socket.send_to(&reply, client);
             }

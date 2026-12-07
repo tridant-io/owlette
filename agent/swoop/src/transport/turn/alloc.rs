@@ -258,8 +258,8 @@ impl Allocation {
     }
 
     /// Whether the server has answered anything: its challenge, or the
-    /// allocation itself. The first of a server's addresses to be heard wins
-    /// its [`Race`](super::Race).
+    /// allocation itself. A server's address that is heard is ranked in its
+    /// [`Race`](super::Race), to sign its Allocate in turn.
     pub fn heard(&self) -> bool {
         self.challenge.is_some() || self.is_allocated()
     }

@@ -60,15 +60,34 @@ pub fn with_port_53(addrs: &[SocketAddr]) -> Vec<SocketAddr> {
     all
 }
 
+/// Whether a [`Race`] ranks `addr` after the bundle's addresses.
+fn on_port_53(addr: SocketAddr) -> bool {
+    addr.port() == 53
+}
+
 /// The wait before every address is asked again after a round in which none
 /// answered, doubling up to [`RETRY_CAP`]: an outage passes, a peer can
 /// outlive it, and a round costs a handful of packets.
 pub const FIRST_RETRY: Duration = Duration::from_secs(15);
 pub const RETRY_CAP: Duration = Duration::from_secs(5 * 60);
 
+/// How long the signed Allocate may go unheard before the next address that
+/// answered its challenge is asked instead: the request and one retransmit.
+/// An answered flow answers within a round trip, so a second of silence is a
+/// flow that let the challenge through and nothing after it.
+pub const SIGNED_WAIT: Duration = Duration::from_secs(1);
+
+/// How long a challenge from port 53 waits for one from a bundle address
+/// still racing. 53 is derived, not the bundle's, and the port a site's
+/// firewall or dns proxy is likeliest to let through once and then mishandle.
+const PORT_53_GRACE: Duration = Duration::from_millis(150);
+
 /// Which of a server's addresses a peer allocates on: every one is sent the
-/// first, unauthenticated Allocate at once, and the first to answer it is
-/// where the allocation goes on alone.
+/// first, unauthenticated Allocate at once, and every one that answers its
+/// challenge is kept, ranked: bundle addresses in the order they answered,
+/// then port 53. The best signs its Allocate alone, and one that stays
+/// unheard for [`SIGNED_WAIT`] gives way to the next; a round is over when no
+/// address is left that answered.
 ///
 /// A UDP flow to Cloudflare's relay is answered on its first request or not
 /// at all: on 2026-12-06 about one fresh flow in three to 141.101.90.1 on
@@ -77,21 +96,32 @@ pub const RETRY_CAP: Duration = Duration::from_secs(5 * 60);
 /// and no answered flow needed a retransmit. Asking one address after
 /// another costs a wait on each dead one; asking all at once costs a few
 /// datagrams, and the addresses that lose hold nothing on the server, since
-/// a request without credentials allocates nothing.
+/// a request without credentials allocates nothing. One given up on after
+/// its signed Allocate may hold an allocation whose answer was lost on the
+/// way back; nothing is sent from it, and the server lets it lapse.
 ///
 /// Sans-IO: the caller sends what [`poll`](Self::poll) hands out and feeds
 /// back what comes from [`contains`](Self::contains) addresses. Its work ends
-/// at the first relayed address; an allocation lost after that is not
-/// replaced, because the dead relayed address has to stay known for what
-/// str0m still sends from it.
+/// at the first relayed address, which it hands over; an allocation lost
+/// after that is not replaced, because the dead relayed address has to stay
+/// known for what str0m still sends from it.
 #[derive(Debug)]
 pub struct Race {
     server: TurnServer,
-    /// One allocation per address while a round is on, each still waiting
-    /// for its first answer; empty between rounds and after the race.
+    /// One allocation per address still waiting for its challenge while a
+    /// round is on; empty between rounds and after the race.
     racers: Vec<Allocation>,
+    /// The addresses that answered their challenge and wait their turn to
+    /// sign, best first. Never polled, since what each would send is its
+    /// signed Allocate, and only one address is asked that at a time.
+    answered: Vec<Allocation>,
+    /// The address asking with its signed Allocate, and when it is given up
+    /// on unless it is heard before.
+    signing: Option<(Allocation, Instant)>,
     /// When the round on was started.
     started: Instant,
+    /// When the round's first challenge came.
+    first_answer: Option<Instant>,
     /// A new round's start, once the last one went unanswered.
     retry_at: Option<Instant>,
     rounds: u32,
@@ -105,11 +135,14 @@ pub struct Race {
 pub enum Round {
     /// Put `request` on the socket, to `to`.
     Send { to: SocketAddr, request: Vec<u8> },
+    /// This address answered its challenge and then not its signed Allocate,
+    /// and is given up on.
+    Quiet(SocketAddr),
     /// No address answered; every one is asked again after this long.
     Unanswered { retry_in: Duration },
 }
 
-/// What a winner's failure leads to, before it held a relayed address.
+/// What an allocation's failure leads to, before it held a relayed address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     /// Every address is asked again after this long.
@@ -127,7 +160,10 @@ impl Race {
         let mut race = Self {
             server,
             racers: Vec::new(),
+            answered: Vec::new(),
+            signing: None,
             started: now,
+            first_answer: None,
             retry_at: None,
             rounds: 0,
             permits: Vec::new(),
@@ -150,15 +186,17 @@ impl Race {
         }
     }
 
-    /// The requests due at `now`: a new round once its wait is over, and
-    /// the racers' first requests and retransmits. A round no address
-    /// answered through every retransmit is said once, with its wait.
+    /// The requests due at `now`: a new round once its wait is over, the
+    /// racers' first requests and retransmits, and the signed Allocate of
+    /// the address whose turn it is. An address that went quiet after its
+    /// challenge is said, and a round that came to nothing is said once,
+    /// with its wait.
     pub fn poll(&mut self, now: Instant) -> Vec<Round> {
         if self.retry_at.is_some_and(|at| at <= now) {
             self.retry_at = None;
             self.ask_all(now);
         }
-        let racing = !self.racers.is_empty();
+        let racing = self.is_on();
         let mut out = Vec::new();
         self.racers.retain_mut(|racer| {
             let to = racer.server();
@@ -173,7 +211,25 @@ impl Race {
             }
             !unanswered
         });
-        if racing && self.racers.is_empty() {
+        if let Some((quiet, _)) = self.signing.take_if(|(_, quiet_at)| *quiet_at <= now) {
+            out.push(Round::Quiet(quiet.server()));
+            // an address still unanswered a second after another answered
+            // is a dead flow, so the round ends with the answered ones
+            if self.answered.is_empty() {
+                self.racers.clear();
+            }
+        }
+        self.take_turn(now);
+        if let Some((signer, _)) = self.signing.as_mut() {
+            let to = signer.server();
+            // it fails only after its last retransmit, long after its wait
+            for step in signer.poll(now) {
+                if let Step::Send(request) = step {
+                    out.push(Round::Send { to, request });
+                }
+            }
+        }
+        if racing && !self.is_on() {
             out.push(Round::Unanswered {
                 retry_in: self.back_off(now),
             });
@@ -181,62 +237,133 @@ impl Race {
         out
     }
 
-    /// One datagram from `source`. The first racer the server answers wins:
-    /// its allocation, with every queued permission, and how long the round
-    /// had run. `Err` when the server refused on every address. `None` for
-    /// anything else — silence from a racer (a datagram that is no answer to
-    /// its request, such as a DNS reply on 53), a refusal while another
-    /// address may still answer, and a loser's late answer once the race is
-    /// over.
+    /// One datagram from `source`. The allocation, once the address signing
+    /// is granted one: with every queued permission, and how long since the
+    /// round began. `Err` when the server refused the signed Allocate, or the
+    /// unsigned one on every address. `None` for anything else — a
+    /// challenge, which ranks its address; silence from a racer (a datagram
+    /// that is no answer to its request, such as a DNS reply on 53); a
+    /// refusal while another address may still answer; and a late answer
+    /// from an address the race is done with.
     pub fn on_datagram(
         &mut self,
         source: SocketAddr,
         datagram: &[u8],
         now: Instant,
     ) -> Option<Result<(Allocation, Duration), Failure>> {
+        if let Some((signer, quiet_at)) = self
+            .signing
+            .as_mut()
+            .filter(|(signer, _)| signer.server() == source)
+        {
+            return match signer.on_datagram(datagram) {
+                Event::Allocated { .. } => {
+                    let (mut allocation, _) = self.signing.take()?;
+                    self.end();
+                    for peer in &self.permits {
+                        allocation.permit(*peer);
+                    }
+                    Some(Ok((allocation, now.saturating_duration_since(self.started))))
+                }
+                Event::Failed(failure) => {
+                    self.end();
+                    Some(Err(failure))
+                }
+                // an answer that moved it along, such as a stale nonce's
+                // that it signs again for: the new request gets its own wait
+                Event::Consumed => {
+                    *quiet_at = now + SIGNED_WAIT;
+                    None
+                }
+                _ => None,
+            };
+        }
         let index = self.racers.iter().position(|racer| racer.server() == source)?;
-        let refused = match self.racers[index].on_datagram(datagram) {
-            Event::Failed(failure) => Some(failure),
-            _ => None,
-        };
-        if let Some(failure) = refused {
+        if let Event::Failed(failure) = self.racers[index].on_datagram(datagram) {
             self.racers.remove(index);
-            return self.racers.is_empty().then_some(Err(failure));
+            if !self.is_on() {
+                return Some(Err(failure));
+            }
+        } else if self.racers[index].heard() {
+            let racer = self.racers.remove(index);
+            let rank = if on_port_53(racer.server()) {
+                self.answered.len()
+            } else {
+                self.answered
+                    .iter()
+                    .position(|answered| on_port_53(answered.server()))
+                    .unwrap_or(self.answered.len())
+            };
+            self.answered.insert(rank, racer);
+            self.first_answer.get_or_insert(now);
         }
-        if !self.racers[index].heard() {
-            return None;
-        }
-        let mut winner = self.racers.swap_remove(index);
-        self.racers.clear();
-        for peer in &self.permits {
-            winner.permit(*peer);
-        }
-        Some(Ok((winner, now.saturating_duration_since(self.started))))
+        self.take_turn(now);
+        None
     }
 
-    /// The winner failed before it held a relayed address: unanswered, it is
-    /// every address again later; refused, nothing more.
+    /// An allocation failed before it held a relayed address: unanswered, it
+    /// is every address again later; refused, nothing more.
     pub fn on_failed(&mut self, now: Instant, failure: Failure) -> Outcome {
-        self.racers.clear();
+        self.end();
         if matches!(failure, Failure::Unanswered(_)) {
             Outcome::RetryIn(self.back_off(now))
         } else {
-            self.retry_at = None;
             Outcome::GiveUp
         }
     }
 
     /// When [`poll`](Self::poll) next has something to do.
     pub fn deadline(&self) -> Option<Instant> {
+        let signing = self.signing.as_ref();
         self.racers
             .iter()
             .filter_map(Allocation::deadline)
+            .chain(signing.and_then(|(signer, _)| signer.deadline()))
+            .chain(signing.map(|(_, quiet_at)| *quiet_at))
+            .chain(self.turn_at())
             .chain(self.retry_at)
             .min()
     }
 
+    /// Whether a round is on: an address still to answer its challenge, or
+    /// one that answered still to be asked or being asked.
+    fn is_on(&self) -> bool {
+        !self.racers.is_empty() || !self.answered.is_empty() || self.signing.is_some()
+    }
+
+    /// When the best answered address may sign, while none is: at once,
+    /// unless it is port 53 and a bundle address may still answer within the
+    /// grace from the round's first challenge.
+    fn turn_at(&self) -> Option<Instant> {
+        let best = self.answered.first().filter(|_| self.signing.is_none())?;
+        let first = self.first_answer?;
+        let bundle_racing = self.racers.iter().any(|racer| !on_port_53(racer.server()));
+        Some(if on_port_53(best.server()) && bundle_racing {
+            first + PORT_53_GRACE
+        } else {
+            first
+        })
+    }
+
+    /// The best answered address signs, if its turn has come.
+    fn take_turn(&mut self, now: Instant) {
+        if self.turn_at().is_some_and(|at| at <= now) {
+            let signer = self.answered.remove(0);
+            self.signing = Some((signer, now + SIGNED_WAIT));
+        }
+    }
+
+    /// The race is over: nothing is asked any more, and nothing again.
+    fn end(&mut self) {
+        self.racers.clear();
+        self.answered.clear();
+        self.signing = None;
+        self.retry_at = None;
+    }
+
     fn ask_all(&mut self, now: Instant) {
         self.started = now;
+        self.first_answer = None;
         let TurnServer {
             addrs,
             username,
@@ -283,7 +410,7 @@ pub fn server_host_port(url: &str) -> Option<(&str, u16)> {
 #[cfg(test)]
 mod race_tests {
     use super::wire::{
-        self, Builder, Class, Message, ERROR_CODE, NONCE, REALM, XOR_PEER_ADDRESS,
+        self, Builder, Class, Message, ERROR_CODE, NONCE, REALM, USERNAME, XOR_PEER_ADDRESS,
         XOR_RELAYED_ADDRESS,
     };
     use super::*;
@@ -292,6 +419,7 @@ mod race_tests {
     const PASS: &str = "not-a-real-credential";
     const PRIMARY: &str = "141.101.90.1:3478";
     const ALTERNATE: &str = "141.101.90.1:443";
+    const DNS: &str = "141.101.90.1:53";
 
     fn addr(text: &str) -> SocketAddr {
         text.parse().expect("an address")
@@ -311,7 +439,7 @@ mod race_tests {
             .iter()
             .filter_map(|round| match round {
                 Round::Send { to, request } => Some((*to, request.clone())),
-                Round::Unanswered { .. } => None,
+                Round::Quiet(_) | Round::Unanswered { .. } => None,
             })
             .collect()
     }
@@ -336,6 +464,39 @@ mod race_tests {
             .attribute(NONCE, b"nonce")
             .fingerprint()
             .build()
+    }
+
+    /// The server's success to the signed Allocate `request`.
+    fn success_to(request: &[u8]) -> Vec<u8> {
+        let request = Message::parse(request).expect("a request");
+        let key = wire::long_term_key(USER.as_bytes(), b"owlette.test", PASS.as_bytes());
+        Builder::new(Method::Allocate, Class::Success, &request.transaction())
+            .address(XOR_RELAYED_ADDRESS, "203.0.113.5:40000".parse().expect("an address"))
+            .integrity(&key)
+            .fingerprint()
+            .build()
+    }
+
+    /// The signed request sent to `to`, if one was.
+    fn signed_to(rounds: &[Round], to: &str) -> Option<Vec<u8>> {
+        sent(rounds)
+            .into_iter()
+            .filter(|(sent_to, _)| *sent_to == addr(to))
+            .map(|(_, request)| request)
+            .find(|request| {
+                Message::parse(request).is_some_and(|message| message.attribute(USERNAME).is_some())
+            })
+    }
+
+    /// Polls every deadline up to `until` for the first signed request to
+    /// `to`: when it went out, and its bytes.
+    fn signed_at(race: &mut Race, to: &str, until: Instant) -> Option<(Instant, Vec<u8>)> {
+        while let Some(at) = race.deadline().filter(|at| *at <= until) {
+            if let Some(signed) = signed_to(&race.poll(at), to) {
+                return Some((at, signed));
+            }
+        }
+        None
     }
 
     /// Polls every deadline until a round goes unanswered, and its wait.
@@ -374,22 +535,25 @@ mod race_tests {
         let first = race.poll(t0);
         let answered = t0 + Duration::from_millis(30);
 
-        let (mut winner, after) = race
-            .on_datagram(addr(ALTERNATE), &challenge_to(&request_to(&first, ALTERNATE)), answered)
+        let challenge = challenge_to(&request_to(&first, ALTERNATE));
+        assert!(race.on_datagram(addr(ALTERNATE), &challenge, answered).is_none());
+        // a bundle address signs alone and at once
+        let signing = race.poll(answered);
+        assert_eq!(sent(&signing).len(), 1, "{signing:?}");
+        let signed = signed_to(&signing, ALTERNATE).expect("the signed allocate");
+        let granted = answered + Duration::from_millis(30);
+        let (winner, after) = race
+            .on_datagram(addr(ALTERNATE), &success_to(&signed), granted)
             .expect("an answer")
-            .expect("a win");
+            .expect("an allocation");
         assert_eq!(winner.server(), addr(ALTERNATE));
-        assert_eq!(after, Duration::from_millis(30));
+        assert_eq!(after, Duration::from_millis(60));
         assert_eq!(race.deadline(), None, "nothing left to ask");
 
         let late = challenge_to(&request_to(&first, PRIMARY));
-        assert!(race.on_datagram(addr(PRIMARY), &late, answered).is_none());
+        assert!(race.on_datagram(addr(PRIMARY), &late, granted).is_none());
         assert!(race.contains(addr(PRIMARY)), "still routed to the race, to be dropped");
-        assert!(race.poll(answered + RETRY_CAP).is_empty());
-
-        // the winner carries on alone: its signed allocate is due at once
-        let signed = winner.poll(answered);
-        assert_eq!(signed.len(), 1, "{signed:?}");
+        assert!(race.poll(granted + RETRY_CAP).is_empty());
     }
 
     #[test]
@@ -413,9 +577,11 @@ mod race_tests {
 
         let retransmits = sent(&race.poll(t0 + Duration::from_millis(500)));
         assert_eq!(retransmits.len(), 2, "both still racing: {retransmits:?}");
+        let answered = t0 + Duration::from_millis(500);
         assert!(race
-            .on_datagram(addr("141.101.90.1:53"), &challenge_to(&request), t0)
-            .is_some_and(|won| won.is_ok()));
+            .on_datagram(addr("141.101.90.1:53"), &challenge_to(&request), answered)
+            .is_none());
+        assert_eq!(race.deadline(), Some(answered + PORT_53_GRACE), "the challenge counted");
     }
 
     #[test]
@@ -471,14 +637,41 @@ mod race_tests {
         assert!(race.poll(t0 + RETRY_CAP * 2).is_empty());
     }
 
+    /// The server refusing the signed Allocate ends the race, as a refusal
+    /// always has, even with another address answered and waiting its turn.
     #[test]
-    fn a_winner_that_goes_unanswered_starts_the_rounds_and_a_refused_one_ends_them() {
+    fn a_refused_signed_allocate_ends_the_race() {
+        let t0 = Instant::now();
+        let mut race = Race::start(server(&[PRIMARY, ALTERNATE]), t0).expect("an address");
+        let first = race.poll(t0);
+        for to in [PRIMARY, ALTERNATE] {
+            assert!(race.on_datagram(addr(to), &challenge_to(&request_to(&first, to)), t0).is_none());
+        }
+        let signed = signed_to(&race.poll(t0), PRIMARY).expect("signed");
+        let transaction = Message::parse(&signed).expect("a request").transaction();
+        let refusal = Builder::new(Method::Allocate, Class::Error, &transaction)
+            .attribute(ERROR_CODE, &[0, 0, 4, 1])
+            .fingerprint()
+            .build();
+        let refused = race.on_datagram(addr(PRIMARY), &refusal, t0).expect("an answer");
+        assert_eq!(
+            refused.err(),
+            Some(Failure::Refused {
+                method: Method::Allocate,
+                code: 401
+            })
+        );
+        assert_eq!(race.deadline(), None);
+        assert!(race.poll(t0 + RETRY_CAP * 2).is_empty());
+    }
+
+    /// What the peer reports of an allocation lost before it held a relayed
+    /// address: unanswered starts the rounds, refused ends them.
+    #[test]
+    fn a_failure_reported_back_starts_the_rounds_or_ends_them() {
         let t0 = Instant::now();
         let mut race = Race::start(server(&[PRIMARY]), t0).expect("an address");
-        let first = race.poll(t0);
-        race.on_datagram(addr(PRIMARY), &challenge_to(&request_to(&first, PRIMARY)), t0)
-            .expect("an answer")
-            .expect("a win");
+        race.poll(t0);
 
         let unanswered = Failure::Unanswered(Method::Allocate);
         assert_eq!(race.on_failed(t0, unanswered), Outcome::RetryIn(FIRST_RETRY));
@@ -504,23 +697,14 @@ mod race_tests {
         race.permit(viewer);
         race.permit("192.168.1.20".parse().expect("an ip"));
         let first = race.poll(t0);
-        let (mut winner, _) = race
+        assert!(race
             .on_datagram(addr(PRIMARY), &challenge_to(&request_to(&first, PRIMARY)), t0)
+            .is_none());
+        let signed = signed_to(&race.poll(t0), PRIMARY).expect("the signed allocate");
+        let (mut winner, _) = race
+            .on_datagram(addr(PRIMARY), &success_to(&signed), t0)
             .expect("an answer")
-            .expect("a win");
-
-        let signed = match winner.poll(t0).as_slice() {
-            [Step::Send(signed)] => signed.clone(),
-            steps => panic!("{steps:?}"),
-        };
-        let signed = Message::parse(&signed).expect("the signed allocate");
-        let key = wire::long_term_key(USER.as_bytes(), b"owlette.test", PASS.as_bytes());
-        let success = Builder::new(Method::Allocate, Class::Success, &signed.transaction())
-            .address(XOR_RELAYED_ADDRESS, "203.0.113.5:40000".parse().expect("an address"))
-            .integrity(&key)
-            .fingerprint()
-            .build();
-        assert!(matches!(winner.on_datagram(&success), Event::Allocated { .. }));
+            .expect("an allocation");
 
         let asked: Vec<_> = winner
             .poll(t0)
@@ -534,6 +718,159 @@ mod race_tests {
             })
             .collect();
         assert_eq!(asked, [viewer], "the private address is no permission");
+    }
+
+    /// The winner's signed Allocate goes unanswered, as a flow a firewall
+    /// lets through once and then drops does: a second on, the next address
+    /// that answered its challenge is asked, and allocates.
+    #[test]
+    fn a_winner_quiet_after_its_challenge_gives_way_to_the_next_answered_address() {
+        let t0 = Instant::now();
+        let mut race = Race::start(server(&[PRIMARY, ALTERNATE]), t0).expect("an address");
+        let first = race.poll(t0);
+        let won = t0 + Duration::from_millis(30);
+        let challenged = race.on_datagram(addr(PRIMARY), &challenge_to(&request_to(&first, PRIMARY)), won);
+        assert!(challenged.is_none(), "a challenge is no allocation yet");
+        assert!(signed_to(&race.poll(won), PRIMARY).is_some(), "the winner signs at once");
+
+        let later = won + Duration::from_millis(10);
+        let fallback = challenge_to(&request_to(&first, ALTERNATE));
+        assert!(race.on_datagram(addr(ALTERNATE), &fallback, later).is_none());
+        assert!(signed_to(&race.poll(later), ALTERNATE).is_none(), "it waits its turn");
+
+        let retransmit = won + Duration::from_millis(500);
+        assert_eq!(race.deadline(), Some(retransmit));
+        assert!(signed_to(&race.poll(retransmit), PRIMARY).is_some(), "the winner's retransmit");
+        let at = won + SIGNED_WAIT;
+        assert_eq!(race.deadline(), Some(at));
+        let rounds = race.poll(at);
+        assert!(rounds.contains(&Round::Quiet(addr(PRIMARY))), "{rounds:?}");
+        let signed = signed_to(&rounds, ALTERNATE).expect("the next address asked");
+        let (allocation, after) = race
+            .on_datagram(addr(ALTERNATE), &success_to(&signed), at)
+            .expect("an answer")
+            .expect("an allocation");
+        assert_eq!(allocation.server(), addr(ALTERNATE));
+        assert!(allocation.relayed_addr().is_some());
+        assert_eq!(after, at - t0);
+        assert_eq!(race.deadline(), None, "the race is over");
+    }
+
+    /// The only address that answered its challenge goes quiet and the other
+    /// never answered at all, the likeliest bundle with one fresh flow in
+    /// three dead: the rounds start a second on, not after 39.5 s.
+    #[test]
+    fn with_no_answered_address_left_a_quiet_winner_starts_the_rounds() {
+        let t0 = Instant::now();
+        let mut race = Race::start(server(&[PRIMARY, ALTERNATE]), t0).expect("an address");
+        let first = race.poll(t0);
+        let won = t0 + Duration::from_millis(30);
+        assert!(race
+            .on_datagram(addr(PRIMARY), &challenge_to(&request_to(&first, PRIMARY)), won)
+            .is_none());
+
+        let (ended, wait) = wait_out_the_round(&mut race);
+        assert_eq!(ended, won + SIGNED_WAIT);
+        assert_eq!(wait, FIRST_RETRY);
+        let again = race.poll(ended + FIRST_RETRY);
+        let to: Vec<_> = sent(&again).into_iter().map(|(to, _)| to).collect();
+        assert_eq!(to, [addr(PRIMARY), addr(ALTERNATE)], "every address again");
+        assert!(signed_to(&again, PRIMARY).is_none(), "and unsigned, for a new challenge");
+    }
+
+    /// Port 53 answers first, and a bundle address within 150 ms of it: the
+    /// bundle address signs, and 53 is only its fallback.
+    #[test]
+    fn a_bundle_address_answering_soon_after_53_is_preferred() {
+        let t0 = Instant::now();
+        let mut race = Race::start(server(&[PRIMARY, DNS]), t0).expect("an address");
+        let first = race.poll(t0);
+        let dns = t0 + Duration::from_millis(20);
+        assert!(race
+            .on_datagram(addr(DNS), &challenge_to(&request_to(&first, DNS)), dns)
+            .is_none());
+        assert!(signed_to(&race.poll(dns), DNS).is_none(), "53 waits for the bundle");
+
+        let bundle = dns + Duration::from_millis(100);
+        assert!(race
+            .on_datagram(addr(PRIMARY), &challenge_to(&request_to(&first, PRIMARY)), bundle)
+            .is_none());
+        let rounds = race.poll(bundle);
+        assert!(signed_to(&rounds, PRIMARY).is_some(), "{rounds:?}");
+        assert!(signed_to(&rounds, DNS).is_none());
+
+        let (at, _) = signed_at(&mut race, DNS, t0 + RETRY_CAP).expect("53 as the fallback");
+        assert_eq!(at, bundle + SIGNED_WAIT);
+    }
+
+    /// Port 53 answers and no bundle address does within 150 ms: 53 signs
+    /// then, and a bundle address answering after that is only its fallback.
+    #[test]
+    fn port_53_alone_in_its_window_wins() {
+        let t0 = Instant::now();
+        let mut race = Race::start(server(&[PRIMARY, DNS]), t0).expect("an address");
+        let first = race.poll(t0);
+        let dns = t0 + Duration::from_millis(20);
+        assert!(race
+            .on_datagram(addr(DNS), &challenge_to(&request_to(&first, DNS)), dns)
+            .is_none());
+
+        let (at, signed) = signed_at(&mut race, DNS, t0 + RETRY_CAP).expect("53 signs");
+        assert_eq!(at, dns + Duration::from_millis(150));
+        let bundle = at + Duration::from_millis(100);
+        assert!(race
+            .on_datagram(addr(PRIMARY), &challenge_to(&request_to(&first, PRIMARY)), bundle)
+            .is_none());
+        assert!(signed_to(&race.poll(bundle), PRIMARY).is_none(), "53 is signing");
+
+        let (allocation, _) = race
+            .on_datagram(addr(DNS), &success_to(&signed), bundle)
+            .expect("an answer")
+            .expect("an allocation");
+        assert_eq!(allocation.server(), addr(DNS));
+    }
+
+    /// With no bundle address left racing there is nothing to wait for.
+    #[test]
+    fn port_53_waits_for_no_bundle_address_that_is_not_racing() {
+        let t0 = Instant::now();
+        let mut race = Race::start(server(&[DNS]), t0).expect("an address");
+        let first = race.poll(t0);
+        assert!(race
+            .on_datagram(addr(DNS), &challenge_to(&request_to(&first, DNS)), t0)
+            .is_none());
+        assert!(signed_to(&race.poll(t0), DNS).is_some());
+    }
+
+    /// A stale nonce on the signed Allocate is an answer: the re-signed
+    /// request gets its own second, not what was left of the first's.
+    #[test]
+    fn a_stale_nonce_answer_restarts_the_winners_wait() {
+        let t0 = Instant::now();
+        let mut race = Race::start(server(&[PRIMARY, ALTERNATE]), t0).expect("an address");
+        let first = race.poll(t0);
+        for to in [PRIMARY, ALTERNATE] {
+            assert!(race.on_datagram(addr(to), &challenge_to(&request_to(&first, to)), t0).is_none());
+        }
+        let signed = signed_to(&race.poll(t0), PRIMARY).expect("signed");
+        let stale_at = t0 + Duration::from_millis(900);
+        let stale = Builder::new(
+            Method::Allocate,
+            Class::Error,
+            &Message::parse(&signed).expect("a request").transaction(),
+        )
+        .attribute(ERROR_CODE, &[0, 0, 4, 38])
+        .attribute(NONCE, b"nonce-two")
+        .fingerprint()
+        .build();
+        assert!(race.on_datagram(addr(PRIMARY), &stale, stale_at).is_none());
+        let resigned = signed_to(&race.poll(stale_at), PRIMARY).expect("re-signed");
+        assert!(signed_to(&race.poll(t0 + SIGNED_WAIT), ALTERNATE).is_none(), "still the winner's turn");
+        let (allocation, _) = race
+            .on_datagram(addr(PRIMARY), &success_to(&resigned), stale_at + SIGNED_WAIT / 2)
+            .expect("an answer")
+            .expect("an allocation");
+        assert_eq!(allocation.server(), addr(PRIMARY));
     }
 
     #[test]
