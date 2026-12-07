@@ -30,7 +30,7 @@ pub use wire::Method;
 #[derive(Debug, Clone)]
 pub struct TurnServer {
     /// Every UDP address the bundle names for the server, in its order and
-    /// never empty: Cloudflare's relay answers on 3478 and on 53.
+    /// never empty: Cloudflare's bundle names its relay on 3478 and 443.
     pub addrs: Vec<SocketAddr>,
     pub username: String,
     pub password: Secret,
@@ -44,10 +44,11 @@ pub fn reaches(ip: std::net::IpAddr) -> bool {
 
 /// How long an Allocate may go without a word from the server before the next
 /// address is asked. A UDP flow to Cloudflare's relay is answered on its first
-/// request or not at all: from TEC-A4D on 2026-12-06 about one fresh flow in
-/// three to 141.101.90.1:3478 got no answer through every retransmit and was
-/// still dead 12 s later, while the same socket was answered on port 53 every
-/// time, and no answered flow needed a retransmit. Waiting out RFC 8489's
+/// request or not at all: on 2026-12-06 about one fresh flow in three to
+/// 141.101.90.1 on 3478 or 443 got no answer through every retransmit, from
+/// TEC-A4D and from TEC-B4A (3478 23/40, 443 26/40), and a dead flow was still
+/// dead 12 s later, while Cloudflare's STUN server answered every flow on the
+/// same ports and no answered flow needed a retransmit. Waiting out RFC 8489's
 /// 39.5 s on a dead flow is a session with no relay.
 pub const SILENCE_BEFORE_FAILOVER: Duration = Duration::from_secs(2);
 
@@ -203,7 +204,7 @@ mod failover_tests {
     }
 
     const PRIMARY: &str = "141.101.90.1:3478";
-    const ALTERNATE: &str = "141.101.90.1:53";
+    const ALTERNATE: &str = "141.101.90.1:443";
 
     #[test]
     fn a_silent_address_gives_way_to_the_next_after_two_seconds() {

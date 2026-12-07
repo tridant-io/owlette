@@ -5325,9 +5325,10 @@ mod host {
             a=candidate:5 1 tcp 1518280447 192.168.1.44 9 typ host tcptype active\r\n\
             a=candidate:6 1 udp 41885439 198.51.100.7 3478 typ relay raddr 203.0.113.9 rport 51234\r\n";
 
-        /// Cloudflare's list names the relay on 3478 and 53 over UDP, and a
-        /// peer needs both: one flow in three to 3478 went unanswered from
-        /// TEC-A4D on 2026-12-06 while 53 answered from the same socket.
+        /// Cloudflare's list names the relay over UDP on 3478 and 443 (dev's
+        /// bundle, 2026-12-06), and a peer needs both: about one fresh flow in
+        /// three to either port went unanswered from TEC-A4D and TEC-B4A that
+        /// day, while others to the same address were answered.
         #[test]
         fn every_udp_relay_url_is_taken_in_the_bundles_order() {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -5335,14 +5336,17 @@ mod host {
             let mut line: serde_json::Value =
                 serde_json::from_str(&std::fs::read_to_string(path).expect("the vector reads"))
                     .expect("json");
+            // the list as dev's sessions route returned it, credentials aside
             line["iceServers"] = serde_json::json!([
-                { "urls": ["stun:stun.cloudflare.com:3478", "stun:stun.cloudflare.com:53"] },
+                { "urls": ["stun:stun.cloudflare.com:3478", "stun:stun.cloudflare.com:443"] },
                 {
                     "urls": [
                         "turn:turn.cloudflare.com:3478?transport=udp",
-                        "turn:turn.cloudflare.com:53?transport=udp",
                         "turn:turn.cloudflare.com:3478?transport=tcp",
-                        "turns:turn.cloudflare.com:5349?transport=tcp"
+                        "turns:turn.cloudflare.com:5349?transport=tcp",
+                        "turn:turn.cloudflare.com:443?transport=udp",
+                        "turn:turn.cloudflare.com:80?transport=tcp",
+                        "turns:turn.cloudflare.com:443?transport=tcp"
                     ],
                     "username": "FAKE-TURN-USERNAME",
                     "credential": "FAKE-TURN-CREDENTIAL"
@@ -5362,7 +5366,7 @@ mod host {
                 urls,
                 [
                     ("turn.cloudflare.com".to_owned(), 3478),
-                    ("turn.cloudflare.com".to_owned(), 53)
+                    ("turn.cloudflare.com".to_owned(), 443)
                 ]
             );
             assert_eq!(username, "FAKE-TURN-USERNAME");
