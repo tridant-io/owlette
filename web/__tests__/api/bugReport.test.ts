@@ -154,7 +154,7 @@ describe('POST /api/bug-report', () => {
       expect(written[0].data).toMatchObject({ number: 42 });
       expect(counter.next).toBe(42);
       const { subject, html } = sent();
-      expect(subject).toBe('[DEVELOPMENT] issue #42 · something broke — the service stopped');
+      expect(subject).toBe('issue #42 · something broke — the service stopped');
       expect(html).toContain('/admin/issues/42"');
       expect(html).toContain('open issue #42');
     });
@@ -545,7 +545,7 @@ describe('POST /api/bug-report', () => {
 
       expect(res.status).toBe(200);
       expect(written[0].data.title).toBe('the dashboard froze');
-      expect(sent().subject).toBe('[DEVELOPMENT] issue #1 · something broke — the dashboard froze');
+      expect(sent().subject).toBe('issue #1 · something broke — the dashboard froze');
     });
 
     it("replaces the agent's placeholder title with the user's words", async () => {

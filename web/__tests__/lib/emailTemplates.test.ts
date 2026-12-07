@@ -41,7 +41,6 @@ const issueInput = (over: Partial<IssueEmailInput> = {}): IssueEmailInput => ({
   siteId: 'downtown-gallery',
   appVersion: '4.1.13',
   source: 'agent',
-  envLabel: 'DEVELOPMENT',
   attachments: { screenshots: 3, videos: 1, logs: true },
   issueUrl: 'https://dev.owlette.app/admin/issues/42',
   ...over,
@@ -149,15 +148,15 @@ describe('wrapEmailLayout — manage alerts / unsubscribe footer', () => {
 });
 
 describe('buildIssueEmail', () => {
-  it('puts the env, number, category and title in the subject', () => {
+  it('puts the number, category and title in the subject', () => {
     expect(buildIssueEmail(issueInput()).subject).toBe(
-      '[DEVELOPMENT] issue #42 · something broke — viewer goes black',
+      'issue #42 · something broke — viewer goes black',
     );
   });
 
   it('strips header-injection characters from the subject', () => {
     const { subject } = buildIssueEmail(issueInput({ title: 'broke\r\nBcc: evil@x' }));
-    expect(subject).toBe('[DEVELOPMENT] issue #42 · something broke — broke Bcc: evil@x');
+    expect(subject).toBe('issue #42 · something broke — broke Bcc: evil@x');
   });
 
   it('links one button to the issue page', () => {
@@ -250,10 +249,10 @@ describe('buildIssueEmail', () => {
 
 describe('buildActivityFindingEmail', () => {
   const build = (f = finding()) =>
-    buildActivityFindingEmail({ envLabel: 'DEVELOPMENT', finding: f, activityUrl: 'https://dev.owlette.app/admin/activity?x=1&y=2' });
+    buildActivityFindingEmail({ finding: f, activityUrl: 'https://dev.owlette.app/admin/activity?x=1&y=2' });
 
-  it('puts the env, title and subject in the subject', () => {
-    expect(build().subject).toBe('[DEVELOPMENT] owlette activity · second factor burst — dana@studio.example');
+  it('puts the title and subject in the subject', () => {
+    expect(build().subject).toBe('owlette activity · second factor burst — dana@studio.example');
   });
 
   it('keeps a header-injection title on one line', () => {
@@ -287,7 +286,6 @@ describe('buildActivityFindingEmail', () => {
 describe('buildActivityDigestEmail', () => {
   const build = (over: { findings?: ActivityEmailFinding[]; alreadyEmailed?: ActivityEmailFinding[] } = {}) =>
     buildActivityDigestEmail({
-      envLabel: 'DEVELOPMENT',
       findings: [finding({ severity: 'digest', title: 'refusal burst' }), finding({ severity: 'digest', title: 'user deleted' })],
       alreadyEmailed: [],
       periodEnd: Date.UTC(2026, 10, 15, 14, 0),
@@ -297,7 +295,7 @@ describe('buildActivityDigestEmail', () => {
 
   it('counts the findings in the subject and the pill', () => {
     const { subject, html } = build();
-    expect(subject).toBe('[DEVELOPMENT] owlette activity · daily digest — 2 to review');
+    expect(subject).toBe('owlette activity · daily digest — 2 to review');
     expect(html).toContain('2 to review');
   });
 

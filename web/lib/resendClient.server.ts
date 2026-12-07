@@ -5,18 +5,23 @@
 
 import { Resend } from 'resend';
 
+export const isProduction =
+  process.env.NODE_ENV === 'production' &&
+  !process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN?.includes('dev');
+
 let resend: Resend | null = null;
 
 export function getResend(): Resend | null {
   if (!resend && process.env.RESEND_API_KEY) {
     resend = new Resend(process.env.RESEND_API_KEY);
+    if (!isProduction) {
+      // every send passes here, so no dev email can reach an inbox untagged
+      const send = resend.emails.send.bind(resend.emails);
+      resend.emails.send = (payload, options) => send({ ...payload, subject: `[DEV] ${payload.subject}` }, options);
+    }
   }
   return resend;
 }
-
-export const isProduction =
-  process.env.NODE_ENV === 'production' &&
-  !process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN?.includes('dev');
 
 /**
  * Trusted base URL for links that carry an oobCode (password reset, email

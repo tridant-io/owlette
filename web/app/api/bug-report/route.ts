@@ -5,7 +5,7 @@ import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { mfaChallengeProblem } from '@/lib/apiErrors';
 import { assertIdTokenPassesMfa, requireSession, ApiAuthError } from '@/lib/apiAuth.server';
 import { withRateLimit } from '@/lib/withRateLimit';
-import { getResend, FROM_EMAIL, ENV_LABEL } from '@/lib/resendClient.server';
+import { getResend, FROM_EMAIL } from '@/lib/resendClient.server';
 import { buildIssueEmail } from '@/lib/emailTemplates.server';
 import { apiError } from '@/lib/apiErrorResponse';
 import { ISSUE_LOGS_RETENTION_DAYS, headIssueLogs, webIssueFileExt } from '@/lib/issueLogsStorage.server';
@@ -308,7 +308,6 @@ export const POST = withRateLimit(
           siteId: agent?.siteId ?? null,
           appVersion: (isAgent && agentVersionFromUA(ua)) || appVersion,
           source,
-          envLabel: ENV_LABEL,
           attachments: files
             ? {
                 screenshots: files.filter((f) => f.kind === 'screenshot').length,
