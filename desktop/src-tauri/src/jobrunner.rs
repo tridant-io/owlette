@@ -689,9 +689,15 @@ mod tests {
       for dir in [SWOOP_IPC_REL, SWOOP_LOGS_REL, "bin"] {
         fs::create_dir_all(root.join(dir)).expect("a scratch root");
       }
-      let script = root.join("bin").join("owlette-swoop");
-      fs::write(&script, SCRIPT).unwrap();
-      fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+      // written by a child, not here: a child another test forks would copy a
+      // writable fd held here until its exec, and running the sidecar in that
+      // window fails with "text file busy"
+      let written = Command::new("sh")
+        .args(["-c", "printf '%s' \"$1\" > \"$2\" && chmod 755 \"$2\"", "sh", SCRIPT])
+        .arg(root.join("bin").join("owlette-swoop"))
+        .status()
+        .unwrap();
+      assert!(written.success(), "the stand-in sidecar");
       root
     }
 
