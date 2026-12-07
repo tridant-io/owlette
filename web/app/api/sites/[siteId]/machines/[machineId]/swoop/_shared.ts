@@ -93,7 +93,7 @@ export async function swoopGate(args: {
     machineId: args.machineId,
     intent: args.intent,
     viaApiKey: args.ctx.auth.keyContext !== null,
-    settings: await loadSwoopSettings(args.ctx.siteId),
+    settings: await loadSwoopSettings(args.ctx.siteId, args.ctx.plan),
   };
 }
 

@@ -613,7 +613,7 @@ export class SwoopPeer {
     const channel = this.channels.get('swoop-control');
     if (!channel) return;
     // a token the renewer just minted is presented as it is; with none given
-    // this mints one, which at connect is the grant's own.
+    // this asks `leaseToken`, which at connect is the page's first lease.
     const mint = this.options.leaseToken;
     const presented = token ?? (mint ? await mint() : null);
     if (presented === null || this.closed || channel.readyState !== 'open') return;

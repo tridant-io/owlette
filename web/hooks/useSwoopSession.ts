@@ -23,8 +23,11 @@
  *   measured.
  * - **the viewer token reaches the host as the first frame on
  *   `swoop-control`**, because the `offer` message has no field for it.
- *   `peer.ts` does that through `leaseToken`; §10's renewal is the same path,
- *   so `mintViewerToken` below is the one place a token is produced.
+ *   `peer.ts` does that through `leaseToken`; §10's renewal is the same path.
+ *   the host sends nothing until that first lease verifies, so unless the
+ *   reconnect ladder started the run, it is asked for as soon as the peer
+ *   connection exists and presented when the channel opens (`firstLease`);
+ *   every other token comes from `mintViewerToken`.
  * - **a refused websocket upgrade is invisible here.** it arrives as close 1006
  *   with nothing in it, so "the room was full" and "the room is not the one you
  *   were given" are indistinguishable. every failure message below says what
@@ -45,7 +48,6 @@ import { leaseFailure, SwoopLeaseRefused } from '@/lib/swoop/lease';
 import { createSwoopIdentity, createSwoopPeer, type SwoopNoPath, type SwoopPeer } from '@/lib/swoop/peer';
 import { backoffDelayMs, isPlanRefusal, isTransientEnd, isWithdrawal } from '@/lib/swoop/backoff';
 import { MACHINE_FAILURE_REASONS, machineFailureCopy, machineFailureStops } from '@/lib/swoop/machineFailure';
-import { controlRefusedForCapability } from '@/lib/swoop/intent';
 import { probeClientCaps } from '@/lib/swoop/clientCaps';
 import { clearThisMachine, markThisMachine } from '@/lib/swoop/thisMachine';
 import { readContinuity, writeContinuity } from '@/lib/swoop/continuityStore';
@@ -174,6 +176,13 @@ const FIRST_PICTURE_MS = 10_000;
  */
 const FIRST_PICTURE_SILENT_MS = 90_000;
 const NO_FIRST_PICTURE = 'no picture showed from this machine, so swoop stopped trying. reconnect from the bar to try again.';
+
+/**
+ * how old the lease asked for at the grant may be when `swoop-control` opens.
+ * a viewer token lives 60 s (PROTOCOL.md §8), and its age is counted from the
+ * ask rather than the mint, so the host still has 15 s or more to verify it.
+ */
+const PREFETCHED_LEASE_MS = 45_000;
 
 /**
  * how far the page has got. `ended` and `error` count down to the next session
@@ -424,6 +433,9 @@ export function useSwoopSession(
   // bumped whenever the ladder is cleared, so a record read still in flight
   // when the operator reconnects or ends cannot act on a run it no longer owns.
   const retryGenRef = useRef(0);
+  // the next run is the ladder's own, not the first or one somebody asked for;
+  // see `prefetchLease`. the run reads it once and clears it.
+  const automaticRef = useRef(false);
   // how the session before this one ended at the machine's hand, for the
   // reasons that stop the ladder only on the second in a row.
   const lastMachineFailureRef = useRef<string | null>(null);
@@ -496,8 +508,9 @@ export function useSwoopSession(
     setRetryAt(null);
   }, []);
 
-  const startNext = useCallback(() => {
+  const startNext = useCallback((automatic = false) => {
     clearRetry();
+    automaticRef.current = automatic;
     stoppedRef.current = false;
     proofRef.current = null;
     setError(null);
@@ -604,7 +617,7 @@ export function useSwoopSession(
               ? machineFailureCopy(reason)
               : null;
         if (reason === null || why === null) {
-          startNext();
+          startNext(true);
           return;
         }
         if (kicked) lastSidRef.current = null;
@@ -661,6 +674,8 @@ export function useSwoopSession(
   useEffect(() => clearRetry, [clearRetry]);
 
   useEffect(() => {
+    const automatic = automaticRef.current;
+    automaticRef.current = false;
     if (!siteId || !machineId) return;
     if (stoppedRef.current) return;
 
@@ -681,6 +696,12 @@ export function useSwoopSession(
     // the create route already minted one, good for 60 s. spend it on the first
     // dial rather than asking the lease route for a second.
     let pendingJwt: string | null = null;
+    // the lease this run's peer presents first, asked for while the dial runs:
+    // the host sends nothing until one verifies, and asked for only once
+    // `swoop-control` opened, the route's round trip (about a second) stood in
+    // front of the first picture. it binds this run's fingerprint, so no other
+    // peer connection ever sees it, and it is taken once, used or not.
+    let prefetchedLease: { fp: string; at: number; token: Promise<string | null> } | null = null;
     // this run ends on an unanswered offer; any other end starts `HOST_SILENT_LIMIT_MS` again.
     let silentEnd = false;
     // a kill's bye, or a restart's, is read off the record before the run ends
@@ -795,9 +816,10 @@ export function useSwoopSession(
     endRef.current = finish;
     abandonRef.current = () => teardown('restart');
 
-    const renewLease = async (fp: string): Promise<SwoopLease> => {
+    // one ask of the lease route: what its answer means is the caller's to say.
+    const askLease = async (fp: string): Promise<Response> => {
       if (!grant) throw new Error('swoop: no session to renew');
-      const res = await fetch(
+      return fetch(
         `/api/sites/${encodeURIComponent(siteId)}/machines/${encodeURIComponent(machineId)}/swoop/sessions/${encodeURIComponent(grant.sid)}/lease`,
         {
           method: 'POST',
@@ -805,6 +827,10 @@ export function useSwoopSession(
           body: JSON.stringify({ viewerId: grant.viewerId, fp }),
         },
       );
+    };
+
+    const renewLease = async (fp: string): Promise<SwoopLease> => {
+      const res = await askLease(fp);
       if (!res.ok) {
         const problem = (await res.json().catch(() => ({}))) as { code?: unknown };
         // the stage names a plan refusal and the way to upgrade; every other
@@ -821,8 +847,9 @@ export function useSwoopSession(
 
     /**
      * one viewer jwt, for whoever asks next. the signaling socket mints one per
-     * dial and the peer mints one for the lease it presents on `swoop-control`;
-     * both come through here, so the lease route has a single caller.
+     * dial and the peer one for the lease it presents on `swoop-control`, when
+     * the one asked for at the grant is gone (see `firstLease`); both come
+     * through here, so a refusal is acted on in one place.
      */
     const mintViewerToken = async (fp: string): Promise<string> => {
       const spent = pendingJwt;
@@ -840,7 +867,40 @@ export function useSwoopSession(
       }
     };
 
-    const createSession = async (fp: string, wantControl = control): Promise<SessionGrant | null> => {
+    // asked for once per run, as soon as its peer connection exists. a failure
+    // decides nothing here: `firstLease` asks again, and acts on that answer.
+    // the ask shares a per-minute budget with the create, so a run the ladder
+    // started on its own asks for no lease until `swoop-control` opens: on a
+    // bad network a fast ladder must not spend the budget its own creates need.
+    const prefetchLease = (fp: string) => {
+      prefetchedLease = {
+        fp,
+        at: Date.now(),
+        token: askLease(fp)
+          .then(async (res) => {
+            if (!res.ok) return null;
+            const body = (await res.json()) as { data: SwoopLease };
+            leaseExpiresAt = body.data.expiresAt;
+            return body.data.viewerJwt;
+          })
+          .catch(() => null),
+      };
+    };
+
+    /** the token the peer presents when `swoop-control` opens: the prefetched one while it is fresh. */
+    const firstLease = async (fp: string): Promise<string> => {
+      const prefetched = prefetchedLease;
+      prefetchedLease = null;
+      if (prefetched?.fp === fp) {
+        const token = await prefetched.token;
+        if (token !== null && Date.now() - prefetched.at < PREFETCHED_LEASE_MS) return token;
+      }
+      return mintViewerToken(fp);
+    };
+
+    // one ask: the api answers a control ask from someone who may only watch
+    // with a watch session, so nothing here steps down.
+    const createSession = async (fp: string): Promise<SessionGrant | null> => {
       const clientCaps = await probeClientCaps();
       // a proof only ever belongs to the run the ceremony asked for; the first
       // attempt cannot have one.
@@ -849,7 +909,7 @@ export function useSwoopSession(
       const answering = answersDialog();
       // no proof in hand: the last control session's continuity stands in,
       // and the server decides whether it still counts.
-      const continuity = proof || !wantControl ? null : readContinuity(siteId, machineId);
+      const continuity = proof || !control ? null : readContinuity(siteId, machineId);
 
       let res: Response;
       try {
@@ -860,7 +920,7 @@ export function useSwoopSession(
             headers: { 'Content-Type': 'application/json' },
             // the proof crosses exactly as the ceremony produced it.
             body: JSON.stringify({
-              control: wantControl,
+              control,
               fp,
               clientCaps,
               ...(proof ? { mfaProof: proof } : {}),
@@ -901,12 +961,6 @@ export function useSwoopSession(
         const detail = badMachineId
           ? "this machine's id is not one swoop can use. leave the site from its tray, then pair it again."
           : problem.detail || problem.error || 'this swoop session could not be started.';
-        // the control ask is refused with `capability_missing` when the
-        // person's site role or swoop mode does not include control, and the
-        // viewer then asks to watch. once, and only for that refusal.
-        if (wantControl && controlRefusedForCapability(res.status, code, detail)) {
-          return createSession(fp, false);
-        }
         if (revokedRef.current && code !== null && REVOKED_REFUSALS.has(code)) {
           if (!disposed) setRefusal('revoked');
           fail(ACCESS_REMOVED, false);
@@ -1090,7 +1144,7 @@ export function useSwoopSession(
         codec: readCodecChoice(siteId, machineId),
         send: (message) => signaling?.send(message),
         refreshToken: () => signaling?.refresh() ?? Promise.resolve(),
-        leaseToken: () => mintViewerToken(identity.fingerprint),
+        leaseToken: () => firstLease(identity.fingerprint),
         onNoPath: (value) => {
           if (!disposed) setNoPath(value);
         },
@@ -1206,6 +1260,7 @@ export function useSwoopSession(
         },
       });
 
+      if (!automatic) prefetchLease(identity.fingerprint);
       await signaling.connect();
       if (disposed) return;
       await peer.start();

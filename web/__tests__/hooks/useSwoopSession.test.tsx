@@ -62,8 +62,11 @@ jest.mock('@/lib/swoop/clientCaps', () => ({
   probeClientCaps: async () => ({ codecs: ['h264'], hardware: [], playoutDelay: true, webCodecsHevc: false }),
 }));
 
+/** the fingerprints the next certificates carry, one per run; `sha-256 AA:BB` once it is empty. */
+const identities = { fingerprints: [] as string[] };
+
 jest.mock('@/lib/swoop/peer', () => ({
-  createSwoopIdentity: async () => ({ certificate: {}, fingerprint: 'sha-256 AA:BB' }),
+  createSwoopIdentity: async () => ({ certificate: {}, fingerprint: identities.fingerprints.shift() ?? 'sha-256 AA:BB' }),
   createSwoopPeer: (options: SwoopPeerOptions) => {
     wired.peer = options;
     return {
@@ -175,13 +178,17 @@ interface Reply {
   body?: unknown;
 }
 
-/** the create's answer, or one per ask: control first, then the watch it steps down to. */
-let mint: Reply | ((ask: { control?: unknown }) => Reply);
+/** the create's answer. */
+let mint: Reply;
 let lease: Reply;
 /** the session record, read when a retry is due. */
 let record: Reply;
 
+/** while set, a lease ask waits on it. */
+let leaseHeld: Promise<void> | null = null;
+
 const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
+  if (leaseHeld && url.endsWith('/lease')) await leaseHeld;
   const reply =
     init?.method === 'DELETE'
       ? { status: 200 }
@@ -189,9 +196,7 @@ const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
         ? lease
         : url === `${SESSIONS}/${GRANT.sid}`
           ? record
-          : typeof mint === 'function'
-            ? mint(JSON.parse(String(init?.body ?? '{}')) as { control?: unknown })
-            : mint;
+          : mint;
   return { ok: reply.status < 400, status: reply.status, json: async () => reply.body ?? {} } as Response;
 });
 
@@ -270,6 +275,8 @@ beforeEach(() => {
   mint = { status: 201, body: { data: GRANT } };
   lease = { status: 200, body: { data: { viewerJwt: 'renewed.jwt', expiresAt: Date.now() + 300_000 } } };
   record = { status: 404 };
+  identities.fingerprints = [];
+  leaseHeld = null;
   wired.peer = null;
   wired.signaling = null;
   wired.session = null;
@@ -453,7 +460,6 @@ describe('useSwoopSession — how a session ends', () => {
   describe('a revocation of this user', () => {
     /** the asks this page made, control or watch, in order. */
     const asks = () => mints().map(([, init]) => (JSON.parse(String(init?.body)) as { control?: unknown }).control);
-    const CAPABILITY_REFUSAL: Reply = { status: 403, body: { code: 'forbidden', detail: 'capability not granted' } };
 
     it.each([
       ['the record names this user', ended('revoked', 'user-me')],
@@ -486,11 +492,10 @@ describe('useSwoopSession — how a session ends', () => {
       act(() => wired.peer!.onClosed!('kill'));
       await flush();
 
-      mint = (ask) =>
-        ask.control === true ? CAPABILITY_REFUSAL : { status: 201, body: { data: { ...GRANT, sid: 'sid-2', ctl: false } } };
+      // the api answers their control ask with the watch they still hold
+      mint = { status: 201, body: { data: { ...GRANT, sid: 'sid-2', ctl: false } } };
       await advance(30_000);
-      // the control ask is refused for the capability they lost, and the watch ask follows at once
-      expect(asks()).toEqual([true, true, false]);
+      expect(asks()).toEqual([true, true]);
       expect(swoop.state).toBe('connecting');
       expect(swoop.error).toBeNull();
       expect(swoop.refusal).toBeNull();
@@ -503,12 +508,9 @@ describe('useSwoopSession — how a session ends', () => {
       act(() => wired.peer!.onClosed!('kill'));
       await flush();
 
-      mint = (ask) =>
-        ask.control === true
-          ? CAPABILITY_REFUSAL
-          : { status: 403, body: { code: 'members_may_not_watch', detail: 'this site does not let members watch.' } };
+      mint = { status: 403, body: { code: 'members_may_not_watch', detail: 'this site does not let members watch.' } };
       await advance(30_000);
-      expect(asks()).toEqual([true, true, false]);
+      expect(asks()).toEqual([true, true]);
       expect(swoop.state).toBe('error');
       expect(swoop.error).toBe('your access to this machine was removed.');
     });
@@ -804,34 +806,41 @@ describe('useSwoopSession — how a session ends', () => {
     expect(mints()).toHaveLength(1);
   });
 
-  describe('a person with no swoop', () => {
-    /** what each session POST asked for: control first, then the watch ask it steps down to. */
+  describe('one ask', () => {
+    /** what each session POST asked for. */
     const asks = () => mints().map(([, init]) => (JSON.parse(String(init?.body)) as { control: boolean }).control);
 
-    it('is refused on the control ask and then the watch ask, and the viewer stops there', async () => {
+    it('someone who may only watch asks once, and takes the watch session the api answers with', async () => {
+      mint = { status: 201, body: { data: { ...GRANT, ctl: false } } };
+      await open();
+      expect(asks()).toEqual([true]);
+      expect(swoop.state).toBe('connecting');
+      expect(swoop.refusal).toBeNull();
+    });
+
+    it('a person with no swoop is refused on that ask, and the viewer stops there', async () => {
       mint = { status: 403, body: { code: 'capability_missing', detail: 'capability not granted' } };
       await open();
-      expect(asks()).toEqual([true, false]);
+      expect(asks()).toEqual([true]);
       expect(swoop.state).toBe('error');
       expect(swoop.refusal).toBe('capability_missing');
       expect(swoop.retryIn).toBeNull();
 
       await advance(60_000);
-      expect(mints()).toHaveLength(2);
+      expect(mints()).toHaveLength(1);
     });
 
-    it('a watch ask refused with no code is still retried on the ladder', async () => {
-      // the same sentence without the api's code: the control ask still steps down on it
+    it('an ask refused with no code is retried on the ladder, as the same ask', async () => {
       mint = { status: 403, body: { detail: 'capability not granted' } };
       await open();
-      expect(asks()).toEqual([true, false]);
+      expect(asks()).toEqual([true]);
       expect(swoop.state).toBe('error');
       expect(swoop.refusal).toBeNull();
       expect(swoop.retryIn).not.toBeNull();
 
       mint = { status: 201, body: { data: GRANT } };
       await advance(30_000);
-      expect(mints()).toHaveLength(3);
+      expect(asks()).toEqual([true, true]);
       expect(wired.session).not.toBeNull();
     });
   });
@@ -871,6 +880,192 @@ describe('useSwoopSession — how a session ends', () => {
     expect(swoop.error).toBe('swoop is excluded on this machine.');
     expect(swoop.retryIn).toBeNull();
     expect(deletes()).toHaveLength(0);
+  });
+
+  /**
+   * the host sends nothing until the lease on `swoop-control` verifies, so the
+   * page asks for it while the dial runs rather than once the channel opens.
+   * `leaseToken` is what the peer calls when `swoop-control` opens.
+   */
+  describe('the first lease, asked for at the grant', () => {
+    const leaseAsks = () =>
+      fetchMock.mock.calls
+        .filter(([url]) => url.endsWith('/lease'))
+        .map(([, init]) => JSON.parse(String(init?.body)) as { viewerId: string; fp: string });
+    const leaseReply = (viewerJwt: string): Reply => ({
+      status: 200,
+      body: { data: { viewerJwt, expiresAt: Date.now() + 300_000 } },
+    });
+    /** the signalling dial, which spends the token the create route minted, as it does before any channel opens. */
+    const dial = async () => {
+      await act(async () => {
+        await wired.signaling!.mintToken();
+      });
+    };
+    const present = async () => {
+      let token: string | undefined;
+      await act(async () => {
+        token = await wired.peer!.leaseToken!();
+      });
+      return token;
+    };
+
+    it('is asked for with the grant, bound to this run’s fingerprint, and leaves the dial its own token', async () => {
+      await open();
+      expect(leaseAsks()).toEqual([{ viewerId: GRANT.viewerId, fp: 'sha-256 AA:BB' }]);
+      let dialled: string | undefined;
+      await act(async () => {
+        dialled = await wired.signaling!.mintToken();
+      });
+      expect(dialled).toBe(GRANT.viewerJwt);
+      expect(leaseAsks()).toHaveLength(1);
+    });
+
+    it('is the token presented when swoop-control opens, with no second ask', async () => {
+      lease = leaseReply('prefetched.jwt');
+      await open();
+      await dial();
+      lease = leaseReply('late.jwt');
+      expect(await present()).toBe('prefetched.jwt');
+      expect(leaseAsks()).toHaveLength(1);
+    });
+
+    it('is waited for when swoop-control opens before it is answered', async () => {
+      let answer!: () => void;
+      leaseHeld = new Promise<void>((resolve) => (answer = resolve));
+      lease = leaseReply('prefetched.jwt');
+      await open();
+      await dial();
+      let token: string | undefined;
+      const presented = act(async () => {
+        token = await wired.peer!.leaseToken!();
+      });
+      answer();
+      await presented;
+      expect(token).toBe('prefetched.jwt');
+      expect(leaseAsks()).toHaveLength(1);
+    });
+
+    it('is asked for again when it is 45 s old by the time swoop-control opens', async () => {
+      lease = leaseReply('prefetched.jwt');
+      await open();
+      await dial();
+      jest.setSystemTime(Date.now() + 46_000);
+      lease = leaseReply('fresh.jwt');
+      expect(await present()).toBe('fresh.jwt');
+      expect(leaseAsks()).toHaveLength(2);
+    });
+
+    it('is asked for once per peer connection, each for its own fingerprint, and never presented to another', async () => {
+      identities.fingerprints = ['sha-256 01:01', 'sha-256 02:02'];
+      lease = leaseReply('first.jwt');
+      await open();
+      const firstPeer = wired.peer!;
+
+      lease = leaseReply('second.jwt');
+      act(() => swoop.reconnect());
+      await flush();
+      expect(mints()).toHaveLength(2);
+      expect(wired.peer).not.toBe(firstPeer);
+      await dial();
+
+      expect(leaseAsks().map((ask) => ask.fp)).toEqual(['sha-256 01:01', 'sha-256 02:02']);
+      expect(await present()).toBe('second.jwt');
+      expect(leaseAsks()).toHaveLength(2);
+    });
+
+    /**
+     * the ask shares the create's per-minute budget, so a run the ladder
+     * started on its own leaves it to the create and asks when the channel
+     * opens, as it did before the ask moved to the grant.
+     */
+    describe('on a run the reconnect ladder started', () => {
+      /** the first run's path drops, and the ladder's next run gets as far as its grant. */
+      const ladderRun = async () => {
+        await open();
+        const firstPeer = wired.peer!;
+        act(() => firstPeer.onClosed!('timeout'));
+        await advance(30_000);
+        expect(mints()).toHaveLength(2);
+        expect(wired.peer).not.toBe(firstPeer);
+      };
+
+      it('is not asked for at the grant', async () => {
+        identities.fingerprints = ['sha-256 01:01', 'sha-256 02:02'];
+        await ladderRun();
+        await dial();
+        expect(leaseAsks().map((ask) => ask.fp)).toEqual(['sha-256 01:01']);
+      });
+
+      it('is asked for when swoop-control opens, for that run’s fingerprint', async () => {
+        identities.fingerprints = ['sha-256 01:01', 'sha-256 02:02'];
+        await ladderRun();
+        await dial();
+        lease = leaseReply('on-open.jwt');
+        expect(await present()).toBe('on-open.jwt');
+        expect(leaseAsks().map((ask) => ask.fp)).toEqual(['sha-256 01:01', 'sha-256 02:02']);
+      });
+
+      it('is asked for at the grant again on the operator’s reconnect after it', async () => {
+        identities.fingerprints = ['sha-256 01:01', 'sha-256 02:02', 'sha-256 03:03'];
+        await ladderRun();
+        act(() => swoop.reconnect());
+        await flush();
+        expect(mints()).toHaveLength(3);
+        expect(leaseAsks().map((ask) => ask.fp)).toEqual(['sha-256 01:01', 'sha-256 03:03']);
+      });
+    });
+
+    it('is asked for at the grant on the quality menu’s restart', async () => {
+      identities.fingerprints = ['sha-256 01:01', 'sha-256 02:02'];
+      await open();
+      act(() => wired.session!.restart());
+      await flush();
+      expect(mints()).toHaveLength(2);
+      expect(leaseAsks().map((ask) => ask.fp)).toEqual(['sha-256 01:01', 'sha-256 02:02']);
+    });
+
+    it('that failed falls back to asking when swoop-control opens, and says nothing until then', async () => {
+      lease = { status: 503, body: { detail: 'unavailable' } };
+      await open();
+      await dial();
+      expect(swoop.state).toBe('connecting');
+      expect(swoop.error).toBeNull();
+
+      lease = leaseReply('fresh.jwt');
+      expect(await present()).toBe('fresh.jwt');
+      expect(leaseAsks()).toHaveLength(2);
+    });
+
+    it('that was refused ends the session only when swoop-control opens, on the same refusal as before', async () => {
+      lease = { status: 403, body: { code: 'machine_excluded', detail: 'swoop is excluded on this machine.' } };
+      await open();
+      await dial();
+      expect(swoop.state).toBe('connecting');
+      expect(swoop.refusal).toBeNull();
+
+      await act(async () => {
+        await expect(wired.peer!.leaseToken!()).rejects.toThrow('swoop is excluded on this machine.');
+      });
+      expect(leaseAsks()).toHaveLength(2);
+      expect(swoop.state).toBe('ended');
+      expect(swoop.error).toBe('swoop is excluded on this machine.');
+      expect(swoop.retryIn).toBeNull();
+    });
+
+    it('refused on the plan names the plan only when swoop-control opens', async () => {
+      lease = { status: 402, body: { code: 'plan_required', detail: "this site's plan doesn't include swoop. upgrade to continue." } };
+      await open();
+      await dial();
+      expect(swoop.refusal).toBeNull();
+
+      await act(async () => {
+        await expect(wired.peer!.leaseToken!()).rejects.toThrow("this site's plan doesn't include swoop. upgrade to continue.");
+      });
+      expect(swoop.state).toBe('ended');
+      expect(swoop.refusal).toBe('plan_required');
+      expect(swoop.retryIn).toBeNull();
+    });
   });
 
   describe('a machine that never answers', () => {
@@ -1388,6 +1583,13 @@ describe('useSwoopSession — the step-up answer', () => {
     expect(mintBody(1).mfaProof).toEqual({ code: '123456' });
     expect(swoop.stepUp.required).toBe(false);
     expect(wired.session).not.toBeNull();
+  });
+
+  it('the run a proof rides on asks for its first lease at the grant', async () => {
+    await open();
+    mint = { status: 201, body: { data: GRANT } };
+    await answer({ code: '123456' });
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/lease'))).toHaveLength(1);
   });
 
   it('a window opened in the browser retries the create once, with no proof in it', async () => {

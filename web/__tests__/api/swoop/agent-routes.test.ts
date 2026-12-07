@@ -22,13 +22,24 @@ const docs = new Map<string, Record<string, unknown>>();
 const written: { path: string; data: Record<string, unknown> }[] = [];
 /** Document paths whose writes throw, for the best-effort/fail-closed split. */
 const failingWrites = new Set<string>();
+/** Document paths whose reads throw. */
+const failingReads = new Set<string>();
+/** Document paths whose reads wait on the promise, for what runs alongside them. */
+const heldReads = new Map<string, Promise<void>>();
+/** Every document read, in the order each started. */
+const readsStarted: string[] = [];
 
 function makeDoc(docPath: string) {
   return {
-    get: async () => ({
-      exists: docs.has(docPath),
-      data: () => docs.get(docPath),
-    }),
+    get: async () => {
+      readsStarted.push(docPath);
+      await heldReads.get(docPath);
+      if (failingReads.has(docPath)) throw new Error('firestore down');
+      return {
+        exists: docs.has(docPath),
+        data: () => docs.get(docPath),
+      };
+    },
     set: async (data: Record<string, unknown>) => {
       if (failingWrites.has(docPath)) throw new Error('firestore down');
       written.push({ path: docPath, data });
@@ -73,6 +84,7 @@ jest.mock('@/lib/tridantEntitlements.server', () => ({
 }));
 
 import { POST as bundlePOST } from '@/app/api/agent/swoop/bundle/route';
+import logger from '@/lib/logger';
 import { POST as doorbellPOST } from '@/app/api/agent/swoop/doorbell-token/route';
 import { POST as eventsPOST } from '@/app/api/agent/swoop/events/route';
 import { validateBundle, SWOOP_PROTOCOL_VERSION } from '@/lib/swoop/protocol';
@@ -154,6 +166,9 @@ beforeEach(() => {
   docs.clear();
   written.length = 0;
   failingWrites.clear();
+  failingReads.clear();
+  heldReads.clear();
+  readsStarted.length = 0;
   enableSwoop();
   seedSession();
 });
@@ -396,6 +411,213 @@ describe('POST /api/agent/swoop/bundle', () => {
     agentToken();
     const response = await bundlePOST(bundleRequest({ agentVersion: '3.3.7' }));
     expect(response.status).toBe(200);
+  });
+
+  /**
+   * the bundle stands between the doorbell and the streamer's first frame, so
+   * what it reads and mints is asked for at once. the checks still read the
+   * answers in their old order: every refusal below answers as it always did.
+   */
+  describe('what it asks for at once', () => {
+    const MINTED = [
+      { urls: ['stun:stun.cloudflare.com:3478'] },
+      {
+        urls: ['turn:turn.cloudflare.com:3478?transport=udp'],
+        username: 'turn-user',
+        credential: 'turn-credential',
+      },
+    ];
+    const mintSucceeds = () =>
+      jest.mocked(mintTurnCredentials).mockResolvedValue({
+        ok: true,
+        iceServers: MINTED,
+        username: 'turn-user',
+        expiresAt: Date.now() + 60_000,
+      });
+    /** a read that answers only when `release` is called. */
+    const hold = (docPath: string) => {
+      let release!: () => void;
+      heldReads.set(docPath, new Promise<void>((resolve) => (release = resolve)));
+      return () => release();
+    };
+    const flush = () => new Promise((resolve) => setImmediate(resolve));
+    /** a refusal's body says nothing of the turn credential minted alongside it. */
+    const expectNoTurn = async (response: Response) => {
+      const text = await response.clone().text();
+      expect(text).not.toContain('iceServers');
+      expect(text).not.toContain('turn-credential');
+      expect(text).not.toContain('turn-user');
+      expect(response.headers.get('server-timing')).toBeNull();
+    };
+
+    afterEach(() => {
+      jest.mocked(mintTurnCredentials).mockResolvedValue({ ok: false, reason: 'not_configured' });
+      process.env.SWOOP_SIGNAL_URL = 'https://swoop-signal.example.invalid';
+    });
+
+    it('reads the session and mints the turn credential while the settings read is unanswered', async () => {
+      agentToken();
+      const release = hold(settingsPath(SITE));
+      const pending = bundlePOST(bundleRequest());
+      await flush();
+
+      expect(readsStarted).toContain(sessionPath(SITE, MACHINE, SID));
+      expect(mintTurnCredentials).toHaveBeenCalledWith({ siteId: SITE });
+
+      release();
+      expect((await pending).status).toBe(200);
+    });
+
+    it('mints the turn credential while the session read is unanswered', async () => {
+      agentToken();
+      const release = hold(sessionPath(SITE, MACHINE, SID));
+      const pending = bundlePOST(bundleRequest());
+      await flush();
+
+      expect(mintTurnCredentials).toHaveBeenCalledWith({ siteId: SITE });
+
+      release();
+      expect((await pending).status).toBe(200);
+    });
+
+    it('serves the bundle with a server-timing header naming each phase', async () => {
+      agentToken();
+      const response = await bundlePOST(bundleRequest());
+      expect(response.status).toBe(200);
+      const entries = (response.headers.get('server-timing') ?? '').split(', ');
+      // names and durations only: no id, no value
+      for (const entry of entries) expect(entry).toMatch(/^[a-z]+;dur=\d+\.\d$/);
+      expect(entries.map((entry) => entry.split(';')[0]).sort()).toEqual(
+        ['auth', 'plan', 'session', 'settings', 'total', 'turn'],
+      );
+    });
+
+    it('starts nothing for an agent that is too old', async () => {
+      agentToken();
+      const response = await bundlePOST(bundleRequest({ agentVersion: '3.3.5' }));
+      expect(response.status).toBe(403);
+      expect((await response.clone().json()).code).toBe('agent_too_old');
+      expect(mintTurnCredentials).not.toHaveBeenCalled();
+      expect(readsStarted).toEqual([]);
+      await expectNoTurn(response);
+    });
+
+    it('answers a disabled site 403 swoop_disabled even when the session read fails, and leaves nothing unhandled', async () => {
+      const unhandled = jest.fn();
+      process.on('unhandledRejection', unhandled);
+      try {
+        agentToken();
+        mintSucceeds();
+        docs.set(settingsPath(SITE), { enabled: false });
+        failingReads.add(sessionPath(SITE, MACHINE, SID));
+
+        const response = await bundlePOST(bundleRequest());
+        expect(response.status).toBe(403);
+        expect((await response.clone().json()).code).toBe('swoop_disabled');
+        await expectNoTurn(response);
+        await flush();
+        expect(unhandled).not.toHaveBeenCalled();
+      } finally {
+        process.off('unhandledRejection', unhandled);
+      }
+    });
+
+    it('answers a disabled site 403 swoop_disabled even when its plan cannot be read', async () => {
+      process.env.PLAN_ENFORCEMENT = 'on';
+      process.env.TRIDANT_API_URL = 'https://tridant.example.invalid';
+      process.env.TRIDANT_LICENSE_KEY = 'test-license-key';
+      try {
+        agentToken();
+        docs.set(settingsPath(SITE), { enabled: false });
+        failingReads.add(`sites/${SITE}`);
+
+        const response = await bundlePOST(bundleRequest());
+        expect(response.status).toBe(403);
+        expect((await response.json()).code).toBe('swoop_disabled');
+      } finally {
+        delete process.env.PLAN_ENFORCEMENT;
+        delete process.env.TRIDANT_API_URL;
+        delete process.env.TRIDANT_LICENSE_KEY;
+      }
+    });
+
+    it('answers an excluded machine 403 machine_excluded even when its session is gone', async () => {
+      agentToken();
+      mintSucceeds();
+      enableSwoop([MACHINE]);
+      docs.delete(sessionPath(SITE, MACHINE, SID));
+
+      const response = await bundlePOST(bundleRequest());
+      expect(response.status).toBe(403);
+      expect((await response.clone().json()).code).toBe('machine_excluded');
+      await expectNoTurn(response);
+    });
+
+    it('answers a gone session 404 session_not_found even when signalling is unset', async () => {
+      agentToken();
+      mintSucceeds();
+      docs.delete(sessionPath(SITE, MACHINE, SID));
+      delete process.env.SWOOP_SIGNAL_URL;
+
+      const response = await bundlePOST(bundleRequest());
+      expect(response.status).toBe(404);
+      expect((await response.clone().json()).code).toBe('session_not_found');
+      await expectNoTurn(response);
+    });
+
+    it('answers an ended session 404 session_not_found', async () => {
+      agentToken();
+      mintSucceeds();
+      docs.set(sessionPath(SITE, MACHINE, SID), { ...docs.get(sessionPath(SITE, MACHINE, SID)), state: 'ended' });
+
+      const response = await bundlePOST(bundleRequest());
+      expect(response.status).toBe(404);
+      expect((await response.clone().json()).code).toBe('session_not_found');
+      await expectNoTurn(response);
+    });
+
+    it('answers 503 signal_not_configured with no turn credential', async () => {
+      agentToken();
+      mintSucceeds();
+      delete process.env.SWOOP_SIGNAL_URL;
+
+      const response = await bundlePOST(bundleRequest());
+      expect(response.status).toBe(503);
+      expect((await response.clone().json()).code).toBe('signal_not_configured');
+      await expectNoTurn(response);
+    });
+
+    it('answers 500 when the settings read fails, whatever the session read does', async () => {
+      agentToken();
+      failingReads.add(settingsPath(SITE));
+      docs.delete(sessionPath(SITE, MACHINE, SID));
+
+      const response = await bundlePOST(bundleRequest());
+      expect(response.status).toBe(500);
+      await expectNoTurn(response);
+    });
+
+    it('answers 500 when the session read fails on an enabled site', async () => {
+      agentToken();
+      mintSucceeds();
+      failingReads.add(sessionPath(SITE, MACHINE, SID));
+
+      const response = await bundlePOST(bundleRequest());
+      expect(response.status).toBe(500);
+      await expectNoTurn(response);
+    });
+
+    it('logs nothing about a failed turn mint on a request it refuses', async () => {
+      const warn = jest.spyOn(logger, 'warn');
+      agentToken();
+      jest.mocked(mintTurnCredentials).mockResolvedValue({ ok: false, reason: 'unreachable' });
+      docs.set(settingsPath(SITE), { enabled: false });
+
+      const response = await bundlePOST(bundleRequest());
+      expect(response.status).toBe(403);
+      expect(warn.mock.calls.filter(([message]) => String(message).includes('turn'))).toEqual([]);
+      warn.mockRestore();
+    });
   });
 });
 
