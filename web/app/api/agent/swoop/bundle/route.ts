@@ -16,6 +16,8 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { apiError } from '@/lib/apiErrorResponse';
 import { problemValidation } from '@/lib/apiErrors';
 import logger from '@/lib/logger';
+import { resolveSitePlan } from '@/lib/plan.server';
+import { ServerTiming } from '@/lib/serverTiming';
 import { sessionKeyForBundle } from '@/lib/swoop/keys.server';
 import { SWOOP_LEASE_SECONDS, SWOOP_MAX_VIEWERS, loadSwoopSettings } from '@/lib/swoop/policy.server';
 import { SWOOP_PROTOCOL_VERSION } from '@/lib/swoop/protocol';
@@ -99,8 +101,23 @@ function parseBody(body: unknown): BundleRequest | null {
   return { siteId, machineId, sid, agentVersion };
 }
 
+/**
+ * a served bundle answers with a `Server-Timing` header of its phases. a
+ * refusal does not: it returns with phases still running, so its header would
+ * be a race, and it would describe the turn mint of a request that was
+ * refused. names and durations, never a value.
+ */
+function timed(handler: (request: NextRequest, timing: ServerTiming) => Promise<NextResponse>) {
+  return async (request: NextRequest): Promise<NextResponse> => {
+    const timing = new ServerTiming();
+    const response = await handler(request, timing);
+    if (response.ok) response.headers.set('Server-Timing', timing.header());
+    return response;
+  };
+}
+
 export const POST = withRateLimit(
-  async (request: NextRequest): Promise<NextResponse> => {
+  timed(async (request: NextRequest, timing: ServerTiming): Promise<NextResponse> => {
     try {
       let raw: unknown;
       try {
@@ -113,10 +130,13 @@ export const POST = withRateLimit(
         return problemValidation('siteId, machineId, sid and agentVersion are required');
       }
 
-      const auth = await requireSwoopAgent(request, 'read', {
-        siteId: body.siteId,
-        machineId: body.machineId,
-      });
+      const auth = await timing.measure(
+        'auth',
+        requireSwoopAgent(request, 'read', {
+          siteId: body.siteId,
+          machineId: body.machineId,
+        }),
+      );
       if (!auth.ok) return auth.response;
       const { siteId, machineId } = auth.agent;
 
@@ -130,7 +150,26 @@ export const POST = withRateLimit(
         );
       }
 
-      const settings = await loadSwoopSettings(siteId);
+      // in series these stood in front of the streamer's first frame (about 850
+      // ms on b4a), so all of them are asked for at once and the checks below
+      // read the answers in the order they always ran: a refused request gets
+      // the refusal it always got. one that returns early leaves the rest
+      // unread, and a failure nobody awaits is caught here rather than left
+      // unhandled.
+      //
+      // the turn mint runs before those checks pass. a credential minted for a
+      // request that is then refused is dropped: it is not returned, and this
+      // route logs nothing about it (`turn.server.ts` warns on a rejected mint
+      // with a status and the site id, never a credential). cloudflare bills
+      // turn egress only and a dropped credential carries none, so it costs
+      // nothing, and only this machine's own agent gets this far.
+      const plan = timing.measure('plan', resolveSitePlan(siteId));
+      const settingsRead = timing.measure('settings', loadSwoopSettings(siteId, plan));
+      const sessionRead = timing.measure('session', getSwoopSession(siteId, machineId, body.sid));
+      const turnMint = timing.measure('turn', mintTurnCredentials({ siteId }));
+      for (const pending of [plan, settingsRead, sessionRead, turnMint]) pending.catch(() => undefined);
+
+      const settings = await settingsRead;
       if (!settings.enabled) {
         return NextResponse.json(
           { error: 'swoop is not enabled for this site.', code: 'swoop_disabled' },
@@ -147,7 +186,7 @@ export const POST = withRateLimit(
       // The session document lives under the machine it was minted for, so a
       // sid belonging to another machine is simply absent here. The explicit
       // comparison below is the second lock on the same door.
-      const session = await getSwoopSession(siteId, machineId, body.sid);
+      const session = await sessionRead;
       if (!session || session.machineId !== machineId || session.state === 'ended') {
         return NextResponse.json(
           { error: 'session not found.', code: 'session_not_found' },
@@ -166,7 +205,7 @@ export const POST = withRateLimit(
       // P2P first (plan.md D13). A TURN outage costs the relay fallback, never
       // the session, so stun alone beats a 500.
       let iceServers: SwoopIceServer[] = STUN_ONLY;
-      const turn = await mintTurnCredentials({ siteId });
+      const turn = await turnMint;
       if (turn.ok) {
         iceServers = turn.iceServers;
       } else {
@@ -215,6 +254,6 @@ export const POST = withRateLimit(
     } catch (error: unknown) {
       return apiError(error, 'agent/swoop/bundle');
     }
-  },
+  }),
   { strategy: 'agent', identifier: 'machine' },
 );

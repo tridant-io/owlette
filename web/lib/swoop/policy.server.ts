@@ -170,8 +170,12 @@ export function parseSwoopSettings(data: unknown): SwoopSiteSettings {
   };
 }
 
-/** `plan` is the site's plan when the caller already resolved it, so it is not read twice. */
-export async function loadSwoopSettings(siteId: string, plan?: Plan): Promise<SwoopSiteSettings> {
+/**
+ * `plan` is the site's plan when the caller already resolved it, so it is not
+ * read twice, or is resolving it alongside this read. a pending one is awaited
+ * only when the site has swoop on, so the caller handles its rejection.
+ */
+export async function loadSwoopSettings(siteId: string, plan?: Plan | Promise<Plan>): Promise<SwoopSiteSettings> {
   const snap = await getAdminDb()
     .collection('sites')
     .doc(siteId)
@@ -182,7 +186,7 @@ export async function loadSwoopSettings(siteId: string, plan?: Plan): Promise<Sw
   // a site whose plan has no swoop reads as off, so every disabled path refuses, the
   // agent doorbell's designed 403 included. the stored switch is left alone so
   // an upgrade brings swoop back as the site had it.
-  if (settings.enabled && !entitled(plan ?? (await resolveSitePlan(siteId)), 'owlette.swoop')) {
+  if (settings.enabled && !entitled(await (plan ?? resolveSitePlan(siteId)), 'owlette.swoop')) {
     return { ...settings, enabled: false };
   }
   return settings;
