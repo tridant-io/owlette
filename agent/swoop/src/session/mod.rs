@@ -3256,7 +3256,8 @@ mod host {
             let codec = v.codec;
             let down_for = v.ice.down_for(now);
             let action = v.ice.observe(now, event);
-            if let IceEvent::Connected { relayed } | IceEvent::PairChanged { relayed } = event {
+            let pair_known = v.peer.as_ref().is_some_and(|peer| peer.pair_kinds().is_some());
+            if let Some(relayed) = path_to_report(event, pair_known) {
                 // the first path is said too, direct or not: a log that names
                 // only relayed ones reads as a fleet that mostly relays
                 if v.relayed != Some(relayed) {
@@ -5282,11 +5283,39 @@ mod host {
         }
     }
 
+    /// The path an ICE edge says media is on, when it can say: only once the
+    /// peer has seen a datagram on the nominated pair. ICE connects before
+    /// DTLS sends one, so the first `Connected` carries a default, and the
+    /// `PairChanged` the first nominated datagram raises carries the path.
+    fn path_to_report(event: IceEvent, pair_known: bool) -> Option<bool> {
+        match event {
+            IceEvent::Connected { relayed } | IceEvent::PairChanged { relayed } if pair_known => {
+                Some(relayed)
+            }
+            _ => None,
+        }
+    }
+
     #[cfg(test)]
     mod tests {
         use std::sync::Mutex;
 
         use super::*;
+
+        /// ICE says it is connected before the first DTLS datagram has gone
+        /// out on the nominated pair, so the peer cannot yet say which pair it
+        /// is and its `relayed` is a default: every relay-forced session on
+        /// TEC-B4A (2026-12-06, 12 of 12) logged "media path is direct" 45 ms
+        /// before "media path is relay". Only a known pair is reported.
+        #[test]
+        fn a_path_is_reported_only_once_the_pair_is_known() {
+            assert_eq!(path_to_report(IceEvent::Connected { relayed: false }, false), None);
+            assert_eq!(path_to_report(IceEvent::Connected { relayed: true }, true), Some(true));
+            assert_eq!(path_to_report(IceEvent::PairChanged { relayed: true }, true), Some(true));
+            assert_eq!(path_to_report(IceEvent::PairChanged { relayed: false }, true), Some(false));
+            assert_eq!(path_to_report(IceEvent::Disconnected, true), None);
+            assert_eq!(path_to_report(IceEvent::Checking, true), None);
+        }
 
         const OFFER_WITH_CANDIDATES: &str = "v=0\r\n\
             a=candidate:1 1 udp 2122260223 192.168.1.44 51234 typ host generation 0\r\n\
