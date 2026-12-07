@@ -355,15 +355,10 @@ test.describe('the viewer page', () => {
     ]);
 
     // the machine was asked through the queued command, the fallback the
-    // emulator always takes because no signal worker is configured here. the
-    // grant does not wait on that write, so it may land just after the answer.
-    await expect
-      .poll(async () => {
-        const pending = await getAdminDb().doc(`sites/${SITE_ID}/machines/${MACHINE_ID}/commands/pending`).get();
-        const queued = Object.values(pending.data() ?? {}) as Array<{ type?: string; sid?: string }>;
-        return queued.some((cmd) => cmd.type === 'swoop_session_requested' && cmd.sid === grant.sid);
-      })
-      .toBe(true);
+    // emulator always takes because no signal worker is configured here.
+    const pending = await getAdminDb().doc(`sites/${SITE_ID}/machines/${MACHINE_ID}/commands/pending`).get();
+    const queued = Object.values(pending.data() ?? {}) as Array<{ type?: string; sid?: string }>;
+    expect(queued.some((cmd) => cmd.type === 'swoop_session_requested' && cmd.sid === grant.sid)).toBe(true);
 
     // the quality menu is one row per axis with what is chosen; the options
     // sit a level down.

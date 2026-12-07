@@ -172,6 +172,7 @@ import { stepUpMachineBinding } from '@/lib/swoop/policy.server';
 import { mintContinuity, parseContinuity } from '@/lib/swoop/continuity.server';
 import { viewerKeyForResponse } from '@/lib/swoop/keys.server';
 import { STUN_ONLY, mintTurnCredentials } from '@/lib/swoop/turn.server';
+import logger from '@/lib/logger';
 
 const SITE = 'site-a';
 const MACHINE = 'machine-1';
@@ -674,10 +675,10 @@ describe('POST swoop/sessions', () => {
   });
 
   /**
-   * the ring and the queued command are notifications the page never reads:
-   * the session record they name is written before either starts, and the
-   * agent refuses a sid that has ended or that it has served. the answer waits
-   * on neither.
+   * the queued command is the one durable ask: a ring misses an agent whose
+   * doorbell is reconnecting, and a ring still in flight dies with the process
+   * on a deploy. so the answer waits for the command to be written, and for
+   * the ring only a moment.
    */
   describe('the notifications', () => {
     /** a promise that settles only when told, and a POST raced against a second of waiting. */
@@ -688,8 +689,43 @@ describe('POST swoop/sessions', () => {
     };
     const answered = async (request: Promise<Response>) =>
       Promise.race([request, new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 1000))]);
+    const ringWarnings = (warn: jest.SpyInstance) =>
+      warn.mock.calls.filter(([message]) => String(message).includes('doorbell ring failed'));
 
-    it('answers before the doorbell ring settles, having started it after the grant was recorded', async () => {
+    it('waits for the queued command to be written before it answers', async () => {
+      const write = held();
+      mocks.set.mockImplementation(async (payload: Record<string, unknown>) => {
+        if (Object.keys(payload).some((key) => key.startsWith('cmd_'))) await write.promise;
+      });
+
+      const request = POST(
+        createMockRequest(url(), { method: 'POST', body: { control: false, fp: FP } }),
+        routeContext(),
+      );
+
+      expect(await answered(request)).toBe('waiting');
+      expect(queuedCommands('swoop_session_requested')).toHaveLength(1);
+      write.release();
+      expect((await request).status).toBe(201);
+    });
+
+    it('still answers 201 when the command cannot be queued, and says so', async () => {
+      const warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
+      mocks.set.mockImplementation(async (payload: Record<string, unknown>) => {
+        if (Object.keys(payload).some((key) => key.startsWith('cmd_'))) throw new Error('unavailable');
+      });
+
+      const res = await POST(
+        createMockRequest(url(), { method: 'POST', body: { control: false, fp: FP } }),
+        routeContext(),
+      );
+
+      expect(res.status).toBe(201);
+      expect(warn.mock.calls.filter(([message]) => String(message).includes('could not be queued'))).toHaveLength(1);
+      warn.mockRestore();
+    });
+
+    it('waits on the doorbell ring only a moment, having started it after the grant was recorded', async () => {
       const ring = held();
       mockRing.mockImplementation(async () => {
         await ring.promise;
@@ -708,20 +744,51 @@ describe('POST swoop/sessions', () => {
       ring.release();
     });
 
-    it('answers before the queued command is written, having started that write too', async () => {
+    it('starts the ring and the command together: neither waits for the other', async () => {
+      const ring = held();
+      mockRing.mockImplementation(async () => {
+        await ring.promise;
+        return { ok: true };
+      });
       const write = held();
       mocks.set.mockImplementation(async (payload: Record<string, unknown>) => {
         if (Object.keys(payload).some((key) => key.startsWith('cmd_'))) await write.promise;
       });
 
-      const res = await answered(
-        POST(createMockRequest(url(), { method: 'POST', body: { control: false, fp: FP } }), routeContext()),
+      const request = POST(
+        createMockRequest(url(), { method: 'POST', body: { control: false, fp: FP } }),
+        routeContext(),
       );
 
-      expect(res).not.toBe('waiting');
-      expect((res as Response).status).toBe(201);
+      expect(await answered(request)).toBe('waiting');
+      expect(mockRing).toHaveBeenCalledTimes(1);
       expect(queuedCommands('swoop_session_requested')).toHaveLength(1);
+      ring.release();
       write.release();
+      expect((await request).status).toBe(201);
+    });
+
+    it('logs a ring that fails after the answer has gone', async () => {
+      const warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
+      const ring = held();
+      mockRing.mockImplementation(async () => {
+        await ring.promise;
+        return { ok: false, reason: 'no_doorbell' };
+      });
+
+      const res = await POST(
+        createMockRequest(url(), { method: 'POST', body: { control: false, fp: FP } }),
+        routeContext(),
+      );
+
+      expect(res.status).toBe(201);
+      expect(ringWarnings(warn)).toHaveLength(0);
+      ring.release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(ringWarnings(warn)).toEqual([
+        [expect.any(String), expect.objectContaining({ data: { siteId: SITE, machineId: MACHINE, reason: 'no_doorbell' } })],
+      ]);
+      warn.mockRestore();
     });
 
     it('asks for the relay credentials beside the entry and its record, not after them', async () => {
@@ -1599,9 +1666,10 @@ describe('POST swoop/sessions — Server-Timing', () => {
 
     expect(res.status).toBe(201);
     const names = phases(res);
-    // the relay credentials are asked for beside `enter` and `audit`, so they land wherever they finish
-    expect(names.filter((name) => name === 'turn')).toHaveLength(1);
-    expect(names.filter((name) => name !== 'turn')).toEqual([
+    // the relay credentials, the ring and the command run side by side, so each lands where it finishes
+    const beside = ['turn', 'ring', 'command'];
+    expect(names.filter((name) => beside.includes(name)).sort()).toEqual([...beside].sort());
+    expect(names.filter((name) => !beside.includes(name))).toEqual([
       'auth',
       'site',
       'ratelimit',

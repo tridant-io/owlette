@@ -15,7 +15,9 @@
  *
  * The two notifications that follow the write — the doorbell ring and the
  * polled Firestore command — carry the opaque `sid` and nothing else, and
- * neither one failing withholds a session the caller is entitled to.
+ * neither one failing withholds a session the caller is entitled to. The
+ * answer waits for the command to be written, the only one of the two that
+ * outlives this process.
  */
 
 import { NextRequest, NextResponse, after } from 'next/server';
@@ -96,6 +98,20 @@ interface SessionBody {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** how long the answer waits on the doorbell ring: the queued command is what it must have. */
+const RING_WAIT_MS = 300;
+
+/** settles when `work` does or after `ms`, whichever is first. `work` goes on either way, and must not reject. */
+function settledWithin(work: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    void work.then(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
 }
 
 /**
@@ -302,9 +318,8 @@ const coreHandler: SiteRouteHandler<SwoopRouteParams> = async (request, ctx, { p
       });
     }
 
-    // asked for now, beside the entry and its record: nothing it returns is
-    // handed over unless both land, and it never throws. it is the one slow
-    // call the answer needs.
+    // asked for now, beside the entry, its record and the notifications:
+    // nothing it returns is handed over unless they land, and it never throws.
     const turnMint = measured(ctx.timing, 'turn', mintTurnCredentials({ siteId }));
 
     const now = Date.now();
@@ -425,48 +440,56 @@ const coreHandler: SiteRouteHandler<SwoopRouteParams> = async (request, ctx, { p
     // The agent returns at once for the sid it is running, and an agent that
     // restarted under the session, an update, has no streamer for the sid its
     // viewers come back to until it is asked. Started only now, after the
-    // record and its audit, and never waited on: the page reads neither, and
-    // the agent refuses a sid that has ended or that it already served, so one
-    // landing late changes nothing (`_do_ensure` in agent/src/swoop_manager.py).
-    const notified = Promise.allSettled([
-      ringDoorbell({ siteId, machineId, sid }),
-      // the machine as read above, so the queue does not read it again
-      requestSwoopSession(
-        {
-          type: 'swoop_session_requested',
-          sid,
-          siteId,
-          machineId,
-          actor: ctx.actor,
-          auditActor: `user:${userId}`,
-          correlationId: ctx.correlationId,
-        },
-        { machineData },
-      ),
-    ]).then(([ring, queued]) => {
-      if (ring.status === 'fulfilled' && !ring.value.ok) {
-        logger.warn('[swoop/sessions] doorbell ring failed; falling back to the polled command', {
-          context: 'swoop/sessions',
-          data: { siteId, machineId, reason: ring.value.reason },
-        });
-      }
-      if (queued.status === 'rejected') {
-        logger.warn('[swoop/sessions] fallback command could not be queued', {
-          context: 'swoop/sessions',
-          data: {
+    // record and its audit, and together. The command is the durable one, a
+    // ring misses a doorbell that is reconnecting and dies with the process on
+    // a deploy, so the answer waits for its write; the ring gets a moment, and
+    // is logged whenever it lands.
+    const ring = ringDoorbell({ siteId, machineId, sid }).then(
+      (rung) => {
+        if (!rung.ok) {
+          logger.warn('[swoop/sessions] doorbell ring failed; falling back to the polled command', {
+            context: 'swoop/sessions',
+            data: { siteId, machineId, reason: rung.reason },
+          });
+        }
+      },
+      // it answers a typed failure and never throws; nothing is left unhandled if that changes
+      () => undefined,
+    );
+    try {
+      // keeps a serverless instance (vercel's waitUntil) alive until a slow ring lands
+      after(ring);
+    } catch {
+      // outside a request scope (a test) nothing ends the process early, and the ring is already on its way
+    }
+    // `ring`, `command` and `turn` run side by side: their Server-Timing
+    // phases overlap, so they do not add up to the total. `ring` is how long
+    // the answer waited on it, never more than the bound.
+    await Promise.all([
+      measured(ctx.timing, 'ring', settledWithin(ring, RING_WAIT_MS)),
+      measured(
+        ctx.timing,
+        'command',
+        // the machine as read above, so the queue does not read it again
+        requestSwoopSession(
+          {
+            type: 'swoop_session_requested',
+            sid,
             siteId,
             machineId,
-            err: queued.reason instanceof Error ? queued.reason.message : String(queued.reason),
+            actor: ctx.actor,
+            auditActor: `user:${userId}`,
+            correlationId: ctx.correlationId,
           },
-        });
-      }
-    });
-    try {
-      // keeps a serverless instance (vercel's waitUntil) alive until both settle
-      after(notified);
-    } catch {
-      // outside a request scope (a test) nothing ends the process early, and both are already running
-    }
+          { machineData },
+        ).catch((err: unknown) => {
+          logger.warn('[swoop/sessions] fallback command could not be queued', {
+            context: 'swoop/sessions',
+            data: { siteId, machineId, err: err instanceof Error ? err.message : String(err) },
+          });
+        }),
+      ),
+    ]);
 
     const turn = await turnMint;
     if (!turn.ok) {
