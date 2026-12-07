@@ -305,9 +305,13 @@ export interface SiteHandlerOptions<TAhead extends ReadAheadReads = ReadAheadRea
    * session cookie names a user, and calls this for the route's own reads; all
    * of it is awaited in the usual order, so every refusal answers as it did.
    * it runs before the caller is authenticated, so it may only read: no write,
-   * no rate-limit spend, no notification. a rejection of anything it returns is
-   * the handler's to see or nobody's. only swoop's session route sets it, where
-   * a grant is a dozen serial round trips otherwise.
+   * no rate-limit spend, no notification. its reads also run for a caller the
+   * rate limit then refuses, so here the limit no longer stands in front of
+   * the plan lookup (step 9) or the route's reads: a signed-in caller over
+   * budget costs a handful of reads, and tridant at most a call a minute for
+   * each site. a rejection of anything it returns is the handler's to see or
+   * nobody's. only swoop's session route sets it, where a grant is a dozen
+   * serial round trips otherwise.
    */
   readAhead?: (target: ReadAheadTarget) => TAhead;
 }
