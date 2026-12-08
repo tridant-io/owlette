@@ -9,7 +9,7 @@ import { useSiteMachineCounts } from '@/hooks/useSiteMachineCounts';
 import { cn } from '@/lib/utils';
 
 /**
- * a site field: the header switcher's list, with its filter past ten sites and
+ * a site field: the header switcher's list, with its filter past five sites and
  * each site's machine count, behind a trigger that looks like a select.
  * owlette swoop's picker and the admin pages pick their site with it.
  * `className` sizes the trigger. without `aria-labelledby` it is named "site"

@@ -16,7 +16,7 @@
  * on a site where the person is limited to some machines, both the page menu
  * and the drawer leave out talons, roost and deploy, which span the site.
  *
- * past ten sites the switcher opens on a filter that keeps every typed key
+ * past five sites the switcher opens on a filter that keeps every typed key
  * from the menu's typeahead, and the drawer's site list has the same filter.
  * in both, escape clears the filter before it closes anything.
  *
@@ -251,7 +251,7 @@ describe('PageHeader site entries', () => {
   });
 });
 
-// eleven: one past the switcher's filter threshold
+// eleven: past the switcher's filter threshold
 const MANY_SITES = [
   ...SITES,
   ...Array.from({ length: 9 }, (_, i) => ({ id: `harbor-${i}`, name: `harbor ${i}` })),
@@ -266,16 +266,16 @@ function siteNames(surface: HTMLElement, role: 'menuitem' | 'button'): string[] 
 }
 
 describe('PageHeader site filter', () => {
-  it('is not in a switcher of ten sites', async () => {
-    const { user } = renderHeader({ sites: MANY_SITES.slice(0, 10) });
+  it('is not in a switcher of five sites', async () => {
+    const { user } = renderHeader({ sites: MANY_SITES.slice(0, 5) });
 
     const menu = await openSwitcher(user);
 
     expect(within(menu).queryByRole('textbox')).toBeNull();
-    expect(siteNames(menu, 'menuitem')).toHaveLength(10);
+    expect(siteNames(menu, 'menuitem')).toHaveLength(5);
   });
 
-  it('past ten sites the switcher opens on it, and typed keys narrow the sites, not the typeahead', async () => {
+  it('past five sites the switcher opens on it, and typed keys narrow the sites, not the typeahead', async () => {
     const { user } = renderHeader({ sites: MANY_SITES });
 
     const menu = await openSwitcher(user);
@@ -349,7 +349,7 @@ describe('PageHeader site filter', () => {
     expect(screen.getByTestId('site-switcher-trigger')).toHaveFocus();
   });
 
-  it("is in the drawer's site list past ten sites, and picking a match closes the drawer", async () => {
+  it("is in the drawer's site list past five sites, and picking a match closes the drawer", async () => {
     const onSiteChange = jest.fn();
     const { user } = renderHeader({ sites: MANY_SITES, onSiteChange });
     await user.click(screen.getByRole('button', { name: 'menu', exact: true }));

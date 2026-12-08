@@ -480,17 +480,17 @@ describe('the filters', () => {
     expect(mockReplace).toHaveBeenCalledWith('/admin/activity?user=uid-ana', { scroll: false });
   });
 
-  it('opens ten users with no filter, as the site switcher does ten sites', async () => {
+  it('opens five users with no filter, as the site switcher does five sites', async () => {
     mockUsers = [
       ...TWO_USERS,
-      ...Array.from({ length: 8 }, (_, i) => ({ uid: `uid-crew-${i}`, email: `crew${i}@venue.example` })),
+      ...Array.from({ length: 3 }, (_, i) => ({ uid: `uid-crew-${i}`, email: `crew${i}@venue.example` })),
     ];
     const user = userEvent.setup();
     fetchMock.mockResolvedValue(jsonResponse({ rows: [] }));
     renderPage();
     await user.click(screen.getByRole('button', { name: 'user' }));
     const list = await screen.findByRole('dialog', { name: 'users' });
-    expect(within(list).getAllByRole('checkbox')).toHaveLength(11);
+    expect(within(list).getAllByRole('checkbox')).toHaveLength(6);
     expect(within(list).queryByRole('textbox')).toBeNull();
   });
 

@@ -11,7 +11,7 @@ import { checkboxRow } from '@/components/ui/multi-select';
 import { cn } from '@/lib/utils';
 
 /** past this many sites the list has a filter */
-export const SITE_FILTER_THRESHOLD = 10;
+export const SITE_FILTER_THRESHOLD = 5;
 
 /** the header's menus' panel, which the site picker's popover wears too, so every site list looks alike */
 export const MENU_SURFACE =

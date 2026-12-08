@@ -25,10 +25,10 @@ const NAMED = [
   { id: 'gallery-s', name: 'Gallery South' },
   { id: 'lobby', name: 'Lobby Wall' },
 ];
-// one past the threshold
+// past the threshold
 const ELEVEN = [
   ...NAMED,
-  ...Array.from({ length: SITE_FILTER_THRESHOLD + 1 - NAMED.length }, (_, i) => ({ id: `site-${i}`, name: `Kiosk ${i}` })),
+  ...Array.from({ length: 11 - NAMED.length }, (_, i) => ({ id: `site-${i}`, name: `Kiosk ${i}` })),
 ];
 
 function renderList(props: Partial<React.ComponentProps<typeof SiteSwitcherList>> = {}) {
@@ -45,11 +45,11 @@ const siteRows = () => screen.queryAllByRole('button', { name: (name) => name !=
 const shownNames = () => siteRows().map((button) => button.textContent);
 
 describe('SiteSwitcherList', () => {
-  it('has no filter at ten sites, and one at eleven', () => {
-    expect(SITE_FILTER_THRESHOLD).toBe(10);
+  it('has no filter at five sites, and one past them', () => {
+    expect(SITE_FILTER_THRESHOLD).toBe(5);
     const { unmount } = renderList({ sites: ELEVEN.slice(0, SITE_FILTER_THRESHOLD) });
     expect(screen.queryByRole('textbox')).toBeNull();
-    expect(screen.getAllByRole('button')).toHaveLength(10);
+    expect(screen.getAllByRole('button')).toHaveLength(5);
     unmount();
 
     renderList();

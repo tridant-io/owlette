@@ -11,7 +11,7 @@
  * fixed day in 2024 for the date range. Under a third site, one command row sits
  * above 350 hidden renewals and fifty more change rows, the shape dev's feed had
  * when its first page showed a single row. Eleven sites of its own put the site
- * picker past ten rows, where it opens on a filter. Everything seeded is removed
+ * picker past five rows, where it opens on a filter. Everything seeded is removed
  * afterwards.
  *
  * The last describe runs the real detection path: five failed second factors for
@@ -308,7 +308,7 @@ async function badges(page: Page): Promise<string[]> {
   return [...new Set(await feed(page).locator('[data-slot="badge"]').allInnerTexts())].sort();
 }
 
-// each picker opens its list in a popover named for what it lists, with a filter past ten rows
+// each picker opens its list in a popover named for what it lists, with a filter past five rows
 const pickerList = (page: Page, picker: 'user' | 'site') => page.getByRole('dialog', { name: `${picker}s` });
 // and its trigger is a button with a dialog popup, as the logs page's multi-select's is. exact,
 // since playwright matches a name by part and "clear user filter" holds "user"
@@ -562,9 +562,9 @@ test.describe('the page, as a superadmin', () => {
   });
 });
 
-// eleven sites of this run's own, so the site picker is past the site switcher's ten whatever
+// eleven sites of this run's own, so the site picker is past the site switcher's five whatever
 // else the emulator holds; released after the describe, as the switcher's own spec does
-test.describe('the site picker, past ten sites', () => {
+test.describe('the site picker, past five sites', () => {
   test.use(roleState('superadmin'));
   const OWNER = 'someone-else';
   const PICK_SITES = Array.from({ length: 11 }, (_, i) => ({ id: `act-pick-${i}-${SUFFIX}`, name: `Activity pick ${i} ${SUFFIX}` }));

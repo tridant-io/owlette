@@ -1,5 +1,5 @@
 /**
- * sites — the site switcher's filter, past ten sites.
+ * sites — the site switcher's filter, past five sites.
  *
  * a superadmin sees every site, and this file seeds twelve of its own on top
  * of the baseline. the header's switcher opens on a filter, part of one name

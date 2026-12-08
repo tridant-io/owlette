@@ -12,7 +12,6 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MoveMachineDialog } from '@/components/admin/sites/MoveMachineDialog';
-import { SITE_FILTER_THRESHOLD } from '@/components/SiteSwitcherList';
 import { useMachineMove, type MachineMoveResult } from '@/hooks/useMachineMove';
 import type { SiteMachine } from '@/hooks/useSiteMachines';
 import { MOVE_EXISTS, MOVE_OFFLINE, MOVE_TOO_OLD } from '@/lib/machineMove';
@@ -214,8 +213,8 @@ describe('MoveMachineDialog', () => {
     expect(requestMove).not.toHaveBeenCalled();
   });
 
-  it("has the header switcher's filter past ten sites, and enter picks the first match", async () => {
-    const targets = Array.from({ length: SITE_FILTER_THRESHOLD + 1 }, (_, i) => ({ id: `site-${i}`, name: `site ${i}` }));
+  it("has the header switcher's filter past five sites, and enter picks the first match", async () => {
+    const targets = Array.from({ length: 11 }, (_, i) => ({ id: `site-${i}`, name: `site ${i}` }));
     const { user } = renderDialog({ targets });
 
     await user.click(sitePicker());
@@ -229,7 +228,7 @@ describe('MoveMachineDialog', () => {
   });
 
   it('spends a first escape on the filter, and the next closes the list but not the dialog', async () => {
-    const targets = Array.from({ length: SITE_FILTER_THRESHOLD + 1 }, (_, i) => ({ id: `site-${i}`, name: `site ${i}` }));
+    const targets = Array.from({ length: 11 }, (_, i) => ({ id: `site-${i}`, name: `site ${i}` }));
     const { user, onOpenChange } = renderDialog({ targets });
 
     await user.click(sitePicker());
