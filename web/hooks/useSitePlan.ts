@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePlan } from '@/hooks/usePlan';
+import { fetchPlan } from '@/lib/planFetch';
 import type { SitePlanResponse } from '@/lib/sitePlanResponse';
 
 /**
@@ -10,9 +11,10 @@ import type { SitePlanResponse } from '@/lib/sitePlanResponse';
  * site per sign-in and shared by every caller: gates mount per page and per
  * machine card, and each one must not cost another tridant lookup.
  *
- * `plan` is undefined while loading or after a failure. nothing is gated or
- * locked then, nor while plans are not enforced, so a slow or failed lookup
- * never hides anything; the server gates every action regardless.
+ * `plan` is undefined while it first loads or after a first read that failed.
+ * nothing is gated or locked then, nor while plans are not enforced, so a slow
+ * or failed lookup never hides anything; the server gates every action
+ * regardless. a refresh that fails keeps the plan it had.
  */
 
 /** what the site's plan does to its machines on the dashboard. all of it is cosmetic: the server decides. */
@@ -86,13 +88,14 @@ async function load(uid: string, siteId: string): Promise<void> {
   // a refresh still held by the account that signed out must not write into the next one's cache.
   if (uid !== cacheUid) return;
   const request = ++requests;
-  // a refresh keeps the plan it has, so a gate doesn't flash while it reloads.
-  cache.set(siteId, { uid, plan: cache.get(siteId)?.plan, loading: true, error: null, request });
+  // a refresh keeps the plan it has, so a gate doesn't flash while it reloads or drop when it fails.
+  const held = cache.get(siteId)?.plan;
+  cache.set(siteId, { uid, plan: held, loading: true, error: null, request });
   emit();
-  let plan: SitePlanResponse | undefined;
+  let plan = held;
   let error: string | null = null;
   try {
-    const response = await fetch(`/api/sites/${encodeURIComponent(siteId)}/plan`, { cache: 'no-store' });
+    const response = await fetchPlan(`/api/sites/${encodeURIComponent(siteId)}/plan`);
     if (!response.ok) throw new Error(await readApiError(response, 'failed to load plan'));
     plan = (await response.json()) as SitePlanResponse;
   } catch (err) {
