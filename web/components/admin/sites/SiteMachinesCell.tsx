@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useId, useRef, useState, type PointerEvent } from 'react';
+import { useId, useRef, useState } from 'react';
 import { Monitor } from 'lucide-react';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
+import { useHoverOpen } from '@/hooks/useHoverOpen';
 import type { ListedMachine } from '@/hooks/useMachinesBySite';
 import type { MachineOnlineState } from '@/lib/machineOnline';
 import { listedMachineState, machineLastSeen, MACHINE_STATE_DOT, MACHINE_STATE_TEXT } from '@/lib/machineStateLabel';
@@ -15,10 +16,6 @@ const CARD_ROWS = 12;
 
 // trouble first, so a long site never cuts it off
 const RANK: Record<MachineOnlineState, number> = { offline: 0, asleep: 1, online: 2 };
-
-// the admin panel's tooltip delay, and a beat to cross the gap into the card
-const OPEN_DELAY_MS = 100;
-const CLOSE_DELAY_MS = 150;
 
 function tally(machines: readonly ListedMachine[]) {
   let online = 0;
@@ -97,37 +94,17 @@ function MachinesButton({ siteName, machines }: { siteName: string; machines: re
   const [open, setOpen] = useState(false);
   const cardId = useId();
   const anchorRef = useRef<HTMLButtonElement>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // the pointer that pressed the button, so its focus and click are told from a keyboard's
   const pressedWith = useRef<string | null>(null);
   const counts = tally(machines);
 
-  const later = (next: boolean, ms: number) => {
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => setOpen(next), ms);
-  };
-  const cancel = () => {
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = null;
-  };
-  useEffect(() => cancel, []);
-
-  // hover is a mouse's: a finger's enter and leave come with its tap
-  const hoverOpen = (e: PointerEvent) => {
-    if (e.pointerType === 'mouse') later(true, OPEN_DELAY_MS);
-  };
-  const hoverClose = (e: PointerEvent) => {
-    if (e.pointerType === 'mouse') later(false, CLOSE_DELAY_MS);
-  };
-  const hoverStay = (e: PointerEvent) => {
-    if (e.pointerType === 'mouse') cancel();
-  };
+  const hover = useHoverOpen(setOpen);
 
   return (
     <Popover
       open={open}
       onOpenChange={(next) => {
-        cancel();
+        hover.cancel();
         setOpen(next);
       }}
     >
@@ -137,8 +114,8 @@ function MachinesButton({ siteName, machines }: { siteName: string; machines: re
           type="button"
           aria-label={cellLabel(counts)}
           aria-describedby={open ? cardId : undefined}
-          onPointerEnter={hoverOpen}
-          onPointerLeave={hoverClose}
+          onPointerEnter={hover.enter}
+          onPointerLeave={hover.leave}
           onPointerDown={(e) => {
             pressedWith.current = e.pointerType;
           }}
@@ -155,7 +132,7 @@ function MachinesButton({ siteName, machines }: { siteName: string; machines: re
             // a tap toggles; a mouse or a key only opens, so a click never closes what hover opened
             const touch = pressedWith.current === 'touch' || pressedWith.current === 'pen';
             pressedWith.current = null;
-            cancel();
+            hover.cancel();
             setOpen((was) => (touch ? !was : true));
           }}
           // wraps rather than spill into the next column on a narrow md screen
@@ -187,8 +164,8 @@ function MachinesButton({ siteName, machines }: { siteName: string; machines: re
         onInteractOutside={(e) => {
           if (anchorRef.current?.contains(e.target as Node)) e.preventDefault();
         }}
-        onPointerEnter={hoverStay}
-        onPointerLeave={hoverClose}
+        onPointerEnter={hover.stay}
+        onPointerLeave={hover.leave}
         className="w-[380px] max-w-[calc(100vw-2rem)] rounded-lg p-0 shadow-[0_12px_32px_var(--elevation-shadow)]"
       >
         <MachinesCard siteName={siteName} machines={machines} />
