@@ -579,7 +579,103 @@ def test_refresh_deadline_survives_a_clock_step(monkeypatch):
     harness.clock.now = deadline
     harness.step()
     assert len(harness.mint.calls) == 2
-    assert harness.doorbell.state == sd.STATE_DIALLING
+    assert len(harness.factory.sockets) == 2
+    assert harness.doorbell.state == sd.STATE_CONNECTED
+
+
+# a refresh must not leave the machine deaf: the close then the dial took 3.1 s
+# on TEC-B4A at every refresh (2026-12-07), and a ring in that gap waited for
+# the polled command.
+
+NEW_TOKEN = 'doorbell-token-second-AABB1122-nevereverlogged'
+RING = json.dumps({'type': 'ring', 'sid': 'sid-in-the-gap', 'sentAtMs': 1, 'serverTimeMs': 2})
+
+
+def refreshing(behaviour='open', during_dial=None):
+    """A connected doorbell one step from its token refresh.
+
+    `during_dial(old_socket)` runs as the refresh's dial begins, where a ring
+    used to find no socket at all.
+    """
+    def per_dial(n):
+        if n == 2 and during_dial is not None:
+            during_dial(harness.factory.sockets[0])
+        return behaviour(n) if callable(behaviour) else behaviour
+
+    harness = build(behaviour=per_dial, mint_behaviour=lambda n: FakeResponse(200, {
+        'token': TOKEN if n == 1 else NEW_TOKEN, 'kid': 'k1',
+        'expiresIn': EXPIRES_IN, 'signalUrl': SIGNAL_URL}))
+    connect(harness)
+    harness.waiter.advance_clock = False
+    harness.clock.now = harness.doorbell._token_refresh_at
+    return harness
+
+
+def test_a_token_refresh_dials_before_it_closes_and_hears_a_ring_meanwhile():
+    seen = {}
+
+    def during_dial(old):
+        seen['old_closed'] = old.closed
+        # a closed socket delivers nothing
+        if not old.closed:
+            old.deliver(RING)
+
+    harness = refreshing(during_dial=during_dial)
+    old = harness.factory.last
+    harness.step()
+
+    assert seen['old_closed'] is False
+    assert list(harness.doorbell._rings) == ['sid-in-the-gap']
+    assert harness.doorbell.state == sd.STATE_CONNECTED
+    assert [token for _url, token in harness.factory.calls] == [TOKEN, NEW_TOKEN]
+    assert old.closed is True
+    assert harness.factory.last.closed is False
+
+
+def test_a_replaced_socket_ends_without_ending_the_doorbell():
+    def during_dial(old):
+        # the room turning the old token down is no word on the new socket
+        old.deliver(json.dumps({'type': 'error', 'code': 'auth'}))
+        old.deliver('x' * (sd.MAX_MESSAGE_BYTES + 1))
+
+    harness = refreshing(during_dial=during_dial)
+    old = harness.factory.last
+    harness.step()
+    new = harness.factory.last
+
+    assert harness.doorbell.state == sd.STATE_CONNECTED
+    assert new.closed is False
+    assert harness.doorbell._rejects == 0
+    # its close has run by now: retiring it joins its thread
+    assert not harness.doorbell._socket_closed.is_set()
+    # and once its successor is open it is unheard, so no ring arrives twice
+    old.deliver(RING)
+    assert list(harness.doorbell._rings) == []
+    new.deliver(RING)
+    assert list(harness.doorbell._rings) == ['sid-in-the-gap']
+
+    harness.clock.advance(1.0)
+    harness.step()
+    assert harness.doorbell.state == sd.STATE_CONNECTED
+
+
+@pytest.mark.parametrize('second_dial, state, failures, token_kept', [
+    ('refuse', sd.STATE_BACKOFF, 1, True),
+    (503, sd.STATE_BACKOFF, 1, True),
+    # the one free re-mint, as on any dial the room turns down
+    (401, sd.STATE_DIALLING, 0, False),
+    (403, sd.STATE_DISABLED_SLOW, 0, False),
+])
+def test_a_refresh_whose_dial_fails_goes_the_way_any_failed_dial_does(
+        second_dial, state, failures, token_kept):
+    harness = refreshing(behaviour=lambda n: 'open' if n == 1 else second_dial)
+    old = harness.factory.last
+    harness.step()
+
+    assert old.closed is True
+    assert harness.doorbell.state == state
+    assert harness.doorbell._failures == failures
+    assert (harness.doorbell._token is not None) is token_kept
 
 
 # 12 - a failing mint must not cost a working socket
