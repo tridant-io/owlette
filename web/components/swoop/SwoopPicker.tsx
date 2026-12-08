@@ -8,24 +8,26 @@
  * the site is picked in the top bar, in its middle, and the machines are cards
  * of one size, grouped in the middle of the page under it. a card says what
  * someone about to connect wants to know: the machine's system, its displays,
- * who is in its session, and whether this person would control or watch, or
- * why they can't.
+ * who is in its session, and why it won't open when it can't.
+ *
+ * a click on a card opens the machine in control, or to watch for someone who
+ * may only watch. the other ways in are a menu, on the "…" in the card's corner
+ * and on a right-click: watch only, one of its displays, and, in a browser,
+ * owlette swoop signed in as this browser is.
  *
  * in a browser a card opens exactly what the dashboard's swoop entry opens: the
- * viewer in a tab of its own; a ready card also has a button in its corner that
- * opens the machine in owlette swoop, signed in as this browser is. inside the
- * app a card opens the session in this window, and a right-click or shift+enter
- * opens it in a new one, which the app turns into a swoop window.
+ * viewer in a tab of its own. inside the app it opens the session in this
+ * window, and the menu's new window or shift+enter opens it in one of its own.
  */
 
 import { useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { AppWindow, ArrowLeft, Eye, Loader2, Monitor, MousePointer2 } from 'lucide-react';
+import { AppWindow, ArrowLeft, Ellipsis, Eye, Loader2, Monitor, MousePointer2 } from 'lucide-react';
 import OsLabel from '@/components/OsLabel';
 import { SitePicker } from '@/components/SitePicker';
+import { MENU_SURFACE } from '@/components/SiteSwitcherList';
 import { SwoopLockup, SwoopLogo } from '@/components/swoop/SwoopLockup';
-import { SwoopPickerDisplays } from '@/components/swoop/SwoopPickerDisplays';
 import { SwoopVersionTooltip } from '@/components/swoop/SwoopVersionTooltip';
 import { useAuth } from '@/contexts/AuthContext';
 import { useMachines, useSites, type Machine } from '@/hooks/useFirestore';
@@ -34,14 +36,26 @@ import { useSwoopSettings } from '@/hooks/useSwoopSettings';
 import { LoadingWord } from '@/components/LoadingWord';
 import { ServerAnsweringBanner } from '@/components/ServerAnsweringBanner';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { SwoopWindowControls, TRAFFIC_LIGHTS_INSET_PX, dragRegion } from '@/components/swoop/SwoopWindowControls';
 import { useViewerAppPlatform } from '@/hooks/useViewerAppPlatform';
 import { SWOOP_SETTINGS_PATH } from '@/lib/siteSettingsPath';
 import { openInViewerApp } from '@/lib/swoop/openViewerApp';
-import { FIRST_DISPLAY_PARAM, encodeFirstDisplay, type FirstDisplay } from '@/lib/swoop/pickerDisplays';
+import {
+  FIRST_DISPLAY_PARAM,
+  VIEW_PARAM,
+  canPickDisplay,
+  displayMode,
+  encodeFirstDisplay,
+  type FirstDisplay,
+} from '@/lib/swoop/pickerDisplays';
 import { pickerColumns } from '@/lib/swoop/pickerLayout';
 import { isThisMachine, subscribeThisMachine } from '@/lib/swoop/thisMachine';
 import { viewerLabel } from '@/lib/swoop/viewerName';
@@ -59,13 +73,19 @@ const BAR = 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center';
 // the site's trigger in a bar: never so wide that an end loses its room
 const BAR_SITE = 'max-w-[min(20rem,36vw)]';
 
-// a card is 20rem by 9.25rem and the gap between two 1rem; the page pads 1rem a side.
+// a card is 20rem by 7rem and the gap between two 1rem; the page pads 1rem a side.
 // `--fit-n` is the cards to a row where n fit side by side (`pickerColumns`), and each
 // breakpoint is where one more does.
 const FITS = [1, 2, 3, 4, 5, 6] as const;
 const GROUP =
   '[--cols:var(--fit-1)] min-[44rem]:[--cols:var(--fit-2)] min-[65rem]:[--cols:var(--fit-3)] min-[86rem]:[--cols:var(--fit-4)] min-[107rem]:[--cols:var(--fit-5)] min-[128rem]:[--cols:var(--fit-6)]';
 const GROUP_WIDTH = 'calc(var(--cols) * 20rem + (var(--cols) - 1) * 1rem)';
+
+/** what a card asks of the session it opens: a display to start on, or to watch without control */
+interface OpenAsk {
+  display?: FirstDisplay;
+  view?: boolean;
+}
 
 type CardState = 'ready' | 'offline' | 'asleep' | 'incapable' | 'site-off' | 'excluded' | 'no-swoop' | 'this-machine';
 
@@ -108,20 +128,23 @@ export function SwoopPicker() {
     return q ? sorted.filter((m) => m.machineId.toLowerCase().includes(q)) : sorted;
   }, [sorted, filter]);
 
-  // with a display, the session opens on it (`lib/swoop/displays.ts`)
-  const sessionPath = (machineId: string, display?: FirstDisplay) =>
-    `/swoop/${encodeURIComponent(siteId)}/${encodeURIComponent(machineId)}${
-      display ? `?${FIRST_DISPLAY_PARAM}=${encodeFirstDisplay(display)}` : ''
-    }`;
+  // with a display, the session opens on it (`lib/swoop/displays.ts`); with view, it only watches
+  const sessionPath = (machineId: string, ask: OpenAsk = {}) => {
+    const query = new URLSearchParams();
+    if (ask.display) query.set(FIRST_DISPLAY_PARAM, encodeFirstDisplay(ask.display));
+    if (ask.view) query.set(VIEW_PARAM, '1');
+    const asked = query.toString();
+    return `/swoop/${encodeURIComponent(siteId)}/${encodeURIComponent(machineId)}${asked && `?${asked}`}`;
+  };
 
   // identical to the dashboard's openSwoop: its own window, no token in the url.
-  const openSwoopWindow = (machineId: string, display?: FirstDisplay) => {
-    window.open(sessionPath(machineId, display), '_blank', 'noopener');
+  const openSwoopWindow = (machineId: string, ask?: OpenAsk) => {
+    window.open(sessionPath(machineId, ask), '_blank', 'noopener');
   };
 
   // the app's window is the session's until it ends, then the picker's again.
-  const openSwoopHere = (machineId: string, display?: FirstDisplay) => {
-    router.push(sessionPath(machineId, display));
+  const openSwoopHere = (machineId: string, ask?: OpenAsk) => {
+    router.push(sessionPath(machineId, ask));
   };
 
   const openInApp = (machineId: string) => openInViewerApp(siteId, machineId);
@@ -351,16 +374,19 @@ function PickerCard({
   mode: SwoopMode;
   /** an owner or admin of the site, who can turn swoop on for it */
   canEnable: boolean;
-  onOpen: (machineId: string, display?: FirstDisplay) => void;
+  onOpen: (machineId: string, ask?: OpenAsk) => void;
   /** a browser's way into owlette swoop; inside the app the card itself opens the session */
   onOpenInApp?: (machineId: string) => void;
   /** inside the app, the session in a swoop window of its own instead of this one */
   onOpenNewWindow?: (machineId: string) => void;
 }) {
   const { machineId, online } = machine;
-  const cardRef = useRef<HTMLButtonElement>(null);
-  // where the right-click was, while its menu is open
-  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+  // what opened the menu, which gets the focus back when it closes
+  const openerRef = useRef<HTMLButtonElement | null>(null);
+  // where the menu hangs: under its button, ending at the button's end so it stays over its own
+  // card, or starting where the right-click was. kept once it closes, so it fades out in place
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number; align: 'start' | 'end' }>({ x: 0, y: 0, align: 'start' });
+  const [menuOpen, setMenuOpen] = useState(false);
   // the machine this browser runs on, once its streamer has said so
   const onThisMachine = useSyncExternalStore(
     subscribeThisMachine,
@@ -371,35 +397,46 @@ function PickerCard({
   const capable = machine.capabilities?.swoop === 1;
   const state = cardState(machine, { siteSwoopOn, excluded, mode, onThisMachine });
   const ready = state === 'ready';
+  const control = mode === 'control';
   // as on the machine menu: a stale mirror never names anyone on a machine that cannot stream.
   const seats = online && capable ? (machine.swoopSeats ?? []) : [];
   const people = seatedPeople(seats, currentUid);
   const everyone = people.map((person) => `${person.full}${person.you ? ' (you)' : ''}`).join(', ');
-  const statusId = `swoop-picker-reason-${machineId}`;
+  const lineId = `swoop-picker-line-${machineId}`;
   const openNewWindow = ready ? onOpenNewWindow : undefined;
   // a card that stops being ready drops its menu, so the menu cannot come back on its own
-  if (!openNewWindow && menuAt) setMenuAt(null);
-  const ModeIcon = mode === 'control' ? MousePointer2 : Eye;
+  if (!ready && menuOpen) setMenuOpen(false);
+  // one display is written out, more are a count: their list is in the menu
+  const shown = displays?.length ? (displays.length === 1 ? displayMode(displays[0]) : `${displays.length} displays`) : null;
+  const listed = displays && displays.length > 1 ? displays : [];
+  const unpickable = control && listed.some((display) => !canPickDisplay(display, listed));
+  const hasLine = !ready || !control || shown !== null;
 
   return (
-    // the card is a frame, not the button: the button fills it, and the displays, the last
-    // line and the app button in its corner lie over it as siblings, so no button sits
-    // inside another. every card is one size, so its rows sit at fixed heights.
-    // focus shows as the app-wide outline, as on the dashboard's cards.
-    <li className="relative h-[9.25rem] w-[min(20rem,100%)] rounded-xl border border-border bg-card">
+    // the card is a frame, not the button: the button fills it, and its last line and the
+    // menu's button in its corner lie over it as siblings, so no button sits inside another.
+    // every card is one size, so its rows sit at fixed heights.
+    // focus shows as the app-wide outline, as on the dashboard's cards. the frame takes the
+    // hover, so the card stays lit under the pointer on its menu's button and while the menu is open.
+    <li
+      className={cn(
+        'relative h-28 w-[min(20rem,100%)] rounded-xl border border-border bg-card',
+        ready && 'transition-colors hover:bg-accent has-[[aria-expanded=true]]:bg-accent',
+      )}
+    >
       <button
-        ref={cardRef}
         type="button"
         data-testid={`swoop-picker-machine-${machineId}`}
         disabled={!ready}
-        aria-describedby={statusId}
-        title={openNewWindow ? 'right-click or shift+enter for a new window' : undefined}
+        aria-describedby={hasLine ? lineId : undefined}
         onClick={() => onOpen(machineId)}
         onContextMenu={
-          openNewWindow
+          ready
             ? (e) => {
                 e.preventDefault();
-                setMenuAt({ x: e.clientX, y: e.clientY });
+                openerRef.current = e.currentTarget;
+                setMenuAt({ x: e.clientX, y: e.clientY, align: 'start' });
+                setMenuOpen(true);
               }
             : undefined
         }
@@ -414,11 +451,11 @@ function PickerCard({
             : undefined
         }
         className={cn(
-          'flex h-full w-full min-w-0 flex-col gap-0.5 rounded-[inherit] px-4 pt-3.5 text-left transition-colors',
-          ready ? 'cursor-pointer hover:bg-accent' : 'cursor-not-allowed',
+          'flex h-full w-full min-w-0 flex-col gap-0.5 rounded-[inherit] px-4 pt-3.5 text-left',
+          ready ? 'cursor-pointer' : 'cursor-not-allowed',
         )}
       >
-        <span className={cn('flex h-6 w-full min-w-0 items-center gap-2', ready && onOpenInApp && 'pr-8')}>
+        <span className={cn('flex h-6 w-full min-w-0 items-center gap-2', ready && 'pr-8')}>
           <span
             aria-hidden
             className={cn(
@@ -462,78 +499,142 @@ function PickerCard({
           )}
         </span>
       </button>
-      <SwoopPickerDisplays
-        machineId={machineId}
-        displays={displays}
-        onPick={ready && mode === 'control' ? (display) => onOpen(machineId, display) : undefined}
-        shared={people.length > 0}
-        className="absolute inset-x-4 top-[4.375rem] pl-4"
-      />
-      {ready && onOpenInApp && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              aria-label="open in the owlette swoop desktop app"
-              data-testid={`swoop-picker-app-${machineId}`}
-              onClick={() => onOpenInApp(machineId)}
-              className="absolute right-1.5 top-1.5 flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            >
-              <Monitor aria-hidden className="h-3.5 w-3.5" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent>
-            <p>open in the owlette swoop desktop app</p>
-          </TooltipContent>
-        </Tooltip>
+      {/* the card's last line and the button's description: its displays, with "view only" for
+          someone who may only watch, or why it won't open. only its link takes the pointer, so a
+          press beside it still opens the card */}
+      {hasLine && (
+        <p
+          id={lineId}
+          data-testid={`swoop-picker-${ready ? 'displays' : 'reason'}-${machineId}`}
+          className="pointer-events-none absolute inset-x-4 top-[3.875rem] line-clamp-2 pl-4 text-xs text-muted-foreground tabular-nums [&_a]:pointer-events-auto"
+        >
+          {ready ? (
+            <span className="flex items-center gap-1.5">
+              {!control && (
+                <>
+                  <Eye aria-hidden className="size-3 shrink-0" />
+                  view only
+                </>
+              )}
+              {!control && shown && <span aria-hidden>·</span>}
+              {shown}
+            </span>
+          ) : (
+            <Reason state={state} canEnable={canEnable} />
+          )}
+        </p>
       )}
-      {openNewWindow && (
-        <DropdownMenu open={menuAt !== null} onOpenChange={(open) => !open && setMenuAt(null)}>
-          {/* the menu hangs from where the pointer was, not from a button of its own */}
-          <DropdownMenuTrigger asChild>
-            <span
-              aria-hidden
-              className="pointer-events-none fixed size-0"
-              style={{ left: menuAt?.x ?? 0, top: menuAt?.y ?? 0 }}
-            />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="start"
-            sideOffset={0}
-            className="border-border bg-raised"
-            // back to the card, not to the empty anchor
-            onCloseAutoFocus={(e) => {
-              e.preventDefault();
-              cardRef.current?.focus();
+      {ready && (
+        <>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={`more ways to open ${machineId}`}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            data-testid={`swoop-picker-more-${machineId}`}
+            onClick={(e) => {
+              const box = e.currentTarget.getBoundingClientRect();
+              openerRef.current = e.currentTarget;
+              setMenuAt({ x: box.right, y: box.bottom + 4, align: 'end' });
+              setMenuOpen(true);
             }}
+            className="absolute right-1.5 top-1.5 text-muted-foreground aria-expanded:text-foreground"
           >
-            <DropdownMenuItem
-              data-testid={`swoop-picker-new-window-${machineId}`}
-              onSelect={() => openNewWindow(machineId)}
-              className="cursor-pointer"
+            <Ellipsis aria-hidden />
+          </Button>
+          <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+            {/* the menu hangs from a point, not from a button: a right-click opens it too */}
+            <DropdownMenuTrigger asChild>
+              <span
+                aria-hidden
+                className="pointer-events-none fixed size-0"
+                style={{ left: menuAt.x, top: menuAt.y }}
+              />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align={menuAt.align}
+              sideOffset={0}
+              collisionPadding={12}
+              data-testid={`swoop-picker-menu-${machineId}`}
+              className={cn(MENU_SURFACE, 'min-w-56 max-w-[calc(100vw-1.5rem)]')}
+              // back to what opened it, not to the empty anchor
+              onCloseAutoFocus={(e) => {
+                e.preventDefault();
+                openerRef.current?.focus();
+              }}
             >
-              <AppWindow />
-              open in new window
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+              {control && (
+                <DropdownMenuItem onSelect={() => onOpen(machineId)} className="cursor-pointer">
+                  <MousePointer2 />
+                  control
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem
+                // someone who may control asks to watch; someone who may only watch gets that anyway
+                onSelect={() => onOpen(machineId, control ? { view: true } : undefined)}
+                className="cursor-pointer"
+              >
+                <Eye />
+                view
+              </DropdownMenuItem>
+              {openNewWindow && (
+                <DropdownMenuItem
+                  data-testid={`swoop-picker-new-window-${machineId}`}
+                  onSelect={() => openNewWindow(machineId)}
+                  className="cursor-pointer"
+                >
+                  <AppWindow />
+                  new window
+                </DropdownMenuItem>
+              )}
+              {onOpenInApp && (
+                <DropdownMenuItem
+                  data-testid={`swoop-picker-app-${machineId}`}
+                  onSelect={() => onOpenInApp(machineId)}
+                  className="cursor-pointer"
+                >
+                  <AppWindow />
+                  open in owlette swoop
+                </DropdownMenuItem>
+              )}
+              {listed.length > 0 && <DropdownMenuSeparator />}
+              {listed.map((display, i) => {
+                const row = (
+                  <>
+                    <Monitor />
+                    display {i + 1}
+                    <span className="ml-auto pl-4 text-xs text-muted-foreground tabular-nums">{displayMode(display)}</span>
+                  </>
+                );
+                // someone who may only watch cannot move the picture: rows, not dimmed menu items
+                return control ? (
+                  <DropdownMenuItem
+                    key={i}
+                    disabled={!canPickDisplay(display, listed)}
+                    onSelect={() => onOpen(machineId, { display })}
+                    className="cursor-pointer"
+                  >
+                    {row}
+                  </DropdownMenuItem>
+                ) : (
+                  <div key={i} className="flex items-center gap-2 px-2 py-1.5 text-sm [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground">
+                    {row}
+                  </div>
+                );
+              })}
+              {(unpickable || (control && listed.length > 0 && people.length > 0)) && (
+                <p className="max-w-64 px-2 py-1.5 text-xs text-muted-foreground">
+                  {unpickable
+                    ? "displays that look the same can't be told apart from here. open the machine, then pick one from its display menu."
+                    : 'switching moves the picture for everyone watching.'}
+                </p>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </>
       )}
-      {/* the card's last line and the button's description: what opening it gives, or why it won't open.
-          only its link takes the pointer, so a press beside it still opens the card */}
-      <p
-        id={statusId}
-        data-testid={ready ? `swoop-picker-mode-${machineId}` : statusId}
-        className="pointer-events-none absolute inset-x-4 top-[6.5rem] line-clamp-2 pl-4 text-xs text-muted-foreground [&_a]:pointer-events-auto"
-      >
-        {ready ? (
-          <span className="flex items-center gap-1.5">
-            <ModeIcon aria-hidden className="size-3 shrink-0" />
-            {mode === 'control' ? 'control' : 'view only'}
-          </span>
-        ) : (
-          <Reason state={state} canEnable={canEnable} />
-        )}
-      </p>
     </li>
   );
 }

@@ -41,6 +41,9 @@ export interface FirstDisplay {
 /** the session page's query parameter that carries a `FirstDisplay`. */
 export const FIRST_DISPLAY_PARAM = 'display';
 
+/** the session page's query parameter that asks to watch without control: `view=1`. */
+export const VIEW_PARAM = 'view';
+
 const FIRST_DISPLAY_RE = /^([1-9]\d{0,4})x([1-9]\d{0,4})(p?)$/;
 
 const whole = (value: unknown): number =>

@@ -67,10 +67,11 @@ beforeEach(() => {
 
 async function mountViewer() {
   const params = Promise.resolve({ siteId: SITE, machineId: 'machine-1' });
+  const searchParams = Promise.resolve({});
   await act(async () => {
     render(
       <TooltipProvider>
-        <SwoopPage params={params} />
+        <SwoopPage params={params} searchParams={searchParams} />
       </TooltipProvider>,
     );
   });
