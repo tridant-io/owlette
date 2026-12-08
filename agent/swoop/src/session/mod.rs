@@ -1856,13 +1856,16 @@ mod host {
 
     fn connect_and_serve(bundle: &Bundle, w: Wiring) -> (Exit, ExitReason) {
         let dialed = match w.room {
-            Some(dialing) => dialing.recv().unwrap_or_else(|_| {
-                Err(DialFailure::Exhausted { attempts: 1, last: "the dial thread ended".to_owned() })
-            }),
+            Some(dialing) => first_dial_answer(&dialing),
             None => dial_room(&bundle.signal_url, &bundle.site, &bundle.machine, bundle.host_token.expose()),
         };
         let socket = match dialed {
             Ok(socket) => socket,
+            Err(DialFailure::Lost) => {
+                ::log::error!("swoop: the dial thread ended without an answer");
+                failure::note("signaling", format_args!("the dial thread ended without an answer (it panicked)"));
+                return (Exit::SignalingUnreachable, ExitReason::Error);
+            }
             Err(DialFailure::BadUrl(e)) => {
                 // The bundle parsed; its `signalUrl` is simply not this room's.
                 // There is nothing to dial, which is what 14 means.
@@ -5256,6 +5259,16 @@ mod host {
         /// same answer.
         Refused(String),
         Exhausted { attempts: u32, last: String },
+        /// The dial thread ended without sending an answer: it panicked. Not
+        /// an attempt the room turned down, so it is not counted as one.
+        Lost,
+    }
+
+    /// What the first dial came to, waited for.
+    fn first_dial_answer(
+        dialing: &Receiver<Result<RoomSocket, DialFailure>>,
+    ) -> Result<RoomSocket, DialFailure> {
+        dialing.recv().unwrap_or(Err(DialFailure::Lost))
     }
 
     /// A new session's socket to its room, with the dial ladder. Blocking.
@@ -5535,13 +5548,28 @@ mod host {
                 matches!(dialing.try_recv(), Err(TryRecvError::Empty)),
                 "still waiting on a room that says nothing"
             );
-            // a room that went away is walked down the ladder, then reported
+            // a room that hangs up on every dial is walked down the ladder, then
+            // reported. the listener stays: a connect to a closed port takes
+            // about 2 s to be refused on windows, and a freed port can be taken
+            // by a process that never answers.
+            let hanging_up = thread::spawn(move || {
+                for _ in 0..4 {
+                    drop(room.accept());
+                }
+            });
             drop(held);
-            drop(room);
             assert!(matches!(
-                dialing.recv_timeout(Duration::from_secs(15)),
+                dialing.recv_timeout(Duration::from_secs(10)),
                 Ok(Err(DialFailure::Exhausted { attempts: 5, .. }))
             ));
+            hanging_up.join().expect("four more dials were hung up on");
+        }
+
+        #[test]
+        fn a_dial_thread_that_ended_without_an_answer_is_not_an_attempt() {
+            let (tx, dialing) = bounded::<Result<RoomSocket, DialFailure>>(1);
+            drop(tx);
+            assert!(matches!(first_dial_answer(&dialing), Err(DialFailure::Lost)));
         }
 
         #[test]
