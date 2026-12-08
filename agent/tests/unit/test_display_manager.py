@@ -2187,6 +2187,42 @@ class TestIpcDirAcl:
         ws.SetNamedSecurityInfo.assert_called_once()
 
 
+class TestUserSessionHelperCleanup:
+    """pywin32 hands back the environment block as a dict and frees the native one
+    itself: there is no DestroyEnvironmentBlock to call. the call that was here
+    logged an AttributeError traceback at debug on every display check, 3,333
+    times in one day on TEC-B4A (2026-12-07)."""
+
+    @pytest.mark.skipif(os.name != 'nt', reason='the helper is spawned through pywin32')
+    def test_the_environment_block_is_not_freed_by_hand(self, monkeypatch, tmp_path, caplog):
+        import win32profile as real_profile
+        assert not hasattr(real_profile, 'DestroyEnvironmentBlock')
+
+        # the module as pywin32 ships it: asking for anything else raises
+        profile = MagicMock(spec=['CreateEnvironmentBlock'])
+        profile.CreateEnvironmentBlock.return_value = {'SystemRoot': 'C:\\Windows'}
+        ts, process = MagicMock(), MagicMock()
+        ts.WTSGetActiveConsoleSessionId.return_value = 1
+        user_token = ts.WTSQueryUserToken.return_value
+        # far enough to reach the cleanup with a token and a block in hand
+        process.CreateProcessAsUser.side_effect = OSError('no process in a test')
+        monkeypatch.setattr(dm, '_ipc_tempdir', lambda: str(tmp_path))
+        monkeypatch.setattr(dm, '_resolve_python_exe', lambda: 'python.exe')
+        caplog.set_level('DEBUG')
+
+        modules = {
+            'win32ts': ts, 'win32security': MagicMock(), 'win32profile': profile,
+            'win32process': process, 'win32con': MagicMock(), 'win32event': MagicMock(),
+        }
+        with patch.dict(sys.modules, modules), pytest.raises(OSError):
+            # the function itself: conftest wraps it so no test spawns a helper
+            dm._spawn_user_session_helper.__wrapped__(
+                ['--enumerate-json'], str(tmp_path / 'out.json'), 1.0)
+
+        user_token.Close.assert_called_once()
+        assert [r.getMessage() for r in caplog.records if r.exc_info] == []
+
+
 class TestSuiteGuard:
     """conftest's autouse guard: no test changes the displays of the machine the
     suite runs on."""

@@ -11,9 +11,12 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+## [4.2.15] - 2026-12-07
+
 ### fixed
 
 - swoop opens sooner after you click connect.
+- swoop no longer misses a connect made while the machine refreshes its doorbell.
 
 ## [4.2.14] - 2026-12-07
 
