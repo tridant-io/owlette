@@ -8,8 +8,10 @@
  * the session in the same window, which comes back to the picker when the
  * session ends, and a right-click or shift+enter opens it in a new one. signed
  * out, it goes through the login and the second factor and comes back. the
- * cards are a grid: four columns on a wide screen, one on a phone. the online
- * card names who is in its machine's session, and the offline one nobody.
+ * cards are one size, grouped in the middle of the page, one to a row on a
+ * phone. the online card names who is in its machine's session, and the
+ * offline one nobody. a card with two displays lists them over the page, and a
+ * display in the list opens the machine on it.
  *
  * a site and users of the spec's own, so no fixture's saved site moves.
  */
@@ -40,8 +42,13 @@ let mfaSecret = '';
 test.beforeAll(async () => {
   const db = getAdminDb();
   await seedSite({ id: SITE_ID, name: SITE_NAME, owner: 'someone-else', timezone: 'UTC' });
-  // no monitors: nothing here reads the display profile.
-  await seedMachine(SITE_ID, ONLINE_ID, { monitorCount: 0 });
+  // two displays, the second turned on its side: its picture is 1080 wide
+  await seedMachine(SITE_ID, ONLINE_ID, {
+    monitors: [
+      { widthPx: 1920, heightPx: 1080, friendlyName: 'Wall' },
+      { widthPx: 1920, heightPx: 1080, rotation: 90, friendlyName: 'Totem' },
+    ],
+  });
   await seedMachine(SITE_ID, OFFLINE_ID, { monitorCount: 0, heartbeatOffsetSec: 3600 });
   // seedMachine writes without merge, so the swoop fields land after it.
   await db.doc(`sites/${SITE_ID}/machines/${ONLINE_ID}`).set({ capabilities: { swoop: 1 } }, { merge: true });
@@ -251,6 +258,20 @@ test.describe('inside owlette swoop', () => {
     expect(popups).toHaveLength(0);
   });
 
+  test('a display picked from a card opens the machine on it, in this window', async ({ page }) => {
+    await page.goto('/login?redirect=%2Fswoop');
+    await fillLogin(page, viewer, { inApp: true });
+    await expect(page).toHaveURL(/\/swoop$/, { timeout: 20_000 });
+
+    await page.getByTestId(`swoop-picker-displays-${ONLINE_ID}`).hover();
+    const list = page.getByTestId(`swoop-picker-display-list-${ONLINE_ID}`);
+    await expect(list).toContainText('open on a display');
+    await list.getByRole('menuitem', { name: /display 2/ }).click();
+    // the session page carries the ask until its host's roster lands (lib/swoop/displays.ts)
+    await expect(page).toHaveURL(new RegExp(`/swoop/${SITE_ID}/${ONLINE_ID}\\?display=1080x1920$`));
+    await expect(page.getByTestId('session-bar')).toBeVisible();
+  });
+
   test('a right-click or shift+enter opens the session in a new window', async ({ page, context }) => {
     await page.goto('/login?redirect=%2Fswoop');
     await fillLogin(page, viewer, { inApp: true });
@@ -280,21 +301,68 @@ test.describe('inside owlette swoop', () => {
   });
 });
 
-test('the grid is four columns on a wide screen and one on a phone', async ({ page }) => {
+test('the cards are one size, grouped in the middle of the page, and one to a row on a phone', async ({ page }) => {
   await page.goto('/login?redirect=%2Fswoop');
   await fillLogin(page, viewer);
   await expect(page).toHaveURL(/\/swoop$/, { timeout: 20_000 });
 
-  const grid = page.getByTestId('swoop-picker-grid');
-  const columns = () => grid.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length);
+  const frame = (id: string) => page.getByTestId(`swoop-picker-machine-${id}`).locator('xpath=..');
+  const boxes = async () => [(await frame(ONLINE_ID).boundingBox())!, (await frame(OFFLINE_ID).boundingBox())!];
   await page.setViewportSize({ width: 1440, height: 900 });
-  await expect(grid).toBeVisible();
-  await expect.poll(columns).toBe(4);
+  await expect(frame(OFFLINE_ID)).toBeVisible();
+  // the display profile lands after the card, and must not move it
+  await expect(page.getByTestId(`swoop-picker-displays-${ONLINE_ID}`)).toHaveText('2 displays');
+  const [first, second] = await boxes();
+  // a card holding two displays and an offline one holding none are the same size
+  expect([first.width, first.height]).toEqual([320, 148]);
+  expect([second.width, second.height]).toEqual([320, 148]);
+  // side by side, the pair in the middle of the window's width
+  expect(second.y).toBe(first.y);
+  expect(Math.abs(first.x + (second.x + second.width) - 1440)).toBeLessThanOrEqual(1);
+  // and in the middle of the page under the header
+  const main = (await page.getByRole('main').boundingBox())!;
+  expect(Math.abs(first.y - main.y - (main.y + main.height - (first.y + first.height)))).toBeLessThanOrEqual(1);
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect.poll(columns).toBe(1);
+  await expect.poll(async () => (await boxes())[1].y).toBeGreaterThan(first.y + first.height);
+  const [top, under] = await boxes();
+  expect(under.x).toBe(top.x);
   // nothing runs off the side of a phone
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test("a card's displays open as a list over the page, by hover and by the keyboard, and move no card", async ({ page }) => {
+  await page.goto('/login?redirect=%2Fswoop');
+  await fillLogin(page, viewer);
+  await expect(page).toHaveURL(/\/swoop$/, { timeout: 20_000 });
+
+  const count = page.getByTestId(`swoop-picker-displays-${ONLINE_ID}`);
+  const list = page.getByTestId(`swoop-picker-display-list-${ONLINE_ID}`);
+  const offline = page.getByTestId(`swoop-picker-machine-${OFFLINE_ID}`);
+  await expect(count).toHaveText('2 displays');
+  const before = await offline.boundingBox();
+
+  await count.hover();
+  await expect(list).toBeVisible();
+  await expect(list).toContainText('display 1 · primary');
+  await expect(list).toContainText('Wall · 1920×1080 @60');
+  // the turned display at the size its picture is streamed
+  await expect(list).toContainText('Totem · 1080×1920 @60');
+  expect(await offline.boundingBox()).toEqual(before);
+  // from the count into the list, across the gap between them, it stays open
+  await list.getByRole('menuitem', { name: /display 2/ }).hover();
+  await page.waitForTimeout(400);
+  await expect(list).toBeVisible();
+  await page.mouse.move(2, 2);
+  await expect(list).toHaveCount(0);
+
+  await count.focus();
+  await expect(list).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(list).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(list).toHaveCount(0);
+  await expect(count).toBeFocused();
 });
 
 test('signed out, /swoop goes through the login and the second factor and comes back', async ({ page }) => {

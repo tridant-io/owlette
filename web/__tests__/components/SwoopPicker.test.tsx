@@ -24,6 +24,7 @@ import { SwoopPicker } from '@/components/swoop/SwoopPicker';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ViewerAppProvider } from '@/contexts/ViewerAppContext';
 import type { Machine } from '@/hooks/useFirestore';
+import type { PickerDisplay } from '@/lib/swoop/pickerDisplays';
 
 const SITE = 'site-1';
 const APP_UA = 'Mozilla/5.0 Chrome/141.0.0.0 owlette-swoop-viewer/4.1.8';
@@ -66,6 +67,11 @@ let role: 'owner' | 'admin' | 'member' = 'admin';
 // the caller's machine scope by site; a site not listed is the whole site
 let scopes: Record<string, readonly string[]> = {};
 let machinesScope: readonly string[] | null | undefined;
+// the caller's swoop mode on the site, and the machines its swoop settings leave out
+let mode: 'none' | 'view' | 'control' = 'control';
+let excluded: string[] = [];
+// each machine's displays, as its display profile gives them; a machine not listed reports none
+let displaysOf: Record<string, PickerDisplay[]> = {};
 const updateLastSite = jest.fn();
 
 jest.mock('@/contexts/AuthContext', () => ({
@@ -78,6 +84,7 @@ jest.mock('@/contexts/AuthContext', () => ({
     isMachineAdmin: (siteId: string, machineId: string) =>
       siteAdmin || (role !== 'member' && (scopes[siteId]?.includes(machineId) ?? false)),
     siteRole: () => role,
+    swoopMode: () => mode,
     userSites: [SITE],
     lastSiteId: null,
     updateLastSite,
@@ -94,7 +101,14 @@ jest.mock('@/hooks/useFirestore', () => ({
 }));
 
 jest.mock('@/hooks/useSwoopSettings', () => ({
-  useSwoopSettings: () => ({ settings: { enabled: swoopOn }, loading: false }),
+  useSwoopSettings: () => ({
+    settings: { enabled: swoopOn, excludedMachineIds: excluded, membersMayWatch: true },
+    loading: false,
+  }),
+}));
+
+jest.mock('@/hooks/useMachineDisplays', () => ({
+  useMachineDisplays: (_siteId: string, machineId: string) => displaysOf[machineId] ?? null,
 }));
 
 const machine = (machineId: string, patch: Partial<Machine> = {}): Partial<Machine> => ({
@@ -104,6 +118,8 @@ const machine = (machineId: string, patch: Partial<Machine> = {}): Partial<Machi
   capabilities: { swoop: 1 },
   ...patch,
 });
+
+const UHD: PickerDisplay = { name: 'DELL P2415Q', width: 3840, height: 2160, hz: 60, primary: false };
 
 const card = (id: string) => screen.getByTestId(`swoop-picker-machine-${id}`);
 const reason = (id: string) => screen.getByTestId(`swoop-picker-reason-${id}`);
@@ -116,6 +132,9 @@ beforeEach(() => {
   role = 'admin';
   scopes = {};
   machinesScope = undefined;
+  mode = 'control';
+  excluded = [];
+  displaysOf = {};
   localStorage.clear();
   mockPush.mockClear();
 });
@@ -142,19 +161,72 @@ describe('SwoopPicker', () => {
     expect(mockPush).not.toHaveBeenCalled();
   });
 
-  it('shows the machines as a grid of at most four columns', async () => {
-    machines = [machine('m1'), machine('m2')];
+  it('groups the machines in the middle of the page, in rows as full as each other', async () => {
+    machines = [machine('m1'), machine('m2'), machine('m3'), machine('m4')];
     renderPicker();
 
     await screen.findByTestId('swoop-picker-machine-m1');
-    const grid = screen.getByTestId('swoop-picker-grid');
-    expect(grid).toHaveClass('grid', 'grid-cols-1', 'sm:grid-cols-2', 'md:grid-cols-3', 'xl:grid-cols-4');
-    expect(grid.className).not.toMatch(/grid-cols-([5-9]|1\d)/);
-    // each machine is a bordered card whose button fills it
-    const frame = card('m1').parentElement!;
-    expect(frame.tagName).toBe('LI');
-    expect(frame).toHaveClass('rounded-lg', 'border', 'border-border', 'bg-card');
-    expect(card('m1')).toHaveClass('flex-1', 'cursor-pointer');
+    const group = screen.getByTestId('swoop-picker-grid');
+    // auto margins centre it both ways, and a group taller than the page still starts at its top
+    expect(group).toHaveClass('m-auto', 'flex', 'flex-wrap', 'justify-center');
+    // four machines where three fit are two rows of two, never three and one
+    expect(group.style.getPropertyValue('--fit-3')).toBe('2');
+    expect(group.style.getPropertyValue('--fit-2')).toBe('2');
+    expect(group.style.getPropertyValue('--fit-4')).toBe('4');
+    expect(group.style.maxWidth).toContain('var(--cols)');
+  });
+
+  it('draws every card the same size, whatever it holds', async () => {
+    machines = [
+      machine('m-plain'),
+      machine('m-offline', { online: false }),
+      machine('m-a-very-long-machine-name-that-cannot-fit-on-one-line-of-a-card', {
+        osVersion: 'Windows 10 IoT Enterprise LTSC 2021',
+        swoopSeats: [{ uid: 'a', displayName: 'Ada Lovelace', ctl: true }],
+      }),
+    ];
+    displaysOf = { 'm-plain': [UHD, UHD, UHD, UHD] };
+    renderPicker();
+
+    await screen.findByTestId('swoop-picker-machine-m-plain');
+    const frames = machines.map((m) => card(m.machineId!).parentElement!);
+    for (const frame of frames) {
+      expect(frame.tagName).toBe('LI');
+      expect(frame).toHaveClass('h-[9.25rem]', 'w-[min(20rem,100%)]', 'rounded-xl', 'border', 'border-border', 'bg-card');
+      // the button fills the frame, so the whole card opens the machine
+      expect(frame.firstElementChild).toHaveClass('h-full', 'w-full');
+    }
+    expect(card('m-plain')).toHaveClass('cursor-pointer');
+    // a long name is cut on its one line and kept whole on hover
+    const name = screen.getByText('m-a-very-long-machine-name-that-cannot-fit-on-one-line-of-a-card');
+    expect(name).toHaveClass('truncate');
+    expect(name).toHaveAttribute('title', 'm-a-very-long-machine-name-that-cannot-fit-on-one-line-of-a-card');
+  });
+
+  it("shows the machine's system as the dashboard does, or its platform where the agent reports no version", async () => {
+    machines = [machine('m-new', { osFamily: 'macos', osVersion: 'macOS 26.6' }), machine('m-old')];
+    renderPicker();
+
+    await screen.findByTestId('swoop-picker-machine-m-new');
+    expect(screen.getByTestId('swoop-picker-os-m-new')).toHaveTextContent('macOS 26.6');
+    expect(card('m-old')).toHaveTextContent('windows');
+  });
+
+  it('says whether a ready card opens in control or to watch', async () => {
+    machines = [machine('m1')];
+    const { unmount } = renderPicker();
+    const status = await screen.findByTestId('swoop-picker-mode-m1');
+    expect(status).toHaveTextContent(/^control$/);
+    expect(status.querySelector('svg')).toHaveClass('lucide-mouse-pointer-2');
+    expect(card('m1')).toHaveAccessibleDescription('control');
+    unmount();
+
+    mode = 'view';
+    renderPicker();
+    const watching = await screen.findByTestId('swoop-picker-mode-m1');
+    expect(watching).toHaveTextContent(/^view only$/);
+    expect(watching.querySelector('svg')).toHaveClass('lucide-eye');
+    expect(card('m1')).toBeEnabled();
   });
 
   it('opens a ready card from the keyboard with enter or space', async () => {
@@ -198,6 +270,79 @@ describe('SwoopPicker', () => {
     expect(frame.lastElementChild).toBe(reason('m-old'));
     expect(reason('m-old')).toHaveClass('text-muted-foreground');
     expect(card('m-old')).not.toHaveClass('cursor-pointer');
+  });
+
+  it("opens a machine on the display picked from its card, in this window inside owlette swoop", async () => {
+    const user = userEvent.setup();
+    jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(APP_UA);
+    machines = [machine('m1')];
+    displaysOf = { m1: [{ ...UHD, primary: true }, { ...UHD, width: 2160, height: 3840 }] };
+    renderPicker();
+
+    // the count is the card's sibling, never inside its button
+    const count = await screen.findByTestId('swoop-picker-displays-m1');
+    expect(card('m1')).not.toContainElement(count);
+    await user.click(count);
+    const list = await screen.findByTestId('swoop-picker-display-list-m1');
+    await user.click(within(list).getByRole('menuitem', { name: /display 2/ }));
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(mockPush).toHaveBeenCalledWith('/swoop/site-1/m1?display=2160x3840');
+  });
+
+  it('in a browser the picked display opens in the tab the card would open', async () => {
+    const user = userEvent.setup();
+    const open = jest.spyOn(window, 'open').mockReturnValue(null);
+    machines = [machine('m1')];
+    displaysOf = { m1: [{ ...UHD, primary: true }, UHD] };
+    renderPicker();
+
+    await user.click(await screen.findByTestId('swoop-picker-displays-m1'));
+    const list = await screen.findByTestId('swoop-picker-display-list-m1');
+    await user.click(within(list).getByRole('menuitem', { name: /display 1/ }));
+    expect(open).toHaveBeenCalledWith('/swoop/site-1/m1?display=3840x2160p', '_blank', 'noopener');
+  });
+
+  it('lists the displays without offering them to someone who watches, or on a card that cannot open', async () => {
+    const user = userEvent.setup();
+    machines = [machine('m-watch'), machine('m-offline', { online: false })];
+    displaysOf = { 'm-watch': [{ ...UHD, primary: true }, UHD], 'm-offline': [{ ...UHD, primary: true }, UHD] };
+    mode = 'view';
+    renderPicker();
+
+    for (const id of ['m-watch', 'm-offline']) {
+      await user.click(await screen.findByTestId(`swoop-picker-displays-${id}`));
+      const list = await screen.findByTestId(`swoop-picker-display-list-${id}`);
+      expect(list).toHaveTextContent('display 2');
+      expect(within(list).queryAllByRole('menuitem')).toHaveLength(0);
+      await user.keyboard('{Escape}');
+    }
+  });
+
+  it('tells an asleep machine from an offline one', async () => {
+    machines = [machine('m-asleep', { online: false, asleep: true }), machine('m-ready')];
+    renderPicker();
+
+    await screen.findByTestId('swoop-picker-machine-m-ready');
+    expect(card('m-asleep')).toBeDisabled();
+    expect(reason('m-asleep')).toHaveTextContent(/^asleep$/);
+  });
+
+  it("says so where the site's swoop settings leave a machine out, or this person has no swoop on the site", async () => {
+    machines = [machine('m-out'), machine('m-in')];
+    excluded = ['m-out'];
+    const { unmount } = renderPicker();
+    await screen.findByTestId('swoop-picker-machine-m-in');
+    expect(card('m-out')).toBeDisabled();
+    expect(reason('m-out')).toHaveTextContent('swoop is off for this machine');
+    expect(card('m-in')).toBeEnabled();
+    unmount();
+
+    excluded = [];
+    mode = 'none';
+    renderPicker();
+    await screen.findByTestId('swoop-picker-machine-m-in');
+    expect(card('m-in')).toBeDisabled();
+    expect(reason('m-in')).toHaveTextContent("your access to this site doesn't include swoop");
   });
 
   it('lists online machines first, then by name', async () => {
@@ -502,8 +647,42 @@ describe('SwoopPicker', () => {
     expect(screen.queryByTestId('swoop-picker-mark')).toBeNull();
     const top = screen.getByTestId('swoop-picker-top');
     expect(top).toHaveAttribute('data-tauri-drag-region', 'deep');
-    expect(top).toHaveStyle({ paddingLeft: '86px' });
-    expect(within(top).getByTestId('swoop-picker-site')).toBeInTheDocument();
+    // the traffic lights' room is the bar's first part, not its padding: the site in the
+    // middle part is in the middle of the window, not of what the lights leave
+    expect(top.children).toHaveLength(3);
+    expect(top.children[0]).toHaveStyle({ width: '86px' });
+    expect(top).not.toHaveStyle({ paddingLeft: '86px' });
+    expect(within(top.children[1] as HTMLElement).getByTestId('swoop-picker-site')).toBeInTheDocument();
+  });
+
+  it("puts the site in the middle of the top bar, between the mark and the window's buttons", async () => {
+    machines = [machine('m1')];
+    jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(APP_UA);
+    renderPicker();
+    await screen.findByTestId('swoop-picker-machine-m1');
+    const row = within(screen.getByRole('banner')).getByTestId('swoop-picker-header-row');
+    // two equal ends and the site between them, so it is centred whatever the ends hold
+    expect(row).toHaveClass('grid', 'grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]', 'items-center');
+    // no padding of the bar's own, which would push its middle off the window's
+    expect(row.className).not.toMatch(/(^| )p[lrx]-/);
+    const [start, middle, end] = Array.from(row.children) as HTMLElement[];
+    expect(within(start).getByText('owlette swoop')).toBeInTheDocument();
+    expect(within(middle).getByTestId('swoop-picker-site')).toBeInTheDocument();
+    expect(within(end).getByTestId('window-controls')).toBeInTheDocument();
+    expect(screen.getByRole('main')).not.toContainElement(screen.getByTestId('swoop-picker-site'));
+  });
+
+  it('shows the site list even for one site, as the dashboard header does', async () => {
+    const user = userEvent.setup();
+    machines = [machine('m1')];
+    jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(APP_UA);
+    renderPicker();
+    await screen.findByTestId('swoop-picker-machine-m1');
+    const site = screen.getByRole('combobox', { name: 'site' });
+    expect(site).toHaveTextContent('Site One');
+    site.focus();
+    await user.keyboard('{ArrowDown}');
+    expect(await screen.findByRole('dialog', { name: 'sites' })).toBeInTheDocument();
   });
 
   it('grows a filter past eight machines', async () => {
@@ -515,8 +694,11 @@ describe('SwoopPicker', () => {
     unmount();
 
     machines = [...machines, machine('lobby-wall')];
+    jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(APP_UA);
     renderPicker();
-    await user.type(await screen.findByLabelText('filter machines'), 'lobby');
+    // in the top bar's far end, which stays put while the group under it re-centres
+    expect(screen.getByRole('banner')).toContainElement(await screen.findByLabelText('filter machines'));
+    await user.type(screen.getByLabelText('filter machines'), 'lobby');
     expect(within(screen.getByTestId('swoop-picker-grid')).getAllByRole('listitem')).toHaveLength(1);
     expect(screen.getAllByTestId(/^swoop-picker-machine-/)).toHaveLength(1);
     expect(card('lobby-wall')).toBeInTheDocument();
