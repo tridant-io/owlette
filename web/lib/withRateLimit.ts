@@ -173,20 +173,30 @@ export function withRateLimit<TArgs extends unknown[]>(
 
     let identifier: string;
     let usedApiKeyIdentifier = false;
+    let spent: Awaited<ReturnType<typeof checkRateLimit>> | undefined;
 
     if (options.identifier === 'machine') {
-      // read before the token is checked, so a spent budget stops the checking too
-      const unverifiedKey = `agent_api_unauthorized:${getClientIp(request)}`;
-      const unverified = await peekRateLimit(apiRateLimit, unverifiedKey);
-      if (!unverified.success) {
-        console.warn(`[RateLimit] Rate limit exceeded for ${options.strategy}:`, unverifiedKey);
-        return rateLimitedResponse(unverified, options.reason ?? reasonFor(options.strategy, options.identifier));
-      }
+      // the token first: checking it is local, against signing keys the sdk caches. it used
+      // to wait on a read of the address's budget, a round trip to redis of its own
       const { agentClaims } = await import('@/lib/agentAuth.server');
       const agent = await agentClaims(request);
+      const unverifiedKey = `agent_api_unauthorized:${getClientIp(request)}`;
       if (agent) {
         identifier = `agent_api:${agent.siteId}:${agent.machineId}`;
+        // an address that spent its budget for tokens that do not verify is refused whatever
+        // token it sends, so that budget is read beside the machine's spend. both are started
+        // in one tick, which the redis client sends as one request (lib/rateLimit.ts)
+        const [unverified, machine] = await Promise.all([
+          peekRateLimit(apiRateLimit, unverifiedKey),
+          checkRateLimit(ratelimiter, identifier),
+        ]);
+        if (!unverified.success) {
+          console.warn(`[RateLimit] Rate limit exceeded for ${options.strategy}:`, unverifiedKey);
+          return rateLimitedResponse(unverified, options.reason ?? reasonFor(options.strategy, options.identifier));
+        }
+        spent = machine;
       } else {
+        // spent below, and refused there once the address is over
         ratelimiter = apiRateLimit;
         identifier = unverifiedKey;
       }
@@ -208,7 +218,7 @@ export function withRateLimit<TArgs extends unknown[]>(
       identifier = getClientIp(request);
     }
 
-    const result = await checkRateLimit(ratelimiter, identifier);
+    const result = spent ?? (await checkRateLimit(ratelimiter, identifier));
     const reason = options.reason ?? (usedApiKeyIdentifier ? 'key-rate' : reasonFor(options.strategy, options.identifier));
 
     if (!result.success) {
