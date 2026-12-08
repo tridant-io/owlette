@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
+import { fetchPlan } from '@/lib/planFetch';
 import type { AccountPlanResponse } from '@/lib/planResponse';
 
 /**
@@ -10,8 +11,9 @@ import type { AccountPlanResponse } from '@/lib/planResponse';
  * per sign-in and shared by every caller. what a site may do is the site's
  * plan, which `useSitePlan` reads.
  *
- * `plan` is undefined while loading or after a failure, and nothing is locked
- * then; the server gates every action regardless.
+ * `plan` is undefined while it first loads or after a first read that failed,
+ * and nothing is locked then; the server gates every action regardless. a
+ * refresh that fails keeps the plan it had.
  */
 
 interface PlanState {
@@ -54,15 +56,16 @@ async function readApiError(response: Response, fallback: string): Promise<strin
 
 async function load(uid: string): Promise<void> {
   const request = ++generation;
-  // a refresh keeps the plan it has, so a gate doesn't flash while it reloads.
-  setState({ uid, plan: state.uid === uid ? state.plan : undefined, loading: true, error: null });
+  // a refresh keeps the plan it has, so a gate doesn't flash while it reloads or drop when it fails.
+  const held = state.uid === uid ? state.plan : undefined;
+  setState({ uid, plan: held, loading: true, error: null });
   let next: PlanState;
   try {
-    const response = await fetch('/api/account/plan', { cache: 'no-store' });
+    const response = await fetchPlan('/api/account/plan');
     if (!response.ok) throw new Error(await readApiError(response, 'failed to load plan'));
     next = { uid, plan: (await response.json()) as AccountPlanResponse, loading: false, error: null };
   } catch (err) {
-    next = { uid, plan: undefined, loading: false, error: err instanceof Error ? err.message : 'failed to load plan' };
+    next = { uid, plan: held, loading: false, error: err instanceof Error ? err.message : 'failed to load plan' };
   }
   if (request === generation) setState(next);
 }

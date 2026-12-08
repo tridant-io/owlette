@@ -345,6 +345,57 @@ describe('useSitePlan', () => {
     expect(result.current).toMatchObject({ plan: PRO, loading: false, controlLocked: false });
   });
 
+  it('keeps the plan it has when a refresh fails, and surfaces the problem', async () => {
+    const { result } = renderHook(() => useSitePlan('site-a'));
+    await waitFor(() => expect(result.current.plan).toEqual(FREE));
+
+    fetchMock.mockResolvedValue(jsonResponse({ status: 500, detail: 'an internal error occurred.' }, 500));
+    await act(async () => {
+      await result.current.refresh();
+    });
+    expect(result.current).toMatchObject({
+      plan: FREE,
+      loading: false,
+      error: 'an internal error occurred.',
+      controlLocked: true,
+    });
+  });
+
+  describe('when the read answers 401', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    // a factor change re-issues the session cookie in its own response, and a
+    // read sent in that gap carries the old one.
+    it('asks once more a second later, and takes that answer', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse({ status: 401, detail: 'authentication required.' }, 401));
+
+      const { result } = renderHook(() => useSitePlan('site-a'));
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(999);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(result.current).toMatchObject({ plan: undefined, loading: true, error: null });
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(result.current).toMatchObject({ plan: FREE, loading: false, error: null, controlLocked: true });
+    });
+
+    it('gives up after the second 401', async () => {
+      fetchMock.mockResolvedValue(jsonResponse({ status: 401, detail: 'authentication required.' }, 401));
+
+      const { result } = renderHook(() => useSitePlan('site-a'));
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(5_000);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(result.current).toMatchObject({ plan: undefined, loading: false, error: 'authentication required.' });
+    });
+  });
+
   it('drops every site on sign-out and fetches again for the next account', async () => {
     const { result, rerender } = renderHook(() => useSitePlan('site-a'));
     await waitFor(() => expect(result.current.plan).toEqual(FREE));
