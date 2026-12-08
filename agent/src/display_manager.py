@@ -1461,16 +1461,7 @@ def _spawn_user_session_helper(
         return payload
 
     finally:
-        # Must free the env block before closing its owning token.
-        if environment is not None:
-            try:
-                import win32profile
-                win32profile.DestroyEnvironmentBlock(environment)
-            except Exception as e:
-                logger.debug(
-                    'display helper: DestroyEnvironmentBlock failed: %s', e,
-                    exc_info=True,
-                )
+        # the environment block is a dict pywin32 built, with nothing to free
         if user_token is not None:
             try:
                 user_token.Close()
