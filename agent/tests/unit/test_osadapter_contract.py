@@ -2310,6 +2310,29 @@ class TestDarwin:
         assert darwin.exit_code(child.pid) == -9
         assert child.pid not in darwin._session_jobs
 
+    def test_a_process_that_could_not_be_read_is_looked_up_by_the_next_watch(
+            self, darwin, monkeypatch):
+        """A process's environment cannot be read while it execs. The watch
+        that finds it so keeps nothing, least of all that it is no job of
+        ours, and the monitor loop's next one, a tick later, looks it up."""
+        unreadable = [psutil.AccessDenied()]
+
+        def environ(self):
+            if unreadable:
+                raise unreadable.pop()
+            return {}
+
+        monkeypatch.setattr(psutil.Process, 'environ', environ)
+        child = _exits_on_cue()
+        try:
+            darwin.watch_exit(child.pid)
+            assert child.pid not in darwin._session_jobs
+            darwin.watch_exit(child.pid)
+        finally:
+            _stop_child(child)
+
+        assert darwin.exit_code(child.pid) == -9
+
     @pytest.mark.parametrize('script, code', [
         ('sleep 2; exit 0', 0),
         ('sleep 2; exit 3', 3),
@@ -2323,7 +2346,10 @@ class TestDarwin:
         is the daemon's child, so without the kernel's word somebody quitting
         either was booked as a crash."""
         pid = _an_orphan(script)
-        darwin.watch_exit(pid)
+        # watched as the monitor loop watches a running pid, every tick, until
+        # the kernel has it: the orphan is still exec'ing its shell, and one
+        # watch alone may find its environment unreadable and keep nothing.
+        _wait_for(lambda: darwin.watch_exit(pid) or pid in darwin._exit_watched)
         _wait_for(lambda: not psutil.pid_exists(pid), seconds=10)
 
         assert darwin.exit_code(pid) == code
