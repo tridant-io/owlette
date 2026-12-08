@@ -652,13 +652,11 @@ class SwoopDoorbell:
         self._dial_settled.set()
 
     def _handle_message(self, app, raw):
-        # the socket a token refresh is replacing: until its successor is open a
-        # ring on it is the only one there is, so rings are still taken. nothing
-        # else it says is acted on, and once the successor is open it is unheard.
-        retiring = app is not self._app
-        if retiring and self._socket_open.is_set():
-            return
-        if retiring:
+        # the socket a token refresh is replacing: its rings are taken until it
+        # closes. the room may have rung it alone, before it accepted the new
+        # socket, and that frame can be read after the new one's open. nothing
+        # else it says is acted on.
+        if app is not self._app:
             sid = _ring_sid(raw)
             if sid is not None:
                 self._enqueue_ring(sid)
@@ -830,20 +828,24 @@ class SwoopDoorbell:
         Closing first left the machine deaf through the close and the dial,
         3.1 s at every refresh on TEC-B4A (2026-12-07), and a ring in that gap
         waited for the polled command. The room rings every doorbell socket a
-        machine holds, so the old one delivers until the new one is open. A
-        ring both deliver is asked for twice, as every ring already is by the
+        machine holds, so the old one delivers until it is closed. A ring
+        both deliver is asked for twice, as every ring already is by the
         polled command, and the manager serves a sid once.
         """
+        if self._shutdown.is_set():
+            # a stop asked for during the mint: the run loop closes this socket
+            return
         old_app, old_thread = self._app, self._socket_thread
-        # in this order: the old socket's rings count from the moment it stops
-        # being the current one, not from when the dial gets round to it
-        self._socket_open.clear()
+        # before the dial resets the events the old socket's end would set
         self._app = None
         self._socket_thread = None
-        outcome = self._dial()
-        # whichever way the dial went: a failed one is a re-dial on the ladder,
-        # as it was, and the old token is not held past its time for it
-        self._retire(old_app, old_thread)
+        try:
+            outcome = self._dial()
+        finally:
+            # whichever way the dial went, raising included: a failed one is a
+            # re-dial on the ladder, as it was, and the old token is not held
+            # past its time for it
+            self._retire(old_app, old_thread)
         if outcome != _OK:
             self._settle(outcome)
 
