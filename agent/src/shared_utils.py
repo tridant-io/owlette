@@ -1577,6 +1577,61 @@ def get_api_base_url(environment=None):
 _api_session = None
 _api_session_lock = threading.Lock()
 
+# tcp keepalive under the kept connection. a nat or middlebox that drops an idle
+# mapping sends no reset: the socket still looks open, and a post on it waits out
+# its read timeout where a new connection would have answered. a probe after 30 s
+# idle keeps the mapping, and when three go unanswered 5 s apart the os closes
+# the socket, so the next request finds it gone and opens another.
+_KEEPALIVE_IDLE_S = 30
+_KEEPALIVE_INTERVAL_S = 5
+_KEEPALIVE_PROBES = 3
+
+
+def _keepalive_options():
+    """The keepalive socket options this platform has and accepts: SO_KEEPALIVE at least."""
+    options = [(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)]
+    wanted = (
+        # macos names the idle option TCP_KEEPALIVE
+        (getattr(socket, 'TCP_KEEPIDLE', None) or getattr(socket, 'TCP_KEEPALIVE', None),
+         _KEEPALIVE_IDLE_S),
+        (getattr(socket, 'TCP_KEEPINTVL', None), _KEEPALIVE_INTERVAL_S),
+        (getattr(socket, 'TCP_KEEPCNT', None), _KEEPALIVE_PROBES),
+    )
+    try:
+        probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    except OSError:
+        return options
+    with probe:
+        for name, value in wanted:
+            if name is None:
+                continue
+            try:
+                # tried here first: urllib3 fails the connection on an option the
+                # os turns down, and an os can be older than the python constant
+                probe.setsockopt(socket.IPPROTO_TCP, name, value)
+            except OSError:
+                continue
+            options.append((socket.IPPROTO_TCP, name, value))
+    return options
+
+
+def _keepalive_adapter():
+    from requests.adapters import HTTPAdapter
+    from urllib3.connection import HTTPConnection
+
+    socket_options = HTTPConnection.default_socket_options + _keepalive_options()
+
+    class KeepaliveAdapter(HTTPAdapter):
+        def init_poolmanager(self, *args, **pool_kwargs):
+            pool_kwargs['socket_options'] = socket_options
+            super().init_poolmanager(*args, **pool_kwargs)
+
+        def proxy_manager_for(self, proxy, **proxy_kwargs):
+            proxy_kwargs['socket_options'] = socket_options
+            return super().proxy_manager_for(proxy, **proxy_kwargs)
+
+    return KeepaliveAdapter()
+
 
 def _get_api_session():
     global _api_session
@@ -1587,8 +1642,18 @@ def _get_api_session():
             session = requests.Session()
             # a cookie the edge sets is not carried: what leaves is what a one-off request sent
             session.cookies.set_policy(http.cookiejar.DefaultCookiePolicy(allowed_domains=[]))
+            session.mount('https://', _keepalive_adapter())
+            session.mount('http://', _keepalive_adapter())
             _api_session = session
         return _api_session
+
+
+def _drop_api_session(session):
+    global _api_session
+    with _api_session_lock:
+        if _api_session is session:
+            _api_session = None
+    session.close()
 
 
 def api_post(url, **kwargs):
@@ -1598,14 +1663,19 @@ def api_post(url, **kwargs):
     found gone as the request leaves, it is sent once more, on a new one.
     """
     import requests
-    session = _get_api_session()
-    try:
-        return session.post(url, **kwargs)
-    except requests.exceptions.ConnectionError as e:
-        # a timeout is the far end not answering, and waiting twice helps nobody
-        if isinstance(e, requests.exceptions.Timeout):
+    for attempt in (1, 2):
+        session = _get_api_session()
+        try:
+            return session.post(url, **kwargs)
+        except requests.exceptions.Timeout:
+            # the far end not answering, and waiting twice helps nobody. the path
+            # under every kept connection may be gone without a reset, so the
+            # next call starts on new ones.
+            _drop_api_session(session)
             raise
-        return session.post(url, **kwargs)
+        except requests.exceptions.ConnectionError:
+            if attempt == 2:
+                raise
 
 def get_configured_api_base(config=None):
     """firebase.api_base when it is an owlette API base, else the environment's.
