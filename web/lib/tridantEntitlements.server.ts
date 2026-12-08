@@ -10,6 +10,14 @@ import logger from '@/lib/logger';
 import { tridantFetch, type TridantFailureReason } from '@/lib/tridant.server';
 
 const CACHE_TTL_MS = 60_000;
+/**
+ * how long past its minute a paying site's answer is still served while a fresh
+ * one is fetched behind it, so the request that finds it old does not wait on
+ * tridant. only a site in good standing: one that is not is the site most
+ * likely to have just paid, and nothing it may do is waited on. a plan change
+ * tridant makes on its own is then seen one request late, up to this long after.
+ */
+const STALE_MS = 10 * 60_000;
 const GOOD_STANDINGS = ['active', 'trialing', 'past_due'];
 /** tridant's limit per batch read. */
 const BATCH_SIZE = 100;
@@ -44,7 +52,15 @@ export type Entitlements = {
 
 export type EntitlementsResult = Entitlements | { ok: false; reason: TridantFailureReason };
 
-type Cache = Map<string, { expiresAt: number; result: Promise<EntitlementsResult> }>;
+type CacheEntry = {
+  expiresAt: number;
+  result: Promise<EntitlementsResult>;
+  /** the answer once it is in, so one past its minute can be judged without waiting. */
+  settled?: EntitlementsResult;
+  /** no refresh starts before this: one a minute for each key, as a failed read is asked again. */
+  refreshAfter?: number;
+};
+type Cache = Map<string, CacheEntry>;
 
 // the promise is cached, so concurrent lookups for one key share a single call.
 const siteCache: Cache = new Map();
@@ -128,8 +144,15 @@ async function fetchEntitlements(path: string, subject: Record<string, string>):
 
 /** delete then set: a refresh re-inserts at the end, so the map stays in expiry order. */
 function store(cache: Cache, key: string, expiresAt: number, result: Promise<EntitlementsResult>): void {
+  const entry: CacheEntry = { expiresAt, result };
   cache.delete(key);
-  cache.set(key, { expiresAt, result });
+  cache.set(key, entry);
+  void result.then(
+    (settled) => {
+      entry.settled = settled;
+    },
+    () => undefined,
+  );
 }
 
 function cached(cache: Cache, key: string, fetch: () => Promise<EntitlementsResult>): Promise<EntitlementsResult> {
@@ -137,12 +160,27 @@ function cached(cache: Cache, key: string, fetch: () => Promise<EntitlementsResu
   const hit = cache.get(key);
   if (hit && hit.expiresAt > now) return hit.result;
 
+  if (hit && hit.settled?.ok && hit.settled.inGoodStanding && hit.expiresAt + STALE_MS > now) {
+    if ((hit.refreshAfter ?? 0) <= now) {
+      hit.refreshAfter = now + CACHE_TTL_MS;
+      void fetch().then(
+        (fresh) => {
+          // a failed refresh leaves the last answer be. so does one an invalidation or a
+          // newer answer overtook: the entry is no longer this one, and it was asked before.
+          if (fresh.ok && cache.get(key) === hit) store(cache, key, Date.now() + CACHE_TTL_MS, Promise.resolve(fresh));
+        },
+        () => undefined,
+      );
+    }
+    return hit.result;
+  }
+
   // failures are cached too, so a tridant outage costs each key one timeout a minute, not one per request.
   const result = fetch();
   store(cache, key, now + CACHE_TTL_MS, result);
-  // the map is in expiry order, so the sweep stops at the first live entry.
+  // the map is in expiry order, so the sweep stops at the first entry that may still be served.
   for (const [entryKey, entry] of cache) {
-    if (entry.expiresAt > now) break;
+    if (entry.expiresAt + STALE_MS > now) break;
     cache.delete(entryKey);
   }
   return result;

@@ -15,6 +15,9 @@ if (process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN) 
   redis = new Redis({
     url: process.env.UPSTASH_REDIS_REST_URL,
     token: process.env.UPSTASH_REDIS_REST_TOKEN,
+    // the client's default, said here because `withRateLimit` leans on it: limiter calls
+    // started in one tick leave as one request
+    enableAutoPipelining: true,
   });
   console.log('[RateLimit] Upstash Redis initialized');
 } else {

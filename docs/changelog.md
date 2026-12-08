@@ -11,6 +11,11 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+### fixed
+
+- swoop opens sooner on a click that used to wait on a slow plan lookup.
+- plan locks stay on the dashboard after you add a passkey or authenticator.
+
 ## [4.2.15] - 2026-12-07
 
 ### fixed

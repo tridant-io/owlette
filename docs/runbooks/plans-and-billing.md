@@ -50,7 +50,10 @@ an upgrade answers `503 billing_unavailable`.
 | `no_payer` | the site has no `owner` | nobody to bill |
 
 Each failed lookup is also logged as `[tridant] request failed` with `reason` and `status`.
-Answers, failures included, are cached for 60 s per site per process.
+Answers, failures included, are fresh for 60 s per site per process. For 10 minutes past that, a
+site in good standing (`active`, `trialing`, `past_due`) is answered from its last answer while one
+fresh read runs behind the request, at most one a minute per site. A failure, a site not in good
+standing and a site with nothing cached are never served old: that request waits for tridant id.
 
 **Not failing open, by design.** Under enforcement, a site tridant id does not know (`resolved:
 false`) is **owlette free**, not unrestricted, and so is a site whose trial or billing has lapsed.
@@ -811,9 +814,18 @@ Functions can't call tridant id, so `rolloutScheduler` (every 5 min) reads the s
 
 ### entitlement changes
 
-A change in tridant id (a support override, a failed payment, a lapse) reaches the web within 60 s
-per process (the per-site entitlement cache), and functions at the next `plan-daily` run. Owlette's
-own billing changes clear the site's cache entry on the process that made them.
+A change in tridant id (a support override, a failed payment, a lapse) reaches the web through the
+per-site entitlement cache, per process, and functions at the next `plan-daily` run. A site that
+was not in good standing sees it within 60 s. A site in good standing sees it one request late: the
+first request more than 60 s after the last read is still answered from the old plan and starts the
+fresh read, so the change can land up to 11 minutes after it was made (60 s fresh, then 10 minutes
+served while refreshing). A fresh read that fails leaves the old answer in place for those 10
+minutes.
+
+Owlette's own billing changes clear the site's cache entry (`invalidateSiteEntitlements`), but only
+on the process that made them. Every other process still holds its own entry, so there a site in
+good standing that changes plan through owlette (an upgrade, say) is answered from the old plan on
+the same terms: one request late, up to 11 minutes.
 
 The free limits count per account. The machine limit is one distinct machine ID across the sites
 an owner has on owlette free, online or not. A re-pair, or a move between them, keeps its place;

@@ -387,17 +387,126 @@ describe('getSiteEntitlements', () => {
 
   describe('cache', () => {
     it('serves a repeat lookup within 60 s from memory, and asks again after', async () => {
-      mockFetch.mockResolvedValue(reply(200, PRO_SITE));
+      mockFetch.mockResolvedValue(reply(200, LAPSED_SITE));
 
       await getSiteEntitlements('site-1');
       now += 59_999;
-      expect(await getSiteEntitlements('site-1')).toMatchObject({ ok: true, standing: 'active' });
+      expect(await getSiteEntitlements('site-1')).toMatchObject({ ok: true, standing: 'expired' });
       expect(mockFetch).toHaveBeenCalledTimes(1);
 
       now += 1;
-      mockFetch.mockResolvedValue(reply(200, LAPSED_SITE));
-      expect(await getSiteEntitlements('site-1')).toMatchObject({ ok: true, standing: 'expired' });
+      mockFetch.mockResolvedValue(reply(200, PRO_SITE));
+      expect(await getSiteEntitlements('site-1')).toMatchObject({ ok: true, standing: 'active' });
       expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
+    /**
+     * a paying site's answer is good for a minute, as every answer is. for ten
+     * minutes past that it is still served, and a fresh one is fetched behind
+     * it, so the request that finds it old does not wait on tridant.
+     */
+    describe('a paying site past its minute', () => {
+      const landed = () => new Promise((resolve) => setImmediate(resolve));
+
+      it('is answered with its last answer while a fresh one is fetched behind it', async () => {
+        mockFetch.mockResolvedValue(reply(200, PRO_SITE));
+        await getSiteEntitlements('site-1');
+
+        now += 60_000;
+        mockFetch.mockResolvedValue(reply(200, LAPSED_SITE));
+        expect(await getSiteEntitlements('site-1')).toMatchObject({ ok: true, standing: 'active' });
+        expect(mockFetch).toHaveBeenCalledTimes(2);
+
+        await landed();
+        expect(await getSiteEntitlements('site-1')).toMatchObject({ ok: true, standing: 'expired' });
+        // the fresh answer is good for its own minute
+        now += 59_999;
+        await getSiteEntitlements('site-1');
+        expect(mockFetch).toHaveBeenCalledTimes(2);
+      });
+
+      it('is refreshed by one call, however many ask while it is out', async () => {
+        mockFetch.mockResolvedValue(reply(200, PRO_SITE));
+        await getSiteEntitlements('site-1');
+
+        now += 60_000;
+        let answer!: (response: Response) => void;
+        mockFetch.mockImplementation(() => new Promise<Response>((resolve) => (answer = resolve)));
+        await getSiteEntitlements('site-1');
+        await getSiteEntitlements('site-1');
+        await getSiteEntitlements('site-1');
+
+        expect(mockFetch).toHaveBeenCalledTimes(2);
+        answer(reply(200, PRO_SITE));
+      });
+
+      it('keeps its last answer when the refresh fails, and asks again a minute later', async () => {
+        mockFetch.mockResolvedValue(reply(200, PRO_SITE));
+        await getSiteEntitlements('site-1');
+
+        now += 60_000;
+        mockFetch.mockRejectedValue(new TypeError('fetch failed'));
+        await getSiteEntitlements('site-1');
+        await landed();
+        expect(await getSiteEntitlements('site-1')).toMatchObject({ ok: true, standing: 'active' });
+        expect(mockFetch).toHaveBeenCalledTimes(2);
+
+        now += 60_000;
+        expect(await getSiteEntitlements('site-1')).toMatchObject({ ok: true, standing: 'active' });
+        expect(mockFetch).toHaveBeenCalledTimes(3);
+      });
+
+      it('waits for a fresh answer once the last one is ten minutes past its minute', async () => {
+        mockFetch.mockResolvedValue(reply(200, PRO_SITE));
+        await getSiteEntitlements('site-1');
+
+        now += 60_000 + 599_999;
+        mockFetch.mockRejectedValue(new TypeError('fetch failed'));
+        expect(await getSiteEntitlements('site-1')).toMatchObject({ ok: true, standing: 'active' });
+        await landed();
+
+        now += 1;
+        mockFetch.mockResolvedValue(reply(200, LAPSED_SITE));
+        expect(await getSiteEntitlements('site-1')).toMatchObject({ ok: true, standing: 'expired' });
+      });
+
+      it('drops a refresh that an invalidation overtook', async () => {
+        mockFetch.mockResolvedValue(reply(200, PRO_SITE));
+        await getSiteEntitlements('site-1');
+
+        now += 60_000;
+        let answer!: (response: Response) => void;
+        mockFetch.mockImplementationOnce(() => new Promise<Response>((resolve) => (answer = resolve)));
+        await getSiteEntitlements('site-1');
+
+        // owlette changes the site's billing while the refresh is out
+        invalidateSiteEntitlements('site-1');
+        mockFetch.mockResolvedValue(reply(200, LAPSED_SITE));
+        expect(await getSiteEntitlements('site-1')).toMatchObject({ standing: 'expired' });
+
+        answer(reply(200, TRIAL_SITE));
+        await landed();
+        expect(await getSiteEntitlements('site-1')).toMatchObject({ standing: 'expired' });
+      });
+
+      it('is the only kind served late: a site not in good standing waits for its fresh answer', async () => {
+        // the site most likely to have just paid
+        mockFetch.mockResolvedValue(reply(200, LAPSED_SITE));
+        await getSiteEntitlements('site-1');
+
+        now += 60_000;
+        mockFetch.mockResolvedValue(reply(200, PRO_SITE));
+        expect(await getSiteEntitlements('site-1')).toMatchObject({ standing: 'active' });
+      });
+
+      it('is the only kind served late: a failure is asked again', async () => {
+        mockFetch.mockRejectedValue(new TypeError('fetch failed'));
+        await getSiteEntitlements('site-1');
+
+        now += 60_000;
+        mockFetch.mockResolvedValue(reply(200, PRO_SITE));
+        expect(await getSiteEntitlements('site-1')).toMatchObject({ ok: true, standing: 'active' });
+      });
     });
 
     it('keys by site id', async () => {
@@ -638,8 +747,12 @@ describe('primeSiteEntitlements', () => {
     await getSiteEntitlements('site-1');
     expect(mockFetch).toHaveBeenCalledTimes(1);
 
+    // a paying site: its primed answer is served once more while the fresh one is fetched
     now += 1;
     mockFetch.mockResolvedValue(reply(200, LAPSED_SITE));
+    expect(await getSiteEntitlements('site-1')).toMatchObject({ standing: 'active' });
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    await new Promise((resolve) => setImmediate(resolve));
     expect(await getSiteEntitlements('site-1')).toMatchObject({ standing: 'expired' });
     expect(mockFetch).toHaveBeenCalledTimes(2);
   });
