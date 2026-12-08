@@ -137,30 +137,38 @@ class TestVerifyInstall:
 class TestFetchBundle:
     """The bundle is a mutable buffer and never reaches a log record."""
 
-    def _requests(self, content, status_ok=True):
-        module = types.ModuleType('requests')
+    def _post(self, content, status_ok=True):
         response = MagicMock()
         response.content = content
         response.raise_for_status = (
             MagicMock() if status_ok else MagicMock(side_effect=Exception('401'))
         )
-        module.post = MagicMock(return_value=response)
-        return module
+        return MagicMock(return_value=response)
 
     def test_returns_a_mutable_single_line_buffer(self):
-        module = self._requests(b'{"sid":"sid_1"}\n')
         auth = MagicMock()
         auth.get_valid_token.return_value = 'tok'
-        with patch.dict(sys.modules, {'requests': module}):
+        with patch.object(swoop_spawn.shared_utils, 'api_post', self._post(b'{"sid":"sid_1"}\n')):
             buf = swoop_spawn.fetch_bundle('sid_1', 's', 'm', auth)
         assert isinstance(buf, bytearray)
         assert bytes(buf) == b'{"sid":"sid_1"}'
 
-    def test_multi_line_body_rejected(self):
-        module = self._requests(b'{"a":1}\n{"b":2}')
+    def test_the_bundle_is_asked_for_on_the_kept_connection(self):
+        # a one-off request loaded the ca bundle again on every ring (TEC-B4A, 2026-12-07)
+        post = self._post(b'{"sid":"sid_1"}')
         auth = MagicMock()
         auth.get_valid_token.return_value = 'tok'
-        with patch.dict(sys.modules, {'requests': module}):
+        with patch.object(swoop_spawn.shared_utils, 'api_post', post):
+            swoop_spawn.fetch_bundle('sid_1', 's', 'm', auth)
+        (url,), sent = post.call_args
+        assert url.endswith('/agent/swoop/bundle')
+        assert sent['headers'] == {'Authorization': 'Bearer tok'}
+        assert sent['json']['sid'] == 'sid_1'
+
+    def test_multi_line_body_rejected(self):
+        auth = MagicMock()
+        auth.get_valid_token.return_value = 'tok'
+        with patch.object(swoop_spawn.shared_utils, 'api_post', self._post(b'{"a":1}\n{"b":2}')):
             with pytest.raises(swoop_spawn.SwoopSpawnError) as exc:
                 swoop_spawn.fetch_bundle('sid_1', 's', 'm', auth)
         assert exc.value.reason == swoop_spawn.REFUSAL_BUNDLE_UNAVAILABLE
@@ -175,10 +183,9 @@ class TestFetchBundle:
     def test_failure_never_logs_the_body_or_the_token(self, caplog):
         caplog.set_level('DEBUG')
         secret = 'SUPERSECRETBUNDLE'
-        module = self._requests(secret.encode(), status_ok=False)
         auth = MagicMock()
         auth.get_valid_token.return_value = 'TOKENVALUE'
-        with patch.dict(sys.modules, {'requests': module}):
+        with patch.object(swoop_spawn.shared_utils, 'api_post', self._post(secret.encode(), status_ok=False)):
             with pytest.raises(swoop_spawn.SwoopSpawnError):
                 swoop_spawn.fetch_bundle('sid_1', 's', 'm', auth)
         assert secret not in caplog.text

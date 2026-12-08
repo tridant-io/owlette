@@ -1016,3 +1016,14 @@ def test_a_stopped_doorbell_reads_off_even_if_a_mint_lands_after():
     assert harness.doorbell._mint() == sd._OK
 
     assert harness.doorbell.enabled is False
+
+
+def test_the_mint_goes_out_on_the_web_apis_kept_connection():
+    # it is the one request the service makes to that host every few minutes,
+    # so it is what keeps the connection open for the bundle fetch a ring sets off
+    doorbell = sd.SwoopDoorbell(
+        on_ring=lambda sid: None,
+        get_agent_token=lambda: 'agent-id-token',
+        shutdown_event=threading.Event(),
+    )
+    assert doorbell._http_post is sd.shared_utils.api_post

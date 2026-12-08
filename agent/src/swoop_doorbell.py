@@ -31,7 +31,6 @@ import random
 import threading
 import time
 
-import requests
 import websocket
 
 import shared_utils
@@ -215,7 +214,9 @@ class SwoopDoorbell:
         # Seams: every one of these is real in production and faked in tests, so
         # no unit test touches the network or a real clock.
         self._socket_factory = socket_factory or _default_socket_factory
-        self._http_post = http_post or requests.post
+        # the web api's kept connection: this mint, every three or four minutes,
+        # is what holds it open for the bundle fetch a ring sets off
+        self._http_post = http_post or shared_utils.api_post
         self._monotonic = monotonic or time.monotonic
         self._wait_fn = wait or self._default_wait
         self._rng = rng or random.Random()

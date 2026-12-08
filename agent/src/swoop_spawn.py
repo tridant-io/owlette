@@ -209,15 +209,15 @@ def fetch_bundle(sid, site_id, machine_id, auth_manager, timeout=BUNDLE_TIMEOUT_
     that fetched it and every key inside it are never logged -- not at debug, not
     partially -- so no response body or header ever reaches a log record.
     """
-    import requests
-
     token = auth_manager.get_valid_token()
     if not token:
         raise SwoopSpawnError(REFUSAL_BUNDLE_UNAVAILABLE, 'no valid agent token')
 
     api_base = shared_utils.get_api_base_url()
     try:
-        response = requests.post(
+        # on the kept connection: this stands in front of every session's first
+        # picture. safe to send twice, a bundle is minted again on every refresh.
+        response = shared_utils.api_post(
             f'{api_base}/agent/swoop/bundle',
             json={
                 'siteId': site_id,

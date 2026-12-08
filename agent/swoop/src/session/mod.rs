@@ -1479,8 +1479,22 @@ mod host {
             return (exit, ExitReason::Error);
         }
 
-        // Locally before the network: a box that cannot capture or encode
-        // should say so with 12 or 13 rather than after a room round trip.
+        // The room is dialled now, on a thread of its own, and its socket is
+        // taken only once capture is open: the handshake is a round trip to
+        // the room, about 110 ms on TEC-B4A, that used to start after the 290
+        // ms the outputs, the encoder probe and the duplication take. A viewer
+        // that offers into the socket before then is not lost: the room
+        // forwards it, and it waits in the socket for the session loop.
+        let room = first_dial_in_background(
+            bundle.signal_url.clone(),
+            bundle.site.clone(),
+            bundle.machine.clone(),
+            bundle.host_token.clone(),
+        );
+
+        // Locally before the room's answer is read: a box that cannot capture
+        // or encode should say so with 12 or 13 rather than with whatever the
+        // room said.
         #[cfg(all(windows, feature = "testhooks"))]
         let enumerated = match bundle.overrides.as_ref().and_then(|o| o.source.as_deref()) {
             Some(testpattern::SOURCE) => Ok(vec![testpattern::output()]),
@@ -1526,6 +1540,10 @@ mod host {
             ::log::error!("swoop: no encoder backend on this machine");
             return (Exit::NoEncoder, ExitReason::Error);
         }
+        ::log::info!(
+            "swoop: {displays} output(s) found and encoders probed in {} ms",
+            started.elapsed().as_millis()
+        );
 
         let stop = Arc::new(AtomicBool::new(false));
         let capture_drops = Arc::new(AtomicU64::new(0));
@@ -1556,9 +1574,10 @@ mod host {
 
         // The frame size, a rotated output's turned upright. This
         // is also the last thing that can produce exit 12 or 13, so `ready`
-        // goes out once it has arrived and **before** the room is dialled: a
-        // machine whose relay is down should still tell the service what it can
-        // do, and the failure it then reports is 14 and nothing else.
+        // goes out once it has arrived and **before** the dial's answer is
+        // read: a machine whose relay is down should still tell the service
+        // what it can do, and the failure it then reports is 14 and nothing
+        // else.
         let source = match worker_rx.recv_timeout(CAPTURE_OPEN_TIMEOUT) {
             Ok(FromWorker::Opened { width, height }) => (width, height),
             Ok(FromWorker::Failed(exit)) => {
@@ -1668,6 +1687,7 @@ mod host {
                 resolved_rx,
                 stun_rx,
                 turn_rx,
+                room,
             },
         );
 
@@ -1829,45 +1849,42 @@ mod host {
         resolved_rx: Receiver<FromResolver>,
         stun_rx: Receiver<SocketAddr>,
         turn_rx: Receiver<TurnServer>,
+        /// The first dial, started before capture; `None` when its thread
+        /// could not start, and the dial is then made here.
+        room: Option<Receiver<Result<RoomSocket, DialFailure>>>,
     }
 
     fn connect_and_serve(bundle: &Bundle, w: Wiring) -> (Exit, ExitReason) {
-        let handshake = match Handshake::new(bundle) {
-            Ok(handshake) => handshake,
-            Err(e) => {
+        let dialed = match w.room {
+            Some(dialing) => first_dial_answer(&dialing),
+            None => dial_room(&bundle.signal_url, &bundle.site, &bundle.machine, bundle.host_token.expose()),
+        };
+        let socket = match dialed {
+            Ok(socket) => socket,
+            Err(DialFailure::Lost) => {
+                ::log::error!("swoop: the dial thread ended without an answer");
+                failure::note("signaling", format_args!("the dial thread ended without an answer (it panicked)"));
+                return (Exit::SignalingUnreachable, ExitReason::Error);
+            }
+            Err(DialFailure::BadUrl(e)) => {
                 // The bundle parsed; its `signalUrl` is simply not this room's.
                 // There is nothing to dial, which is what 14 means.
                 ::log::error!("swoop: cannot dial the room: {e}");
                 failure::note("signaling", format_args!("cannot dial the room: {e}"));
                 return (Exit::SignalingUnreachable, ExitReason::Error);
             }
-        };
-
-        let policy = RetryPolicy::default();
-        let mut attempt = 0u32;
-        let socket = loop {
-            if attempt > 0 {
-                thread::sleep(policy.delay(attempt, rand::random::<f64>()));
+            Err(DialFailure::Refused(signal)) => {
+                // The distinction is the point: only the three auth words
+                // buy a re-mint, and the streamer holds no credential to
+                // re-mint with — so it names the reason and exits, and the
+                // agent respawns it with a fresh bundle.
+                ::log::error!("swoop: the room refused this bundle ({signal})");
+                failure::note("signaling", format_args!("the room refused this bundle ({signal})"));
+                return (RetryPolicy::default().exit(), ExitReason::Error);
             }
-            match RoomSocket::dial(&handshake) {
-                Ok(socket) => break socket,
-                Err(e) => {
-                    // The distinction is the point: only the three auth words
-                    // buy a re-mint, and the streamer holds no credential to
-                    // re-mint with — so it names the reason and exits, and the
-                    // agent respawns it with a fresh bundle.
-                    if let Reaction::Remint(signal) = e.reaction() {
-                        ::log::error!("swoop: the room refused this bundle ({signal})");
-                        failure::note("signaling", format_args!("the room refused this bundle ({signal})"));
-                        return (policy.exit(), ExitReason::Error);
-                    }
-                    attempt += 1;
-                    ::log::warn!("swoop: dial attempt {attempt} failed ({e})");
-                    if policy.exhausted(attempt) {
-                        failure::note("signaling", format_args!("{attempt} dial attempts failed, the last with {e}"));
-                        return (policy.exit(), ExitReason::Error);
-                    }
-                }
+            Err(DialFailure::Exhausted { attempts, last }) => {
+                failure::note("signaling", format_args!("{attempts} dial attempts failed, the last with {last}"));
+                return (RetryPolicy::default().exit(), ExitReason::Error);
             }
         };
 
@@ -5231,6 +5248,79 @@ mod host {
         )
     }
 
+    /// Why a session's first dial gave up. Text only, and only a failure's
+    /// class: it is noted and logged by the session thread, which decides the
+    /// exit, and nothing of the bundle is in it.
+    #[derive(Debug)]
+    enum DialFailure {
+        /// The bundle's `signalUrl` is not this room's.
+        BadUrl(String),
+        /// One of the three auth words. A retry with the same token earns the
+        /// same answer.
+        Refused(String),
+        Exhausted { attempts: u32, last: String },
+        /// The dial thread ended without sending an answer: it panicked. Not
+        /// an attempt the room turned down, so it is not counted as one.
+        Lost,
+    }
+
+    /// What the first dial came to, waited for.
+    fn first_dial_answer(
+        dialing: &Receiver<Result<RoomSocket, DialFailure>>,
+    ) -> Result<RoomSocket, DialFailure> {
+        dialing.recv().unwrap_or(Err(DialFailure::Lost))
+    }
+
+    /// A new session's socket to its room, with the dial ladder. Blocking.
+    fn dial_room(signal_url: &str, site: &str, machine: &str, token: &str) -> Result<RoomSocket, DialFailure> {
+        let handshake = Handshake::with_token(signal_url, site, machine, token)
+            .map_err(|e| DialFailure::BadUrl(e.to_string()))?;
+        let policy = RetryPolicy::default();
+        let mut attempt = 0u32;
+        loop {
+            if attempt > 0 {
+                thread::sleep(policy.delay(attempt, rand::random::<f64>()));
+            }
+            match RoomSocket::dial(&handshake) {
+                Ok(socket) => return Ok(socket),
+                Err(e) => {
+                    if let Reaction::Remint(signal) = e.reaction() {
+                        return Err(DialFailure::Refused(signal.to_string()));
+                    }
+                    attempt += 1;
+                    ::log::warn!("swoop: dial attempt {attempt} failed ({e})");
+                    if policy.exhausted(attempt) {
+                        return Err(DialFailure::Exhausted { attempts: attempt, last: e.to_string() });
+                    }
+                }
+            }
+        }
+    }
+
+    /// [`dial_room`] on a thread of its own, started before capture opens.
+    /// `None` when the thread could not start.
+    fn first_dial_in_background(
+        signal_url: String,
+        site: String,
+        machine: String,
+        host_token: Secret,
+    ) -> Option<Receiver<Result<RoomSocket, DialFailure>>> {
+        let (tx, rx) = bounded(1);
+        thread::Builder::new()
+            .name("swoop-dial".into())
+            .spawn(move || {
+                let started = Instant::now();
+                let dialed = dial_room(&signal_url, &site, &machine, host_token.expose());
+                if dialed.is_ok() {
+                    ::log::info!("swoop: room dialed in {} ms", started.elapsed().as_millis());
+                }
+                // a session that ended before the room answered is not listening
+                let _ = tx.send(dialed);
+            })
+            .ok()?;
+        Some(rx)
+    }
+
     /// Dial the room on a thread of its own and hand back where the socket
     /// lands. The handshake was checked by the caller; the thread only waits.
     fn dial_in_background(
@@ -5430,6 +5520,63 @@ mod host {
             assert!(matches!(
                 dialing.recv_timeout(Duration::from_secs(5)),
                 Ok(Err(_))
+            ));
+        }
+
+        /// The first dial ran on the session thread once capture had opened: a
+        /// round trip to the room in series with the 290 ms before it
+        /// (TEC-B4A, 2026-12-07).
+        #[test]
+        fn the_first_dial_never_waits_on_the_room() {
+            let room = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a silent room");
+            let url = format!(
+                "ws://{}/v1/room/site/machine",
+                room.local_addr().expect("its address")
+            );
+            let started = Instant::now();
+            let dialing = first_dial_in_background(
+                url,
+                "site".to_owned(),
+                "machine".to_owned(),
+                Secret::for_tests("token"),
+            )
+            .expect("the dial thread starts");
+            assert!(started.elapsed() < Duration::from_millis(100), "the caller waited");
+
+            let (held, _) = room.accept().expect("the dial reached the room");
+            assert!(
+                matches!(dialing.try_recv(), Err(TryRecvError::Empty)),
+                "still waiting on a room that says nothing"
+            );
+            // a room that hangs up on every dial is walked down the ladder, then
+            // reported. the listener stays: a connect to a closed port takes
+            // about 2 s to be refused on windows, and a freed port can be taken
+            // by a process that never answers.
+            let hanging_up = thread::spawn(move || {
+                for _ in 0..4 {
+                    drop(room.accept());
+                }
+            });
+            drop(held);
+            assert!(matches!(
+                dialing.recv_timeout(Duration::from_secs(10)),
+                Ok(Err(DialFailure::Exhausted { attempts: 5, .. }))
+            ));
+            hanging_up.join().expect("four more dials were hung up on");
+        }
+
+        #[test]
+        fn a_dial_thread_that_ended_without_an_answer_is_not_an_attempt() {
+            let (tx, dialing) = bounded::<Result<RoomSocket, DialFailure>>(1);
+            drop(tx);
+            assert!(matches!(first_dial_answer(&dialing), Err(DialFailure::Lost)));
+        }
+
+        #[test]
+        fn a_url_that_is_not_this_room_is_not_dialled() {
+            assert!(matches!(
+                dial_room("ws://127.0.0.1:9/v1/room/another/machine", "site", "machine", "token"),
+                Err(DialFailure::BadUrl(_))
             ));
         }
 

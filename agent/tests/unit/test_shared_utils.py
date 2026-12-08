@@ -9,8 +9,10 @@ import pytest
 import json
 import logging
 import plistlib
+import socket
 import subprocess
 import re
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch, mock_open, MagicMock
@@ -997,6 +999,214 @@ class TestConfiguredApiBase:
 
 
 # ─── external log rotation ───────────────────────────────────────────
+
+
+class TestApiPost:
+    """The web api's kept connection: one session, and one resend when it had gone."""
+
+    def test_every_call_goes_out_on_one_session(self, monkeypatch):
+        monkeypatch.setattr(shared_utils, '_api_session', None)
+        made = []
+
+        def make():
+            made.append(MagicMock())
+            return made[-1]
+
+        with patch('requests.Session', side_effect=make):
+            shared_utils.api_post('https://x/a', json={})
+            shared_utils.api_post('https://x/b', json={})
+        assert len(made) == 1
+        assert [call.args[0] for call in made[0].post.call_args_list] == ['https://x/a', 'https://x/b']
+
+    def test_a_cookie_the_edge_sets_is_not_kept(self, monkeypatch):
+        monkeypatch.setattr(shared_utils, '_api_session', None)
+        session = shared_utils._get_api_session()
+        assert session.cookies.get_policy().is_not_allowed('dev.owlette.app')
+
+    def test_a_connection_found_gone_is_tried_once_more(self, monkeypatch):
+        import requests
+        session = MagicMock()
+        session.post.side_effect = [requests.exceptions.ConnectionError('gone'), 'answer']
+        monkeypatch.setattr(shared_utils, '_api_session', session)
+        assert shared_utils.api_post('https://x/a', json={}, timeout=3) == 'answer'
+        first, second = session.post.call_args_list
+        assert first == second
+
+    def test_a_second_failure_is_the_callers(self, monkeypatch):
+        import requests
+        session = MagicMock()
+        session.post.side_effect = requests.exceptions.ConnectionError('down')
+        monkeypatch.setattr(shared_utils, '_api_session', session)
+        with pytest.raises(requests.exceptions.ConnectionError):
+            shared_utils.api_post('https://x/a', json={})
+        assert session.post.call_count == 2
+
+    def test_a_timeout_is_not_waited_on_twice(self, monkeypatch):
+        import requests
+        session = MagicMock()
+        session.post.side_effect = requests.exceptions.ConnectTimeout('slow')
+        monkeypatch.setattr(shared_utils, '_api_session', session)
+        with pytest.raises(requests.exceptions.ConnectTimeout):
+            shared_utils.api_post('https://x/a', json={})
+        assert session.post.call_count == 1
+
+    def test_a_timeout_leaves_the_next_call_on_new_connections(self, monkeypatch):
+        # nothing came back on a kept connection: the path under it may be gone
+        # without a reset, and every other kept connection with it
+        import requests
+        silent = MagicMock()
+        silent.post.side_effect = requests.exceptions.ReadTimeout('no answer')
+        monkeypatch.setattr(shared_utils, '_api_session', silent)
+        with pytest.raises(requests.exceptions.ReadTimeout):
+            shared_utils.api_post('https://x/a', json={})
+        silent.close.assert_called_once_with()
+        assert shared_utils._api_session is None
+
+        fresh = MagicMock()
+        with patch('requests.Session', return_value=fresh):
+            shared_utils.api_post('https://x/a', json={})
+        fresh.post.assert_called_once()
+        silent.post.assert_called_once()
+
+    def test_a_timeout_on_the_resend_is_treated_the_same(self, monkeypatch):
+        import requests
+        session = MagicMock()
+        session.post.side_effect = [
+            requests.exceptions.ConnectionError('gone'),
+            requests.exceptions.ReadTimeout('no answer'),
+        ]
+        monkeypatch.setattr(shared_utils, '_api_session', session)
+        with pytest.raises(requests.exceptions.ReadTimeout):
+            shared_utils.api_post('https://x/a', json={})
+        assert shared_utils._api_session is None
+
+
+class _ProbeSocket:
+    """Stands in for the socket the keepalive options are tried on."""
+
+    refused = ()
+
+    def __init__(self, *args):
+        pass
+
+    def setsockopt(self, level, name, value):
+        if name in self.refused:
+            raise OSError(10042, 'not supported here')
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class TestApiKeepalive:
+    """Tcp keepalive on the web api's kept connection: a nat that dropped an idle
+    mapping without a reset is found before the next request, not by it."""
+
+    TCP_NAMES = ('TCP_KEEPIDLE', 'TCP_KEEPALIVE', 'TCP_KEEPINTVL', 'TCP_KEEPCNT')
+    FLOOR = (socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+
+    def _platform(self, monkeypatch, refused=(), **names):
+        """A socket module with only these tcp keepalive names."""
+        for name in self.TCP_NAMES:
+            monkeypatch.delattr(shared_utils.socket, name, raising=False)
+        for name, value in names.items():
+            monkeypatch.setattr(shared_utils.socket, name, value, raising=False)
+        monkeypatch.setattr(
+            shared_utils.socket, 'socket', type('Probe', (_ProbeSocket,), {'refused': refused}))
+
+    def test_this_platforms_options_are_all_ones_it_accepts(self):
+        options = shared_utils._keepalive_options()
+        assert options[0] == self.FLOOR
+        named = [n for n in ('TCP_KEEPINTVL', 'TCP_KEEPCNT') if hasattr(socket, n)]
+        idle = hasattr(socket, 'TCP_KEEPIDLE') or hasattr(socket, 'TCP_KEEPALIVE')
+        assert len(options) == 1 + len(named) + int(idle)
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            for option in options:
+                sock.setsockopt(*option)
+
+    def test_linux_and_windows_names(self, monkeypatch):
+        self._platform(monkeypatch, TCP_KEEPIDLE=4, TCP_KEEPINTVL=5, TCP_KEEPCNT=6)
+        tcp = socket.IPPROTO_TCP
+        assert shared_utils._keepalive_options() == [self.FLOOR, (tcp, 4, 30), (tcp, 5, 5), (tcp, 6, 3)]
+
+    def test_macos_names_the_idle_option_tcp_keepalive(self, monkeypatch):
+        self._platform(monkeypatch, TCP_KEEPALIVE=0x10, TCP_KEEPINTVL=0x101, TCP_KEEPCNT=0x102)
+        tcp = socket.IPPROTO_TCP
+        assert shared_utils._keepalive_options() == [
+            self.FLOOR, (tcp, 0x10, 30), (tcp, 0x101, 5), (tcp, 0x102, 3)]
+
+    def test_a_platform_with_none_of_them_keeps_so_keepalive(self, monkeypatch):
+        self._platform(monkeypatch)
+        assert shared_utils._keepalive_options() == [self.FLOOR]
+
+    def test_an_option_the_os_refuses_is_left_out(self, monkeypatch):
+        # the constant is the python build's, the answer is the os's: urllib3
+        # would fail every connection on an option the os turns down
+        self._platform(monkeypatch, refused=(4,), TCP_KEEPIDLE=4, TCP_KEEPINTVL=5, TCP_KEEPCNT=6)
+        tcp = socket.IPPROTO_TCP
+        assert shared_utils._keepalive_options() == [self.FLOOR, (tcp, 5, 5), (tcp, 6, 3)]
+
+    def test_no_socket_to_try_them_on_keeps_so_keepalive(self, monkeypatch):
+        monkeypatch.setattr(shared_utils.socket, 'socket', MagicMock(side_effect=OSError('no sockets')))
+        assert shared_utils._keepalive_options() == [self.FLOOR]
+
+    def test_the_session_hands_them_to_every_pool(self, monkeypatch):
+        monkeypatch.setattr(shared_utils, '_api_session', None)
+        session = shared_utils._get_api_session()
+        try:
+            for url in ('https://dev.owlette.app/api', 'http://127.0.0.1:3000/api'):
+                adapter = session.get_adapter(url)
+                options = adapter.poolmanager.connection_pool_kw['socket_options']
+                assert self.FLOOR in options
+                # urllib3's own default stays
+                assert (socket.IPPROTO_TCP, socket.TCP_NODELAY, 1) in options
+                proxied = adapter.proxy_manager_for('http://127.0.0.1:3128')
+                assert self.FLOOR in proxied.connection_pool_kw['socket_options']
+        finally:
+            session.close()
+
+    def test_a_real_connection_carries_them(self, monkeypatch):
+        # against the installed requests and urllib3: the hook is theirs, and a
+        # release that stopped honouring it would pass every test above
+        import http.server
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header('Content-Length', '2')
+                self.end_headers()
+                self.wfile.write(b'ok')
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        monkeypatch.setattr(shared_utils, '_api_session', None)
+        session = shared_utils._get_api_session()
+        session.trust_env = False
+        url = f'http://127.0.0.1:{server.server_address[1]}/'
+        try:
+            assert session.get(url, timeout=5).text == 'ok'
+            pools = session.get_adapter(url).poolmanager.pools
+            (key,) = pools.keys()
+            kept = pools[key].pool.get_nowait()
+            try:
+                assert kept.sock.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE)
+                for option in shared_utils._keepalive_options()[1:]:
+                    level, name, value = option
+                    assert kept.sock.getsockopt(level, name) == value
+            finally:
+                kept.close()
+        finally:
+            session.close()
+            server.shutdown()
+            server.server_close()
 
 
 class TestRotateLogIfOversized:
