@@ -1208,6 +1208,14 @@ class TestApiKeepalive:
             server.shutdown()
             server.server_close()
 
+    def test_requirements_pins_urllib3_directly(self):
+        # shared_utils imports it and uses its socket_options hook: left to
+        # requests' range, pip picks whatever the rest of the tree allows
+        requirements = (
+            Path(__file__).resolve().parents[2] / 'requirements.txt'
+        ).read_text(encoding='utf-8')
+        assert re.search(r'^urllib3==\d', requirements, re.MULTILINE)
+
 
 class TestRotateLogIfOversized:
     """
