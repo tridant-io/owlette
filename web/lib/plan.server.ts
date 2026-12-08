@@ -124,8 +124,7 @@ async function readSite(siteId: string, siteData?: SiteData): Promise<SiteData> 
 /**
  * an owner's superadmin role, as last read, per process: every gated request
  * read the owner's user document, a round trip on each swoop grant. a minute,
- * as the site's entitlements are held, so a role change lands within the same
- * minute a plan change does.
+ * the time a site's entitlements count as fresh, and never served past it.
  */
 const SUPERADMIN_CACHE_MS = 60_000;
 const superadminCache = new Map<string, { expiresAt: number; superadmin: boolean }>();
