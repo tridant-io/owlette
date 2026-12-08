@@ -216,7 +216,13 @@ started from the Start menu, Applications or the Dock, it opens the machine pick
 
 ### the picker and sessions
 
-the app opens on the machine picker, the same cards as `/swoop`. each card says who is in the machine's session: first name and last initial, with a pointer for someone in control and an eye for someone watching, and full names on hover. a click on a card opens its session in the same window; right-click the card, or press shift+enter on it, and choose **open in new window** to give that machine a window of its own and keep the picker. a machine already open in a window is brought to the front rather than opened twice.
+the app opens on the machine picker, the same cards as `/swoop`. the site is picked in the middle of the title bar; past eight machines a filter joins it at the bar's far end. the cards are all one size and sit together in the middle of the window, and a long site scrolls under the bar.
+
+each card shows the machine's name and system, then its displays, then what a click gives you: **control** or **view only**, or why it won't open (offline, asleep, an agent that can't stream, swoop off for the site or the machine, or access that doesn't include swoop). it also says who is in the machine's session: first name and last initial, with a pointer for someone in control and an eye for someone watching, and full names on hover.
+
+one display is written out as its size and refresh rate, such as `3840×2160 @60`. a machine with two or more shows a count; hover it, click it, or press enter on it, and the displays are listed over the cards with their names, sizes and rates. where you would open the machine in control, pick a display in that list to open the session on it instead of the primary one. the session starts on the primary display and switches as soon as it connects, and like any [display switch](#in-the-viewer) it moves the picture for everyone watching. a display can be picked only when its size, or being the primary one, tells it from the machine's others: displays that look the same are listed but not offered, so switch to one from the viewer's display picker. displays come from Windows machines; a Mac or Linux card says **no display data**.
+
+a click on a card opens its session in the same window; right-click the card, or press shift+enter on it, and choose **open in new window** to give that machine a window of its own and keep the picker. a machine already open in a window is brought to the front rather than opened twice.
 
 closing a window ends its session at once, and closing the last one quits the app. when a session that had connected ends, its window goes back to the picker, or closes if it was a window of its own. a session that never connected, because it was refused or failed, keeps its reason on screen with **back to machines**.
 

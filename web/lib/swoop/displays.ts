@@ -19,9 +19,17 @@
  * the selection tracked here is THIS viewer's own last choice and can be stale
  * if another controller switches. `hello-host` arrives once per viewer, at
  * channel open, and resets it.
+ *
+ * a swoop picker card can ask for a display before there is a session: the
+ * page's `?display=` (`lib/swoop/pickerDisplays.ts`). the host still opens its
+ * primary display, so the ask is this viewer's first switch, sent the moment the
+ * roster lands, and only when the roster has exactly one display it can mean.
+ * it is taken out of the url as it is used, so a reconnect or a reload leaves
+ * whatever is on screen where it is.
  */
 
 import type { SwoopDetach, SwoopSession } from '@/lib/swoop/features';
+import { FIRST_DISPLAY_PARAM, firstDisplayIndex, parseFirstDisplay, type FirstDisplay } from '@/lib/swoop/pickerDisplays';
 import { decodeControlMessage, encodeControlMessage } from '@/lib/swoop/protocol';
 
 /** one output, exactly as `hello-host` advertises it. */
@@ -55,6 +63,16 @@ export interface SwoopDisplayStore {
 export const NO_DISPLAYS: SwoopDisplayState = { displays: [], selected: null };
 
 const stores = new WeakMap<SwoopSession, SwoopDisplayStore>();
+
+/** the display the page's url asks for, removed from the url as it is read. */
+function takeFirstDisplay(): FirstDisplay | null {
+  const url = new URL(window.location.href);
+  const asked = url.searchParams.get(FIRST_DISPLAY_PARAM);
+  if (asked === null) return null;
+  url.searchParams.delete(FIRST_DISPLAY_PARAM);
+  window.history.replaceState(window.history.state, '', url);
+  return parseFirstDisplay(asked);
+}
 
 /** the live display store, or null before attach. */
 export const swoopDisplays = (session: SwoopSession | null): SwoopDisplayStore | null =>
@@ -105,6 +123,9 @@ export function attach(session: SwoopSession): SwoopDetach {
       displays,
       selected: displays.find((display) => display.primary)?.index ?? displays[0]?.index ?? null,
     });
+    const first = takeFirstDisplay();
+    const index = first ? firstDisplayIndex(first, displays) : null;
+    if (index !== null && index !== state.selected) store.select(index);
   });
 
   stores.set(session, store);
