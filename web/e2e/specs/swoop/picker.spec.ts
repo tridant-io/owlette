@@ -324,9 +324,13 @@ test('the cards are one size, grouped in the middle of the page, and one to a ro
   expect(Math.abs(first.y - main.y - (main.y + main.height - (first.y + first.height)))).toBeLessThanOrEqual(1);
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect.poll(async () => (await boxes())[1].y).toBeGreaterThan(first.y + first.height);
-  const [top, under] = await boxes();
-  expect(under.x).toBe(top.x);
+  // the second card under the first, not beside it
+  await expect
+    .poll(async () => {
+      const [top, under] = await boxes();
+      return under.y >= top.y + top.height && under.x === top.x;
+    })
+    .toBe(true);
   // nothing runs off the side of a phone
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
