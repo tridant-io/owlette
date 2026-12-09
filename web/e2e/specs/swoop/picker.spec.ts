@@ -2,16 +2,17 @@
  * swoop — the picker at `/swoop`, owlette swoop's home and a page of its own
  * in a browser. a site with swoop on, one online machine that can stream and
  * one offline: the online card opens the viewer in a window of its own, the
- * offline one says why it can't. the online card's corner button hands the
- * machine to owlette swoop with a sign-in code. inside the app (its ua token)
- * the page has no way back to the dashboard and no such button; a card opens
+ * offline one says why it can't. the online card's menu hands the machine to
+ * owlette swoop with a sign-in code. inside the app (its ua token) the page
+ * has no way back to the dashboard and no such item; a card opens
  * the session in the same window, which comes back to the picker when the
- * session ends, and a right-click or shift+enter opens it in a new one. signed
+ * session ends, and the card's menu or shift+enter opens it in a new one. signed
  * out, it goes through the login and the second factor and comes back. the
  * cards are one size, grouped in the middle of the page, one to a row on a
  * phone. the online card names who is in its machine's session, and the
- * offline one nobody. a card with two displays lists them over the page, and a
- * display in the list opens the machine on it.
+ * offline one nobody. a card's menu, on its corner button or a right-click,
+ * opens over the page: control, view, and its displays, each of which opens
+ * the machine on it.
  *
  * a site and users of the spec's own, so no fixture's saved site moves.
  */
@@ -113,7 +114,7 @@ test('cards say which machine can be watched, and the online one opens the viewe
   await popup.close();
 });
 
-test("the online card's corner button hands the machine to owlette swoop, signed in", async ({ page }) => {
+test("the online card's menu hands the machine to owlette swoop, signed in", async ({ page }) => {
   // the link goes to the os, which tells the page nothing back. the navigation
   // api's navigate event is where the page's attempt shows; cancelling it keeps
   // chromium off a scheme it has no handler for.
@@ -142,9 +143,11 @@ test("the online card's corner button hands the machine to owlette swoop, signed
   await expect(page).toHaveURL(/\/swoop$/, { timeout: 20_000 });
 
   await expect(page.getByTestId(`swoop-picker-machine-${OFFLINE_ID}`)).toBeDisabled();
-  await expect(page.getByTestId(`swoop-picker-app-${OFFLINE_ID}`)).toHaveCount(0);
+  // a card that cannot open has no menu
+  await expect(page.getByTestId(`swoop-picker-more-${OFFLINE_ID}`)).toHaveCount(0);
+  await page.getByTestId(`swoop-picker-more-${ONLINE_ID}`).click();
   const app = page.getByTestId(`swoop-picker-app-${ONLINE_ID}`);
-  await expect(app).toBeVisible();
+  await expect(app).toHaveText('open in owlette swoop');
   await app.click();
 
   const host = new URL(page.url()).host;
@@ -202,7 +205,7 @@ test("a card names who is in its machine's session, and an offline card nobody",
 test.describe('inside owlette swoop', () => {
   test.use({ userAgent: `${devices['Desktop Chrome'].userAgent} owlette-swoop-viewer/0.0.0` });
 
-  test('the picker is home: no way back to the dashboard, no corner button, and its mark names the release', async ({
+  test('the picker is home: no way back to the dashboard, no way into the app it already is, and its mark names the release', async ({
     page,
   }) => {
     await page.goto('/login?redirect=%2Fswoop');
@@ -211,7 +214,10 @@ test.describe('inside owlette swoop', () => {
 
     await expect(page.getByTestId(`swoop-picker-machine-${ONLINE_ID}`)).toBeEnabled();
     await expect(page.getByTestId('swoop-picker-dashboard-link')).toHaveCount(0);
+    await page.getByTestId(`swoop-picker-more-${ONLINE_ID}`).click();
+    await expect(page.getByTestId(`swoop-picker-menu-${ONLINE_ID}`).getByRole('menuitem', { name: 'new window' })).toBeVisible();
     await expect(page.getByTestId(`swoop-picker-app-${ONLINE_ID}`)).toHaveCount(0);
+    await page.keyboard.press('Escape');
 
     // nor in the server's html, so none flashes before hydration: the served
     // picker is already the app's title bar
@@ -258,18 +264,48 @@ test.describe('inside owlette swoop', () => {
     expect(popups).toHaveLength(0);
   });
 
-  test('a display picked from a card opens the machine on it, in this window', async ({ page }) => {
+  test("a display picked from a card's menu opens the machine on it, in this window", async ({ page }) => {
     await page.goto('/login?redirect=%2Fswoop');
     await fillLogin(page, viewer, { inApp: true });
     await expect(page).toHaveURL(/\/swoop$/, { timeout: 20_000 });
 
-    await page.getByTestId(`swoop-picker-displays-${ONLINE_ID}`).hover();
-    const list = page.getByTestId(`swoop-picker-display-list-${ONLINE_ID}`);
-    await expect(list).toContainText('open on a display');
-    await list.getByRole('menuitem', { name: /display 2/ }).click();
+    await page.getByTestId(`swoop-picker-more-${ONLINE_ID}`).click();
+    await page.getByTestId(`swoop-picker-menu-${ONLINE_ID}`).getByRole('menuitem', { name: /display 2/ }).click();
     // the session page carries the ask until its host's roster lands (lib/swoop/displays.ts)
     await expect(page).toHaveURL(new RegExp(`/swoop/${SITE_ID}/${ONLINE_ID}\\?display=1080x1920$`));
     await expect(page.getByTestId('session-bar')).toBeVisible();
+  });
+
+  test("view in a card's menu opens the machine to watch: no control asked, so no confirmation", async ({ page }) => {
+    await page.goto('/login?redirect=%2Fswoop');
+    await fillLogin(page, viewer, { inApp: true });
+    await expect(page).toHaveURL(/\/swoop$/, { timeout: 20_000 });
+
+    const mint = (url: string) => url.endsWith(`/machines/${ONLINE_ID}/swoop/sessions`);
+    const asks: unknown[] = [];
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && mint(r.url())) asks.push((r.postDataJSON() as { control?: unknown } | null)?.control);
+    });
+    const minted = page.waitForResponse((r) => r.request().method() === 'POST' && mint(r.url()), { timeout: 45_000 });
+    await page.getByTestId(`swoop-picker-more-${ONLINE_ID}`).click();
+    await page.getByTestId(`swoop-picker-menu-${ONLINE_ID}`).getByRole('menuitem', { name: 'view' }).click();
+    await expect(page).toHaveURL(new RegExp(`/swoop/${SITE_ID}/${ONLINE_ID}\\?view=1$`));
+
+    const response = await minted;
+    expect(response.status()).toBe(201);
+    const grant = ((await response.json()) as { data: { sid: string; ctl: boolean } }).data;
+    expect(grant.ctl).toBe(false);
+    expect(asks).toEqual([false]);
+    // the same person's click on the card stops at the step-up; a watch asks for none
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByText(/view only/i)).toBeVisible();
+
+    // the seat is given back, so the next test's cards name nobody
+    const ended = page.waitForResponse(
+      (r) => r.url().includes(`/swoop/sessions/${grant.sid}`) && r.request().method() === 'DELETE',
+    );
+    await page.getByRole('button', { name: /end session/i }).click();
+    expect((await ended).status()).toBe(200);
   });
 
   test('a right-click or shift+enter opens the session in a new window', async ({ page, context }) => {
@@ -278,13 +314,12 @@ test.describe('inside owlette swoop', () => {
     await expect(page).toHaveURL(/\/swoop$/, { timeout: 20_000 });
 
     const online = page.getByTestId(`swoop-picker-machine-${ONLINE_ID}`);
-    await expect(online).toHaveAttribute('title', 'right-click or shift+enter for a new window');
     const session = new RegExp(`/swoop/${SITE_ID}/${ONLINE_ID}$`);
 
     // `noopener` leaves the popup no opener, so it is caught as the context's new page.
     await online.click({ button: 'right' });
     const fromMenu = context.waitForEvent('page');
-    await page.getByRole('menuitem', { name: 'open in new window' }).click();
+    await page.getByRole('menuitem', { name: 'new window' }).click();
     const menuPopup = await fromMenu;
     await expect(menuPopup).toHaveURL(session);
     await menuPopup.close();
@@ -314,8 +349,8 @@ test('the cards are one size, grouped in the middle of the page, and one to a ro
   await expect(page.getByTestId(`swoop-picker-displays-${ONLINE_ID}`)).toHaveText('2 displays');
   const [first, second] = await boxes();
   // a card holding two displays and an offline one holding none are the same size
-  expect([first.width, first.height]).toEqual([320, 148]);
-  expect([second.width, second.height]).toEqual([320, 148]);
+  expect([first.width, first.height]).toEqual([320, 112]);
+  expect([second.width, second.height]).toEqual([320, 112]);
   // side by side, the pair in the middle of the window's width
   expect(second.y).toBe(first.y);
   expect(Math.abs(first.x + (second.x + second.width) - 1440)).toBeLessThanOrEqual(1);
@@ -335,38 +370,52 @@ test('the cards are one size, grouped in the middle of the page, and one to a ro
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
-test("a card's displays open as a list over the page, by hover and by the keyboard, and move no card", async ({ page }) => {
+test("a card's menu opens over the page from its corner and from a right-click, lists its displays, and moves no card", async ({
+  page,
+  context,
+}) => {
   await page.goto('/login?redirect=%2Fswoop');
   await fillLogin(page, viewer);
   await expect(page).toHaveURL(/\/swoop$/, { timeout: 20_000 });
 
-  const count = page.getByTestId(`swoop-picker-displays-${ONLINE_ID}`);
-  const list = page.getByTestId(`swoop-picker-display-list-${ONLINE_ID}`);
+  const online = page.getByTestId(`swoop-picker-machine-${ONLINE_ID}`);
+  const more = page.getByTestId(`swoop-picker-more-${ONLINE_ID}`);
+  const menu = page.getByTestId(`swoop-picker-menu-${ONLINE_ID}`);
   const offline = page.getByTestId(`swoop-picker-machine-${OFFLINE_ID}`);
-  await expect(count).toHaveText('2 displays');
+  await expect(page.getByTestId(`swoop-picker-displays-${ONLINE_ID}`)).toHaveText('2 displays');
   const before = await offline.boundingBox();
 
-  await count.hover();
-  await expect(list).toBeVisible();
-  await expect(list).toContainText('display 1 · primary');
-  await expect(list).toContainText('Wall · 1920×1080 @60');
-  // the turned display at the size its picture is streamed
-  await expect(list).toContainText('Totem · 1080×1920 @60');
+  // a picture, not an assertion: the card stays lit with the pointer on its menu's button
+  await more.hover();
+  await test.info().attach('pointer on the menu button', { body: await page.screenshot(), contentType: 'image/png' });
+  await more.click();
+  await expect(menu.getByRole('menuitem')).toHaveText([
+    'control',
+    'view',
+    'open in owlette swoop',
+    'display 11920×1080 @60',
+    // the turned display at the size its picture is streamed
+    'display 21080×1920 @60',
+  ]);
   expect(await offline.boundingBox()).toEqual(before);
-  // from the count into the list, across the gap between them, it stays open
-  await list.getByRole('menuitem', { name: /display 2/ }).hover();
-  await page.waitForTimeout(400);
-  await expect(list).toBeVisible();
-  await page.mouse.move(2, 2);
-  await expect(list).toHaveCount(0);
-
-  await count.focus();
-  await expect(list).toHaveCount(0);
-  await page.keyboard.press('Enter');
-  await expect(list).toBeVisible();
+  await test.info().attach('card menu', { body: await page.screenshot(), contentType: 'image/png' });
   await page.keyboard.press('Escape');
-  await expect(list).toHaveCount(0);
-  await expect(count).toBeFocused();
+  await expect(menu).toHaveCount(0);
+  await expect(more).toBeFocused();
+
+  // from the keyboard
+  await page.keyboard.press('Enter');
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+
+  // a right-click on the card opens the same menu, and view opens the machine to watch
+  await online.click({ button: 'right' });
+  const popupPromise = context.waitForEvent('page');
+  await menu.getByRole('menuitem', { name: 'view' }).click();
+  const popup = await popupPromise;
+  await expect(popup).toHaveURL(new RegExp(`/swoop/${SITE_ID}/${ONLINE_ID}\\?view=1$`));
+  await popup.close();
 });
 
 test('signed out, /swoop goes through the login and the second factor and comes back', async ({ page }) => {

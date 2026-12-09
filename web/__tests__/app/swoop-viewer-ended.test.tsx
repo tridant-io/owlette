@@ -10,7 +10,7 @@
  */
 
 import { createRef } from 'react';
-import { act, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import type { SwoopSessionState, SwoopStats } from '@/hooks/useSwoopSession';
 import SwoopPage from '@/app/swoop/[siteId]/[machineId]/page';
@@ -55,8 +55,9 @@ const mockVideoRef = createRef<HTMLVideoElement>();
 const mockCanvasRef = createRef<HTMLCanvasElement>();
 const mockStageRef = createRef<HTMLDivElement>();
 const mockStepUp = { required: false, enrolled: true, submitProof: jest.fn(), cancel: jest.fn() };
+const mockAsked = jest.fn();
 jest.mock('@/hooks/useSwoopSession', () => ({
-  useSwoopSession: () => ({
+  useSwoopSession: (...asked: unknown[]) => (mockAsked(...asked), {
     ...mockView,
     refusal: null,
     stats: mockStats,
@@ -89,15 +90,17 @@ function fakeBridge(label: string) {
 }
 
 let params: Promise<{ siteId: string; machineId: string }>;
+let searchParams: Promise<Record<string, string>>;
 const page = () => (
   <TooltipProvider>
-    <SwoopPage params={params} />
+    <SwoopPage params={params} searchParams={searchParams} />
   </TooltipProvider>
 );
 
 /** the viewer, connected, with fake timers from here on. */
-async function openViewer() {
+async function openViewer(query: Record<string, string> = {}) {
   params = Promise.resolve({ siteId: 'site-1', machineId: 'machine-1' });
+  searchParams = Promise.resolve(query);
   const view = await act(async () => render(page()));
   jest.useFakeTimers();
   return view;
@@ -215,6 +218,16 @@ it('in a browser an ended session stays on the page', async () => {
  * not over the picture. jsdom has no fullscreen api, so the stage's fullscreen
  * and the two exits are stand-ins.
  */
+it('asks for control, or to watch where the url says view=1', async () => {
+  await openViewer();
+  expect(mockAsked).toHaveBeenLastCalledWith('site-1', 'machine-1', { control: true });
+  cleanup();
+  jest.useRealTimers();
+
+  await openViewer({ view: '1' });
+  expect(mockAsked).toHaveBeenLastCalledWith('site-1', 'machine-1', { control: false });
+});
+
 describe('leaving fullscreen on a disconnect', () => {
   let exitFullscreen: jest.Mock;
   let exitPointerLock: jest.Mock;

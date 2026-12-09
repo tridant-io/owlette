@@ -5,7 +5,7 @@
  * AdminSitePicker, the site field in an admin page's header. a visible "site"
  * label on its left names the trigger, for a screen reader too, and sits in one
  * box with it so a phone's wrapping toolbar can't part them. its list is the
- * header switcher's, so the filter shows on the same rule: past ten sites.
+ * header switcher's, so the filter shows on the same rule: past five sites.
  */
 
 import { render, screen, waitFor, within } from '@testing-library/react';
@@ -53,7 +53,7 @@ describe('AdminSitePicker', () => {
     expect(await screen.findByRole('dialog', { name: 'sites' })).toBeInTheDocument();
   });
 
-  it('has no filter at ten sites, as the header switcher has none', async () => {
+  it('has no filter at five sites, as the header switcher has none', async () => {
     const { user } = renderPicker(SITE_FILTER_THRESHOLD);
 
     await user.click(trigger());
@@ -63,8 +63,8 @@ describe('AdminSitePicker', () => {
     expect(within(list).getAllByRole('button')).toHaveLength(SITE_FILTER_THRESHOLD);
   });
 
-  it('opens on the filter past ten sites, and enter picks the first match', async () => {
-    const { user, onChange } = renderPicker(SITE_FILTER_THRESHOLD + 1);
+  it('opens on the filter past five sites, and enter picks the first match', async () => {
+    const { user, onChange } = renderPicker(11);
 
     await user.click(trigger());
 
