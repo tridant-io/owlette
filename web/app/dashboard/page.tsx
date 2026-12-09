@@ -1042,6 +1042,7 @@ export default function DashboardPage() {
                   machineName={heldDetailPanel.machineName}
                   siteId={currentSiteId}
                   capabilities={machines.find((m) => m.machineId === heldDetailPanel.machineId)?.capabilities}
+                  osFamily={machines.find((m) => m.machineId === heldDetailPanel.machineId)?.osFamily}
                   controlLocked={sitePlan.controlLocked}
                   planSite={planSite}
                   onClose={handleCloseDetailPanel}

@@ -158,6 +158,7 @@ export default function DemoPage() {
                   machineId={heldDetailPanel.machineId}
                   machineName={heldDetailPanel.machineName}
                   siteId={DEMO_SITE_ID}
+                  osFamily={machines.find((m) => m.machineId === heldDetailPanel.machineId)?.osFamily}
                   onClose={() => setDetailPanel(null)}
                 />
               ) : (

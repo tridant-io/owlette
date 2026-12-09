@@ -878,20 +878,27 @@ class TestDisplayProfileOffWindows:
     structures, so off Windows the lazy import raises AssertionError rather
     than ImportError. first a guard that caught only ImportError put that
     assertion through every heartbeat, then the catch-all logged it on every
-    heartbeat (issue #27, #28 log tails); now the platform gate returns ahead
-    of the import, so off windows nothing is attempted and nothing is logged."""
+    heartbeat (issue #27, #28 log tails); now a mac and a linux machine build
+    the profile from display_profile, which imports everywhere, and
+    display_manager is still never imported there."""
 
-    def test_the_heartbeat_skips_display_enumeration(
+    def test_the_heartbeat_builds_the_profile_without_display_manager(
         self, firebase_client, monkeypatch, caplog,
     ):
+        import display_profile
+
         monkeypatch.delitem(sys.modules, 'display_manager', raising=False)
-        firebase_client._cached_display_profile = {'cached': True}
+        # no display to read on a ci runner: the read that failed, which is never uploaded
+        failed = {'schemaVersion': 1, 'signatureHash': '', 'capturedAt': 0, 'monitors': [],
+                  'mosaicActive': False, 'enumerationFailed': True}
+        monkeypatch.setattr(display_profile, 'build_display_profile', lambda: failed)
+        firebase_client._cached_display_profile = None
         firebase_client._last_display_check = 0.0
 
-        with caplog.at_level(logging.DEBUG):
-            assert firebase_client._ensure_display_profile() == {'cached': True}
+        with caplog.at_level(logging.WARNING):
+            assert firebase_client._ensure_display_profile() == failed
 
-        assert firebase_client._last_display_check == 0.0
+        assert failed['signatureHash'] == display_profile.display_signature(failed)
         assert 'display' not in caplog.text.lower()
         assert 'display_manager' not in sys.modules
 

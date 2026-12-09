@@ -27,6 +27,12 @@ All notable changes to owlette are documented here. The format is based on [Keep
 - swoop opens sooner on a click that used to wait on a slow plan lookup.
 - plan locks stay on the dashboard after you add a passkey or authenticator.
 
+## [4.2.16] - 2026-12-08
+
+### added
+
+- a Mac and a Linux machine list their displays on the dashboard and in swoop's machine picker, as a Windows machine does.
+
 ## [4.2.15] - 2026-12-07
 
 ### fixed

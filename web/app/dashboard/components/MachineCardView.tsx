@@ -254,9 +254,10 @@ const MachineCard = memo(function MachineCard({
     { enabled: !planLocked, subscribeAssigned: false }
   );
   const displayMonitors = displayProfile?.monitors ?? [];
-  // only windows agents report a layout (agent firebase_client.py), so a windows
-  // card keeps the open panes' room until it lands. growing when it landed pushed
-  // every card below down, and carried a menu opened from one out of the window
+  // every windows agent reports its displays, and a mac or a linux one only from
+  // 4.2.16 (agent display_profile.py), so a windows card keeps the open panes' room
+  // until they land. growing when they landed pushed every card below down, and
+  // carried a menu opened from one out of the window
   const displayPending = displayLoading && (machine.osFamily ?? 'windows') === 'windows';
   const displayDriftCount = machine.metrics?.displayDriftCount ?? 0;
   // Parent preference is the source of truth; default collapsed on first render.

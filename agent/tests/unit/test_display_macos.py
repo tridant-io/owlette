@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 import display_macos
+import display_profile
 import display_tools
 import mcp_tools
 import osadapter
@@ -868,3 +869,65 @@ def test_the_stand_in_answers_exactly_the_calls_the_frameworks_are_typed_for():
         name[1:] for name in vars(Quartz) if name.startswith('_C')
     }
     assert real.mode_options
+
+
+# ─── the display profile ────────────────────────────────────────────────────
+
+
+def test_the_profile_lists_a_display_in_pixels_as_the_swoop_roster_does(mac):
+    [monitor] = display_macos.profile_monitors()
+    assert monitor['id'] == BUILT_IN
+    # 1710 by 1107 points at 2x
+    assert monitor['resolution'] == {'width': 3420, 'height': 2214}
+    assert monitor['position'] == {'x': 0, 'y': 0}
+    assert (monitor['scalePct'], monitor['rotation']) == (200, 0)
+    assert monitor['refreshHz'] == 60.0 and isinstance(monitor['refreshHz'], float)
+    assert (monitor['primary'], monitor['builtin'], monitor['connectionType']) == (True, True, 'internal')
+    assert monitor['friendlyName'] == 'Built-in Display'
+
+
+def test_the_profile_has_the_keys_every_platform_writes(mac):
+    made = display_profile.monitor(
+        display_id='x', position=(0, 0), resolution=(1, 1), refresh_hz=60, rotation=0,
+        primary=True, builtin=False)
+    [monitor] = display_macos.profile_monitors()
+    assert list(monitor.keys()) == list(made.keys())
+
+
+def test_the_profile_places_a_second_display_by_its_own_scale(mac):
+    mac.displays = [retina(), display(2, EXTERNAL, mode(1920, 1080, hz=59.94), x=1710, y=-200)]
+    external = display_macos.profile_monitors()[1]
+    assert external['resolution'] == {'width': 1920, 'height': 1080}
+    assert external['position'] == {'x': 1710, 'y': -200}
+    assert (external['scalePct'], external['refreshHz']) == (100, 59.94)
+    assert (external['primary'], external['builtin'], external['connectionType']) == (False, False, 'unknown')
+    assert external['friendlyName'] == 'External Display'
+
+
+def test_the_profile_leaves_out_a_mirror_and_keeps_an_asleep_display(mac):
+    mac.displays = [retina(asleep=True), display(2, EXTERNAL, mode(1920, 1080), x=1710, mirrors=1)]
+    assert [monitor['id'] for monitor in display_macos.profile_monitors()] == [BUILT_IN]
+
+
+def test_the_profile_gives_a_turned_display_its_panels_own_size(mac):
+    # macos reports a display turned a quarter with its sides already swapped
+    mac.displays = [retina(), display(2, EXTERNAL, mode(1080, 1920), x=1710, rotation=90.0)]
+    turned = display_macos.profile_monitors()[1]
+    assert turned['resolution'] == {'width': 1920, 'height': 1080}
+    assert turned['rotation'] == 90
+
+
+def test_the_profile_is_a_read_that_failed_with_nobody_at_the_console(mac):
+    mac.user = None
+    profile = display_profile.build_display_profile()
+    assert profile['enumerationFailed'] is True
+    assert profile['monitors'] == []
+
+
+def test_the_profile_is_built_whole_from_the_macs_displays(mac):
+    mac.displays = [display(2, EXTERNAL, mode(1920, 1080), x=1710), retina()]
+    profile = display_profile.build_display_profile()
+    assert profile['enumerationFailed'] is False
+    # the primary display first, as windows orders them
+    assert [monitor['id'] for monitor in profile['monitors']] == [BUILT_IN, EXTERNAL]
+    assert profile['signatureHash'] == display_profile.display_signature(profile)
