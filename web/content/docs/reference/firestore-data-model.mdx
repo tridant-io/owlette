@@ -307,7 +307,7 @@ a pending `reboot_machine`, `shutdown_machine` or `install_software` may carry `
 | doc ID | notes |
 | --- | --- |
 | `profile` | static CPU, disk, GPU and NIC inventory: `schemaVersion`, `signatureHash` (joins with `metrics.profileHash`), `capturedAt`, `agentVersion`, and the `cpus`, `disks`, `gpus`, `nics` arrays. |
-| `display` | live display topology, assignment and drift. Windows agents only. |
+| `display` | live display topology, the same shape from every platform (a Mac and a Linux agent from 4.2.16). assignment and drift are Windows agents only. |
 | `displayModes` | on-demand display mode catalogue. Windows agents only. |
 
 ### `.../screenshots/{screenshotId}`

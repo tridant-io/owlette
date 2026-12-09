@@ -43,7 +43,8 @@ how to install each one is in [installation](/docs/agent/installation). the dash
 | **[asleep](/docs/dashboard/admin/email-alerts#asleep-machines)**: sleep is not an outage | no: a machine that sleeps pages as offline | yes | no: a machine that sleeps pages as offline |
 | **restart, shutdown, cancel** | yes | yes | yes |
 | **[restart schedules](/docs/dashboard/restart-schedules)** | yes | yes | yes |
-| **[displays](/docs/dashboard/displays)**: layout, drift, apply | yes | no | no |
+| **[displays](/docs/dashboard/displays)**: listed on the card and in the swoop picker | yes | yes, from 4.2.16 | yes, from 4.2.16 (X11) |
+| **[displays](/docs/dashboard/displays)**: stored layout, drift, apply | yes | no | no |
 | **[roost](/docs/dashboard/roost)** project sync | yes | yes | yes |
 | **[software deployments](/docs/dashboard/deployments)** | yes | no | no |
 | **installed software list** | yes | yes (application bundles) | yes (`dpkg` packages) |
@@ -110,7 +111,7 @@ a threshold [alert rule](/docs/dashboard/admin/email-alerts#threshold-alert-rule
 
 **keep screens awake** works on all three. the agent's service holds off sleep — system sleep through a power request on Windows, display and system idle sleep through power assertions on macOS, sleep and idle through a systemd inhibitor on Linux — and the owlette app holds the signed-in session's half: the display and the screensaver on Windows, a display assertion on macOS, the GNOME session's idle inhibit on Linux. the session half needs the app running.
 
-**displays.** the display panel's layout, drift detection, auto-restore and remote apply are Windows only. a Mac or Linux machine reports no layout, and an apply sent to one fails. hoot and the API can still read a Mac's displays and the modes each supports, and set them, with [`get_display_layout`](/docs/reference/hoot-tools#get_display_layout), [`get_display_modes`](/docs/reference/hoot-tools#get_display_modes) and [`set_display_modes`](/docs/reference/hoot-tools#set_display_modes); macOS is asked to keep the mode, and owlette stores no layout for a Mac.
+**displays.** every platform reports its displays, a Mac and a Linux machine from agent 4.2.16, in the one shape a Windows machine writes. the display panel's stored layout, drift detection, auto-restore and remote apply are Windows only: a Mac's or a Linux machine's panel leaves them out, and an apply sent to one fails. hoot and the API can still read a Mac's displays and the modes each supports, and set them, with [`get_display_layout`](/docs/reference/hoot-tools#get_display_layout), [`get_display_modes`](/docs/reference/hoot-tools#get_display_modes) and [`set_display_modes`](/docs/reference/hoot-tools#set_display_modes); macOS is asked to keep the mode, and owlette stores no layout for a Mac.
 
 ---
 

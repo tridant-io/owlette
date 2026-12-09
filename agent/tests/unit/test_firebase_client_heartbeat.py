@@ -289,19 +289,60 @@ def test_display_drift_comes_from_display_manager_on_windows(monkeypatch):
     fake.compute_drift_count.assert_called_once_with([{"id": "a"}], [{"id": "b"}])
 
 
-def test_display_profile_is_not_built_off_windows(monkeypatch):
+def _fake_display_profile(profile):
+    mod = MagicMock()
+    mod.build_display_profile = MagicMock(return_value=profile)
+    mod.display_signature = MagicMock(return_value=profile["signatureHash"])
+    return mod
+
+
+def _display_doc(fc):
+    """sites/{site}/machines/{machine}/hardware/display, as the client reaches it."""
+    machine = fc.db.collection.return_value.document.return_value.collection.return_value.document.return_value
+    return machine.collection.return_value.document.return_value
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_display_profile_off_windows_comes_from_display_profile_and_uploads_once(monkeypatch, platform):
+    monkeypatch.setattr(sys, "platform", platform)
+    fc = _make_client()
+    fc._ensure_display_profile = FirebaseClient._ensure_display_profile.__get__(fc)
+    fc._cached_display_profile = None
+    fc._cached_display_hash = None
+    fc._last_display_check = 0.0
+    profile = {"schemaVersion": 1, "signatureHash": "abc", "monitors": [{"id": "a"}],
+               "mosaicActive": False, "enumerationFailed": False}
+    windows_only = _fake_display_manager(drift=0)
+
+    with patch.dict(sys.modules, {"display_profile": _fake_display_profile(profile),
+                                  "display_manager": windows_only}), \
+            patch.object(shared_utils, "read_config", return_value=None):
+        assert fc._ensure_display_profile() == profile
+        # the same topology again, even forced past the five-minute gate, is not written twice
+        assert fc._ensure_display_profile(force=True) == profile
+
+    _display_doc(fc).set.assert_called_once_with(profile, merge=False)
+    # display_manager asserts the windows abi on import: it is never reached here
+    windows_only.build_display_profile.assert_not_called()
+    assert "mosaicGrids" not in profile and "syncDevices" not in profile
+
+
+def test_display_profile_off_windows_keeps_the_last_good_one_when_the_read_fails(monkeypatch):
     monkeypatch.setattr(sys, "platform", "darwin")
     fc = _make_client()
     fc._ensure_display_profile = FirebaseClient._ensure_display_profile.__get__(fc)
     fc._cached_display_profile = None
+    fc._cached_display_hash = None
     fc._last_display_check = 0.0
+    # nobody at the console, or no x session: a read that failed, not a machine with no display
+    failed = {"schemaVersion": 1, "signatureHash": "empty", "monitors": [],
+              "mosaicActive": False, "enumerationFailed": True}
 
-    with patch.dict(sys.modules, {"display_manager": _fake_display_manager(drift=0)}), \
+    with patch.dict(sys.modules, {"display_profile": _fake_display_profile(failed)}), \
             patch.object(shared_utils, "read_config", return_value=None):
-        assert fc._ensure_display_profile() is None
-    # the gate sits ahead of the rate-limit stamp: nothing was attempted.
-    assert fc._last_display_check == 0.0
-    fc.logger.debug.assert_not_called()
+        fc._ensure_display_profile()
+
+    _display_doc(fc).set.assert_not_called()
 
 
 def test_swoop_command_types_are_on_the_fast_lane():

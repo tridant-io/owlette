@@ -805,3 +805,60 @@ describe('DisplayLayoutPanel — events tab', () => {
     expect(screen.getByText('stored monitor not connected')).toBeInTheDocument();
   });
 });
+
+describe('DisplayLayoutPanel — a mac or a linux machine', () => {
+  const LAYOUT_CONTROLS = [
+    'display-auto-restore-toggle',
+    'display-auto-restore-status',
+    'display-test-apply-button',
+    'display-store-button',
+    'display-edit-button',
+    'display-clear-button',
+    'display-recall-button',
+  ];
+  const panelFor = (osFamily?: string) =>
+    render(
+      <TooltipProvider>
+        <DisplayLayoutPanel
+          machineId="machine-1"
+          machineName="Lobby Display"
+          siteId="site-a"
+          capabilities={{ displayRemoteApply: 1 }}
+          osFamily={osFamily}
+          planSite={{ siteId: 'site-a', isOwner: false }}
+          onClose={jest.fn()}
+        />
+      </TooltipProvider>,
+    );
+
+  it.each(['macos', 'linux'])('shows a %s machine its displays and none of the layout controls', (osFamily) => {
+    // only a windows agent stores, restores and tests a layout
+    setup({ access: SITE_ADMIN, hasAssignedLayout: true, remoteApplyEnabled: true });
+    panelFor(osFamily);
+
+    expect(screen.getByTestId('display-layout-panel')).toBeInTheDocument();
+    expect(screen.getByText('live')).toBeInTheDocument();
+    expect(screen.getByText('events')).toBeInTheDocument();
+    expect(screen.queryByText('stored')).toBeNull();
+    for (const id of LAYOUT_CONTROLS) expect(screen.queryByTestId(id)).toBeNull();
+    expect(screen.queryByTestId('display-enable-remote-apply-button')).toBeNull();
+  });
+
+  it("keeps enable restore on a mac: it is what lets hoot change the mac's display modes", () => {
+    setup({ access: SITE_ADMIN, remoteApplyEnabled: false });
+    panelFor('macos');
+
+    expect(screen.getByTestId('display-enable-remote-apply-button')).toBeInTheDocument();
+    for (const id of LAYOUT_CONTROLS) expect(screen.queryByTestId(id)).toBeNull();
+  });
+
+  it.each(['windows', undefined])('keeps every control on a windows machine (system: %s)', (osFamily) => {
+    setup({ access: SITE_ADMIN, hasAssignedLayout: true, remoteApplyEnabled: true });
+    panelFor(osFamily);
+
+    expect(screen.getByText('stored')).toBeInTheDocument();
+    expect(screen.getByTestId('display-auto-restore-toggle')).toBeInTheDocument();
+    expect(screen.getByTestId('display-store-button')).toBeInTheDocument();
+    expect(screen.getByTestId('display-recall-button')).toBeInTheDocument();
+  });
+});
