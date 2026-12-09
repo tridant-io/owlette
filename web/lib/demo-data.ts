@@ -845,6 +845,16 @@ function makeMonitor(
  * assigned), which `countDemoDrift` turns into its card's drift dot. the macs and
  * the linux kiosk have none: display layouts are windows-only.
  */
+/** what a mac's agent has no value for: coregraphics reads no edid and has no ccd ids. */
+const MAC_DISPLAY = {
+  manufacturerId: '',
+  productCode: '',
+  serialNumber: '',
+  connectionType: 'unknown',
+  adapterLuid: '',
+  targetId: 0,
+};
+
 const displayTopologies: Record<
   string,
   { live: MonitorInfo[]; assigned: MonitorInfo[] | null }
@@ -1015,6 +1025,51 @@ const displayTopologies: Record<
         friendlyName: 'right desk',
         position: { x: 2560, y: 0 },
         resolution: { width: 2560, height: 1440 },
+      }),
+    ],
+    assigned: null,
+  },
+  // a mac and a linux machine list their displays from agent 4.2.16, as their
+  // agents write them: in pixels, a mac's with no edid and the names macos uses,
+  // a linux machine's by its xrandr output. neither has a layout to store
+  'gallery-mac-mini': {
+    live: [
+      makeMonitor('gallery-mac-mini', 0, {
+        ...MAC_DISPLAY,
+        id: '5B0A6F1E-93C4-4D7A-8E21-0C6D2F4A9B17',
+        friendlyName: 'External Display',
+        position: { x: 0, y: 0 },
+        resolution: { width: 3840, height: 2160 },
+      }),
+    ],
+    assigned: null,
+  },
+  'media-lab-mac': {
+    live: [
+      makeMonitor('media-lab-mac', 0, {
+        ...MAC_DISPLAY,
+        id: '37D8832A-2D66-02CA-B9F7-8F30A301B230',
+        friendlyName: 'Built-in Display',
+        connectionType: 'internal',
+        scalePct: 200,
+        position: { x: 0, y: 0 },
+        resolution: { width: 3024, height: 1964 },
+      }),
+    ],
+    assigned: null,
+  },
+  'kiosk-entrance-2': {
+    live: [
+      makeMonitor('kiosk-entrance-2', 0, {
+        id: 'HDMI-1',
+        friendlyName: 'DELL P2422H',
+        productCode: 'A1B2',
+        serialNumber: '',
+        connectionType: 'hdmi',
+        adapterLuid: '',
+        targetId: 0,
+        position: { x: 0, y: 0 },
+        resolution: { width: 1920, height: 1080 },
       }),
     ],
     assigned: null,
