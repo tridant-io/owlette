@@ -27,7 +27,7 @@ const PROFILE = {
   monitors: [
     {
       id: '37D8832A-2D66-02CA-B9F7-8F30A301B230',
-      edidHash: 'd4c9d89137df28a2',
+      edidHash: 'd058ae05a18254a3',
       manufacturerId: '',
       productCode: '',
       serialNumber: '',

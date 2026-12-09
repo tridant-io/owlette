@@ -66,7 +66,7 @@ def monitor(*, display_id: str, position: tuple, resolution: tuple, refresh_hz: 
     return {
         'id': display_id,
         'edidHash': (edid_hash(manufacturer, product_code, '') if identified
-                     else hashlib.sha1(display_id.encode('utf-8')).hexdigest()[:16]),
+                     else hashlib.sha256(display_id.encode('utf-8')).hexdigest()[:16]),
         'manufacturerId': manufacturer,
         'productCode': '{0:04X}'.format(product_code) if product_code else '',
         'serialNumber': '',

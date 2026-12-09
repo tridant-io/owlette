@@ -99,7 +99,7 @@ def test_a_display_with_no_edid_is_known_by_its_own_id():
     made = display_profile.monitor(
         display_id=UUID, position=(0, 0), resolution=(3420, 2214), refresh_hz=60,
         rotation=0, primary=True, builtin=True)
-    assert made['edidHash'] == 'd4c9d89137df28a2'
+    assert made['edidHash'] == 'd058ae05a18254a3'
     assert (made['manufacturerId'], made['productCode'], made['serialNumber']) == ('', '', '')
     # a built-in panel is windows' "internal", whatever the reader made of its connector
     assert made['connectionType'] == 'internal'
