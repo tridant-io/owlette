@@ -10,13 +10,44 @@ tocDepth: 2
 
 ### added
 
+- swoop's machine picker shows each machine's system and displays.
+- a menu on each machine's card in the picker, on its **…** or a right-click: control, view only, or open on one of its displays.
+
+### changed
+
+- swoop's machine picker has the site in the middle of its top bar and same-size cards grouped in the middle of the window.
+- the machine picker tells an asleep machine from an offline one.
+- site lists show their filter past five sites, down from ten.
+
+### fixed
+
+- swoop opens sooner on a click that used to wait on a slow plan lookup.
+- plan locks stay on the dashboard after you add a passkey or authenticator.
+
+## [4.2.15] - 2026-12-07
+
+### fixed
+
+- swoop opens sooner after you click connect.
+- swoop no longer misses a connect made while the machine refreshes its doorbell.
+
+## [4.2.14] - 2026-12-07
+
+### added
+
 - account settings counts your backup codes, warns when you have none, and creates a new sheet. [more](https://owlette.app/docs/dashboard/account-settings#security)
 
 ### fixed
 
-- the two-factor prompt says how to get in when your passkey is on another device and you have no backup codes. [more](https://owlette.app/docs/troubleshooting#passkey-is-on-another-device)
-- a backup code is accepted again at sign-in, in account settings and in swoop's check: the field cut it off four characters short.
+- swoop's picture arrives sooner, most of all on a first connection or with view-only access.
+- swoop reconnects on its own instead of sitting on "connecting" with no picture. [more](https://owlette.app/docs/dashboard/swoop#when-the-picture-freezes)
+- on Windows, swoop wakes an asleep display and keeps it on while someone is connected. [more](https://owlette.app/docs/dashboard/swoop#agent-versions)
+- swoop reaches a machine on a network where the relay's usual port goes unanswered.
+- a backup code is accepted again at sign-in, in account settings and in swoop's check.
+- the two-factor prompt says how to get in when your passkey is on another device. [more](https://owlette.app/docs/troubleshooting#passkey-is-on-another-device)
 - passkey setup no longer offers to skip your backup codes.
+- a process that runs for an hour gets its relaunch attempts back: crashes days apart no longer restart the machine. [more](https://owlette.app/docs/agent/process-monitoring#relaunch-limits)
+- the alert digest counts every offline machine in its subject, past the first 25 too.
 
 ## [4.2.13] - 2026-12-01
 

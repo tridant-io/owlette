@@ -92,6 +92,10 @@ interface FakePeerState {
   stats: Map<string, unknown>;
   configurations: RTCConfiguration[];
   candidates: RTCIceCandidateInit[];
+  /** `remote` when a remote description took effect, `add` per candidate added, in order. */
+  events: string[];
+  /** a candidate `addIceCandidate` refuses, as the browser does one it cannot parse. */
+  refuse: string | null;
 }
 
 class FakePeerConnection {
@@ -150,12 +154,29 @@ class FakePeerConnection {
     this.localDescription = description as { sdp: string };
   }
 
-  async setRemoteDescription(description: unknown): Promise<void> {
-    this.state.remoteDescriptions.push(description);
+  /** gather one candidate the way chrome does, or end the gathering with `null`. */
+  gather(candidate: string | null): void {
+    this.onicecandidate?.({
+      candidate: candidate === null ? null : ({ candidate, sdpMid: '0', sdpMLineIndex: 0 } as RTCIceCandidate),
+    });
   }
 
+  remoteDescription: unknown = null;
+
+  // takes effect a turn later, as chrome's does: the operations chain.
+  async setRemoteDescription(description: unknown): Promise<void> {
+    this.state.remoteDescriptions.push(description);
+    await Promise.resolve();
+    this.remoteDescription = description;
+    this.state.events.push('remote');
+  }
+
+  // chrome refuses a candidate while there is no remote description.
   async addIceCandidate(candidate: RTCIceCandidateInit): Promise<void> {
+    if (this.remoteDescription === null) throw new DOMException('The remote description was null', 'InvalidStateError');
+    if (candidate.candidate === this.state.refuse) throw new DOMException('Error processing ICE candidate', 'OperationError');
     this.state.candidates.push(candidate);
+    this.state.events.push('add');
   }
 
   async getStats(): Promise<Map<string, unknown>> {
@@ -198,6 +219,8 @@ function newState(): FakePeerState {
     stats: relayStats('srflx'),
     configurations: [],
     candidates: [],
+    events: [],
+    refuse: null,
   };
 }
 
@@ -1299,6 +1322,152 @@ describe('swoop peer — trickle', () => {
 
     await h.peer.handleSignal({ type: 'answer', to: VIEWER_ID, sdp: answerSdp(), mac: HOST_MAC });
     expect(h.state.remoteDescriptions).toHaveLength(0);
+  });
+});
+
+// a streamer is spawned by the ring, so on a first connection the page is in
+// the room, offers and trickles before the streamer has joined. the room
+// forwards only to sockets that are present (infra/swoop-signal/src/room.ts,
+// `fanOut` -> `toAgentSide`), so all of that goes nowhere. the streamer's
+// `host-ready` on join is what makes the page send again, and whatever it
+// sends then is all the streamer learns of this browser's candidates in the
+// first round: chrome gathers once and does not trickle again.
+describe('swoop peer — the first round of candidates', () => {
+  // what chrome trickles on a stun-only first attempt: an mdns host candidate
+  // and the server-reflexive one an off-lan streamer needs to reach it.
+  const MDNS =
+    'candidate:1 1 udp 2113937151 3f1c9a2e-7b1d-4c55-9e0a-2b8f6d1e4a10.local 54321 typ host generation 0 ufrag abcd network-cost 999';
+  const SRFLX =
+    'candidate:2 1 udp 1677729535 203.0.113.9 54321 typ srflx raddr 0.0.0.0 rport 0 generation 0 ufrag abcd network-cost 999';
+  // the streamer trickles these 7–26 ms after its answer (TEC-A4D, 2026-12-04),
+  // into the window where the answer's mac is still being checked.
+  const HOST_HOST = 'candidate:1 1 udp 2130706175 192.168.88.10 50000 typ host';
+  const HOST_SRFLX = 'candidate:2 1 udp 1694498815 198.51.100.20 50000 typ srflx raddr 192.168.88.10 rport 50000';
+  const HOST_RELAY = 'candidate:3 1 udp 16777215 141.101.90.7 61000 typ relay raddr 198.51.100.20 rport 50000';
+
+  const answer = (ufrag = 'host'): SignalingMessage => ({
+    type: 'answer',
+    to: VIEWER_ID,
+    sdp: answerSdp(HOST_FINGERPRINT, true, ufrag),
+    mac: HOST_MAC,
+  });
+  const hostCandidate = (candidate: string): SignalingMessage => ({
+    type: 'candidate',
+    candidate,
+    sdpMid: '0',
+    sdpMLineIndex: 0,
+  });
+  const trickled = (frames: SignalingMessage[]): string[] =>
+    frames.flatMap((frame) => (frame.type === 'candidate' ? [frame.candidate] : []));
+  const added = (state: FakePeerState): (string | undefined)[] => state.candidates.map((c) => c.candidate);
+
+  async function started(): Promise<{ h: PeerHarness; pc: FakePeerConnection }> {
+    const h = peerHarness();
+    await h.peer.start();
+    return { h, pc: h.peer.connection as unknown as FakePeerConnection };
+  }
+
+  it('keeps a host candidate that lands while the answer mac is still being checked', async () => {
+    const { h } = await started();
+
+    // the page does not wait for one frame before handing it the next
+    // (`void peer?.handleSignal(message)` in hooks/useSwoopSession.ts).
+    await Promise.allSettled([h.peer.handleSignal(answer()), h.peer.handleSignal(hostCandidate(HOST_SRFLX))]);
+
+    expect(h.state.remoteDescriptions).toHaveLength(1);
+    expect(added(h.state)).toEqual([HOST_SRFLX]);
+  });
+
+  it('applies the host candidates held for the answer once each, in order, after it is applied', async () => {
+    const { h } = await started();
+
+    for (const candidate of [HOST_HOST, HOST_SRFLX]) await h.peer.handleSignal(hostCandidate(candidate));
+    await Promise.allSettled([h.peer.handleSignal(answer()), h.peer.handleSignal(hostCandidate(HOST_RELAY))]);
+
+    expect(added(h.state)).toEqual([HOST_HOST, HOST_SRFLX, HOST_RELAY]);
+    expect(h.state.events).toEqual(['remote', 'add', 'add', 'add']);
+  });
+
+  it('a held candidate the browser refuses ends the drain, and nothing is kept for the next answer', async () => {
+    jest.useFakeTimers();
+    const { h } = await started();
+    h.state.refuse = HOST_HOST;
+
+    for (const candidate of [HOST_HOST, HOST_SRFLX]) await h.peer.handleSignal(hostCandidate(candidate));
+    await expect(h.peer.handleSignal(answer('first'))).rejects.toThrow('Error processing ICE candidate');
+    expect(added(h.state)).toEqual([]);
+
+    // the restart's answer carries the host's new candidates inline; the old
+    // generation's srflx is not one of them.
+    await h.peer.handleSignal({ type: 'host-ready', sid: SID, to: VIEWER_ID });
+    await h.peer.handleSignal(answer('second'));
+    expect(h.state.remoteDescriptions).toHaveLength(2);
+    expect(added(h.state)).toEqual([]);
+  });
+
+  it('an ice restart does not re-send the previous offer’s candidates', async () => {
+    const { h, pc } = await started();
+    pc.gather(MDNS);
+    pc.gather(null);
+    await h.peer.handleSignal(answer());
+
+    // after the answer, host-ready is the host asking for a restart.
+    const before = h.sent.length;
+    await h.peer.handleSignal({ type: 'host-ready', sid: SID, to: VIEWER_ID });
+    const fresh = 'candidate:4 1 udp 1677729535 203.0.113.9 54400 typ srflx raddr 0.0.0.0 rport 0 generation 0 ufrag efgh';
+    pc.gather(fresh);
+    pc.gather(null);
+
+    const restart = h.sent.slice(before);
+    expect(restart.map((frame) => frame.type)).toEqual(['offer', 'candidate']);
+    expect(trickled(restart)).toEqual([fresh]);
+  });
+
+  it('a streamer that joins after the offer learns the candidates this browser gathered before it was in the room', async () => {
+    const { h, pc } = await started();
+    pc.gather(MDNS);
+    pc.gather(SRFLX);
+    pc.gather(null);
+
+    // the room had no host for any of that.
+    const lost = h.sent.length;
+    await h.peer.handleSignal({ type: 'host-ready', sid: SID, to: VIEWER_ID });
+
+    const afterJoin = h.sent.slice(lost);
+    expect(afterJoin[0]?.type).toBe('offer');
+    expect([...trickled(afterJoin)].sort()).toEqual([MDNS, SRFLX].sort());
+  });
+
+  // the streamer looks `.local` names up one at a time on a thread that blocks
+  // on each, and drops a duplicate only after its lookup, so a name re-sent to
+  // a streamer that already had it is a second lookup every ip behind it waits
+  // for (agent/swoop/src/session/mod.rs `resolver_thread`).
+  it('re-sends every ip ahead of the .local names', async () => {
+    const { h, pc } = await started();
+    pc.gather(MDNS);
+    pc.gather(SRFLX);
+    pc.gather(null);
+
+    const lost = h.sent.length;
+    await h.peer.handleSignal({ type: 'host-ready', sid: SID, to: VIEWER_ID });
+
+    expect(trickled(h.sent.slice(lost))).toEqual([SRFLX, MDNS]);
+  });
+
+  it('holds a .local re-send until gathering ends, so nothing gathered later queues behind it', async () => {
+    const { h, pc } = await started();
+    pc.gather(MDNS);
+    pc.gather(SRFLX);
+
+    // the streamer was already in the room, and its host-ready crossed the offer.
+    const before = h.sent.length;
+    await h.peer.handleSignal({ type: 'host-ready', sid: SID, to: VIEWER_ID });
+    const later = 'candidate:3 1 udp 1677729279 203.0.113.9 54322 typ srflx raddr 0.0.0.0 rport 0 generation 0 ufrag abcd';
+    pc.gather(later);
+    expect(trickled(h.sent.slice(before))).toEqual([SRFLX, later]);
+
+    pc.gather(null);
+    expect(trickled(h.sent.slice(before))).toEqual([SRFLX, later, MDNS]);
   });
 });
 

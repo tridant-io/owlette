@@ -54,9 +54,9 @@ the rest of the site policy is still API-only: `PATCH /api/sites/{siteId}/swoop-
 
 the **swoop** entry appears in a machine's context menu once that machine's agent reports it can stream. on a machine that cannot, there is none. someone who gets no swoop on the site gets no entry either: their [swoop mode](/docs/dashboard/admin/member-management#swoop-mode) is **no swoop**, they are a member with no swoop mode of their own on a site that does not let members watch, or they are one of owlette's superadmins and not a member of the site, whose screens are for its members.
 
-the viewer opens in a new browser tab at `/swoop/<siteId>/<machineId>`. the monitor icon beside **swoop** opens it in [owlette swoop](#owlette-swoop) instead. `/swoop` lists the machines of a site that your access covers as cards, each one click from a session, with the same icon. you can also get there from a terminal with [`owlette swoop`](/docs/cli/reference/swoop), which opens the page in owlette swoop when it is installed and in your browser otherwise; the session itself starts in the page.
+the viewer opens in a new browser tab at `/swoop/<siteId>/<machineId>`. the monitor icon beside **swoop** opens it in [owlette swoop](#owlette-swoop) instead. `/swoop` lists the machines of a site that your access covers as cards, each one click from a session, with **open in owlette swoop** in the card's menu. you can also get there from a terminal with [`owlette swoop`](/docs/cli/reference/swoop), which opens the page in owlette swoop when it is installed and in your browser otherwise; the session itself starts in the page.
 
-a session needs the machine to be online. swoop cannot reach a machine that has not dialled in: the request is refused with `machine_offline`, and the viewer keeps retrying until the machine is back. an asleep machine cannot take a session either; a Mac with swoop on [stays awake on mains power](#on-macos).
+a session needs the machine to be online. swoop cannot reach a machine that has not dialled in: the request is refused with `machine_offline`, and the viewer keeps retrying until the machine is back. an asleep machine cannot take a session either; a Mac with swoop on [stays awake on mains power](#on-macos). an asleep display is fine: a session wakes it and keeps it on while anyone is in the session. on Windows this needs agent 4.2.14.
 
 swoop does not open the machine you are sitting at. a browser cannot tell which computer it runs on, so the first try reaches the machine, which sees the session coming from itself and ends it with "you're on this machine". from then on that browser shows swoop greyed out for that machine, labelled **you're on this machine**. the record lives in that browser only (owlette swoop keeps its own) and covers one machine at a time, and a session that does connect to the machine clears it. this needs agent 4.1.6; an older agent shows you a picture of your own screen instead.
 
@@ -73,7 +73,7 @@ a site owner or admin can give anyone else on the site a [swoop mode](/docs/dash
 
 all of this applies on each machine your access covers. someone [limited to some machines](/docs/dashboard/admin/member-management#machine-scope) watches and controls by their role and swoop mode on those machines, and any other machine of the site answers `404` (see [refusal codes](#refusal-codes)).
 
-the viewer always asks for control when your site role or swoop mode allows it, and falls back to watching only when it does not.
+the viewer always asks for control. when your site role or swoop mode allows only watching, that same ask is answered with a watch session, with no second factor and no second ask.
 
 a viewer that started watch-only stays watch-only. renewing its lease cannot promote it.
 
@@ -95,7 +95,7 @@ control is also tied to the networks you verified. every second factor you pass,
 
 in the owlette swoop desktop app, the prompt offers **verify in your browser** in place of your passkey: it opens a page in your browser, where your password manager's passkeys work, and the app takes control once you pass the check there. it is the same window, 7 days for you and that machine. it works only if the app's own sign-in passed a second factor; if that sign-in skipped it because the browser was remembered, the app says so. an authenticator code, or a backup code while you have one left, works in the app instead; with only a passkey, sign out of the app and sign in again with your browser, from a browser that asks for your passkey.
 
-an account with no passkey and no authenticator app cannot take control, and backup codes alone do not count. signing in with Google or a password is not a second factor. the viewer says so, offers only **cancel**, and links to two-factor setup; add a factor there or under [account settings](/docs/dashboard/account-settings#security) → security, then start the session again. because the viewer asks for control first, anyone in that state whose site role or swoop mode includes control cannot open the viewer to watch either. anyone else who may watch, an admin held to watch included, is never asked for a second factor: the viewer falls back to watching, which needs none.
+an account with no passkey and no authenticator app cannot take control, and backup codes alone do not count. signing in with Google or a password is not a second factor. the viewer says so, offers only **cancel**, and links to two-factor setup; add a factor there or under [account settings](/docs/dashboard/account-settings#security) → security, then start the session again. because the viewer asks for control first, anyone in that state whose site role or swoop mode includes control cannot open the viewer to watch either. anyone else who may watch, an admin held to watch included, is never asked for a second factor: their control ask is answered with a watch session, which needs none.
 
 ---
 
@@ -208,7 +208,7 @@ the app opens only owlette.app and dev.owlette.app, so an owlette you run yourse
 
 ### opening it
 
-- **from the dashboard**: the monitor icon beside **swoop** in a machine's menu, or on a machine's card at `/swoop`, opens that machine in owlette swoop, already signed in as you. when nothing has opened after a second and a half, the dashboard says the app is not installed on this computer
+- **from the dashboard**: the monitor icon beside **swoop** in a machine's menu, or **open in owlette swoop** in a card's menu at `/swoop`, opens that machine in owlette swoop, already signed in as you. when nothing has opened after a second and a half, the dashboard says the app is not installed on this computer
 - **from a machine with owlette**: **swoop** in the owlette app's tray menu (the menu bar on macOS), and at the top of its window's menu, opens owlette swoop on the machine picker of the server the machine is paired with. where the app is missing the tray item is greyed out and the window's menu leaves it out
 - **from a terminal**: [`owlette swoop`](/docs/cli/reference/swoop) opens a machine in owlette swoop when it is installed, and in your browser otherwise
 
@@ -216,7 +216,15 @@ started from the Start menu, Applications or the Dock, it opens the machine pick
 
 ### the picker and sessions
 
-the app opens on the machine picker, the same cards as `/swoop`. each card says who is in the machine's session: first name and last initial, with a pointer for someone in control and an eye for someone watching, and full names on hover. a click on a card opens its session in the same window; right-click the card, or press shift+enter on it, and choose **open in new window** to give that machine a window of its own and keep the picker. a machine already open in a window is brought to the front rather than opened twice.
+the app opens on the machine picker, the same cards as `/swoop`. the site is picked in the middle of the title bar; past eight machines a filter joins it at the bar's far end. the cards are all one size and sit together in the middle of the window, and a long site scrolls under the bar.
+
+each card shows the machine's name and system, then its displays, or why it won't open (offline, asleep, an agent that can't stream, swoop off for the site or the machine, or access that doesn't include swoop). a click on a card opens the machine in control; where your access only lets you watch, the card says **view only** and a click opens it to watch. it also says who is in the machine's session: first name and last initial, with a pointer for someone in control and an eye for someone watching, and full names on hover.
+
+the **…** in a card's corner, or a right-click on the card, opens its menu: **control**, **view** to watch without taking control, and the machine's displays when it has more than one.
+
+one display is written out on the card as its size and refresh rate, such as `3840×2160 @60`. a machine with two or more shows a count, and the menu lists them with their sizes and rates. where you would open the machine in control, pick a display in the menu to open the session on it instead of the primary one. the session starts on the primary display and switches as soon as it connects, and like any [display switch](#in-the-viewer) it moves the picture for everyone watching. a display can be picked only when its size, or being the primary one, tells it from the machine's others: displays that look the same are listed but not offered, so switch to one from the viewer's display picker. displays come from Windows machines; a Mac or Linux card shows none.
+
+a click on a card opens its session in the same window; choose **new window** in the card's menu, or press shift+enter on the card, to give that machine a window of its own and keep the picker. a machine already open in a window is brought to the front rather than opened twice.
 
 closing a window ends its session at once, and closing the last one quits the app. when a session that had connected ends, its window goes back to the picker, or closes if it was a window of its own. a session that never connected, because it was refused or failed, keeps its reason on screen with **back to machines**.
 
@@ -262,7 +270,8 @@ the app keeps its own sign-in, apart from your browser's, and you rarely meet it
 the viewer watches the picture as well as the connection. when the machine keeps sending frames and none appear for three seconds, with the tab in front and the connection up, the viewer says **picture stalled — reconnecting** and starts a new session on its own, in the same tab or window and without asking for the second factor again. a picture that arrives and is only not being painted is first restarted in place (**picture stalled — restarting the picture**), and the new session follows only if that shows nothing within two seconds.
 
 - a still screen never counts: the machine sends at least two frames a second even when nothing moves, and each of them shows. neither does a pause on the machine's side, such as a UAC prompt or a display switch
-- it starts a new session this way at most twice in ten minutes; restarting the picture in place does not count. after that the session stays up and the viewer says **the picture froze**, which goes away if the picture comes back. **reconnect** in the bar starts a new session, and the ten minutes again
+- a first picture is watched too. once the connection is up and the machine is sending, a picture that has not appeared within ten seconds is replaced the same way. a machine that has sent nothing yet gets ninety seconds: a Windows machine whose display is asleep can take over a minute to send its first frame
+- it starts a new session this way at most twice in ten minutes; restarting the picture in place does not count. after that the session stays up and the viewer says **the picture froze**, which goes away if the picture comes back. **reconnect** in the bar starts a new session, and the ten minutes again. a first picture that still has not appeared by then ends the session with **no picture showed from this machine**, and **reconnect** in the bar tries again
 - when the browser's HEVC decoder was the cause, the new session and every later one in that tab use h264: Chrome has no software fallback for HEVC once its hardware decoder fails. the quality menu's codec row shows **h264**; set it back to **auto** to try HEVC again
 - each freeze is recorded on the server with the browser's video counters, for diagnosis. nothing reaches the machine
 
@@ -274,7 +283,7 @@ swoop connects the browser to the machine directly. on the same network that alw
 
 - when either end sits behind a strict router (phone hotspots and most mobile networks, some corporate firewalls), a direct path is not possible and swoop needs a **relay**. a relay is set up per deployment, not per site, by whoever runs owlette: it is a Cloudflare TURN key, set in the [swoop environment variables](/docs/setup/environment-variables#swoop-required-for-remote-desktop)
 - with a relay set up, **the machine takes a relayed address of its own** (agent 4.1.8 and newer) and offers it to the viewer, so a viewer behind any router can reach it. the browser tries its own relay as well, over UDP, TCP or TLS, when nothing has connected after three seconds, which is what gets through a network that blocks UDP altogether
-- **what the machine's network has to allow out**: UDP to the STUN and TURN servers on port 3478. a firewall that allows no UDP out leaves the machine with no public address and no relay, and only viewers on its own network can reach it. the browser's side needs UDP out, or failing that TCP out to the relay on 3478 or 443
+- **what the machine's network has to allow out**: UDP to the STUN server on port 3478, and to the TURN server on any one of 3478, 443 or 53: the machine asks the relay on 3478 and 443 at once, adds 53 only when neither has answered within a moment or the one that answered stops, and uses whichever answers. a firewall that allows no UDP out leaves the machine with no public address and no relay, and only viewers on its own network can reach it. the browser's side needs UDP out, or failing that TCP out to the relay on 3478 or 443
 - after 20 seconds without a path the viewer stops saying **connecting** and says **can't reach this machine from your network**, with which end never reached the relay: the machine's side (its firewall, or an agent older than 4.1.8), this browser's, or neither. it keeps trying underneath, and the picture appears if a path comes up later
 - a machine's own firewall must let the owlette agent receive on UDP. on Windows the agent adds that rule itself when swoop is turned on for the site
 - the machine's swoop log (`logs/swoop/swoop.log` under the agent's data folder) says which candidates each session gathered: `server-reflexive candidate gathered`, `relay candidate gathered`, or why not
@@ -318,7 +327,6 @@ a Mac hosts swoop on Apple silicon with macOS 15 or later, from agent 4.1.0. a s
 
 without Accessibility you can still watch: the picture, the cursor, the audio and the clipboard from the Mac all work, but your keyboard and mouse are dropped, so a paste reaches the Mac's clipboard without being pasted.
 
-- **the screen stays lit.** a session wakes the Mac's display and keeps it from sleeping while it captures
 - **a locked Mac takes a session**, its lock screen in the picture
 - **it stays awake for one on mains power.** while swoop is on for a Mac and it runs on mains power, owlette keeps it from going to sleep, so a session reaches it with nobody there. its display still turns off and its screen still locks as its settings say, and a session wakes the display. on battery it sleeps as its settings say, and a closed lid or sleep from the Apple menu still puts it to sleep. this needs agent 4.2.6
 - **the menu bar shows the capture.** while a session captures, macOS shows its own screen recording indicator in the menu bar, and owlette cannot hide it. stopping the capture from that indicator ends the session for everyone, as an admin's kill does, rather than restarting it over the person at the Mac
@@ -359,6 +367,7 @@ in a mixed fleet, what a session can do depends on the agent of the machine you 
 | keeps its resolution on a slow connection; sharper text on an NVIDIA GPU, where a picture that stops moving also sharpens in about half a second; a cleaner picture when a Windows machine with no GPU, such as a virtual machine, scales its screen down; a Windows display turned to portrait arrives upright | 4.2.0 |
 | a Mac with swoop on stays awake on mains power | 4.2.6 |
 | a session carries on when a display's resolution changes, on Windows and on a Mac, and the picture and the pointer follow the new size | 4.2.11 |
+| a session wakes an asleep Windows display and keeps it on while anyone is in the session | 4.2.14 |
 
 ---
 
@@ -371,7 +380,7 @@ a refused session arrives as a [problem](/docs/api/errors) with a `code`. the vi
 | `api_key_not_permitted` | 403 | the caller used an API key | stops |
 | `swoop_disabled` | 403 | the site has swoop off | stops, and offers a site owner or admin **open swoop settings**; a member is told to ask one |
 | `machine_excluded` | 403 | the machine is in `excludedMachineIds` | stops |
-| `capability_missing` | 403 | at the start of a session: your site role or swoop mode doesn't include what was asked. a control ask then asks to watch instead; a watch ask stops, and the viewer says **you can't use swoop on this site** | asks to watch instead, then stops |
+| `capability_missing` | 403 | at the start of a session: your site role or swoop mode doesn't let you watch. the viewer says **you can't use swoop on this site** | stops |
 | `capability_missing` | 403 | the same, caught at a lease renewal: you lost control or access during the session | stops |
 | `members_only` | 403 | you are an owlette superadmin who is not a member of the site, at the start of a session or at a lease renewal ([why](/docs/api/errors#members_only)) | stops |
 | `members_may_not_watch` | 403 | you are a member with no swoop mode of your own, and `membersMayWatch` is off | stops |

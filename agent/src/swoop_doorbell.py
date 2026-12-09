@@ -31,7 +31,6 @@ import random
 import threading
 import time
 
-import requests
 import websocket
 
 import shared_utils
@@ -186,6 +185,21 @@ def _default_socket_factory(url, token, on_open, on_message, on_close, on_error)
     )
 
 
+def _ring_sid(raw):
+    """The sid of a well-formed ring frame, else None."""
+    if not isinstance(raw, str) or len(raw) > MAX_MESSAGE_BYTES:
+        return None
+    try:
+        message = json.loads(raw)
+    except ValueError:
+        return None
+    if (not isinstance(message, dict) or message.get('type') != 'ring'
+            or not RING_FIELDS.issuperset(message)):
+        return None
+    sid = message.get('sid')
+    return sid if isinstance(sid, str) and sid else None
+
+
 class SwoopDoorbell:
     """Self-supervised doorbell socket.
 
@@ -215,7 +229,9 @@ class SwoopDoorbell:
         # Seams: every one of these is real in production and faked in tests, so
         # no unit test touches the network or a real clock.
         self._socket_factory = socket_factory or _default_socket_factory
-        self._http_post = http_post or requests.post
+        # the web api's kept connection: this mint, every three or four minutes,
+        # is what holds it open for the bundle fetch a ring sets off
+        self._http_post = http_post or shared_utils.api_post
         self._monotonic = monotonic or time.monotonic
         self._wait_fn = wait or self._default_wait
         self._rng = rng or random.Random()
@@ -349,13 +365,16 @@ class SwoopDoorbell:
         self._state = STATE_DIALLING
 
     def _state_dialling(self):
-        outcome = self._attempt()
+        self._settle(self._attempt())
+
+    def _settle(self, outcome):
+        """Where one mint-and-dial leaves the machine."""
         if outcome == _OK:
             self._state = STATE_CONNECTED
         elif outcome == _DISABLED:
             self._state = STATE_DISABLED_SLOW
         elif outcome == _AUTH and self._spend_auth_credit():
-            pass  # re-mint and dial again with no wait
+            self._state = STATE_DIALLING  # re-mint and dial again with no wait
         else:
             self._count_failure()
             self._state = STATE_BACKOFF
@@ -614,22 +633,34 @@ class SwoopDoorbell:
                 ping_timeout=PING_TIMEOUT_SECONDS,
             )
         except BaseException as error:
-            if self._close_reason is None:
-                self._close_reason = 'drop'
             self.logger.warning(f"[SWOOP-DOORBELL] socket ended ({type(error).__name__})")
         finally:
-            if self._close_reason is None:
-                self._close_reason = 'drop'
-            self._socket_closed.set()
-            self._dial_settled.set()
+            # a socket a token refresh replaced ends without a word to the machine
+            if app is self._app:
+                if self._close_reason is None:
+                    self._close_reason = 'drop'
+                self._socket_closed.set()
+                self._dial_settled.set()
 
-    # socket callbacks -- these run on the socket thread
+    # socket callbacks -- these run on the socket thread, and each is handed the
+    # socket it speaks for: during a token refresh there are two.
 
-    def _handle_open(self, _app):
+    def _handle_open(self, app):
+        if app is not self._app:
+            return
         self._socket_open.set()
         self._dial_settled.set()
 
     def _handle_message(self, app, raw):
+        # the socket a token refresh is replacing: its rings are taken until it
+        # closes. the room may have rung it alone, before it accepted the new
+        # socket, and that frame can be read after the new one's open. nothing
+        # else it says is acted on.
+        if app is not self._app:
+            sid = _ring_sid(raw)
+            if sid is not None:
+                self._enqueue_ring(sid)
+            return
         if self._close_reason == VERSION_MISMATCH_REASON:
             # our own `bye` earns `wrong_role` from the room (section 2 gives a
             # doorbell no send rights for one), and that answer must not land on
@@ -705,22 +736,25 @@ class SwoopDoorbell:
                 f"[SWOOP-DOORBELL] bye not sent ({type(error).__name__})")
         self._close_socket(VERSION_MISMATCH_REASON)
 
-    def _handle_close(self, _app, status_code, _reason):
+    def _handle_close(self, app, status_code, _reason):
+        if app is not self._app:
+            return
         if status_code == AUTH_CLOSE_CODE:
             self._close_reason = 'auth'
         elif self._close_reason is None:
             self._close_reason = 'drop'
 
-    def _handle_error(self, _app, error):
+    def _handle_error(self, app, error):
         # The class name and a status, never the text: a handshake refusal's
         # message can carry the request line.
         status = getattr(error, 'status_code', None)
-        if status == 401:
-            self._close_reason = 'auth'
-        elif status == 403:
-            self._close_reason = 'disabled'
-        elif self._close_reason is None:
-            self._close_reason = 'drop'
+        if app is self._app:
+            if status == 401:
+                self._close_reason = 'auth'
+            elif status == 403:
+                self._close_reason = 'disabled'
+            elif self._close_reason is None:
+                self._close_reason = 'drop'
         self.logger.warning(
             f"[SWOOP-DOORBELL] socket error ({type(error).__name__}, status={status})")
 
@@ -770,9 +804,7 @@ class SwoopDoorbell:
             # looking for a token.
             outcome = self._mint()
             if outcome == _OK:
-                self._close_socket('token_refresh')
-                self._join_socket()
-                self._state = STATE_DIALLING
+                self._handover()
                 return
             if outcome == _DISABLED:
                 self._close_socket('swoop_disabled')
@@ -789,6 +821,46 @@ class SwoopDoorbell:
             self._join_socket()
             self._count_failure()
             self._state = STATE_BACKOFF
+
+    def _handover(self):
+        """Dial with the new token while the old socket still listens.
+
+        Closing first left the machine deaf through the close and the dial,
+        3.1 s at every refresh on TEC-B4A (2026-12-07), and a ring in that gap
+        waited for the polled command. The room rings every doorbell socket a
+        machine holds, so the old one delivers until it is closed. A ring
+        both deliver is asked for twice, as every ring already is by the
+        polled command, and the manager serves a sid once.
+        """
+        if self._shutdown.is_set():
+            # a stop asked for during the mint: the run loop closes this socket
+            return
+        old_app, old_thread = self._app, self._socket_thread
+        # before the dial resets the events the old socket's end would set
+        self._app = None
+        self._socket_thread = None
+        try:
+            outcome = self._dial()
+        finally:
+            # whichever way the dial went, raising included: a failed one is a
+            # re-dial on the ladder, as it was, and the old token is not held
+            # past its time for it
+            self._retire(old_app, old_thread)
+        if outcome != _OK:
+            self._settle(outcome)
+
+    def _retire(self, app, thread):
+        """Close a socket a token refresh replaced."""
+        if app is None:
+            return
+        self.logger.info("[SWOOP-DOORBELL] closing socket (reason=token_refresh)")
+        try:
+            app.close()
+        except Exception as error:
+            self.logger.debug(
+                f"[SWOOP-DOORBELL] close raised {type(error).__name__}")
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=STOP_JOIN_TIMEOUT_SECONDS)
 
     def _on_socket_drop(self):
         uptime = self._monotonic() - (self._connected_at or self._monotonic())

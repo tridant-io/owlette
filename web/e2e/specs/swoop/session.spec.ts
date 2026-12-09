@@ -37,7 +37,13 @@ import {
 import { ageSignInCeremony } from '../../helpers/signInCeremony';
 import { unspentTotp } from '../../helpers/totp';
 import { mintApiKey, revokeApiKey } from '../../helpers/apiKey';
-import { FakeSwoopHost, HOST_COLOUR, presentedPicture } from '../../helpers/swoopHost';
+import {
+  FakeSwoopHost,
+  HOST_COLOUR,
+  installFrameRecordPlayer,
+  presentedPicture,
+  type FrameRecordWindow,
+} from '../../helpers/swoopHost';
 import { WEBAUTHN_BASE_URL, addVirtualAuthenticator } from '../../helpers/webauthn';
 
 authenticator.options = { step: 30, window: 1 };
@@ -55,6 +61,7 @@ const RELOAD_ID = `mach-reload-${SUFFIX}`;
 const CODEC_ID = `mach-codec-${SUFFIX}`;
 const FRESH_ID = `mach-fresh-${SUFFIX}`;
 const LIVE_ID = `mach-live-${SUFFIX}`;
+const FIRST_PICTURE_ID = `mach-first-picture-${SUFFIX}`;
 const KILLED_ID = `mach-killed-${SUFFIX}`;
 const CURSOR_ID = `mach-cursor-${SUFFIX}`;
 const FIT_ID = `mach-fit-${SUFFIX}`;
@@ -225,6 +232,7 @@ test.beforeAll(async () => {
   await seedMachine(SITE_ID, CODEC_ID, { displayName: `codec box ${SUFFIX}` });
   await seedMachine(SITE_ID, FRESH_ID, { displayName: `fresh box ${SUFFIX}` });
   await seedMachine(SITE_ID, LIVE_ID, { displayName: `live box ${SUFFIX}` });
+  await seedMachine(SITE_ID, FIRST_PICTURE_ID, { displayName: `first picture box ${SUFFIX}` });
   await seedMachine(SITE_ID, KILLED_ID, { displayName: `killed box ${SUFFIX}` });
   await seedMachine(SITE_ID, CURSOR_ID, { displayName: `cursor box ${SUFFIX}` });
   await seedMachine(SITE_ID, FIT_ID, { displayName: `fit box ${SUFFIX}` });
@@ -613,10 +621,16 @@ test.describe('swoop mode', () => {
     expect((await ended).status()).toBe(200);
   });
 
-  test('an admin held to watch gets view only, with no ceremony', async ({ page }) => {
+  test('an admin held to watch gets view only in one ask, with no ceremony', async ({ page }) => {
     // the sign-in is dated back, so a dialog would mean the control ask got as far as the step-up
     await signIn(page, heldAdmin, heldAdminSecret);
     const seen = recordSwoopResponses(page);
+    const asks: Array<{ control: unknown; status: number }> = [];
+    page.on('response', (r) => {
+      if (r.request().method() === 'POST' && r.url().endsWith(`/machines/${MODE_VIEW_ID}/swoop/sessions`)) {
+        asks.push({ control: (r.request().postDataJSON() as { control?: unknown } | null)?.control, status: r.status() });
+      }
+    });
     const minted = page.waitForResponse(
       (r) =>
         r.url().endsWith(`/machines/${MODE_VIEW_ID}/swoop/sessions`) &&
@@ -629,6 +643,8 @@ test.describe('swoop mode', () => {
     expect(mintResponse, `swoop responses seen: ${seen.join(' | ')}`).not.toBeNull();
     const grant = ((await mintResponse!.json()) as { data: { sid: string; ctl: boolean } }).data;
     expect(grant.ctl).toBe(false);
+    // the page asks for control and the api answers with the watch: no 403 first, no second ask
+    expect(asks, `swoop responses seen: ${seen.join(' | ')}`).toEqual([{ control: true, status: 201 }]);
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page.getByText(/view only/i)).toBeVisible();
 
@@ -653,7 +669,7 @@ test.describe('swoop mode', () => {
 
     // the retry ladder's first rungs fall inside this wait, so a refusal that was not final would have asked again
     await page.waitForTimeout(5_000);
-    expect(asksForControl, `swoop responses seen: ${seen.join(' | ')}`).toEqual([true, false]);
+    expect(asksForControl, `swoop responses seen: ${seen.join(' | ')}`).toEqual([true]);
     await expect(page.getByText(/reconnecting in/)).toHaveCount(0);
   });
 });
@@ -722,6 +738,79 @@ test.describe('through a host', () => {
       );
       await page.getByRole('button', { name: /end session/i }).click();
       expect((await ended).status()).toBe(200);
+    } finally {
+      await host.stop();
+    }
+  });
+
+  // 2026-12-04: the link came up and the machine sent its frames, and the page never played one. the
+  // first session's element is held from playing, as a decoder that never starts holds it, while the
+  // machine's frame records reach it (the fake host sends none, so they are played in); the next
+  // session plays as usual.
+  test('a first picture that never shows is replaced on its own, and the next session shows it', async ({
+    page,
+    browser,
+  }) => {
+    await page.addInitScript(installFrameRecordPlayer);
+    await page.addInitScript(() => {
+      const play = HTMLVideoElement.prototype.play;
+      let held = false;
+      HTMLVideoElement.prototype.play = function (this: HTMLVideoElement) {
+        if (held) return play.call(this);
+        held = true;
+        return new Promise<void>(() => undefined);
+      };
+      const create = RTCPeerConnection.prototype.createDataChannel;
+      let played = false;
+      RTCPeerConnection.prototype.createDataChannel = function (this: RTCPeerConnection, label: string, init?: RTCDataChannelInit) {
+        const channel = create.call(this, label, init);
+        if (label !== 'swoop-meta' || played) return channel;
+        played = true;
+        channel.addEventListener('open', () => (window as unknown as FrameRecordWindow).playFrameRecords(channel));
+        return channel;
+      };
+    });
+    const host = await FakeSwoopHost.start({ browser, viewer: page, siteId: SITE_ID, machineId: FIRST_PICTURE_ID });
+    try {
+      await signIn(page, watcher);
+      const firstGrant = nextGrant(page, FIRST_PICTURE_ID);
+      const reported = page.waitForRequest((r) => r.url().endsWith('/stall') && r.method() === 'POST', { timeout: 45_000 });
+      await page.goto(`/swoop/${SITE_ID}/${FIRST_PICTURE_ID}`);
+      await firstGrant;
+      await expect(page.getByText('connecting', { exact: true })).toBeVisible();
+
+      const secondGrant = nextGrant(page, FIRST_PICTURE_ID);
+      // gone in the ladder's one or two seconds, so waited for in the page rather than polled
+      await page.getByText('picture stalled — reconnecting').waitFor({ timeout: 30_000 });
+      const report = (await reported).postDataJSON() as { action: string; hostFrames: number; stalledMs: number };
+      expect(report.action).toBe('reconnect');
+      expect(report.hostFrames).toBeGreaterThan(0);
+      expect(report.stalledMs).toBeGreaterThanOrEqual(10_000);
+
+      await secondGrant;
+      await expectHostPicture(page);
+      await expect(page.getByText(/picture stalled|connecting/)).toHaveCount(0);
+      expect(host.problems).toEqual([]);
+    } finally {
+      await host.stop();
+    }
+  });
+
+  test('a machine that reaches the room after the page offered still gets every candidate the page gathered', async ({
+    page,
+    browser,
+  }) => {
+    const host = await FakeSwoopHost.start({ browser, viewer: page, siteId: SITE_ID, machineId: LIVE_ID, late: true });
+    try {
+      await signIn(page, watcher);
+      await page.goto(`/swoop/${SITE_ID}/${LIVE_ID}`);
+      await expectHostPicture(page);
+
+      // the browser gathers once: what went into the empty room reaches the
+      // machine only if the page sends it again with its offer.
+      expect(host.droppedCandidates.length).toBeGreaterThan(0);
+      expect(host.receivedCandidates).toEqual(expect.arrayContaining(host.droppedCandidates));
+      expect(host.problems).toEqual([]);
     } finally {
       await host.stop();
     }

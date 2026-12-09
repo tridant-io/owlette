@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { cronSecretMatches } from '@/lib/secretMatches.server';
 import { getAdminDb } from '@/lib/firebase-admin';
-import { getResend, FROM_EMAIL, ENV_LABEL, trustedBaseUrl } from '@/lib/resendClient.server';
+import { getResend, FROM_EMAIL, trustedBaseUrl } from '@/lib/resendClient.server';
 import {
   buildActivityFindingEmail,
   buildActivityDigestEmail,
@@ -182,7 +182,7 @@ export async function GET(request: NextRequest) {
         // claim before send: a lost email beats a loop
         if (!(await claimForEmail(db, finding.id, now))) continue;
         await send(
-          buildActivityFindingEmail({ envLabel: ENV_LABEL, finding: forEmail(finding, recentLabels), activityUrl }),
+          buildActivityFindingEmail({ finding: forEmail(finding, recentLabels), activityUrl }),
           `finding ${finding.id}`,
         );
       }
@@ -194,7 +194,6 @@ export async function GET(request: NextRequest) {
           await markDigested(db, review.map((f) => f.id), now);
           await send(
             buildActivityDigestEmail({
-              envLabel: ENV_LABEL,
               findings: review.map((f) => forEmail(f, recentLabels)),
               alreadyEmailed: recent
                 .filter((f) => f.severity === 'high' && f.detectedAt > now - DAY_MS)

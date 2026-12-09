@@ -11,6 +11,8 @@
  * Each request increments one random shard in a transaction; the check sums all
  * 10. Sharding lifts firestore's 1 write/sec/doc contention ceiling to ~10.
  * Stale shards reset transactionally on read-modify-write, so it self-heals.
+ * That is three round trips. The capabilities in `WINDOW_COUNTED` are counted
+ * in two instead (`checkWindowLimit`), in documents of their own.
  *
  * `checkRateLimit(actor, capability, siteId)` fails fast on layer 1 so a hot
  * loop on one replica never reaches firestore.
@@ -25,7 +27,7 @@ import {
   Capability as CapabilityEnum,
 } from '@/lib/capabilities';
 import type { RateLimitedReason } from '@/lib/rateLimit';
-import { FieldValue } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { emitSecurityBoundaryMetric } from '@/lib/securityBoundaryMetrics.server';
 
 export interface CapabilityLimit {
@@ -124,6 +126,19 @@ export const MACHINE_LIMITS: Readonly<Partial<Record<Capability, CapabilityLimit
 export type Bucket = 'user' | 'system' | 'machine';
 export const SHARD_COUNT = 10;
 export const WINDOW_SEC = 60;
+
+/**
+ * the capabilities `checkWindowLimit` counts: swoop's two, where a grant waited
+ * on the transaction's three round trips. a budget belongs to its capability
+ * and every route under it spends the same one, so the form goes by capability
+ * and never by route: one budget kept in two counters would admit twice.
+ */
+export const WINDOW_COUNTED: ReadonlySet<Capability> = new Set([
+  CapabilityEnum.MACHINE_REMOTE_CONTROL,
+  CapabilityEnum.MACHINE_REMOTE_VIEW,
+]);
+/** how long past its window a window's shard stays readable, for whoever is looking into a refusal. */
+const WINDOW_SHARD_RETAIN_SEC = 3600;
 
 export interface RateLimitMetadata {
   limit: number;
@@ -315,11 +330,12 @@ export function pickShardIndex(): number {
   return Math.floor(Math.random() * SHARD_COUNT);
 }
 
-function shardsCollection(
+function countersCollection(
   siteId: string,
   bucket: Bucket,
   subjectKey: string,
   capability: Capability,
+  name: 'shards' | 'window_shards',
 ) {
   return getAdminDb()
     .collection('sites')
@@ -330,7 +346,40 @@ function shardsCollection(
     .doc(rateLimitSubjectDocId(subjectKey))
     .collection('capabilities')
     .doc(capability)
-    .collection('shards');
+    .collection(name);
+}
+
+/** a window's verdict on `total`, the calls counted in it so far, this one included. */
+function windowVerdict(
+  total: number,
+  limit: number,
+  windowStart: number,
+  nowSec: number,
+  windowSec: number,
+  rateLimitReason: RateLimitedReason,
+): RateLimitResult {
+  const resetAtMs = (windowStart + windowSec) * 1000;
+  if (total > limit) {
+    const elapsed = nowSec - windowStart;
+    const retryAfterSec = Math.max(1, Math.min(windowSec, windowSec - elapsed));
+    return {
+      ok: false,
+      reason: 'rate_limited',
+      retryAfterSec,
+      limit,
+      remaining: 0,
+      resetAtMs,
+      rateLimitReason,
+    };
+  }
+
+  return {
+    ok: true,
+    limit,
+    remaining: Math.max(0, limit - total),
+    resetAtMs,
+    rateLimitReason,
+  };
 }
 
 /**
@@ -368,7 +417,7 @@ export async function checkFirestoreLimit(
 
   const db = getAdminDb();
   const shardIndex = pickShardIndex();
-  const col = shardsCollection(siteId, bucket, options.subjectKey ?? bucket, capability);
+  const col = countersCollection(siteId, bucket, options.subjectKey ?? bucket, capability, 'shards');
   const targetRef = col.doc(String(shardIndex));
 
   // 1. Increment the chosen shard, rolling the window forward if stale.
@@ -440,28 +489,82 @@ export async function checkFirestoreLimit(
     };
   }
 
-  const windowResetAtMs = (chosenWindowStart + windowSec) * 1000;
-  if (total > limit) {
-    const elapsed = nowSec - chosenWindowStart;
-    const retryAfterSec = Math.max(1, Math.min(windowSec, windowSec - elapsed));
+  return windowVerdict(total, limit, chosenWindowStart, nowSec, windowSec, rateLimitReason);
+}
+
+/**
+ * `checkFirestoreLimit` in two round trips, for the capabilities in
+ * `WINDOW_COUNTED`. Windows turn on the clock (`floor(now / windowSec)`) and
+ * each has shard documents of its own, `window_shards/{window}_{0..9}`, so a
+ * shard never needs a read before its write: one blind increment, then one
+ * read of the window's ten shards.
+ *
+ * It never admits more than `limit` in a window. The read starts only once the
+ * increment is committed and firestore reads are strongly consistent, so the
+ * nth call committed in a window counts at least n and passes only while
+ * n <= limit. A concurrent burst counts each other's increments, so it can
+ * only refuse more. A firestore failure fails open, as above.
+ *
+ * Nothing reads a past window again. A ttl policy on `deleteAt`
+ * (firestore.indexes.json) removes its shards; without one they pile up and
+ * the count stays right.
+ */
+export async function checkWindowLimit(
+  siteId: string,
+  bucket: Bucket,
+  capability: Capability,
+  limit: number,
+  windowSec: number = WINDOW_SEC,
+  options: {
+    subjectKey?: string;
+    rateLimitReason?: RateLimitedReason;
+  } = {},
+): Promise<RateLimitResult> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const rateLimitReason = options.rateLimitReason ?? 'endpoint-rate';
+  const window = Math.floor(nowSec / windowSec);
+  const windowStart = window * windowSec;
+
+  // a limit of zero refuses for the whole of `windowSec`, as checkFirestoreLimit does
+  if (limit <= 0) return windowVerdict(1, 0, nowSec, nowSec, windowSec, rateLimitReason);
+
+  const col = countersCollection(siteId, bucket, options.subjectKey ?? bucket, capability, 'window_shards');
+  let step: 'increment' | 'sum' = 'increment';
+  let total = 0;
+  try {
+    await col.doc(`${window}_${pickShardIndex()}`).set(
+      {
+        count: FieldValue.increment(1),
+        deleteAt: Timestamp.fromMillis((windowStart + windowSec + WINDOW_SHARD_RETAIN_SEC) * 1000),
+      },
+      { merge: true },
+    );
+    step = 'sum';
+    const shards = await getAdminDb().getAll(
+      ...Array.from({ length: SHARD_COUNT }, (_, shard) => col.doc(`${window}_${shard}`)),
+    );
+    for (const shard of shards) total += (shard.data()?.count as number | undefined) ?? 0;
+  } catch (err) {
+    logger.error('[rateLimit] firestore window count failed; failing open', {
+      context: 'rateLimit',
+      data: {
+        err: err instanceof Error ? err.message : String(err),
+        step,
+        siteId,
+        bucket,
+        capability,
+      },
+    });
     return {
-      ok: false,
-      reason: 'rate_limited',
-      retryAfterSec,
+      ok: true,
       limit,
-      remaining: 0,
-      resetAtMs: windowResetAtMs,
+      remaining: limit,
+      resetAtMs: (windowStart + windowSec) * 1000,
       rateLimitReason,
     };
   }
 
-  return {
-    ok: true,
-    limit,
-    remaining: Math.max(0, limit - total),
-    resetAtMs: windowResetAtMs,
-    rateLimitReason,
-  };
+  return windowVerdict(total, limit, windowStart, nowSec, windowSec, rateLimitReason);
 }
 
 /**
@@ -519,7 +622,8 @@ export async function checkRateLimit(
     return result;
   }
 
-  const result = await checkFirestoreLimit(
+  const count = WINDOW_COUNTED.has(capability) ? checkWindowLimit : checkFirestoreLimit;
+  const result = await count(
     siteId,
     bucket,
     capability,

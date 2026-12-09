@@ -80,10 +80,11 @@ async function settle() {
 
 async function openStepUp() {
   const params = Promise.resolve({ siteId: 'site-1', machineId: 'machine-1' });
+  const searchParams = Promise.resolve({});
   await act(async () => {
     render(
       <TooltipProvider>
-        <SwoopPage params={params} />
+        <SwoopPage params={params} searchParams={searchParams} />
       </TooltipProvider>,
     );
   });

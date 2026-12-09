@@ -126,6 +126,8 @@ recovery itself never adopts on an image-name match — a matching image is not 
 
 each process has a configurable `relaunch_attempts` limit. the desktop app creates new processes with 5 attempts and the dashboard with 3; the service falls back to `MAX_RELAUNCH_ATTEMPTS` (3) only when the stored value is missing, blank, non-numeric, or negative. a stored `0` means **unlimited** — that process is relaunched forever and never escalates to a machine restart, which is how a kiosk opts out of self-rebooting.
 
+the limit is for a crash loop, not for crashes spread over weeks: once a process has run for an hour since its last launch, its relaunch counter starts over. the hour is fixed.
+
 when a non-zero limit is reached, the agent stops trying to restart the process and writes a `rebootPending` flag that raises the [restart pending banner](/docs/dashboard/machine-monitoring#restart-pending) on the dashboard, where an admin can approve or dismiss it remotely. what happens at the machine depends on the platform.
 
 **Windows** — a reboot countdown appears on screen:
@@ -133,7 +135,7 @@ when a non-zero limit is reached, the agent stops trying to restart the process 
 1. the desktop app opens the reboot prompt (launched with `--restart-prompt`)
 2. the prompt starts at 2:00 and has three controls: a **pause the countdown** switch, **cancel**, and **restart now**. it cannot be dismissed by clicking away or pressing escape
 3. if the countdown reaches 0:00 untouched, the machine restarts automatically
-4. the relaunch counter resets when the prompt opens, when an operator starts or restarts the process, when launch mode is switched from `off` back to `always` or `scheduled`, and when an admin dismisses the reboot banner from the dashboard — a successful auto-restart does not reset it
+4. the relaunch counter resets when the prompt opens, when an operator starts or restarts the process, when launch mode is switched from `off` back to `always` or `scheduled`, when an admin dismisses the reboot banner from the dashboard, and when the process has run for an hour since its last launch — a relaunch alone does not reset it
 
 **Windows, inside active hours** — no prompt opens. the agent logs `active_hours_refused` and holds the restart until the machine's active hours end, then restarts it with the usual one-minute countdown; the dashboard shows an amber **restart at** pill meanwhile. an admin can still restart now from the banner, with a reason, or dismiss it, which drops the held restart. see [a held reboot](/docs/reference/agent-commands#a-held-reboot).
 

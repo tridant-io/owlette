@@ -23,8 +23,12 @@
  *   measured.
  * - **the viewer token reaches the host as the first frame on
  *   `swoop-control`**, because the `offer` message has no field for it.
- *   `peer.ts` does that through `leaseToken`; §10's renewal is the same path,
- *   so `mintViewerToken` below is the one place a token is produced.
+ *   `peer.ts` does that through `leaseToken`; §10's renewal is the same path.
+ *   the host sends nothing until that first lease verifies, so the grant
+ *   carries it, and it is presented when the channel opens (`firstLease`).
+ *   from a server whose grant has none it is asked for as soon as the peer
+ *   connection exists, unless the reconnect ladder started the run; every
+ *   other token comes from `mintViewerToken`.
  * - **a refused websocket upgrade is invisible here.** it arrives as close 1006
  *   with nothing in it, so "the room was full" and "the room is not the one you
  *   were given" are indistinguishable. every failure message below says what
@@ -45,7 +49,6 @@ import { leaseFailure, SwoopLeaseRefused } from '@/lib/swoop/lease';
 import { createSwoopIdentity, createSwoopPeer, type SwoopNoPath, type SwoopPeer } from '@/lib/swoop/peer';
 import { backoffDelayMs, isPlanRefusal, isTransientEnd, isWithdrawal } from '@/lib/swoop/backoff';
 import { MACHINE_FAILURE_REASONS, machineFailureCopy, machineFailureStops } from '@/lib/swoop/machineFailure';
-import { controlRefusedForCapability } from '@/lib/swoop/intent';
 import { probeClientCaps } from '@/lib/swoop/clientCaps';
 import { clearThisMachine, markThisMachine } from '@/lib/swoop/thisMachine';
 import { readContinuity, writeContinuity } from '@/lib/swoop/continuityStore';
@@ -145,15 +148,43 @@ const KICKED = 'a site admin took you out of this session.';
 const LEFT_SITE = 'this machine has left the site.';
 
 /**
- * a frozen picture is replaced with a new session on its own at most this
- * often. past it a new session has not held, so the session stays up and the
- * operator decides: a loop of new sessions would only spend the machine's
+ * a frozen or missing picture is replaced with a new session on its own at
+ * most this often. past it a new session has not held, so the operator
+ * decides: a frozen picture's session stays up, and one that never showed a
+ * picture fails. a loop of new sessions would only spend the machine's
  * streamer spawns. a reattach is cheap and never counts.
  */
 const STALL_RECOVERY_CAP = 2;
 const STALL_RECOVERY_WINDOW_MS = 10 * 60 * 1000;
 /** how long a reattached element has to show a frame before the session is replaced. */
 const REATTACH_GRACE_MS = 2000;
+
+/**
+ * how long the first picture may take to show once the machine is heard
+ * sending it, with the link up and the tab in front; past it the session is
+ * replaced as a frozen picture's is, under the same cap. a frame record on
+ * `swoop-meta` goes out only for a frame written to the track, the first of
+ * them a recovery point, so a healthy picture shows within a second or two of
+ * it. 2026-12-04: the machine sent 60 fps for six minutes into a page that
+ * showed nothing, and a second session showed the picture.
+ */
+const FIRST_PICTURE_MS = 10_000;
+/**
+ * and how long, from the link coming up, while the machine has sent no frame
+ * at all: a Windows machine whose display is asleep sends its first one 18 to
+ * 77 s in until its streamer wakes the display itself, and a picture on its
+ * way must not be cut off by a reconnect.
+ */
+const FIRST_PICTURE_SILENT_MS = 90_000;
+const NO_FIRST_PICTURE = 'no picture showed from this machine, so swoop stopped trying. reconnect from the bar to try again.';
+
+/**
+ * how old the first lease may be when `swoop-control` opens, whether the grant
+ * carried it or it was asked for at the grant. a viewer token lives 60 s
+ * (PROTOCOL.md §8), and its age is counted from the ask that brought it rather
+ * than the mint, so the host still has 15 s or more to verify it.
+ */
+const PREFETCHED_LEASE_MS = 45_000;
 
 /**
  * how far the page has got. `ended` and `error` count down to the next session
@@ -168,10 +199,11 @@ export type SwoopSessionState =
   | 'error';
 
 /**
- * what the page is doing about a frozen picture: nothing, reattaching the
- * element, waiting on the reconnect that replaces the session, or nothing
- * more, because `STALL_RECOVERY_CAP` was reached: the session stays up and the
- * operator decides.
+ * what the page is doing about a frozen or missing picture: nothing,
+ * reattaching the element, waiting on the reconnect that replaces the session,
+ * or nothing more, because `STALL_RECOVERY_CAP` was reached: a frozen
+ * picture's session stays up and the operator decides (a missing picture's
+ * fails instead, back at `none`).
  */
 export type SwoopStallRecovery = 'none' | 'reattaching' | 'reconnecting' | 'frozen';
 
@@ -302,6 +334,8 @@ interface SessionGrant {
   viewerId: string;
   ctl: boolean;
   viewerJwt: string;
+  /** the first lease, minted beside `viewerJwt`; absent from an older server, whose page asks the lease route. */
+  leaseJwt?: string;
   k: string;
   iceServers: RTCIceServer[];
   signalUrl: string;
@@ -403,6 +437,9 @@ export function useSwoopSession(
   // bumped whenever the ladder is cleared, so a record read still in flight
   // when the operator reconnects or ends cannot act on a run it no longer owns.
   const retryGenRef = useRef(0);
+  // the next run is the ladder's own, not the first or one somebody asked for;
+  // see `prefetchLease`. the run reads it once and clears it.
+  const automaticRef = useRef(false);
   // how the session before this one ended at the machine's hand, for the
   // reasons that stop the ladder only on the second in a row.
   const lastMachineFailureRef = useRef<string | null>(null);
@@ -475,8 +512,9 @@ export function useSwoopSession(
     setRetryAt(null);
   }, []);
 
-  const startNext = useCallback(() => {
+  const startNext = useCallback((automatic = false) => {
     clearRetry();
+    automaticRef.current = automatic;
     stoppedRef.current = false;
     proofRef.current = null;
     setError(null);
@@ -583,7 +621,7 @@ export function useSwoopSession(
               ? machineFailureCopy(reason)
               : null;
         if (reason === null || why === null) {
-          startNext();
+          startNext(true);
           return;
         }
         if (kicked) lastSidRef.current = null;
@@ -640,6 +678,8 @@ export function useSwoopSession(
   useEffect(() => clearRetry, [clearRetry]);
 
   useEffect(() => {
+    const automatic = automaticRef.current;
+    automaticRef.current = false;
     if (!siteId || !machineId) return;
     if (stoppedRef.current) return;
 
@@ -660,6 +700,13 @@ export function useSwoopSession(
     // the create route already minted one, good for 60 s. spend it on the first
     // dial rather than asking the lease route for a second.
     let pendingJwt: string | null = null;
+    // the lease this run's peer presents first: the one the grant carried, or,
+    // from a server that sends none, one asked for while the dial runs. the
+    // host sends nothing until one verifies, and asked for only once
+    // `swoop-control` opened, the route's round trip (about a second) stood in
+    // front of the first picture. it binds this run's fingerprint, so no other
+    // peer connection ever sees it, and it is taken once, used or not.
+    let prefetchedLease: { fp: string; at: number; token: Promise<string | null> } | null = null;
     // this run ends on an unanswered offer; any other end starts `HOST_SILENT_LIMIT_MS` again.
     let silentEnd = false;
     // a kill's bye, or a restart's, is read off the record before the run ends
@@ -774,9 +821,10 @@ export function useSwoopSession(
     endRef.current = finish;
     abandonRef.current = () => teardown('restart');
 
-    const renewLease = async (fp: string): Promise<SwoopLease> => {
+    // one ask of the lease route: what its answer means is the caller's to say.
+    const askLease = async (fp: string): Promise<Response> => {
       if (!grant) throw new Error('swoop: no session to renew');
-      const res = await fetch(
+      return fetch(
         `/api/sites/${encodeURIComponent(siteId)}/machines/${encodeURIComponent(machineId)}/swoop/sessions/${encodeURIComponent(grant.sid)}/lease`,
         {
           method: 'POST',
@@ -784,6 +832,10 @@ export function useSwoopSession(
           body: JSON.stringify({ viewerId: grant.viewerId, fp }),
         },
       );
+    };
+
+    const renewLease = async (fp: string): Promise<SwoopLease> => {
+      const res = await askLease(fp);
       if (!res.ok) {
         const problem = (await res.json().catch(() => ({}))) as { code?: unknown };
         // the stage names a plan refusal and the way to upgrade; every other
@@ -800,8 +852,9 @@ export function useSwoopSession(
 
     /**
      * one viewer jwt, for whoever asks next. the signaling socket mints one per
-     * dial and the peer mints one for the lease it presents on `swoop-control`;
-     * both come through here, so the lease route has a single caller.
+     * dial and the peer one for the lease it presents on `swoop-control`, when
+     * the one asked for at the grant is gone (see `firstLease`); both come
+     * through here, so a refusal is acted on in one place.
      */
     const mintViewerToken = async (fp: string): Promise<string> => {
       const spent = pendingJwt;
@@ -819,7 +872,40 @@ export function useSwoopSession(
       }
     };
 
-    const createSession = async (fp: string, wantControl = control): Promise<SessionGrant | null> => {
+    // asked for once per run, as soon as its peer connection exists. a failure
+    // decides nothing here: `firstLease` asks again, and acts on that answer.
+    // the ask shares a per-minute budget with the create, so a run the ladder
+    // started on its own asks for no lease until `swoop-control` opens: on a
+    // bad network a fast ladder must not spend the budget its own creates need.
+    const prefetchLease = (fp: string) => {
+      prefetchedLease = {
+        fp,
+        at: Date.now(),
+        token: askLease(fp)
+          .then(async (res) => {
+            if (!res.ok) return null;
+            const body = (await res.json()) as { data: SwoopLease };
+            leaseExpiresAt = body.data.expiresAt;
+            return body.data.viewerJwt;
+          })
+          .catch(() => null),
+      };
+    };
+
+    /** the token the peer presents when `swoop-control` opens: the prefetched one while it is fresh. */
+    const firstLease = async (fp: string): Promise<string> => {
+      const prefetched = prefetchedLease;
+      prefetchedLease = null;
+      if (prefetched?.fp === fp) {
+        const token = await prefetched.token;
+        if (token !== null && Date.now() - prefetched.at < PREFETCHED_LEASE_MS) return token;
+      }
+      return mintViewerToken(fp);
+    };
+
+    // one ask: the api answers a control ask from someone who may only watch
+    // with a watch session, so nothing here steps down.
+    const createSession = async (fp: string): Promise<SessionGrant | null> => {
       const clientCaps = await probeClientCaps();
       // a proof only ever belongs to the run the ceremony asked for; the first
       // attempt cannot have one.
@@ -828,7 +914,7 @@ export function useSwoopSession(
       const answering = answersDialog();
       // no proof in hand: the last control session's continuity stands in,
       // and the server decides whether it still counts.
-      const continuity = proof || !wantControl ? null : readContinuity(siteId, machineId);
+      const continuity = proof || !control ? null : readContinuity(siteId, machineId);
 
       let res: Response;
       try {
@@ -839,7 +925,7 @@ export function useSwoopSession(
             headers: { 'Content-Type': 'application/json' },
             // the proof crosses exactly as the ceremony produced it.
             body: JSON.stringify({
-              control: wantControl,
+              control,
               fp,
               clientCaps,
               ...(proof ? { mfaProof: proof } : {}),
@@ -880,12 +966,6 @@ export function useSwoopSession(
         const detail = badMachineId
           ? "this machine's id is not one swoop can use. leave the site from its tray, then pair it again."
           : problem.detail || problem.error || 'this swoop session could not be started.';
-        // the control ask is refused with `capability_missing` when the
-        // person's site role or swoop mode does not include control, and the
-        // viewer then asks to watch. once, and only for that refusal.
-        if (wantControl && controlRefusedForCapability(res.status, code, detail)) {
-          return createSession(fp, false);
-        }
         if (revokedRef.current && code !== null && REVOKED_REFUSALS.has(code)) {
           if (!disposed) setRefusal('revoked');
           fail(ACCESS_REMOVED, false);
@@ -943,12 +1023,17 @@ export function useSwoopSession(
       const identity = await createSwoopIdentity();
       if (disposed) return;
 
+      // before the create is sent, so a first lease in the grant is never judged younger than it is
+      const askedAt = Date.now();
       grant = await createSession(identity.fingerprint);
       if (!grant || disposed) return;
       lastSidRef.current = grant.sid;
 
       pendingJwt = grant.viewerJwt;
       leaseExpiresAt = grant.expiresAt;
+      if (grant.leaseJwt) {
+        prefetchedLease = { fp: identity.fingerprint, at: askedAt, token: Promise.resolve(grant.leaseJwt) };
+      }
 
       const viewerKey = base64UrlDecode(grant.k);
       if (!viewerKey) {
@@ -1003,6 +1088,11 @@ export function useSwoopSession(
       // the element has counted a frame of this stream at least once.
       let counted = false;
       let rvfcWarned = false;
+      // the video track is on the receiver, so its first picture is awaited.
+      let trackAttached = false;
+      // when the first picture's wait began, and when the machine was first heard sending; see `FIRST_PICTURE_MS`.
+      let waitStart: { at: number; hostFrames: number } | null = null;
+      let heard: { at: number; hostFrames: number } | null = null;
 
       receiver = new SwoopReceiver({
         video,
@@ -1064,7 +1154,7 @@ export function useSwoopSession(
         codec: readCodecChoice(siteId, machineId),
         send: (message) => signaling?.send(message),
         refreshToken: () => signaling?.refresh() ?? Promise.resolve(),
-        leaseToken: () => mintViewerToken(identity.fingerprint),
+        leaseToken: () => firstLease(identity.fingerprint),
         onNoPath: (value) => {
           if (!disposed) setNoPath(value);
         },
@@ -1075,6 +1165,7 @@ export function useSwoopSession(
           // stream with no frames in it.
           if (rtpReceiver.track.kind !== 'video') return;
           detector.reset();
+          trackAttached = true;
           // `attachTrack` reads exactly these two fields off the track event,
           // and the peer has already split them apart for us.
           receiver?.attachTrack({
@@ -1179,6 +1270,7 @@ export function useSwoopSession(
         },
       });
 
+      if (!automatic && !grant.leaseJwt) prefetchLease(identity.fingerprint);
       await signaling.connect();
       if (disposed) return;
       await peer.start();
@@ -1230,9 +1322,10 @@ export function useSwoopSession(
       for (const feature of SWOOP_FEATURES) detachers.push(feature.attach(live));
       setSession(live);
 
-      // whether anything could be seen at all: a picture up, its link up, the tab in front.
-      const watchable = (): boolean =>
-        connected && peer?.linkUp() === true && document.visibilityState === 'visible';
+      // whether a picture could reach the screen: its link up, the tab in front.
+      const visibleLink = (): boolean => peer?.linkUp() === true && document.visibilityState === 'visible';
+      // whether anything could be seen at all: a picture up, and a picture could reach the screen.
+      const watchable = (): boolean => connected && visibleLink();
 
       // what the element can show: playing a frame in a box on screen. 2 is
       // HAVE_CURRENT_DATA, a frame in hand.
@@ -1284,13 +1377,17 @@ export function useSwoopSession(
         stallReconnectsRef.current.filter((when) => at - when < STALL_RECOVERY_WINDOW_MS);
 
       // a new session, and so a new decoder: the transient end the reconnect
-      // ladder answers. past the cap the session stays up instead, frozen,
-      // and the operator's reconnect is the way on.
+      // ladder answers. past the cap the operator's reconnect is the way on:
+      // a frozen picture's session stays up, and one with no picture fails.
       const replacePicture = () => {
         const at = Date.now();
         const recent = recentReconnects(at);
         if (recent.length >= STALL_RECOVERY_CAP) {
           stallReconnectsRef.current = recent;
+          if (!connected) {
+            fail(NO_FIRST_PICTURE, false);
+            return;
+          }
           frozen = true;
           setStall({ recovery: 'frozen' });
           return;
@@ -1353,9 +1450,15 @@ export function useSwoopSession(
       ) => {
         if (stallEpisode) return;
         stallEpisode = true;
+        const firstPicture = !connected;
         const [before, after] = await Promise.all([suspectStats, receiver?.inboundStats() ?? null]);
         suspectStats = null;
         if (disposed) return;
+        // the first picture showed while the counters were read: there is nothing to recover
+        if (firstPicture && connected) {
+          stallEpisode = false;
+          return;
+        }
 
         const kind = classifyStall(before, after);
         // chrome has no software fallback for h.265, so a dead hevc decoder
@@ -1364,8 +1467,10 @@ export function useSwoopSession(
         const hevc = after?.codecMimeType?.toLowerCase() === 'video/h265' || diagnostics.codec === 'hevc';
         if (kind === 'decode' && hevc) writeCodecChoice(siteId, machineId, 'h264');
 
+        // before the first picture there is no playing element to reload, and a
+        // reload would abort the play the first picture waits on
         const action: StallAction =
-          kind === 'render'
+          kind === 'render' && !firstPicture
             ? 'reattach'
             : recentReconnects(Date.now()).length < STALL_RECOVERY_CAP
               ? 'reconnect'
@@ -1422,10 +1527,38 @@ export function useSwoopSession(
         }
       };
 
+      /**
+       * the first picture's watchdog: the link can be up and the machine
+       * sending while the element never plays. it judges only while the track
+       * is on the receiver, the link is up and the tab is in front, where a
+       * picture could show, and starts again when that comes back.
+       */
+      const watchFirstPicture = (diagnostics: SwoopReceiverDiagnostics) => {
+        if (!trackAttached || !visibleLink()) {
+          waitStart = null;
+          heard = null;
+          return;
+        }
+        const at = performance.now();
+        const hostFrames = diagnostics.metaRecords;
+        const began = waitStart === null;
+        waitStart ??= { at, hostFrames };
+        const sending = heard === null && hostFrames > 0;
+        if (sending) heard = { at, hostFrames };
+        // the receiver's counters where the clock that judges it started
+        if (began || sending) suspectStats = receiver?.inboundStats() ?? null;
+        const from = heard ?? waitStart;
+        if (at - from.at < (heard ? FIRST_PICTURE_MS : FIRST_PICTURE_SILENT_MS)) return;
+        void declareStall({ windowMs: at - from.at, hostFrames: hostFrames - from.hostFrames }, diagnostics);
+      };
+
       statsTimer = setInterval(() => {
         if (disposed) return;
         const diagnostics = receiver?.diagnostics() ?? null;
-        if (diagnostics) watchPicture(diagnostics);
+        if (diagnostics) {
+          if (connected) watchPicture(diagnostics);
+          else watchFirstPicture(diagnostics);
+        }
         setStats((prev) => ({
           ...prev,
           presenter: presenter?.stats() ?? prev.presenter,

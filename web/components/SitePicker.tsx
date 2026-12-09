@@ -9,7 +9,7 @@ import { useSiteMachineCounts } from '@/hooks/useSiteMachineCounts';
 import { cn } from '@/lib/utils';
 
 /**
- * a site field: the header switcher's list, with its filter past ten sites and
+ * a site field: the header switcher's list, with its filter past five sites and
  * each site's machine count, behind a trigger that looks like a select.
  * owlette swoop's picker and the admin pages pick their site with it.
  * `className` sizes the trigger. without `aria-labelledby` it is named "site"
@@ -23,6 +23,7 @@ export function SitePicker({
   disabled,
   placeholder = 'select site',
   className,
+  align = 'start',
   id,
   'aria-labelledby': labelledBy,
   'data-testid': testId,
@@ -33,6 +34,8 @@ export function SitePicker({
   disabled?: boolean;
   placeholder?: string;
   className?: string;
+  /** where the list hangs from the trigger: `center` under one centred in its bar */
+  align?: 'start' | 'center';
   id?: string;
   'aria-labelledby'?: string;
   'data-testid'?: string;
@@ -76,7 +79,7 @@ export function SitePicker({
       </PopoverTrigger>
       <PopoverContent
         id={listId}
-        align="start"
+        align={align}
         aria-label="sites"
         className={cn(MENU_SURFACE, 'w-64 min-w-(--radix-popover-trigger-width) max-w-[calc(100vw-2rem)] p-0')}
         {...siteFilterHostProps}

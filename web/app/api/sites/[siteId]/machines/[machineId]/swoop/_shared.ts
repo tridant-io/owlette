@@ -16,6 +16,7 @@ import {
   type SwoopAccessInput,
   type SwoopDecision,
   type SwoopIntent,
+  type SwoopSiteSettings,
 } from '@/lib/swoop/policy.server';
 
 export interface SwoopRouteParams {
@@ -86,6 +87,8 @@ export async function swoopGate(args: {
   ctx: SiteHandlerContext;
   machineId: string;
   intent: SwoopIntent;
+  /** the site's swoop settings, when the route has already asked for them. */
+  settings?: Promise<SwoopSiteSettings>;
 }): Promise<SwoopGate> {
   return {
     actor: args.ctx.actor,
@@ -93,7 +96,7 @@ export async function swoopGate(args: {
     machineId: args.machineId,
     intent: args.intent,
     viaApiKey: args.ctx.auth.keyContext !== null,
-    settings: await loadSwoopSettings(args.ctx.siteId),
+    settings: await (args.settings ?? loadSwoopSettings(args.ctx.siteId, args.ctx.plan)),
   };
 }
 

@@ -2,7 +2,8 @@
 
 /**
  * Unit tests for `web/lib/rateLimit.server.ts`: in-memory token bucket,
- * firestore sharded counter (including fail-open), the combined entry point,
+ * firestore sharded counter (including fail-open), the two-trip window counter
+ * swoop's capabilities take, the combined entry point,
  * and the `{ ok: false, reason: 'rate_limited', retryAfterSec }` envelope.
  *
  * Firestore is mocked at the `@/lib/firebase-admin` boundary — no emulator, so
@@ -13,7 +14,9 @@ import { Capability, hasCapability, type Actor } from '@/lib/capabilities';
 
 interface ShardDoc {
   count: number;
-  windowStart: number;
+  /** a transaction-counted shard carries this; a window shard carries `deleteAt`. */
+  windowStart?: number;
+  deleteAt?: { __ms: number };
 }
 
 // Absolute path → shard doc; reset in beforeEach.
@@ -23,6 +26,9 @@ const fakeObservationWrites: Array<{ path: string; data: Record<string, unknown>
 // Per-test fail-mode toggles.
 let failTransaction = false;
 let failGetAll = false;
+let failSet = false;
+/** when set, a blind write lands and a batch read answers only after it: firestore latency. */
+let latency: (() => Promise<void>) | null = null;
 
 // Lets tests assert transaction call counts.
 const transactionSpy = jest.fn();
@@ -38,8 +44,15 @@ function makeDocRef(path: string) {
         data: () => data,
       };
     }),
-    set: jest.fn(async (data: ShardDoc) => {
-      fakeStore.set(path, data);
+    set: jest.fn(async (data: Record<string, unknown>, options?: { merge?: boolean }) => {
+      if (latency) await latency();
+      if (failSet) throw new Error('mock firestore set failure');
+      const next: Record<string, unknown> = options?.merge ? { ...fakeStore.get(path) } : {};
+      for (const [field, value] of Object.entries(data)) {
+        const increment = (value as { __increment?: number } | null)?.__increment;
+        next[field] = increment === undefined ? value : ((next[field] as number | undefined) ?? 0) + increment;
+      }
+      fakeStore.set(path, next as unknown as ShardDoc);
     }),
     collection: (name: string) => makeCollectionRef(`${path}/${name}`),
   };
@@ -75,6 +88,11 @@ function makeCollectionRef(path: string) {
 
 const fakeDb = {
   collection: (name: string) => makeCollectionRef(name),
+  getAll: jest.fn(async (...refs: Array<{ __path: string }>) => {
+    if (latency) await latency();
+    if (failGetAll) throw new Error('mock firestore batch read failure');
+    return refs.map((ref) => ({ data: () => fakeStore.get(ref.__path) }));
+  }),
   runTransaction: jest.fn(
     async <T>(handler: (tx: unknown) => Promise<T>): Promise<T> => {
       transactionSpy();
@@ -96,7 +114,8 @@ jest.mock('@/lib/firebase-admin', () => ({
 }));
 
 jest.mock('firebase-admin/firestore', () => ({
-  FieldValue: { serverTimestamp: () => '__ts__' },
+  FieldValue: { serverTimestamp: () => '__ts__', increment: (by: number) => ({ __increment: by }) },
+  Timestamp: { fromMillis: (ms: number) => ({ __ms: ms }) },
 }));
 
 jest.mock('@/lib/logger', () => ({
@@ -105,11 +124,13 @@ jest.mock('@/lib/logger', () => ({
 }));
 
 // Import AFTER mocks so the module under test resolves them.
+import logger from '@/lib/logger';
 import {
   USER_LIMITS,
   SYSTEM_LIMITS,
   MACHINE_LIMITS,
   WINDOW_SEC,
+  WINDOW_COUNTED,
   SHARD_COUNT,
   bucketForActor,
   actorIdentifier,
@@ -118,6 +139,7 @@ import {
   rateLimitHeaders,
   checkInMemoryBurst,
   checkFirestoreLimit,
+  checkWindowLimit,
   checkRateLimit,
   pickShardIndex,
   __resetInMemoryBucketsForTests,
@@ -190,9 +212,13 @@ beforeEach(() => {
   fakeObservationWrites.length = 0;
   failTransaction = false;
   failGetAll = false;
+  failSet = false;
+  latency = null;
   delete process.env.RATE_LIMIT_OBSERVE_ONLY;
   transactionSpy.mockClear();
   fakeDb.runTransaction.mockClear();
+  fakeDb.getAll.mockClear();
+  (logger.error as jest.Mock).mockClear();
   __resetInMemoryBucketsForTests();
   jest.spyOn(Math, 'random').mockReturnValue(0); // deterministic shard 0
 });
@@ -488,6 +514,138 @@ describe('checkFirestoreLimit', () => {
     expect(result.reason).toBe('rate_limited');
     // No transaction should have been issued.
     expect(transactionSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("checkWindowLimit (swoop's capabilities, in two round trips)", () => {
+  // 20 s into a window that starts on the minute
+  const WINDOW_START_SEC = 30_000_000 * WINDOW_SEC;
+  const window = WINDOW_START_SEC / WINDOW_SEC;
+  const windowShardPath = (capability: Capability, id: string, subjectKey = 'user') =>
+    `sites/site-1/rate_limits/user/subjects/${rateLimitSubjectDocId(subjectKey)}/capabilities/${capability}/window_shards/${id}`;
+
+  beforeEach(() => {
+    jest.spyOn(Date, 'now').mockReturnValue((WINDOW_START_SEC + 20) * 1000);
+  });
+
+  it("counts swoop's two capabilities this way, and no other", () => {
+    expect([...WINDOW_COUNTED]).toEqual([Capability.MACHINE_REMOTE_CONTROL, Capability.MACHINE_REMOTE_VIEW]);
+  });
+
+  it('spends a swoop grant in one blind write and one batch read, with no transaction', async () => {
+    const result = await checkRateLimit(userActor, Capability.MACHINE_REMOTE_VIEW, 'site-1');
+
+    const limit = USER_LIMITS[Capability.MACHINE_REMOTE_VIEW].perMinute;
+    expect(result).toEqual({
+      ok: true,
+      limit,
+      remaining: limit - 1,
+      resetAtMs: (WINDOW_START_SEC + WINDOW_SEC) * 1000,
+      rateLimitReason: 'endpoint-rate',
+    });
+    expect(fakeDb.runTransaction).not.toHaveBeenCalled();
+    expect(fakeDb.getAll).toHaveBeenCalledTimes(1);
+    expect(fakeDb.getAll.mock.calls[0]).toHaveLength(SHARD_COUNT);
+    // a broken write or read fails open, so "allowed" alone proves nothing
+    expect(logger.error).not.toHaveBeenCalled();
+    expect([...fakeStore]).toEqual([
+      [
+        windowShardPath(Capability.MACHINE_REMOTE_VIEW, `${window}_0`, rateLimitSubjectKey(userActor)),
+        // a timestamp, an hour past the window's end: what the ttl policy deletes on
+        { count: 1, deleteAt: { __ms: (WINDOW_START_SEC + WINDOW_SEC + 3600) * 1000 } },
+      ],
+    ]);
+  });
+
+  it('still counts every other capability in a transaction', async () => {
+    await checkRateLimit(userActor, Capability.MACHINE_VIEW, 'site-1');
+
+    expect(fakeDb.runTransaction).toHaveBeenCalledTimes(1);
+    expect(fakeDb.getAll).not.toHaveBeenCalled();
+    expect([...fakeStore.keys()].some((key) => key.includes('/window_shards/'))).toBe(false);
+  });
+
+  it('admits exactly the limit in a window, whatever shards the calls land on, then refuses until it turns', async () => {
+    const limit = 3;
+    const spend = (shard: number) => {
+      jest.spyOn(Math, 'random').mockReturnValue(shard / SHARD_COUNT);
+      return checkWindowLimit('site-1', 'user', Capability.MACHINE_REMOTE_CONTROL, limit);
+    };
+
+    expect(await spend(0)).toMatchObject({ ok: true, remaining: 2 });
+    expect(await spend(7)).toMatchObject({ ok: true, remaining: 1 });
+    expect(await spend(0)).toMatchObject({ ok: true, remaining: 0 });
+    expect(await spend(3)).toEqual({
+      ok: false,
+      reason: 'rate_limited',
+      retryAfterSec: WINDOW_SEC - 20,
+      limit,
+      remaining: 0,
+      resetAtMs: (WINDOW_START_SEC + WINDOW_SEC) * 1000,
+      rateLimitReason: 'endpoint-rate',
+    });
+    expect(logger.error).not.toHaveBeenCalled();
+
+    // the next window starts from nothing, in documents of its own
+    jest.spyOn(Date, 'now').mockReturnValue((WINDOW_START_SEC + WINDOW_SEC) * 1000);
+    expect(await spend(0)).toMatchObject({
+      ok: true,
+      remaining: 2,
+      resetAtMs: (WINDOW_START_SEC + 2 * WINDOW_SEC) * 1000,
+    });
+    expect(fakeStore.get(windowShardPath(Capability.MACHINE_REMOTE_CONTROL, `${window}_0`))?.count).toBe(2);
+    expect(fakeStore.get(windowShardPath(Capability.MACHINE_REMOTE_CONTROL, `${window + 1}_0`))?.count).toBe(1);
+  });
+
+  it('never admits more than the limit when calls race, and counts the refused ones too', async () => {
+    const limit = 10;
+    const calls = 40;
+    // every write and read waits here until it is let through, in an order of the seed's choosing
+    const waiting: Array<() => void> = [];
+    latency = () => new Promise<void>((resolve) => waiting.push(resolve));
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+    const results: Array<ReturnType<typeof checkWindowLimit>> = [];
+    let seed = 7;
+    while (results.length < calls || waiting.length > 0) {
+      // a call arrives, then two of the round trips in flight land: any call's, in any order
+      if (results.length < calls) {
+        results.push(checkWindowLimit('site-1', 'user', Capability.MACHINE_REMOTE_CONTROL, limit));
+      }
+      for (let landed = 0; landed < 2 && waiting.length > 0; landed += 1) {
+        seed = (seed * 31 + 11) % 97;
+        waiting.splice(seed % waiting.length, 1)[0]();
+        await settle();
+      }
+    }
+
+    const admitted = (await Promise.all(results)).filter((result) => result.ok).length;
+    expect(admitted).toBeGreaterThan(0);
+    expect(admitted).toBeLessThanOrEqual(limit);
+    expect([...fakeStore.values()].reduce((sum, shard) => sum + shard.count, 0)).toBe(calls);
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['the increment', () => (failSet = true), 'increment'],
+    ['the sum', () => (failGetAll = true), 'sum'],
+  ])('fails open, and says so, when %s fails', async (_what, breakIt, step) => {
+    breakIt();
+    const result = await checkWindowLimit('site-1', 'user', Capability.MACHINE_REMOTE_VIEW, 20);
+
+    expect(result).toMatchObject({ ok: true, limit: 20, remaining: 20 });
+    expect(logger.error).toHaveBeenCalledWith(
+      '[rateLimit] firestore window count failed; failing open',
+      expect.objectContaining({ data: expect.objectContaining({ step }) }),
+    );
+  });
+
+  it('refuses at once on a limit of zero, with no write', async () => {
+    const result = await checkWindowLimit('site-1', 'user', Capability.MACHINE_REMOTE_VIEW, 0);
+
+    expect(result).toMatchObject({ ok: false, retryAfterSec: WINDOW_SEC, remaining: 0 });
+    expect(fakeStore.size).toBe(0);
+    expect(fakeDb.getAll).not.toHaveBeenCalled();
   });
 });
 

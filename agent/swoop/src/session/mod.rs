@@ -148,7 +148,10 @@
 //! (1920, 1080) -> (1920, 1080) hevc, 180 frames (1 irap, 3074722 bytes),
 //! 227 cpos, 28 cshape` — three seconds at 60 fps, **exactly one** IRAP
 //! (a second one means the startup rebuild came back), and a cursor stream
-//! that answers the pointer moves the test injects.
+//! that answers the pointer moves the test injects. An asleep display needs
+//! no waking first: the session wakes it, and while it runs an elevated
+//! `powercfg /requests` lists `owlette swoop session` under `DISPLAY` for the
+//! test binary, gone once it ends.
 //!
 //! On a Mac, run the same command with `CMAKE_POLICY_VERSION_MINIMUM=3.5` and
 //! `--no-default-features --features encode-videotoolbox,audio-opus`, from a
@@ -639,9 +642,11 @@ pub fn settles(moved_at: Option<Instant>, now: Instant) -> bool {
 }
 
 /// When the last frame was handed to the encoder, and whether the floor is due.
-#[derive(Debug)]
+/// One whose encoder was handed nothing yet is due at once: a new tier's first
+/// picture is the one already captured, and a still desktop brings no other.
+#[derive(Debug, Default)]
 pub struct FloorTimer {
-    last: Instant,
+    last: Option<Instant>,
     /// The screen's last three fresh frames, oldest first.
     recent: [Option<Instant>; 3],
     /// The end of the refinement window the last motion opened.
@@ -649,16 +654,14 @@ pub struct FloorTimer {
 }
 
 impl FloorTimer {
-    pub fn new(now: Instant) -> Self {
-        Self {
-            last: now,
-            recent: [None; 3],
-            refine_until: None,
-        }
+    pub fn fed(&mut self, now: Instant) {
+        self.last = Some(now);
     }
 
-    pub fn fed(&mut self, now: Instant) {
-        self.last = now;
+    /// Whether `interval` has passed since the encoder was last handed a frame.
+    fn waited(&self, now: Instant, interval: Duration) -> bool {
+        self.last
+            .is_none_or(|last| now.saturating_duration_since(last) >= interval)
     }
 
     /// A fresh frame from the screen, whether or not the rate gate passes it.
@@ -672,7 +675,7 @@ impl FloorTimer {
     }
 
     pub fn due(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.last) >= FLOOR_INTERVAL
+        self.waited(now, FLOOR_INTERVAL)
     }
 
     /// Whether a refining repeat is due: inside the window, once no fresh frame
@@ -684,7 +687,7 @@ impl FloorTimer {
         };
         now < until
             && now.saturating_duration_since(seen) >= QUIET_MIN.max(interval * 2)
-            && now.saturating_duration_since(self.last) >= interval
+            && self.waited(now, interval)
     }
 }
 
@@ -1227,8 +1230,8 @@ mod host {
         Governor, GovernorConfig, GovernorState, UplinkBudget, UplinkClaim,
     };
     use crate::transport::ice_policy::{
-        admit_remote, ifwatch::InterfaceWatcher, Admission, DropReason, IceAction, IceEvent,
-        IcePolicy, SystemResolver, DISCONNECTED_LIMIT,
+        admit_remote, ifwatch::InterfaceWatcher, needs_lookup, Admission, DropReason, IceAction,
+        IceEvent, IcePolicy, NoLookup, SystemResolver, DISCONNECTED_LIMIT,
     };
     use crate::transport::rtc::{PeerConfig, PeerEvent, PeerState, RtcPeer};
     use crate::transport::budget::PathProfile;
@@ -1476,8 +1479,22 @@ mod host {
             return (exit, ExitReason::Error);
         }
 
-        // Locally before the network: a box that cannot capture or encode
-        // should say so with 12 or 13 rather than after a room round trip.
+        // The room is dialled now, on a thread of its own, and its socket is
+        // taken only once capture is open: the handshake is a round trip to
+        // the room, about 110 ms on TEC-B4A, that used to start after the 290
+        // ms the outputs, the encoder probe and the duplication take. A viewer
+        // that offers into the socket before then is not lost: the room
+        // forwards it, and it waits in the socket for the session loop.
+        let room = first_dial_in_background(
+            bundle.signal_url.clone(),
+            bundle.site.clone(),
+            bundle.machine.clone(),
+            bundle.host_token.clone(),
+        );
+
+        // Locally before the room's answer is read: a box that cannot capture
+        // or encode should say so with 12 or 13 rather than with whatever the
+        // room said.
         #[cfg(all(windows, feature = "testhooks"))]
         let enumerated = match bundle.overrides.as_ref().and_then(|o| o.source.as_deref()) {
             Some(testpattern::SOURCE) => Ok(vec![testpattern::output()]),
@@ -1523,6 +1540,10 @@ mod host {
             ::log::error!("swoop: no encoder backend on this machine");
             return (Exit::NoEncoder, ExitReason::Error);
         }
+        ::log::info!(
+            "swoop: {displays} output(s) found and encoders probed in {} ms",
+            started.elapsed().as_millis()
+        );
 
         let stop = Arc::new(AtomicBool::new(false));
         let capture_drops = Arc::new(AtomicU64::new(0));
@@ -1553,9 +1574,10 @@ mod host {
 
         // The frame size, a rotated output's turned upright. This
         // is also the last thing that can produce exit 12 or 13, so `ready`
-        // goes out once it has arrived and **before** the room is dialled: a
-        // machine whose relay is down should still tell the service what it can
-        // do, and the failure it then reports is 14 and nothing else.
+        // goes out once it has arrived and **before** the dial's answer is
+        // read: a machine whose relay is down should still tell the service
+        // what it can do, and the failure it then reports is 14 and nothing
+        // else.
         let source = match worker_rx.recv_timeout(CAPTURE_OPEN_TIMEOUT) {
             Ok(FromWorker::Opened { width, height }) => (width, height),
             Ok(FromWorker::Failed(exit)) => {
@@ -1635,10 +1657,10 @@ mod host {
         // relay candidate, which the log says once here.
         let (turn_tx, turn_rx) = bounded::<TurnServer>(1);
         match turn_server_in(&bundle) {
-            Some((host, port, username, password)) => {
+            Some((urls, username, password)) => {
                 thread::Builder::new()
                     .name("swoop-turn".into())
-                    .spawn(move || turn_thread(&host, port, username, password, turn_tx))
+                    .spawn(move || turn_thread(&urls, username, password, turn_tx))
                     .ok();
             }
             None => ::log::info!(
@@ -1665,6 +1687,7 @@ mod host {
                 resolved_rx,
                 stun_rx,
                 turn_rx,
+                room,
             },
         );
 
@@ -1826,45 +1849,42 @@ mod host {
         resolved_rx: Receiver<FromResolver>,
         stun_rx: Receiver<SocketAddr>,
         turn_rx: Receiver<TurnServer>,
+        /// The first dial, started before capture; `None` when its thread
+        /// could not start, and the dial is then made here.
+        room: Option<Receiver<Result<RoomSocket, DialFailure>>>,
     }
 
     fn connect_and_serve(bundle: &Bundle, w: Wiring) -> (Exit, ExitReason) {
-        let handshake = match Handshake::new(bundle) {
-            Ok(handshake) => handshake,
-            Err(e) => {
+        let dialed = match w.room {
+            Some(dialing) => first_dial_answer(&dialing),
+            None => dial_room(&bundle.signal_url, &bundle.site, &bundle.machine, bundle.host_token.expose()),
+        };
+        let socket = match dialed {
+            Ok(socket) => socket,
+            Err(DialFailure::Lost) => {
+                ::log::error!("swoop: the dial thread ended without an answer");
+                failure::note("signaling", format_args!("the dial thread ended without an answer (it panicked)"));
+                return (Exit::SignalingUnreachable, ExitReason::Error);
+            }
+            Err(DialFailure::BadUrl(e)) => {
                 // The bundle parsed; its `signalUrl` is simply not this room's.
                 // There is nothing to dial, which is what 14 means.
                 ::log::error!("swoop: cannot dial the room: {e}");
                 failure::note("signaling", format_args!("cannot dial the room: {e}"));
                 return (Exit::SignalingUnreachable, ExitReason::Error);
             }
-        };
-
-        let policy = RetryPolicy::default();
-        let mut attempt = 0u32;
-        let socket = loop {
-            if attempt > 0 {
-                thread::sleep(policy.delay(attempt, rand::random::<f64>()));
+            Err(DialFailure::Refused(signal)) => {
+                // The distinction is the point: only the three auth words
+                // buy a re-mint, and the streamer holds no credential to
+                // re-mint with — so it names the reason and exits, and the
+                // agent respawns it with a fresh bundle.
+                ::log::error!("swoop: the room refused this bundle ({signal})");
+                failure::note("signaling", format_args!("the room refused this bundle ({signal})"));
+                return (RetryPolicy::default().exit(), ExitReason::Error);
             }
-            match RoomSocket::dial(&handshake) {
-                Ok(socket) => break socket,
-                Err(e) => {
-                    // The distinction is the point: only the three auth words
-                    // buy a re-mint, and the streamer holds no credential to
-                    // re-mint with — so it names the reason and exits, and the
-                    // agent respawns it with a fresh bundle.
-                    if let Reaction::Remint(signal) = e.reaction() {
-                        ::log::error!("swoop: the room refused this bundle ({signal})");
-                        failure::note("signaling", format_args!("the room refused this bundle ({signal})"));
-                        return (policy.exit(), ExitReason::Error);
-                    }
-                    attempt += 1;
-                    ::log::warn!("swoop: dial attempt {attempt} failed ({e})");
-                    if policy.exhausted(attempt) {
-                        failure::note("signaling", format_args!("{attempt} dial attempts failed, the last with {e}"));
-                        return (policy.exit(), ExitReason::Error);
-                    }
-                }
+            Err(DialFailure::Exhausted { attempts, last }) => {
+                failure::note("signaling", format_args!("{attempts} dial attempts failed, the last with {last}"));
+                return (RetryPolicy::default().exit(), ExitReason::Error);
             }
         };
 
@@ -2139,9 +2159,10 @@ mod host {
         /// §7.5's ICE decisions, per peer: a promotion attempt belongs to one
         /// ICE agent and a new peer gets a new one.
         ice: IcePolicy,
-        /// The selected pair is relayed, on either end. Status says `relay`
-        /// while any viewer is, and the governor caps that viewer's rate.
-        relayed: bool,
+        /// The selected pair is relayed, on either end; `None` until ICE has
+        /// selected one. Status says `relay` while any viewer is, and the
+        /// governor caps that viewer's rate.
+        relayed: Option<bool>,
         /// Per track. One shared sequencer would mark another viewer's delta as
         /// a recovery point the moment this one's pacer refused a frame.
         sequencer: FrameSequencer,
@@ -2150,6 +2171,12 @@ mod host {
         last_size: Option<(u16, u16)>,
         /// `peer.stats().frames_written` at the last `status`.
         frames_at_status: u64,
+        /// `peer.stats().datagrams_received` at the last `status`.
+        received_at_status: u64,
+        /// The highest sequence number the viewer's receiver reports named at
+        /// the last `status`: its advance, not its value, says whether media
+        /// still lands, since the sequence starts at a random number.
+        reported_seq_at_status: Option<u64>,
         feedback: FeedbackWatch,
     }
 
@@ -2166,10 +2193,12 @@ mod host {
                 lease: FirstLease::default(),
                 governor: Governor::new(GovernorConfig::new(auto_bps)),
                 ice: IcePolicy::new(),
-                relayed: false,
+                relayed: None,
                 sequencer: FrameSequencer::new(),
                 last_size: None,
                 frames_at_status: 0,
+                received_at_status: 0,
+                reported_seq_at_status: None,
                 feedback: FeedbackWatch::new(Instant::now()),
             }
         }
@@ -2197,6 +2226,9 @@ mod host {
         keyframes_forced: u64,
         /// PLI and FIR, from every viewer.
         keyframes_requested: u64,
+        /// `idr` on `swoop-control`: a page that saw a gap, apart from the
+        /// browser's own PLI and FIR.
+        keyframes_asked_by_page: u64,
         /// Deltas a viewer's send pacer refused.
         pacer_refusals: u64,
         /// The longest turn of the session loop, and the longest stdout write
@@ -2212,6 +2244,7 @@ mod host {
                 since: now,
                 keyframes_forced: 0,
                 keyframes_requested: 0,
+                keyframes_asked_by_page: 0,
                 pacer_refusals: 0,
                 longest_turn: Duration::ZERO,
                 longest_emit: Duration::ZERO,
@@ -3113,17 +3146,24 @@ mod host {
             None
         }
 
-        /// One candidate the viewer trickled, handed to the resolver thread.
+        /// One candidate the viewer trickled.
         ///
-        /// Never admitted here: `admit_remote` resolves `.local` names through
-        /// the machine's resolver, which **blocks** for as long as that resolver
-        /// takes to give up, and this is the thread that turns the peer every
-        /// 2 ms. A full queue means the resolver is still inside a lookup; the
-        /// candidate is refused rather than queued behind it, which costs one
-        /// pair and never a turn.
+        /// An address is admitted here, at once. A `.local` name goes to the
+        /// resolver thread: `admit_remote` looks it up through the machine's
+        /// resolver, which **blocks** for as long as that resolver takes (on
+        /// Windows a second, found or not), and this is the thread that turns
+        /// the peer every 2 ms. Only names queue there, so a viewer's
+        /// server-reflexive and relay candidates never wait out a lookup. A
+        /// full queue means the resolver is still inside one; the name is
+        /// refused rather than queued behind it, which costs one pair and
+        /// never a turn.
         fn admit_candidate(&mut self, viewer: String, candidate: String) {
             if !self.is_viewer(&viewer) {
                 return;
+            }
+            if !needs_lookup(&candidate) {
+                let admitted = admitted(candidate.clone(), admit_remote(&candidate, &NoLookup));
+                return self.add_admitted(&viewer, admitted);
             }
             if self
                 .resolver_tx
@@ -3145,22 +3185,26 @@ mod host {
                 let Ok(answer) = self.resolved_rx.try_recv() else {
                     return;
                 };
-                if !self.is_viewer(&answer.viewer) {
-                    continue;
+                if self.is_viewer(&answer.viewer) {
+                    self.add_admitted(&answer.viewer, answer.admitted);
                 }
-                // The reason and never the attribute: a candidate's address has
-                // no business in a log line.
-                let candidate = match answer.admitted {
-                    Ok(candidate) => candidate,
-                    Err(reason) => {
-                        ::log::debug!("swoop: remote candidate refused ({reason:?})");
-                        continue;
-                    }
-                };
-                if let Some(peer) = self.viewer_mut(&answer.viewer).and_then(|v| v.peer.as_mut()) {
-                    if let Err(e) = peer.add_remote_candidate(&candidate) {
-                        ::log::warn!("swoop: bad remote candidate: {e}");
-                    }
+            }
+        }
+
+        /// One admitted candidate to the viewer's ICE agent. The reason and
+        /// never the attribute when it is refused: a candidate's address has
+        /// no business in a log line.
+        fn add_admitted(&mut self, viewer: &str, admitted: Result<String, DropReason>) {
+            let candidate = match admitted {
+                Ok(candidate) => candidate,
+                Err(reason) => {
+                    ::log::debug!("swoop: remote candidate refused ({reason:?})");
+                    return;
+                }
+            };
+            if let Some(peer) = self.viewer_mut(viewer).and_then(|v| v.peer.as_mut()) {
+                if let Err(e) = peer.add_remote_candidate(&candidate) {
+                    ::log::warn!("swoop: bad remote candidate: {e}");
                 }
             }
         }
@@ -3232,14 +3276,17 @@ mod host {
             let codec = v.codec;
             let down_for = v.ice.down_for(now);
             let action = v.ice.observe(now, event);
-            if let IceEvent::Connected { relayed } | IceEvent::PairChanged { relayed } = event {
-                if v.relayed != relayed {
+            let pair_known = v.peer.as_ref().is_some_and(|peer| peer.pair_kinds().is_some());
+            if let Some(relayed) = path_to_report(event, pair_known) {
+                // the first path is said too, direct or not: a log that names
+                // only relayed ones reads as a fleet that mostly relays
+                if v.relayed != Some(relayed) {
                     ::log::info!(
                         "swoop: viewer {viewer} media path is {}",
                         if relayed { "relay" } else { "direct" }
                     );
                 }
-                v.relayed = relayed;
+                v.relayed = Some(relayed);
                 v.governor.set_path_profile(PathProfile::from_relayed(relayed));
             }
             match (event, down_for) {
@@ -3527,6 +3574,9 @@ mod host {
                 ),
                 // Never fires: BWE is off. Named so it is not a silent arm.
                 PeerEvent::BitrateEstimate(_) => {}
+                PeerEvent::FirstKeyframe { bytes, rtp_90k } => ::log::info!(
+                    "swoop: viewer {viewer}: first keyframe written, {bytes} bytes at rtp {rtp_90k}"
+                ),
             }
         }
 
@@ -3650,6 +3700,7 @@ mod host {
                 // and keeps asking, so a request the cooldown turned down is
                 // asked again on the next frame rather than lost.
                 ControlMessage::Idr => {
+                    self.window.keyframes_asked_by_page += 1;
                     if let Some(v) = self.viewer_mut(viewer) {
                         if let Some(peer) = v.peer.as_mut() {
                             peer.hold_for_irap();
@@ -4088,17 +4139,34 @@ mod host {
                 };
                 bitrate_kbps = bitrate_kbps.saturating_add((peer.sent_bps() / 1000) as u32);
                 target_kbps = target_kbps.saturating_add(v.governor.target_bps() / 1000);
-                let frames = peer.stats().frames_written;
-                let written = frames.saturating_sub(v.frames_at_status);
-                v.frames_at_status = frames;
+                let stats = peer.stats();
+                let written = stats.frames_written.saturating_sub(v.frames_at_status);
+                v.frames_at_status = stats.frames_written;
+                let received = stats.datagrams_received.saturating_sub(v.received_at_status);
+                v.received_at_status = stats.datagrams_received;
+                let reported_seq = stats.video_egress.receiver_max_seq;
+                let landed = reported_seq
+                    .zip(v.reported_seq_at_status)
+                    .map(|(seq, before)| seq.saturating_sub(before));
+                v.reported_seq_at_status = reported_seq;
                 fps = fps.max(per_second(written, elapsed));
                 if written == 0 {
                     v.feedback.idle(now);
                 } else if let Some(silence) = v.feedback.sending(now) {
+                    // what tells "not receiving" from "receiving and not
+                    // showing": the pair, whether anything still comes back
+                    // on it, and what the receiver reports say (A4D,
+                    // 2026-12-04: six minutes at 60 fps and a black page)
+                    let pair = peer
+                        .pair_kinds()
+                        .map_or_else(|| "none".to_owned(), |(ours, theirs)| format!("{ours}-{theirs}"));
+                    let landed = landed.map_or_else(|| "unknown".to_owned(), |n| n.to_string());
                     ::log::warn!(
-                        "swoop: viewer {}: frames going out, no picture feedback for {} s",
+                        "swoop: viewer {}: frames going out, no picture feedback for {} s; pair {pair}, in {} s {received} datagrams from the viewer and {landed} rtp packets its reports say arrived; {}",
                         v.id,
-                        silence.as_secs()
+                        silence.as_secs(),
+                        elapsed.as_secs(),
+                        stats.video_egress
                     );
                 }
             }
@@ -4133,7 +4201,7 @@ mod host {
                     let rung = v.governor.rung();
                     let window = std::mem::replace(&mut self.window, Window::new(now));
                     ::log::info!(
-                        "swoop: {fps} fps sent, {bitrate_kbps} kbps on the wire, target {target_kbps} kbps, rung {}fps/{}, {} cuts, {} gaps, governor {:?}; in {} s: {} keyframes forced, {} requested by viewers, {} pacer refusals, {} capture drops, longest turn {} ms, longest stdout write {} ms",
+                        "swoop: {fps} fps sent, {bitrate_kbps} kbps on the wire, target {target_kbps} kbps, rung {}fps/{}, {} cuts, {} gaps, governor {:?}; in {} s: {} keyframes forced, {} requested by viewers, {} asked by the page, {} pacer refusals, {} capture drops, longest turn {} ms, longest stdout write {} ms",
                         rung.fps,
                         rung.resolution.wire_name(),
                         stats.cuts,
@@ -4142,6 +4210,7 @@ mod host {
                         now.duration_since(window.since).as_secs(),
                         window.keyframes_forced,
                         window.keyframes_requested,
+                        window.keyframes_asked_by_page,
                         window.pacer_refusals,
                         self.capture_drops.swap(0, Ordering::Relaxed),
                         window.longest_turn.as_millis(),
@@ -4163,7 +4232,7 @@ mod host {
                 indicator: self.indicator,
                 bitrate_kbps,
                 fps,
-                path: if self.viewers.iter().any(|v| v.relayed) {
+                path: if self.viewers.iter().any(|v| v.relayed == Some(true)) {
                     MediaPath::Relay
                 } else {
                     MediaPath::Direct
@@ -4414,7 +4483,7 @@ mod host {
     }
 
     impl TierPass {
-        fn new(want: TierEncode, now: Instant) -> Self {
+        fn new(want: TierEncode) -> Self {
             Self {
                 want,
                 encoder: None,
@@ -4423,7 +4492,9 @@ mod host {
                 // A new tier's first frame is a recovery point or its viewers
                 // see nothing at all.
                 force_irap: true,
-                floor: FloorTimer::new(now),
+                // due at once: the picture already captured goes out on the
+                // next turn, not a floor interval after the viewer verified
+                floor: FloorTimer::default(),
                 gate: RateGate::default(),
             }
         }
@@ -4466,7 +4537,7 @@ mod host {
     /// Apply a new tier set to the running encoders, keeping every one whose
     /// codec, size and frame rate are unchanged. A tier the set does not name has lost its
     /// last viewer and its encoder closes here.
-    fn apply_tiers(tiers: &mut Vec<TierPass>, wanted: &[TierEncode], now: Instant) {
+    fn apply_tiers(tiers: &mut Vec<TierPass>, wanted: &[TierEncode]) {
         let mut next: Vec<TierPass> = Vec::with_capacity(wanted.len());
         for want in wanted {
             match tiers.iter().position(|tier| tier.want.codec == want.codec) {
@@ -4475,7 +4546,7 @@ mod host {
                     tier.retarget(*want);
                     next.push(tier);
                 }
-                None => next.push(TierPass::new(*want, now)),
+                None => next.push(TierPass::new(*want)),
             }
         }
         *tiers = next;
@@ -4566,7 +4637,7 @@ mod host {
         // — a pass that starts after a pause inherits the governors' current
         // word rather than the config's defaults.
         let mut tiers: Vec<TierPass> = Vec::new();
-        apply_tiers(&mut tiers, &ctx.wanted, Instant::now());
+        apply_tiers(&mut tiers, &ctx.wanted);
         // The last **captured** picture, for the floor. The surface behind it
         // belongs to the duplication, which reuses one texture and overwrites it
         // on the next frame that carries a picture — so the handle stays
@@ -4580,7 +4651,7 @@ mod host {
                 match ctx.rx.try_recv() {
                     Ok(ToCapture::Tiers(wanted)) => {
                         ctx.wanted = wanted;
-                        apply_tiers(&mut tiers, &ctx.wanted, Instant::now());
+                        apply_tiers(&mut tiers, &ctx.wanted);
                         share_among(&mut tiers);
                     }
                     Ok(ToCapture::Idr(codec)) => {
@@ -4970,20 +5041,25 @@ mod host {
     fn resolver_thread(rx: Receiver<ToResolver>, tx: Sender<FromResolver>) {
         let resolver = SystemResolver;
         while let Ok(work) = rx.recv() {
-            let admitted = match admit_remote(&work.candidate, &resolver) {
-                Admission::Accept => Ok(work.candidate),
-                // str0m parses a candidate into a `SocketAddr`, so the name has
-                // to be gone by the time it sees the attribute.
-                Admission::Resolved(rewritten) => Ok(rewritten),
-                Admission::Drop(reason) => Err(reason),
-            };
+            let admission = admit_remote(&work.candidate, &resolver);
             let answer = FromResolver {
                 viewer: work.viewer,
-                admitted,
+                admitted: admitted(work.candidate, admission),
             };
             if tx.send(answer).is_err() {
                 return;
             }
+        }
+    }
+
+    /// The attribute to hand the ICE agent, or why there is none.
+    fn admitted(candidate: String, admission: Admission) -> Result<String, DropReason> {
+        match admission {
+            Admission::Accept => Ok(candidate),
+            // str0m parses a candidate into a `SocketAddr`, so the name has
+            // to be gone by the time it sees the attribute.
+            Admission::Resolved(rewritten) => Ok(rewritten),
+            Admission::Drop(reason) => Err(reason),
         }
     }
 
@@ -4996,12 +5072,30 @@ mod host {
         }
     }
 
+    /// A relay's `turn:` URLs over UDP, as host and port, in the bundle's order.
+    type TurnUrls = Vec<(String, u16)>;
+
     /// The bundle's TURN server, resolved the same way, with the credentials
-    /// the bundle carried for it.
-    fn turn_thread(host: &str, port: u16, username: String, password: Secret, tx: Sender<TurnServer>) {
-        if let Some(addr) = resolve_server("turn", host, port, "relay") {
+    /// the bundle carried for it: every one of its URLs, in the bundle's
+    /// order, and port 53 on each of their IPs, for a peer to ask all at
+    /// once (`turn::Race`).
+    fn turn_thread(
+        urls: &[(String, u16)],
+        username: String,
+        password: Secret,
+        tx: Sender<TurnServer>,
+    ) {
+        let mut addrs: Vec<SocketAddr> = Vec::new();
+        for (host, port) in urls {
+            if let Some(addr) = resolve_server("turn", host, *port, "relay") {
+                if !addrs.contains(&addr) {
+                    addrs.push(addr);
+                }
+            }
+        }
+        if !addrs.is_empty() {
             let _ = tx.send(TurnServer {
-                addr,
+                addrs: turn::with_port_53(&addrs),
                 username,
                 password,
             });
@@ -5029,15 +5123,21 @@ mod host {
         }
     }
 
-    /// The first `turn:` server over UDP the bundle names with credentials:
-    /// its host and port to resolve, and the username and password. A relay
-    /// entry without credentials is no relay: the server would refuse it.
-    fn turn_server_in(bundle: &Bundle) -> Option<(String, u16, String, Secret)> {
+    /// The first server the bundle names with credentials and a `turn:` URL
+    /// over UDP: the host and port of each such URL it lists, to resolve,
+    /// and the username and password. A relay entry without credentials is
+    /// no relay: the server would refuse it.
+    fn turn_server_in(bundle: &Bundle) -> Option<(TurnUrls, String, Secret)> {
         bundle.ice_servers.iter().find_map(|server| {
             let username = server.username.as_ref()?;
             let password = server.credential.as_ref()?;
-            let (host, port) = server.urls.iter().find_map(|url| turn::server_host_port(url))?;
-            Some((host.to_owned(), port, username.clone(), password.clone()))
+            let urls: TurnUrls = server
+                .urls
+                .iter()
+                .filter_map(|url| turn::server_host_port(url))
+                .map(|(host, port)| (host.to_owned(), port))
+                .collect();
+            (!urls.is_empty()).then(|| (urls, username.clone(), password.clone()))
         })
     }
 
@@ -5148,6 +5248,79 @@ mod host {
         )
     }
 
+    /// Why a session's first dial gave up. Text only, and only a failure's
+    /// class: it is noted and logged by the session thread, which decides the
+    /// exit, and nothing of the bundle is in it.
+    #[derive(Debug)]
+    enum DialFailure {
+        /// The bundle's `signalUrl` is not this room's.
+        BadUrl(String),
+        /// One of the three auth words. A retry with the same token earns the
+        /// same answer.
+        Refused(String),
+        Exhausted { attempts: u32, last: String },
+        /// The dial thread ended without sending an answer: it panicked. Not
+        /// an attempt the room turned down, so it is not counted as one.
+        Lost,
+    }
+
+    /// What the first dial came to, waited for.
+    fn first_dial_answer(
+        dialing: &Receiver<Result<RoomSocket, DialFailure>>,
+    ) -> Result<RoomSocket, DialFailure> {
+        dialing.recv().unwrap_or(Err(DialFailure::Lost))
+    }
+
+    /// A new session's socket to its room, with the dial ladder. Blocking.
+    fn dial_room(signal_url: &str, site: &str, machine: &str, token: &str) -> Result<RoomSocket, DialFailure> {
+        let handshake = Handshake::with_token(signal_url, site, machine, token)
+            .map_err(|e| DialFailure::BadUrl(e.to_string()))?;
+        let policy = RetryPolicy::default();
+        let mut attempt = 0u32;
+        loop {
+            if attempt > 0 {
+                thread::sleep(policy.delay(attempt, rand::random::<f64>()));
+            }
+            match RoomSocket::dial(&handshake) {
+                Ok(socket) => return Ok(socket),
+                Err(e) => {
+                    if let Reaction::Remint(signal) = e.reaction() {
+                        return Err(DialFailure::Refused(signal.to_string()));
+                    }
+                    attempt += 1;
+                    ::log::warn!("swoop: dial attempt {attempt} failed ({e})");
+                    if policy.exhausted(attempt) {
+                        return Err(DialFailure::Exhausted { attempts: attempt, last: e.to_string() });
+                    }
+                }
+            }
+        }
+    }
+
+    /// [`dial_room`] on a thread of its own, started before capture opens.
+    /// `None` when the thread could not start.
+    fn first_dial_in_background(
+        signal_url: String,
+        site: String,
+        machine: String,
+        host_token: Secret,
+    ) -> Option<Receiver<Result<RoomSocket, DialFailure>>> {
+        let (tx, rx) = bounded(1);
+        thread::Builder::new()
+            .name("swoop-dial".into())
+            .spawn(move || {
+                let started = Instant::now();
+                let dialed = dial_room(&signal_url, &site, &machine, host_token.expose());
+                if dialed.is_ok() {
+                    ::log::info!("swoop: room dialed in {} ms", started.elapsed().as_millis());
+                }
+                // a session that ended before the room answered is not listening
+                let _ = tx.send(dialed);
+            })
+            .ok()?;
+        Some(rx)
+    }
+
     /// Dial the room on a thread of its own and hand back where the socket
     /// lands. The handshake was checked by the caller; the thread only waits.
     fn dial_in_background(
@@ -5205,11 +5378,39 @@ mod host {
         }
     }
 
+    /// The path an ICE edge says media is on, when it can say: only once the
+    /// peer has seen a datagram on the nominated pair. ICE connects before
+    /// DTLS sends one, so the first `Connected` carries a default, and the
+    /// `PairChanged` the first nominated datagram raises carries the path.
+    fn path_to_report(event: IceEvent, pair_known: bool) -> Option<bool> {
+        match event {
+            IceEvent::Connected { relayed } | IceEvent::PairChanged { relayed } if pair_known => {
+                Some(relayed)
+            }
+            _ => None,
+        }
+    }
+
     #[cfg(test)]
     mod tests {
         use std::sync::Mutex;
 
         use super::*;
+
+        /// ICE says it is connected before the first DTLS datagram has gone
+        /// out on the nominated pair, so the peer cannot yet say which pair it
+        /// is and its `relayed` is a default: every relay-forced session on
+        /// TEC-B4A (2026-12-06, 12 of 12) logged "media path is direct" 45 ms
+        /// before "media path is relay". Only a known pair is reported.
+        #[test]
+        fn a_path_is_reported_only_once_the_pair_is_known() {
+            assert_eq!(path_to_report(IceEvent::Connected { relayed: false }, false), None);
+            assert_eq!(path_to_report(IceEvent::Connected { relayed: true }, true), Some(true));
+            assert_eq!(path_to_report(IceEvent::PairChanged { relayed: true }, true), Some(true));
+            assert_eq!(path_to_report(IceEvent::PairChanged { relayed: false }, true), Some(false));
+            assert_eq!(path_to_report(IceEvent::Disconnected, true), None);
+            assert_eq!(path_to_report(IceEvent::Checking, true), None);
+        }
 
         const OFFER_WITH_CANDIDATES: &str = "v=0\r\n\
             a=candidate:1 1 udp 2122260223 192.168.1.44 51234 typ host generation 0\r\n\
@@ -5218,6 +5419,53 @@ mod host {
             a=candidate:4 1 udp 2122260223 abcd-1234.local 51236 typ host\r\n\
             a=candidate:5 1 tcp 1518280447 192.168.1.44 9 typ host tcptype active\r\n\
             a=candidate:6 1 udp 41885439 198.51.100.7 3478 typ relay raddr 203.0.113.9 rport 51234\r\n";
+
+        /// Cloudflare's list names the relay over UDP on 3478 and 443 (dev's
+        /// bundle, 2026-12-06), and a peer needs both: about one fresh flow in
+        /// three to either port went unanswered from TEC-A4D and TEC-B4A that
+        /// day, while others to the same address were answered.
+        #[test]
+        fn every_udp_relay_url_is_taken_in_the_bundles_order() {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("testdata/protocol/bundle/bundle-valid.json");
+            let mut line: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(path).expect("the vector reads"))
+                    .expect("json");
+            // the list as dev's sessions route returned it, credentials aside
+            line["iceServers"] = serde_json::json!([
+                { "urls": ["stun:stun.cloudflare.com:3478", "stun:stun.cloudflare.com:443"] },
+                {
+                    "urls": [
+                        "turn:turn.cloudflare.com:3478?transport=udp",
+                        "turn:turn.cloudflare.com:3478?transport=tcp",
+                        "turns:turn.cloudflare.com:5349?transport=tcp",
+                        "turn:turn.cloudflare.com:443?transport=udp",
+                        "turn:turn.cloudflare.com:80?transport=tcp",
+                        "turns:turn.cloudflare.com:443?transport=tcp"
+                    ],
+                    "username": "FAKE-TURN-USERNAME",
+                    "credential": "FAKE-TURN-CREDENTIAL"
+                }
+            ]);
+            let agent_version = line["agentVersion"].as_str().expect("version").to_owned();
+            let bundle = Bundle::parse(
+                &line.to_string(),
+                crate::bundle::BuildVersions {
+                    protocol_version: crate::bundle::SWOOP_PROTOCOL_VERSION,
+                    agent_version: &agent_version,
+                },
+            )
+            .unwrap_or_else(|_| panic!("the bundle parses"));
+            let (urls, username, _) = turn_server_in(&bundle).expect("a relay");
+            assert_eq!(
+                urls,
+                [
+                    ("turn.cloudflare.com".to_owned(), 3478),
+                    ("turn.cloudflare.com".to_owned(), 443)
+                ]
+            );
+            assert_eq!(username, "FAKE-TURN-USERNAME");
+        }
 
         #[test]
         fn an_offers_udp_host_candidates_come_first_then_srflx_and_nothing_else() {
@@ -5275,6 +5523,63 @@ mod host {
             ));
         }
 
+        /// The first dial ran on the session thread once capture had opened: a
+        /// round trip to the room in series with the 290 ms before it
+        /// (TEC-B4A, 2026-12-07).
+        #[test]
+        fn the_first_dial_never_waits_on_the_room() {
+            let room = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a silent room");
+            let url = format!(
+                "ws://{}/v1/room/site/machine",
+                room.local_addr().expect("its address")
+            );
+            let started = Instant::now();
+            let dialing = first_dial_in_background(
+                url,
+                "site".to_owned(),
+                "machine".to_owned(),
+                Secret::for_tests("token"),
+            )
+            .expect("the dial thread starts");
+            assert!(started.elapsed() < Duration::from_millis(100), "the caller waited");
+
+            let (held, _) = room.accept().expect("the dial reached the room");
+            assert!(
+                matches!(dialing.try_recv(), Err(TryRecvError::Empty)),
+                "still waiting on a room that says nothing"
+            );
+            // a room that hangs up on every dial is walked down the ladder, then
+            // reported. the listener stays: a connect to a closed port takes
+            // about 2 s to be refused on windows, and a freed port can be taken
+            // by a process that never answers.
+            let hanging_up = thread::spawn(move || {
+                for _ in 0..4 {
+                    drop(room.accept());
+                }
+            });
+            drop(held);
+            assert!(matches!(
+                dialing.recv_timeout(Duration::from_secs(10)),
+                Ok(Err(DialFailure::Exhausted { attempts: 5, .. }))
+            ));
+            hanging_up.join().expect("four more dials were hung up on");
+        }
+
+        #[test]
+        fn a_dial_thread_that_ended_without_an_answer_is_not_an_attempt() {
+            let (tx, dialing) = bounded::<Result<RoomSocket, DialFailure>>(1);
+            drop(tx);
+            assert!(matches!(first_dial_answer(&dialing), Err(DialFailure::Lost)));
+        }
+
+        #[test]
+        fn a_url_that_is_not_this_room_is_not_dialled() {
+            assert!(matches!(
+                dial_room("ws://127.0.0.1:9/v1/room/another/machine", "site", "machine", "token"),
+                Err(DialFailure::BadUrl(_))
+            ));
+        }
+
         #[test]
         fn a_frame_rate_move_rebuilds_the_encoder_and_a_bitrate_move_does_not() {
             let want = TierEncode {
@@ -5284,7 +5589,7 @@ mod host {
                 bitrate_bps: 20_000_000,
                 fps: 60,
             };
-            let mut tier = TierPass::new(want, Instant::now());
+            let mut tier = TierPass::new(want);
             tier.force_irap = false;
 
             tier.retarget(TierEncode {
@@ -5300,6 +5605,32 @@ mod host {
             });
             assert!(tier.force_irap, "a frame rate is a new encoder, opened at it");
             assert_eq!(tier.want.fps, 30);
+        }
+
+        /// A new tier is handed the picture already captured on the loop's very
+        /// next turn. A still desktop brings nothing fresh, and waiting out a
+        /// floor interval held every session's first frame back by half a
+        /// second (TEC-B4A, 2026-12-06: the viewer verified, then `encoding on
+        /// nvenc` 521 ms later).
+        #[test]
+        fn a_new_tier_takes_the_last_picture_on_its_first_turn() {
+            let want = TierEncode {
+                codec: Codec::H264,
+                width: 1920,
+                height: 1080,
+                bitrate_bps: 20_000_000,
+                fps: 60,
+            };
+            let now = Instant::now();
+            let mut tier = TierPass::new(want);
+            assert!(feeds(
+                &mut tier.floor,
+                &mut tier.gate,
+                false,
+                now,
+                frame_interval(want.fps),
+                true,
+            ));
         }
 
         /// One tier at the session's own defaults, for the hardware tests that
@@ -6643,13 +6974,12 @@ mod host {
                 fps: 60,
             };
             let told = |record: &Arc<Mutex<Vec<usize>>>| record.lock().expect("the record").clone();
-            let now = Instant::now();
             let mut tiers = Vec::new();
-            apply_tiers(&mut tiers, &[want(Codec::H264)], now);
+            apply_tiers(&mut tiers, &[want(Codec::H264)]);
             let h264 = Arc::new(Mutex::new(Vec::new()));
             tiers[0].encoder = Some(Box::new(Told(Arc::clone(&h264))));
 
-            apply_tiers(&mut tiers, &[want(Codec::H264), want(Codec::H265)], now);
+            apply_tiers(&mut tiers, &[want(Codec::H264), want(Codec::H265)]);
             share_among(&mut tiers);
             assert_eq!(told(&h264), vec![2]);
             // the new hevc tier has no encoder yet: it is skipped here and told
@@ -6662,7 +6992,7 @@ mod host {
             assert_eq!(told(&h264), vec![2, 2]);
             assert_eq!(told(&h265), vec![2]);
 
-            apply_tiers(&mut tiers, &[want(Codec::H264)], now);
+            apply_tiers(&mut tiers, &[want(Codec::H264)]);
             share_among(&mut tiers);
             assert_eq!(told(&h264), vec![2, 2, 1]);
             assert_eq!(told(&h265), vec![2], "a closed encoder is told nothing");
@@ -7007,7 +7337,8 @@ mod tests {
     #[test]
     fn the_floor_feeds_the_encoder_on_a_timeout_only_capture_loop() {
         let start = Instant::now();
-        let mut floor = FloorTimer::new(start);
+        let mut floor = FloorTimer::default();
+        floor.fed(start);
         let mut fed = 0;
         // Two and a half seconds of 8 ms acquires, none of which carried a
         // frame.
@@ -7048,7 +7379,8 @@ mod tests {
         refine: bool,
     ) -> (Vec<Duration>, Vec<Duration>) {
         let t0 = Instant::now();
-        let mut floor = FloorTimer::new(t0);
+        let mut floor = FloorTimer::default();
+        floor.fed(t0);
         let mut gate = RateGate::default();
         let mut ticks: Vec<Duration> = (0..=end.as_millis() as u64)
             .map(Duration::from_millis)

@@ -82,6 +82,7 @@ import {
   encodeControlMessage,
   extractSdpFingerprint,
   verifyHostFingerprintMac,
+  type SignalCandidate,
   type SignalingMessage,
   type SwoopChannel,
 } from './protocol';
@@ -322,6 +323,11 @@ export function candidateType(candidate: string): string | null {
   return typ >= 0 ? (fields[typ + 1] ?? null) : null;
 }
 
+/** whether an sdp candidate attribute names its address by mdns (`<uuid>.local`) instead of an ip. */
+function isMdnsCandidate(candidate: string): boolean {
+  return candidate.trim().split(/\s+/)[4]?.toLowerCase().endsWith('.local') ?? false;
+}
+
 /**
  * the first `a=ice-ufrag:` in an sdp, which is the credential half that has to
  * change for an ice restart to be a restart. bundled sessions repeat the same
@@ -417,7 +423,16 @@ export class SwoopPeer {
   /** this browser gathered a `typ relay` candidate: its own allocation worked. */
   private browserRelay = false;
   private closed = false;
+  /** the host's candidates, held until the answer they belong with is applied. */
   private pendingCandidates: RTCIceCandidateInit[] = [];
+  /** an answer is between its mac check and `setRemoteDescription`: a candidate added now is refused. */
+  private applyingAnswer = false;
+  /** this browser's candidates for the offer out, re-sent with it to a host that missed both. */
+  private localCandidates: SignalCandidate[] = [];
+  /** the offer out is still gathering: ended by the null candidate. */
+  private gathering = false;
+  /** a re-send is waiting on the end of gathering to send its `.local` names; see `resendCandidates`. */
+  private mdnsResendDue = false;
   private relayTimer: ReturnType<typeof setTimeout> | null = null;
   private linkTimer: ReturnType<typeof setTimeout> | null = null;
   /** runs from each offer until its answer is taken, while `signalingOpen` holds. */
@@ -548,9 +563,12 @@ export class SwoopPeer {
           // the host may have booted after we offered, and an offer sent into
           // an empty room was dropped by the relay. re-send the one we have —
           // unless its answer is already here and being applied, in which case
-          // a re-send only earns a second answer.
+          // a re-send only earns a second answer. the candidates went into
+          // the same empty room and the browser gathers them once, so they
+          // follow it: without them the host has nothing to check against.
           if (this.awaitingAnswer && this.offerSdp) {
             this.options.send({ type: 'offer', sdp: this.offerSdp });
+            this.resendCandidates();
             this.armAnswerTimer();
           }
           return;
@@ -595,7 +613,7 @@ export class SwoopPeer {
     const channel = this.channels.get('swoop-control');
     if (!channel) return;
     // a token the renewer just minted is presented as it is; with none given
-    // this mints one, which at connect is the grant's own.
+    // this asks `leaseToken`, which at connect is the page's first lease.
     const mint = this.options.leaseToken;
     const presented = token ?? (mint ? await mint() : null);
     if (presented === null || this.closed || channel.readyState !== 'open') return;
@@ -630,6 +648,12 @@ export class SwoopPeer {
     // a renegotiation is a send, so the token has to be good before it leaves.
     if (this.offerSdp !== null) await this.options.refreshToken?.();
     const offer = await this.pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
+    // a new offer is a new generation: the last one's candidates are not its,
+    // on either side, and applying it starts a gathering of its own.
+    this.localCandidates = [];
+    this.pendingCandidates = [];
+    this.gathering = true;
+    this.mdnsResendDue = false;
     await this.pc.setLocalDescription(offer);
     const sdp = offer.sdp ?? this.pc.localDescription?.sdp ?? '';
     this.offerSdp = sdp;
@@ -682,16 +706,49 @@ export class SwoopPeer {
     this.answerTimer = null;
   }
 
+  /**
+   * this offer's candidates again, behind the offer re-sent to a host that
+   * missed both. every ip goes first and the `.local` names last: the
+   * streamer looks names up one at a time on a single thread that blocks on
+   * each (`resolver_thread` in agent/swoop/src/session/mod.rs), and drops a
+   * candidate it already has only after that lookup, so a name sent twice is
+   * looked up twice and whatever is queued behind it waits. while this
+   * browser is still gathering, the names wait for the end of it, so nothing
+   * it gathers after this queues behind them either.
+   */
+  private resendCandidates(): void {
+    for (const message of this.localCandidates) {
+      if (!isMdnsCandidate(message.candidate)) this.options.send(message);
+    }
+    if (this.gathering) this.mdnsResendDue = true;
+    else this.resendMdnsCandidates();
+  }
+
+  private resendMdnsCandidates(): void {
+    this.mdnsResendDue = false;
+    for (const message of this.localCandidates) {
+      if (isMdnsCandidate(message.candidate)) this.options.send(message);
+    }
+  }
+
   private onLocalCandidate(candidate: RTCIceCandidate | null): void {
+    if (this.closed) return;
     // the null candidate is end-of-gathering; there is no wire form for it.
-    if (this.closed || !candidate || !candidate.candidate) return;
+    if (!candidate) {
+      this.gathering = false;
+      if (this.mdnsResendDue) this.resendMdnsCandidates();
+      return;
+    }
+    if (!candidate.candidate) return;
     if (candidateType(candidate.candidate) === 'relay') this.browserRelay = true;
-    this.options.send({
+    const message: SignalCandidate = {
       type: 'candidate',
       candidate: candidate.candidate,
       sdpMid: candidate.sdpMid ?? '0',
       sdpMLineIndex: candidate.sdpMLineIndex ?? 0,
-    });
+    };
+    this.localCandidates.push(message);
+    this.options.send(message);
   }
 
   private onRemoteTrack(event: RTCTrackEvent): void {
@@ -727,6 +784,11 @@ export class SwoopPeer {
     // browser refuses, and that refusal read as the connection failing
     // (b4a, 2026-09-24).
     this.awaitingAnswer = false;
+    // but its candidates are still held: one added before
+    // `setRemoteDescription` finds no remote description and the browser
+    // refuses it, and the host trickles its srflx and relay candidates
+    // milliseconds behind its answer, into exactly this window.
+    this.applyingAnswer = true;
     this.clearAnswerTimer();
 
     // an absent mac is a mismatch, not a lesser case.
@@ -758,9 +820,18 @@ export class SwoopPeer {
     this.answered = true;
     this.iceUfrag = ufrag;
 
+    // the held candidates are this answer's alone, so they are taken whole and
+    // nothing is left for a later one: one the browser refuses ends the drain
+    // and the rest go with it, and a restart offered mid-drain drops the rest,
+    // because its answer carries the host's new candidates inline. one landing
+    // mid-drain finds the answer applied and is added as it comes.
     const pending = this.pendingCandidates;
     this.pendingCandidates = [];
-    for (const candidate of pending) await this.pc.addIceCandidate(candidate);
+    this.applyingAnswer = false;
+    for (const candidate of pending) {
+      if (this.awaitingAnswer) break;
+      await this.pc.addIceCandidate(candidate);
+    }
 
     this.armRelayProbe();
     this.armNoPath();
@@ -799,11 +870,11 @@ export class SwoopPeer {
     // the host's own turn allocation announces itself here and nowhere else
     // before media flows — noted whether or not the candidate can be added yet.
     if (candidate.candidate && candidateType(candidate.candidate) === 'relay') this.hostRelay = true;
-    if (this.awaitingAnswer) {
+    if (this.awaitingAnswer || this.applyingAnswer) {
       // held for the answer this candidate belongs with, on the first
       // negotiation and on every restart after it: added against the previous
       // answer's credentials it would be attached to the generation being
-      // replaced.
+      // replaced, and added before that answer is applied it is refused.
       this.pendingCandidates.push(candidate);
       return;
     }

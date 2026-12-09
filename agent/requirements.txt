@@ -10,6 +10,13 @@ Pillow==13.0.0
 packaging==26.3  # >=24.0 required by the wheel that get-pip bootstraps
 setuptools==84.2.1  # >=78.1.1 fixes PackageIndex.download path traversal (CVE-2025-47273); >=84.1.0 the namespace_packages.txt path escape (GHSA-xmj3-9gf7-h52w)
 requests==2.34.2  # >=2.32.0/.4/2.33.0 CVE fixes; 2.34.0 also fixes greedy no_proxy matching
+# DIRECT dependency: shared_utils imports urllib3.connection and hands
+# socket_options to requests' pools (tcp keepalive on the kept api connection).
+# Under requests' range (>=1.26,<3) pip took whatever the tree allowed; 2.8.0 is
+# what all three 4.2.14 installers bundled. Move it with requests, once
+# HTTPConnection.default_socket_options and the pools' socket_options still hold
+# (test_shared_utils.py TestApiKeepalive runs against the installed pair).
+urllib3==2.8.0
 tzlocal==5.4.5  # Convert Windows registry tz names to IANA (e.g. "Pacific Standard Time" -> "America/Los_Angeles") for dashboard timezone display
 # DIRECT dependency (R5). Windows ships no IANA database, so zoneinfo.ZoneInfo
 # can only resolve "America/Los_Angeles" out of this package. It arrived

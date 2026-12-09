@@ -26,6 +26,10 @@ let siteDoc: { exists: boolean; data: () => unknown } = {
 };
 /** reads of `sites/{siteId}` itself, so the plan step can be held to the one read site access made. */
 let siteDocReads = 0;
+/** every document read, by path, in the order it was asked for. */
+const docReads: string[] = [];
+/** makes every document read fail, for a read that goes wrong after the answer is decided. */
+let readsShouldReject: Error | null = null;
 // `customers/{uid}` for the control-plane billing gate. Absent by default, which
 // `resolveBillingState()` reads as 'trialing' — the posture every other test here assumes.
 /**
@@ -72,6 +76,8 @@ function buildDoc(path: string): unknown {
   return {
     collection: (sub: string) => buildCollection(`${path}/${sub}`),
     get: () => {
+      docReads.push(path);
+      if (readsShouldReject) return Promise.reject(readsShouldReject);
       // resolve which doc this is
       if (path.startsWith('users/')) {
         return Promise.resolve(userDoc);
@@ -155,6 +161,8 @@ jest.mock('@/lib/rateLimit.server', () => ({
 }));
 
 let resolveAuthResult: { userId: string; keyContext: unknown } = { userId: 'uid_alice', keyContext: null };
+/** the uid the session cookie names before auth has answered; null for a key, a bearer token or no cookie. */
+let sessionHint: string | null = 'uid_alice';
 let resolveAuthThrows: { status: number; message: string; code?: string; details?: Record<string, unknown> } | null = null;
 
 jest.mock('@/lib/apiAuth.server', () => {
@@ -184,6 +192,7 @@ jest.mock('@/lib/apiAuth.server', () => {
       }
       return resolveAuthResult;
     }),
+    sessionUserIdHint: jest.fn(async () => sessionHint),
     requireScope: jest.fn(),
     // The wrapper emits the api-key audit event since task 1.6; a no-op here
     // because this suite asserts authorization, not audit fan-out.
@@ -231,9 +240,12 @@ const resolveAuthMock = resolveAuth as unknown as jest.Mock;
 const requireScopeMock = requireScope as unknown as jest.Mock;
 const assertUserHasSiteAccessMock = assertUserHasSiteAccess as unknown as jest.Mock;
 
-beforeEach(() => {
+function resetFixtures(): void {
   setCalls.length = 0;
   setShouldReject = null;
+  docReads.length = 0;
+  readsShouldReject = null;
+  sessionHint = 'uid_alice';
   warnSpy.mockClear();
   errorSpy.mockClear();
   resolveAuthMock.mockClear();
@@ -259,7 +271,9 @@ beforeEach(() => {
   customerDoc = { exists: false, data: () => undefined };
   requireScopeMock.mockReturnValue({ isLegacy: false });
   assertUserHasSiteAccessMock.mockResolvedValue({ siteId: 'site-a', siteData: {}, machineIds: null });
-});
+}
+
+beforeEach(resetFixtures);
 
 function makeRequest(url = 'http://localhost/api/sites/site-a/test', method = 'POST'): NextRequest {
   // NextRequest requires a fully-formed Request; the wrapper only inspects
@@ -310,6 +324,35 @@ describe('authorizedSiteHandler — happy path', () => {
     expect(ctx.siteId).toBe('site-a');
     expect(typeof ctx.correlationId).toBe('string');
     expect(ctx.correlationId).toMatch(/^[0-9a-f]{22}$/);
+  });
+
+  it('sends no Server-Timing and hands the handler no timing unless the route opts in', async () => {
+    const handler = makeSiteHandler(async () => NextResponse.json({ ok: true }));
+    const wrapped = authorizedSiteHandler({ capability: 'MACHINE_EXEC_COMMAND', siteIdParam: 'path' })(handler);
+
+    const res = await wrapped(makeRequest(), pathParamsFor('site-a'));
+
+    expect(res.headers.get('Server-Timing')).toBeNull();
+    expect(handler.mock.calls[0][1].timing).toBeUndefined();
+  });
+
+  it('times its own phases and the handler’s when the route opts in', async () => {
+    const handler = makeSiteHandler(async (_request, ctx) => {
+      await ctx.timing!.measure('work', Promise.resolve());
+      return NextResponse.json({ ok: true });
+    });
+    const wrapped = authorizedSiteHandler({
+      capability: 'MACHINE_EXEC_COMMAND',
+      siteIdParam: 'path',
+      serverTiming: true,
+    })(handler);
+
+    const res = await wrapped(makeRequest(), pathParamsFor('site-a'));
+
+    expect(res.status).toBe(200);
+    const names = (res.headers.get('Server-Timing') ?? '').split(', ').map((entry) => entry.split(';')[0]);
+    // MACHINE_EXEC_COMMAND is not plan-gated, so no plan is read
+    expect(names).toEqual(['auth', 'site', 'ratelimit', 'allowaudit', 'work', 'total']);
   });
 
   it('passes API-key identity into the capability rate-limit actor', async () => {
@@ -585,6 +628,59 @@ describe.each([
 
     expect(res.status).toBe(200);
     expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  // swoop's session route: a control ask from someone who may only watch is a watch
+  describe('a route that falls back to MACHINE_REMOTE_VIEW', () => {
+    async function callWithFallback() {
+      const handler = makeSiteHandler(async () => NextResponse.json({ ok: true }));
+      const wrapped = authorizedSiteHandler({
+        capability: 'MACHINE_REMOTE_CONTROL',
+        fallbackCapability: 'MACHINE_REMOTE_VIEW',
+        siteIdParam: 'path',
+      })(handler);
+      const res = await wrapped(makeRequest(), pathParamsFor('site-a'));
+      return { res, handler };
+    }
+
+    const allowRow = () =>
+      setCalls.find((c) => (c.payload as { outcome?: string }).outcome === 'allow')?.payload as
+        | { capability?: string; metadata?: Record<string, unknown> }
+        | undefined;
+
+    it('lets an admin held to view through under the watch capability, and the row says control was asked', async () => {
+      setMember('admin', { swoop: 'view' });
+      const { res, handler } = await callWithFallback();
+
+      expect(res.status).toBe(200);
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(denyReason()).toBeUndefined();
+      expect(allowRow()).toMatchObject({
+        capability: 'MACHINE_REMOTE_VIEW',
+        metadata: expect.objectContaining({ asked: 'MACHINE_REMOTE_CONTROL' }),
+      });
+    });
+
+    it('still refuses a member set to none, naming the capability asked for', async () => {
+      setMember('member', { swoop: 'none' });
+      const { res, handler } = await callWithFallback();
+
+      expect(res.status).toBe(403);
+      expect((await res.json()).code).toBe('capability_missing');
+      expect(handler).not.toHaveBeenCalled();
+      expect(denyReason()).toBe('capability_missing');
+      const deny = setCalls.find((c) => (c.payload as { outcome?: string }).outcome === 'deny');
+      expect((deny!.payload as { capability?: string }).capability).toBe('MACHINE_REMOTE_CONTROL');
+    });
+
+    it('positive control: runs someone who holds control under it, with nothing said of a fallback', async () => {
+      setMember('member', { swoop: 'control' });
+      const { res } = await callWithFallback();
+
+      expect(res.status).toBe(200);
+      expect(allowRow()?.capability).toBe('MACHINE_REMOTE_CONTROL');
+      expect(allowRow()?.metadata).not.toHaveProperty('asked');
+    });
   });
 });
 
@@ -1324,6 +1420,407 @@ describe('authorizedSiteHandler — plan lockout', () => {
 });
 
 // authorizedPlatformHandler
+
+describe('authorizedSiteHandler — a route that reads ahead', () => {
+  const ENV_KEYS = ['PLAN_ENFORCEMENT', 'TRIDANT_API_URL', 'TRIDANT_LICENSE_KEY'] as const;
+  const savedEnv: Partial<Record<(typeof ENV_KEYS)[number], string>> = {};
+  const SWOOP_PLAN = { ok: true, resolved: true, standing: 'active', inGoodStanding: true, ent: { 'owlette.swoop': '1' }, epoch: 1 };
+  const NO_SWOOP_PLAN = { ...SWOOP_PLAN, ent: { 'owlette.swoop': '0' } };
+
+  beforeEach(() => {
+    for (const key of ENV_KEYS) savedEnv[key] = process.env[key];
+    process.env.PLAN_ENFORCEMENT = 'on';
+    process.env.TRIDANT_API_URL = 'https://tridant.test';
+    process.env.TRIDANT_LICENSE_KEY = 'test-key';
+    mockGetSiteEntitlements.mockResolvedValue(SWOOP_PLAN);
+  });
+
+  afterEach(() => {
+    for (const key of ENV_KEYS) {
+      if (savedEnv[key] === undefined) delete process.env[key];
+      else process.env[key] = savedEnv[key];
+    }
+  });
+
+  const MACHINE_URL = 'http://localhost/api/sites/site-a/machines/m1/test';
+  const base = {
+    capability: 'MACHINE_REMOTE_VIEW',
+    siteIdParam: 'path',
+    targetKind: 'machine',
+    targetIdParam: 'machineId',
+  } as const;
+  const ACCESS_READS = ['sites/site-a', 'users/uid_alice', 'sites/site-a/members/uid_alice'];
+
+  /** lets everything already started run as far as it can. */
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+  /** auth that answers only when told. */
+  function holdAuth(): () => void {
+    let admit!: () => void;
+    const admitted = new Promise<void>((resolve) => (admit = resolve));
+    resolveAuthMock.mockImplementationOnce(async () => {
+      await admitted;
+      return resolveAuthResult;
+    });
+    return admit;
+  }
+
+  type Target = { userId: string; siteId: string; machineId: string | null; plan?: Promise<unknown>; capability: Promise<Capability | null> };
+
+  it('starts site access, the kill switch, the plan and the route’s reads while auth is pending, and writes or spends nothing', async () => {
+    const admit = holdAuth();
+    const reads = { doc: Promise.resolve('read ahead') };
+    const readAhead = jest.fn((_target: Target) => reads);
+    const handler = makeSiteHandler(async () => NextResponse.json({ ok: true }));
+    const wrapped = authorizedSiteHandler({ ...base, readAhead })(handler);
+
+    const answer = wrapped(makeRequest(MACHINE_URL), machineParamsFor('m1'));
+    await settle();
+
+    expect(docReads).toEqual(expect.arrayContaining(ACCESS_READS));
+    expect(securityConfigReadSpy).toHaveBeenCalledTimes(1);
+    expect(mockGetSiteEntitlements).toHaveBeenCalledWith('site-a');
+    expect(readAhead).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'uid_alice', siteId: 'site-a', machineId: 'm1' }),
+    );
+    expect(setCalls).toEqual([]);
+    expect(checkRateLimitSpy).not.toHaveBeenCalled();
+    expect(handler).not.toHaveBeenCalled();
+
+    admit();
+    expect((await answer).status).toBe(200);
+    // nothing is read twice, and the handler is given what was read ahead
+    expect(siteDocReads).toBe(1);
+    expect(securityConfigReadSpy).toHaveBeenCalledTimes(1);
+    expect(mockGetSiteEntitlements).toHaveBeenCalledTimes(1);
+    expect(readAhead).toHaveBeenCalledTimes(1);
+    expect(handler.mock.calls[0][1].ahead).toBe(reads);
+    expect(handler.mock.calls[0][1].plan).toMatchObject({ enforced: true });
+  });
+
+  it('positive control: a route that does not read ahead reads nothing until auth has answered', async () => {
+    const admit = holdAuth();
+    const handler = makeSiteHandler(async () => NextResponse.json({ ok: true }));
+    const wrapped = authorizedSiteHandler(base)(handler);
+
+    const answer = wrapped(makeRequest(MACHINE_URL), machineParamsFor('m1'));
+    await settle();
+
+    expect(docReads).toEqual([]);
+    expect(securityConfigReadSpy).not.toHaveBeenCalled();
+    expect(mockGetSiteEntitlements).not.toHaveBeenCalled();
+
+    admit();
+    expect((await answer).status).toBe(200);
+    expect(handler.mock.calls[0][1].ahead).toBeUndefined();
+  });
+
+  it('still awaits in its usual order, so the phases read as they did', async () => {
+    const handler = makeSiteHandler(async () => NextResponse.json({ ok: true }));
+    const wrapped = authorizedSiteHandler({ ...base, serverTiming: true, readAhead: () => ({}) })(handler);
+
+    const res = await wrapped(makeRequest(MACHINE_URL), machineParamsFor('m1'));
+
+    const names = (res.headers.get('Server-Timing') ?? '').split(', ').map((entry) => entry.split(';')[0]);
+    expect(names).toEqual(['auth', 'site', 'ratelimit', 'plan', 'allowaudit', 'total']);
+  });
+
+  describe('the capability it tells the route’s reads', () => {
+    const fallback = { ...base, capability: 'MACHINE_REMOTE_CONTROL', fallbackCapability: 'MACHINE_REMOTE_VIEW' } as const;
+
+    async function told(options: Parameters<typeof authorizedSiteHandler>[0]): Promise<Capability | null> {
+      let capability!: Promise<Capability | null>;
+      const handler = makeSiteHandler(async () => NextResponse.json({ ok: true }));
+      const wrapped = authorizedSiteHandler({
+        ...options,
+        readAhead: (target: Target) => {
+          capability = target.capability;
+          return {};
+        },
+      })(handler);
+      await wrapped(makeRequest(MACHINE_URL), machineParamsFor('m1'));
+      return capability;
+    }
+
+    it('is the one the request runs under', async () => {
+      expect(await told(fallback)).toBe('MACHINE_REMOTE_CONTROL');
+    });
+
+    it('is the fallback for a caller who holds only that', async () => {
+      setMember('admin', { swoop: 'view' });
+      expect(await told(fallback)).toBe('MACHINE_REMOTE_VIEW');
+    });
+
+    it('is null for a caller refused the capability', async () => {
+      setMember('member', { swoop: 'none' });
+      expect(await told(fallback)).toBeNull();
+    });
+
+    it('is null for a caller auth refuses', async () => {
+      resolveAuthThrows = { status: 401, message: 'no session' };
+      expect(await told(fallback)).toBeNull();
+    });
+
+    it('is not told before the capability step: it is still pending while auth is', async () => {
+      const admit = holdAuth();
+      let capability!: Promise<Capability | null>;
+      const handler = makeSiteHandler(async () => NextResponse.json({ ok: true }));
+      const wrapped = authorizedSiteHandler({
+        ...fallback,
+        readAhead: (target: Target) => {
+          capability = target.capability;
+          return {};
+        },
+      })(handler);
+
+      const answer = wrapped(makeRequest(MACHINE_URL), machineParamsFor('m1'));
+      await settle();
+      expect(await Promise.race([capability, Promise.resolve('pending')])).toBe('pending');
+
+      admit();
+      await answer;
+      expect(await capability).toBe('MACHINE_REMOTE_CONTROL');
+    });
+  });
+
+  describe('reads nothing ahead', () => {
+    async function pendingReads(request: NextRequest, params: { params: Promise<Record<string, string>> }) {
+      const admit = holdAuth();
+      const readAhead = jest.fn(() => ({}));
+      const handler = makeSiteHandler(async () => NextResponse.json({ ok: true }));
+      const wrapped = authorizedSiteHandler({ ...base, readAhead })(handler);
+
+      const answer = wrapped(request, params);
+      await settle();
+      const before = { reads: [...docReads], hooked: readAhead.mock.calls.length, config: securityConfigReadSpy.mock.calls.length };
+      admit();
+      return { before, res: await answer, handler };
+    }
+
+    it('without a session cookie to name the caller: an api key, a bearer token', async () => {
+      sessionHint = null;
+
+      const { before, res, handler } = await pendingReads(makeRequest(MACHINE_URL), machineParamsFor('m1'));
+
+      expect(before).toEqual({ reads: [], hooked: 0, config: 0 });
+      expect(res.status).toBe(200);
+      expect(handler.mock.calls[0][1].ahead).toBeUndefined();
+    });
+
+    it('for a site id that is not one, which still answers 400 after auth', async () => {
+      const { before, res } = await pendingReads(
+        makeRequest('http://localhost/api/sites/not.a.site/machines/m1/test'),
+        { params: Promise.resolve({ siteId: 'not.a.site', machineId: 'm1' }) },
+      );
+
+      expect(before).toEqual({ reads: [], hooked: 0, config: 0 });
+      expect(res.status).toBe(400);
+    });
+
+    it('for a machine id firestore cannot hold', async () => {
+      const { before, res } = await pendingReads(
+        makeRequest('http://localhost/api/sites/site-a/machines/__m__/test'),
+        machineParamsFor('__m__'),
+      );
+
+      expect(before).toEqual({ reads: [], hooked: 0, config: 0 });
+      expect(res.status).toBe(400);
+    });
+  });
+
+  it('drops what it read ahead when auth names someone else than the cookie', async () => {
+    sessionHint = 'uid_mallory';
+    let capability!: Promise<Capability | null>;
+    const handler = makeSiteHandler(async () => NextResponse.json({ ok: true }));
+    const wrapped = authorizedSiteHandler({
+      ...base,
+      readAhead: (target: Target) => {
+        capability = target.capability;
+        return { doc: Promise.resolve('read for mallory') };
+      },
+    })(handler);
+
+    const res = await wrapped(makeRequest(MACHINE_URL), machineParamsFor('m1'));
+
+    expect(res.status).toBe(200);
+    const ctx = handler.mock.calls[0][1];
+    expect(ctx.actor.userId).toBe('uid_alice');
+    expect(ctx.ahead).toBeUndefined();
+    expect(await capability).toBeNull();
+    // site access was read again, for the caller auth named
+    expect(docReads).toEqual(expect.arrayContaining(ACCESS_READS));
+  });
+
+  it('a rate-limited caller gets 429 with the plan lookup already made, and still nothing but the deny row', async () => {
+    rateLimitResult = { ok: false, reason: 'rate_limited', retryAfterSec: 30 };
+    const handler = makeSiteHandler(async () => NextResponse.json({ ok: true }));
+    const wrapped = authorizedSiteHandler({ ...base, readAhead: () => ({}) })(handler);
+
+    const res = await wrapped(makeRequest(MACHINE_URL), machineParamsFor('m1'));
+    await settle();
+
+    expect(res.status).toBe(429);
+    expect(mockGetSiteEntitlements).toHaveBeenCalledTimes(1);
+    expect(handler).not.toHaveBeenCalled();
+    expect(setCalls.map((call) => [call.payload.outcome, call.payload.denyReason])).toEqual([['deny', 'rate_limited']]);
+  });
+
+  it('resolves no plan for a caller the site does not admit', async () => {
+    memberDoc = { exists: false, data: () => undefined };
+    userDoc = { exists: true, data: () => ({ role: 'member', sites: [] }) };
+    const handler = makeSiteHandler(async () => NextResponse.json({ ok: true }));
+    const wrapped = authorizedSiteHandler({ ...base, readAhead: () => ({}) })(handler);
+
+    const res = await wrapped(makeRequest(MACHINE_URL), machineParamsFor('m1'));
+    await settle();
+
+    expect(res.status).toBe(404);
+    expect(mockGetSiteEntitlements).not.toHaveBeenCalled();
+  });
+
+  it('leaves no rejection unhandled when a refusal comes before a read that fails', async () => {
+    const unhandled = jest.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      resolveAuthThrows = { status: 401, message: 'no session' };
+      readsShouldReject = new Error('firestore down');
+      const handler = makeSiteHandler(async () => NextResponse.json({ ok: true }));
+      const wrapped = authorizedSiteHandler({
+        ...base,
+        readAhead: (target: Target) => ({
+          doomed: Promise.reject(new Error('read ahead failed')),
+          waiting: target.capability.then(() => Promise.reject(new Error('read after the capability failed'))),
+        }),
+      })(handler);
+
+      const res = await wrapped(makeRequest(MACHINE_URL), machineParamsFor('m1'));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(res.status).toBe(401);
+      expect(docReads).toEqual(expect.arrayContaining(ACCESS_READS));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+  });
+
+  /**
+   * every answer of the wrapper, with and without read-ahead: the status, the
+   * body, the headers, the audit rows and the rate-limit spends must be the same.
+   */
+  describe('answers exactly as a route that does not', () => {
+    type Arrange = () => { url?: string; params?: Record<string, string>; throws?: boolean } | void;
+    const scenarios: Array<[string, Arrange]> = [
+      ['allowed', () => undefined],
+      ['no session', () => void (resolveAuthThrows = { status: 401, message: 'Unauthorized: No valid session' })],
+      [
+        'a session that owes its second factor',
+        () => void (resolveAuthThrows = { status: 403, message: 'complete two-factor verification first', code: 'mfa_challenge_required' }),
+      ],
+      [
+        'a site id that is not one',
+        () => ({ url: 'http://localhost/api/sites/not.a.site/machines/m1/test', params: { siteId: 'not.a.site', machineId: 'm1' } }),
+      ],
+      [
+        'a machine id firestore cannot hold',
+        () => ({ url: 'http://localhost/api/sites/site-a/machines/__m__/test', params: { siteId: 'site-a', machineId: '__m__' } }),
+      ],
+      [
+        'a site the caller is not in',
+        () => {
+          memberDoc = { exists: false, data: () => undefined };
+          userDoc = { exists: true, data: () => ({ role: 'member', sites: [] }) };
+        },
+      ],
+      ['a site that does not exist', () => void (siteDoc = { exists: false, data: () => undefined })],
+      ['a deleted account', () => void (userDoc = { exists: true, data: () => ({ role: 'admin', deletedAt: 1 }) })],
+      ['a site access read that fails', () => void (readsShouldReject = new Error('firestore down'))],
+      [
+        'a superadmin with no member row',
+        () => {
+          memberDoc = { exists: false, data: () => undefined };
+          userDoc = { exists: true, data: () => ({ role: 'superadmin' }) };
+        },
+      ],
+      ['a machine outside the caller scope', () => setMember('member', { machineIds: ['m2'] })],
+      [
+        'an api key without the scope',
+        () =>
+          requireScopeMock.mockImplementation(() => {
+            throw new ApiAuthError(403, 'insufficient scope: requires write on machine:m1', {
+              code: 'scope_insufficient',
+              details: { resource: 'machine', id: 'm1', permission: 'write' },
+            });
+          }),
+      ],
+      ['a member set to none', () => setMember('member', { swoop: 'none' })],
+      [
+        'a rate-limited caller',
+        () =>
+          void (rateLimitResult = {
+            ok: false,
+            reason: 'rate_limited',
+            retryAfterSec: 30,
+            limit: 20,
+            remaining: 0,
+            resetAtMs: 0,
+            rateLimitReason: 'endpoint-rate',
+          }),
+      ],
+      ['a plan without swoop', () => void mockGetSiteEntitlements.mockResolvedValue(NO_SWOOP_PLAN)],
+      ['an allow audit that cannot be written', () => void (setShouldReject = new Error('firestore down'))],
+      ['a handler that throws', () => ({ throws: true })],
+      ['the rate limit kill switch off', () => void (configResult = { ...configResult, rate_limit_enforcement: false })],
+    ];
+
+    async function answerOf(arrange: Arrange, readsAhead: boolean) {
+      resetFixtures();
+      mockGetSiteEntitlements.mockResolvedValue(SWOOP_PLAN);
+      const { url = MACHINE_URL, params = { siteId: 'site-a', machineId: 'm1' }, throws = false } = arrange() ?? {};
+      const handler = makeSiteHandler(async () => {
+        if (throws) throw new Error('handler failed');
+        return NextResponse.json({ ok: true });
+      });
+      const wrapped = authorizedSiteHandler({
+        ...base,
+        ...(readsAhead ? { readAhead: () => ({ doc: Promise.resolve('read ahead') }) } : {}),
+      })(handler);
+
+      let res: Response | null = null;
+      let thrown: string | null = null;
+      try {
+        res = await wrapped(makeRequest(url), { params: Promise.resolve(params) });
+      } catch (err) {
+        thrown = String(err);
+      }
+      // deny and error rows are written without being awaited
+      await settle();
+      return {
+        status: res?.status ?? null,
+        thrown,
+        body: res ? (await res.text()).replace(/"requestId":"[^"]+"/, '"requestId":"<id>"') : null,
+        headers: res ? [...res.headers].filter(([name]) => name !== 'x-request-id') : null,
+        rows: setCalls.map(({ path, payload }) => ({ path, payload: { ...payload, correlationId: '<id>' } })),
+        spends: checkRateLimitSpy.mock.calls,
+        handled: handler.mock.calls.length,
+      };
+    }
+
+    it.each(scenarios)('%s', async (_name, arrange) => {
+      const plain = await answerOf(arrange, false);
+      const ahead = await answerOf(arrange, true);
+
+      expect(ahead).toEqual(plain);
+    });
+
+    it('positive control: the scenarios do refuse, each in its own way', async () => {
+      const statuses: Array<number | null> = [];
+      for (const [, arrange] of scenarios) statuses.push((await answerOf(arrange, true)).status);
+
+      expect(statuses).toEqual([200, 401, 403, 400, 400, 404, 404, 403, 503, 403, 404, 403, 403, 429, 402, 503, null, 200]);
+    });
+  });
+});
 
 describe('authorizedPlatformHandler', () => {
   beforeEach(() => {

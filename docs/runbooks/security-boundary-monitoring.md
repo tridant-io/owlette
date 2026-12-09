@@ -7,7 +7,7 @@ W8.2 adds the scaffolding required before wave 9.1 enforcement/prod work. The we
 - Security-boundary app metrics: Railway log drain parsing `[security-boundary-metric]`.
 - Sentry: error and warning metric events from `web/lib/securityBoundaryMetrics.server.ts`.
 - Railway: service CPU, memory, restart, deployment status.
-- Firestore: Cloud Monitoring QPS for `audit_log`, `rate_limits/*/shards`, `rate_limit_observations`, and `chat_conversations`.
+- Firestore: Cloud Monitoring QPS for `audit_log`, `rate_limits/*/shards`, `rate_limits/*/window_shards`, `rate_limit_observations`, and `chat_conversations`.
 - Synthetic probe: `node scripts/checks/security-boundary-probe.mjs` every 60s from outside Railway.
 
 ## Metrics
@@ -132,6 +132,10 @@ Triage:
 1. Break down by route and method.
 2. Check whether latency is Firestore audit writes, rate-limit shards, or the action core.
 3. For rate-limit shard pressure, inspect `sites/{siteId}/rate_limits/*/subjects/*/capabilities/*/shards`.
+   Swoop's two capabilities (`MACHINE_REMOTE_CONTROL`, `MACHINE_REMOTE_VIEW`) count in `window_shards`
+   beside it, one set of documents per minute (`{minute}_{shard}`), deleted an hour or more later by the ttl policy on
+   `deleteAt`. `[rateLimit] firestore window count failed; failing open` in the logs means that counter
+   is not limiting.
 4. For audit pressure, check `audit_log` write QPS and Firestore latency.
 
 Escalate if latency coincides with 5xx or audit write failures.

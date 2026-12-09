@@ -162,6 +162,8 @@ impl CandidateKind {
 /// thing built from it is the rewritten form in [`Admission::Resolved`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ParsedCandidate<'a> {
+    /// The ICE component: 1 is RTP, and with rtcp-mux the only one there is.
+    pub component: u16,
     /// `udp`, `tcp`, `ssltcp`, lowercased by the sender or not.
     pub transport: &'a str,
     /// The connection address, which is an IP literal or an mDNS name.
@@ -196,7 +198,7 @@ pub fn parse_candidate(sdp: &str) -> Option<ParsedCandidate<'_>> {
     let mut fields = body.split_ascii_whitespace();
 
     let _foundation = fields.next()?;
-    let _component = fields.next()?;
+    let component = fields.next()?.parse().ok()?;
     let transport = fields.next()?;
     let _priority = fields.next()?;
     let address = fields.next()?;
@@ -207,6 +209,7 @@ pub fn parse_candidate(sdp: &str) -> Option<ParsedCandidate<'_>> {
     let kind = CandidateKind::parse(fields.next()?)?;
 
     Some(ParsedCandidate {
+        component,
         transport,
         address,
         port,
@@ -225,6 +228,11 @@ pub enum DropReason {
     /// A `.local` name the resolver could not answer — mDNS does not cross
     /// subnets and plenty of switches suppress multicast.
     UnresolvedMdns,
+    /// A component other than RTP's. str0m is rtcp-mux only and refuses it
+    /// anyway; refused here, its number reaches the log, which str0m's own
+    /// refusal never said (TEC-B4A, 2026-12-06: eight refused host
+    /// candidates from a headless Chromium, the number unknown).
+    NotRtp(u16),
 }
 
 /// What to do with one candidate the viewer trickled.
@@ -274,6 +282,23 @@ impl MdnsResolver for SystemResolver {
     }
 }
 
+/// A resolver that never looks anything up, for the session thread, which
+/// must not block: it admits addresses, and [`needs_lookup`] keeps names away.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoLookup;
+
+impl MdnsResolver for NoLookup {
+    fn resolve(&self, _name: &str) -> Option<IpAddr> {
+        None
+    }
+}
+
+/// Whether admitting this candidate needs the system resolver: only a
+/// `.local` name does. Everything else is decided without a lookup.
+pub fn needs_lookup(sdp: &str) -> bool {
+    parse_candidate(sdp).is_some_and(|parsed| parsed.is_mdns())
+}
+
 /// Whether the host may gather a local candidate on this transport.
 pub fn gathers_local_transport(transport: &str) -> bool {
     transport.eq_ignore_ascii_case(LOCAL_TRANSPORT)
@@ -286,6 +311,9 @@ pub fn admit_remote<R: MdnsResolver + ?Sized>(sdp: &str, resolver: &R) -> Admiss
     };
     if !parsed.is_udp() {
         return Admission::Drop(DropReason::Tcp);
+    }
+    if parsed.component != 1 {
+        return Admission::Drop(DropReason::NotRtp(parsed.component));
     }
     if !parsed.is_mdns() {
         return Admission::Accept;
@@ -854,6 +882,44 @@ mod tests {
             assert_eq!(parsed.kind, kind);
             assert_eq!(parsed.kind.is_relayed(), kind == CandidateKind::Relay);
         }
+    }
+
+    /// Only a name waits on the resolver thread: a viewer's srflx and relay
+    /// candidates queued behind its `.local` one waited a second each time
+    /// (TEC-B4A, 2026-12-06 13:56:59: the srflx admitted 1.15 s after the
+    /// offer, the moment the name's lookup came back).
+    #[test]
+    fn only_a_name_needs_a_lookup_and_an_address_is_admitted_without_one() {
+        assert!(needs_lookup(&mdns_line()));
+        for line in [
+            "candidate:1 1 udp 2122260223 192.168.1.9 51234 typ host",
+            "candidate:2 1 udp 1677729535 198.51.100.47 54519 typ srflx raddr 0.0.0.0 rport 0",
+            "candidate:3 1 udp 41885439 203.0.113.138 17158 typ relay raddr 198.51.100.47 rport 54519",
+            "candidate:4 1 tcp 1518280447 192.168.1.9 9 typ host tcptype active",
+            "not a candidate",
+        ] {
+            assert!(!needs_lookup(line), "{line}");
+        }
+        assert_eq!(
+            admit_remote("candidate:2 1 udp 1677729535 198.51.100.47 54519 typ srflx", &NoLookup),
+            Admission::Accept
+        );
+    }
+
+    #[test]
+    fn a_component_other_than_rtps_is_refused_with_its_number() {
+        assert_eq!(
+            admit_remote("candidate:1 2 udp 2113937150 192.168.1.9 51235 typ host", &NoLookup),
+            Admission::Drop(DropReason::NotRtp(2))
+        );
+        assert_eq!(
+            admit_remote("candidate:1 0 udp 2113937152 192.168.1.9 51235 typ host", &NoLookup),
+            Admission::Drop(DropReason::NotRtp(0))
+        );
+        assert_eq!(
+            admit_remote("candidate:1 rtp udp 2113937151 192.168.1.9 51235 typ host", &NoLookup),
+            Admission::Drop(DropReason::Malformed)
+        );
     }
 
     #[test]

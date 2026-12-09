@@ -144,3 +144,69 @@ describe('swoop display selection', () => {
     expect(swoopDisplays(h.session)).toBeNull();
   });
 });
+
+describe("the display a swoop picker card asked for (`?display=`)", () => {
+  const SESSION = '/swoop/site-1/m1';
+  const open = (query: string) => window.history.replaceState(null, '', `${SESSION}${query}`);
+  const switches = (h: Harness) => h.sent.map((frame) => JSON.parse(frame));
+
+  afterEach(() => open(''));
+
+  it("is this viewer's first switch, the moment the roster lands", () => {
+    open('?display=3840x2160');
+    const h = harness();
+    expect(h.sent).toEqual([]);
+    h.deliver(helloHost(ROSTER));
+    expect(switches(h)).toEqual([{ t: 'display', index: 1 }]);
+    expect(swoopDisplays(h.session)?.get().selected).toBe(1);
+    h.detach();
+  });
+
+  it('is taken out of the url as it is used, so a reconnect leaves the picture where it is', () => {
+    open('?display=3840x2160&x=1');
+    const first = harness();
+    first.deliver(helloHost(ROSTER));
+    expect(window.location.pathname + window.location.search).toBe(`${SESSION}?x=1`);
+    first.detach();
+
+    const again = harness();
+    again.deliver(helloHost(ROSTER));
+    expect(again.sent).toEqual([]);
+    again.detach();
+  });
+
+  it('sends nothing for the primary display, which is where the host starts', () => {
+    open('?display=1920x1080p');
+    const h = harness();
+    h.deliver(helloHost(ROSTER));
+    expect(h.sent).toEqual([]);
+    expect(window.location.search).toBe('');
+    h.detach();
+  });
+
+  it('sends nothing when the roster has several displays it could mean, or none', () => {
+    const twins = [
+      { index: 0, width: 3840, height: 2160, primary: true },
+      { index: 1, width: 3840, height: 2160, primary: false },
+      { index: 2, width: 3840, height: 2160, primary: false },
+    ];
+    for (const asked of ['3840x2160', '1280x720', 'nonsense']) {
+      open(`?display=${asked}`);
+      const h = harness();
+      h.deliver(helloHost(twins));
+      expect(h.sent).toEqual([]);
+      expect(swoopDisplays(h.session)?.get().selected).toBe(0);
+      expect(window.location.search).toBe('');
+      h.detach();
+    }
+  });
+
+  it('sends nothing for a view-only viewer: whoever holds control chooses the display', () => {
+    open('?display=3840x2160');
+    const h = harness({ ctl: false });
+    h.deliver(helloHost(ROSTER));
+    expect(h.sent).toEqual([]);
+    expect(swoopDisplays(h.session)?.get().selected).toBe(0);
+    h.detach();
+  });
+});

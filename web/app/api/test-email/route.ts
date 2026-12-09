@@ -291,7 +291,6 @@ function buildTemplateEmail(templateId: string): { subject: string; html: string
         siteId: 'downtown-gallery',
         appVersion: '4.1.13',
         source: 'agent',
-        envLabel: ENV_LABEL,
         attachments: { screenshots: 3, videos: 1, logs: true },
         issueUrl: `${trustedBaseUrl()}/admin/issues/42`,
       });
@@ -314,7 +313,7 @@ function buildTemplateEmail(templateId: string): { subject: string; html: string
       };
       const activityUrl = `${trustedBaseUrl()}/admin/activity`;
       if (templateId === 'activity_finding') {
-        return buildActivityFindingEmail({ envLabel: ENV_LABEL, finding: high, activityUrl });
+        return buildActivityFindingEmail({ finding: high, activityUrl });
       }
       const digestItem = (title: string, subject: string, summary: string, hoursAgo: number): ActivityEmailFinding => ({
         title,
@@ -325,7 +324,6 @@ function buildTemplateEmail(templateId: string): { subject: string; html: string
         at: Date.now() - hoursAgo * 60 * 60 * 1000,
       });
       return buildActivityDigestEmail({
-        envLabel: ENV_LABEL,
         findings: [
           digestItem('new network sign in', 'dana@studio.example', 'first sign in from AS7922 comcast.', 3),
           digestItem('refusal burst', 'key owk_live_9f2c1ab', '12 refused calls in 10 minutes.', 7),

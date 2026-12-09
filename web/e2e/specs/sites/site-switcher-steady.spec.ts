@@ -8,7 +8,7 @@
  * current site's check never moves. the size is the layout box (offsetWidth
  * and offsetHeight) on every frame, and the bounding rect only on the frames at
  * rest: every menu zooms in from 95% as it opens, which a bounding rect counts.
- * the switcher has a filter, as past ten sites, and one site has ten machines,
+ * the switcher has a filter, as past five sites, and one site has ten machines,
  * so a two-digit count lands beside the check. the report keeps the trace and
  * pictures of the switcher before and after its counts land, because the look
  * is the owner's to judge.

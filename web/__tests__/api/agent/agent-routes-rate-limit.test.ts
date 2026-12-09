@@ -2,7 +2,7 @@
 /**
  * a paired machine's own calls against the rate limit, at the budgets production runs: upstash
  * is faked in memory (helpers/fakeUpstash), so the route, the wrapper and lib/rateLimit run as
- * deployed.
+ * deployed. the round-trip tests run the real upstash clients over a stubbed fetch instead.
  *
  * every machine at a site reaches the server from the site's one address. the agent reads
  * /api/agent/site every 900 s (agent/src/firebase_client.py) and its doorbell mints a token
@@ -68,6 +68,13 @@ function request(token: string, ip = VENUE_IP) {
 
 const machineToken = (i: number) => `agent:${SITE}:machine-${i}`;
 
+/** what a refusal tells its caller, without the request id every answer mints. */
+async function refusal(res: Response) {
+  const { requestId: _requestId, ...body } = (await res.json()) as Record<string, unknown>;
+  const headers = ['retry-after', 'ratelimit-limit', 'ratelimit-remaining', 'ratelimit-reset', 'x-ratelimit-reset', 'roost-rate-limited-reason'];
+  return { status: res.status, body, headers: headers.map((name) => res.headers.get(name)) };
+}
+
 beforeEach(() => {
   now = T0;
   mockVerifyIdToken.mockClear();
@@ -121,16 +128,30 @@ describe('a paired machine\'s own calls, from one network', () => {
     expect((await getSite(request(machineToken(1)))).status).toBe(200);
   });
 
-  it('caps calls whose token does not verify per address, and past the cap checks no token', async () => {
+  it("caps calls whose token does not verify per address, and refuses the address's machines with them", async () => {
     const statuses: number[] = [];
     for (let i = 0; i < 300; i += 1) statuses.push((await getSite(request(`forged-${i}`))).status);
     expect(statuses.every((status) => status === 401)).toBe(true);
 
-    const checkedBefore = mockVerifyIdToken.mock.calls.length;
-    const refused = await getSite(request('forged-next'));
-    expect(refused.status).toBe(429);
-    expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(0);
-    expect(mockVerifyIdToken.mock.calls.length).toBe(checkedBefore);
+    const refused = await refusal(await getSite(request('forged-next')));
+    expect(refused).toEqual({
+      status: 429,
+      body: {
+        type: 'https://owlette.app/problems/rate-limited',
+        title: 'rate limited',
+        status: 429,
+        detail: 'Too many requests. Please try again in 3600 seconds.',
+        retryAfter: 3600,
+        error: 'Rate limit exceeded',
+        message: 'Too many requests. Please try again in 3600 seconds.',
+        code: 'rate_limited',
+        docsUrl: expect.any(String),
+      },
+      headers: ['3600', '300', '0', '3600', String(T0 + 3_600_000), 'endpoint-rate'],
+    });
+
+    // a machine with a good token on that address gets the same answer, and its own budget is not what refused it
+    expect(await refusal(await getSite(request(machineToken(0))))).toEqual(refused);
 
     // another network keeps its own budget
     expect((await getSite(request(machineToken(0), OTHER_IP))).status).toBe(200);
@@ -143,6 +164,70 @@ describe('a paired machine\'s own calls, from one network', () => {
     for (let i = 0; i < 300; i += 1) statuses.push((await getSite(request(`forged-${i}`))).status);
 
     expect(statuses.every((status) => status === 401)).toBe(true);
+  });
+});
+
+// the real @upstash/redis and @upstash/ratelimit over a stubbed fetch: what reaches redis, request by request
+describe("a paired machine's call, in round trips to redis", () => {
+  type Command = [name: string, sha: string, keyCount: number, key: string, ...args: unknown[]];
+  const HOUR = Math.floor(T0 / 3_600_000);
+  let requests: Array<{ url: string; commands: Command[] }>;
+
+  beforeEach(() => {
+    requests = [];
+    const used = new Map<string, number>();
+    jest.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      const commands = JSON.parse(String(init?.body)) as Command[];
+      requests.push({ url: String(url), commands });
+      const results = commands.map(([, , , key, ...args]) => {
+        // the fixed window's scripts: a read takes the limit alone, a spend the limit, the window and the amount
+        if (args.length === 1) return { result: [300 - (used.get(key) ?? 0), 300] };
+        used.set(key, (used.get(key) ?? 0) + 1);
+        return { result: [used.get(key), 300] };
+      });
+      return new Response(JSON.stringify(results), { status: 200 });
+    });
+    // a mock already loaded is handed to an isolated registry too, so the fakes are dropped first
+    jest.resetModules();
+    jest.doMock('@upstash/redis', () => jest.requireActual('@upstash/redis'));
+    jest.doMock('@upstash/ratelimit', () => jest.requireActual('@upstash/ratelimit'));
+    loadRoute();
+  });
+
+  afterEach(() => {
+    jest.resetModules();
+    jest.doMock('@upstash/redis', () => ({ Redis: class {} }));
+    jest.doMock('@upstash/ratelimit', () => jest.requireActual('../helpers/fakeUpstash'));
+  });
+
+  it("reads its address's budget and spends its own in one request", async () => {
+    expect((await getSite(request(machineToken(0)))).status).toBe(200);
+
+    expect(requests.map(({ url }) => url)).toEqual(['https://redis.test/pipeline']);
+    expect(requests[0].commands.map(([name, , , key, ...args]) => [name, key, args.length])).toEqual([
+      ['evalsha', `api-ops:agent_api_unauthorized:${VENUE_IP}:${HOUR}`, 1],
+      ['evalsha', `agent-api:agent_api:${SITE}:machine-0:${HOUR}`, 3],
+    ]);
+  });
+
+  it("spends the address's budget in one request when the token does not verify", async () => {
+    expect((await getSite(request('forged'))).status).toBe(401);
+
+    expect(requests.map(({ url }) => url)).toEqual(['https://redis.test/pipeline']);
+    expect(requests[0].commands.map(([name, , , key, ...args]) => [name, key, args.length])).toEqual([
+      ['evalsha', `api-ops:agent_api_unauthorized:${VENUE_IP}:${HOUR}`, 3],
+    ]);
+  });
+
+  it('checks the token before redis is asked anything', async () => {
+    let askedBefore = -1;
+    mockVerifyIdToken.mockImplementationOnce(async () => {
+      askedBefore = requests.length;
+      throw new Error('invalid token');
+    });
+
+    expect((await getSite(request('forged'))).status).toBe(401);
+    expect(askedBefore).toBe(0);
   });
 });
 

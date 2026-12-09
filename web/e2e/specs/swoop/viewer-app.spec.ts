@@ -265,6 +265,13 @@ test.describe('inside owlette swoop — admin on site-A', () => {
     await expect(mark).toHaveText('owlette swoop');
     await expect(mark.locator('img')).toHaveAttribute('src', /owlette-swoop-icon\.png/);
     await expect(mark.locator('svg')).toHaveCount(0);
+    // the site is in the middle of the title bar, both ways, between the mark and the window's buttons
+    const bar = (await header.boundingBox())!;
+    const site = (await header.getByTestId('swoop-picker-site').boundingBox())!;
+    expect(Math.abs(site.x + site.width / 2 - (bar.x + bar.width / 2))).toBeLessThanOrEqual(1);
+    expect(Math.abs(site.y + site.height / 2 - (bar.y + bar.height / 2))).toBeLessThanOrEqual(1);
+    expect(site.x).toBeGreaterThan((await mark.boundingBox())!.x + (await mark.boundingBox())!.width);
+    expect(site.x + site.width).toBeLessThan((await header.getByTestId('window-controls').boundingBox())!.x);
     await test.info().attach('picker header', { body: await header.screenshot(), contentType: 'image/png' });
   });
 
@@ -295,9 +302,14 @@ test.describe('inside owlette swoop on a mac — admin on site-A', () => {
     await expect(picker.getByTestId('swoop-picker-mark')).toHaveCount(0);
     const top = picker.getByTestId('swoop-picker-top');
     await expect(top).toHaveAttribute('data-tauri-drag-region', 'deep');
-    await expect(top).toHaveCSS('padding-left', '86px');
     await expect(top).toHaveCSS('height', '48px');
-    await expect(top.getByTestId('swoop-picker-site')).toBeVisible();
+    // the traffic lights keep their room at the bar's start, and the site is in the middle of
+    // the window, not of what they leave
+    const bar = (await top.boundingBox())!;
+    const site = (await top.getByTestId('swoop-picker-site').boundingBox())!;
+    expect(site.x).toBeGreaterThan(86);
+    expect(Math.abs(site.x + site.width / 2 - bar.width / 2)).toBeLessThanOrEqual(1);
+    expect(Math.abs(site.y + site.height / 2 - bar.height / 2)).toBeLessThanOrEqual(1);
     // a mac window has no such edge, and its theme is app-wide
     expect(await bridgeThemes(page)).toEqual([]);
     await test.info().attach('mac picker top', { body: await page.screenshot({ clip: { x: 0, y: 0, width: 640, height: 160 } }), contentType: 'image/png' });

@@ -148,9 +148,15 @@ export function assertSessionCurrent(
   }
 }
 
-async function requireLiveSession(request: NextRequest): Promise<{
+async function requireLiveSession(
+  request: NextRequest,
+  /** also ask whether the account holds a second factor, for a session that cleared no challenge. */
+  options: { factors?: boolean } = {},
+): Promise<{
   session: IronSession<SessionData>;
   account: FirebaseFirestore.DocumentData | undefined;
+  /** null when it was not asked: no `factors`, or a session that cleared its challenge. */
+  holdsSecondFactor: Promise<boolean> | null;
 }> {
   const session = await getSessionFromRequest(request);
 
@@ -163,6 +169,10 @@ async function requireLiveSession(request: NextRequest): Promise<{
     throw new ApiAuthError(401, 'Unauthorized: Session expired');
   }
 
+  // asked beside the cutoffs, not after them: a round trip on every request of an account with
+  // no factor. it never rejects, and the caller reads it only once the session is current.
+  const holdsSecondFactor =
+    options.factors && !sessionClearedMfaChallenge(session) ? accountHoldsSecondFactor(session.userId) : null;
   // the cookie can't know about a cutoff set after it was minted: one read per request, and an
   // Auth lookup at most once a minute
   const [account, revokedAt] = await Promise.all([
@@ -170,7 +180,7 @@ async function requireLiveSession(request: NextRequest): Promise<{
     tokensRevokedAt(session.userId),
   ]);
   assertSessionCurrent(session, account, revokedAt);
-  return { session, account };
+  return { session, account, holdsSecondFactor };
 }
 
 /**
@@ -179,11 +189,9 @@ async function requireLiveSession(request: NextRequest): Promise<{
  * since, so the account decides: that is a second read for an account with no factor.
  */
 export async function requireSession(request: NextRequest): Promise<string> {
-  const { session, account } = await requireLiveSession(request);
+  const { session, account, holdsSecondFactor } = await requireLiveSession(request, { factors: true });
   if (accountOwesMfaSetup(account)) throw mfaSetupError();
-  if (!sessionClearedMfaChallenge(session) && (await accountHoldsSecondFactor(session.userId))) {
-    throw mfaChallengeError();
-  }
+  if (holdsSecondFactor && (await holdsSecondFactor)) throw mfaChallengeError();
   return session.userId;
 }
 
@@ -394,6 +402,22 @@ export async function resolveAuth(request: NextRequest): Promise<ResolvedAuth> {
 
   const userId = await requireSessionOrIdToken(request);
   return { userId, keyContext: null };
+}
+
+/**
+ * The uid `resolveAuth` is about to check, read off the session cookie alone:
+ * no read, and it authenticates nothing. Null for an api key, which
+ * `resolveAuth` prefers over a cookie, and for a missing, unreadable or expired
+ * cookie. For starting reads beside `resolveAuth`, never in its place.
+ */
+export async function sessionUserIdHint(request: NextRequest): Promise<string | null> {
+  if (extractApiKey(request)) return null;
+  try {
+    const session = await getSessionFromRequest(request);
+    return session.userId && session.expiresAt && Date.now() <= session.expiresAt ? session.userId : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

@@ -405,8 +405,9 @@ export interface DigestSummary {
   eventCount: number;
   siteCount: number;
   offlineNow: { siteLabel: string; machineId: string; state: 'offline' | 'asleep'; since: string }[];
-  /** offline or asleep machines past the cap */
-  moreOffline: number;
+  /** every machine offline now and every one asleep now, those past the cap included */
+  offlineCount: number;
+  asleepCount: number;
   sites: DigestSite[];
   /** sites past the cap */
   moreSites: number;
@@ -607,7 +608,8 @@ export function summarizeDigest(input: {
     eventCount: rows.length,
     siteCount: sites.length,
     offlineNow: offlineNow.slice(0, caps.offline),
-    moreOffline: Math.max(0, offlineNow.length - caps.offline),
+    offlineCount: offlineNow.filter((m) => m.state === 'offline').length,
+    asleepCount: offlineNow.filter((m) => m.state === 'asleep').length,
     sites: sites.slice(0, caps.sites).map((s) => s.site),
     moreSites: Math.max(0, sites.length - caps.sites),
     from: formatDigestTime(Math.min(...rows.map((r) => r.at)), tz),

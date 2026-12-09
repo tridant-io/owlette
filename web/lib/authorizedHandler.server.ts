@@ -19,7 +19,8 @@
  *      is off.
  *   6. capability — skipped when `capability_enforcement === false`, EXCEPT for
  *      BYPASS_EXEMPT_CAPABILITIES; bypass recorded in the audit row so the
- *      trail survives the kill switch.
+ *      trail survives the kill switch. a route's `fallbackCapability` stands
+ *      in when it is the only one held, and the steps after this name it.
  *   7. rate limit — skipped when `rate_limit_enforcement === false`, logged
  *      the same way.
  *   8. plan lockout — writes (POST/PUT/PATCH) whose capability is in
@@ -30,6 +31,10 @@
  *      call. Deny/error audits stay best-effort; they grant nothing.
  *  10. handler(`{ actor, siteId, correlationId }`)
  *  11. handler throw → error audit (best-effort) + re-throw
+ *
+ * A route that sets `readAhead` starts the reads of steps 2, 4 and 8, and its
+ * own, beside step 1 instead of after it. Each is still awaited at its step, so
+ * the order of the refusals, and what each one answers and records, is the same.
  *
  * `siteIdParam: 'body'` is a compile error by design — siteId-from-body is
  * the confused-deputy surface this closes.
@@ -42,6 +47,7 @@ import {
   auditApiKeyUse,
   resolveAuth,
   requireScope,
+  sessionUserIdHint,
   type ResolvedAuth,
   type ScopeCheckResult,
 } from '@/lib/apiAuth.server';
@@ -92,17 +98,19 @@ import {
   rateLimitHeaders,
   type RateLimitResult,
 } from '@/lib/rateLimit.server';
-import { securityConfig } from '@/lib/securityConfig.server';
+import { securityConfig, type SecurityConfig } from '@/lib/securityConfig.server';
 import {
   entitled,
   PLAN_REQUIRED_DETAIL,
   resolveSitePlan,
+  type Plan,
   type PlanFlag,
 } from '@/lib/plan.server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import logger from '@/lib/logger';
 import { isMachineDocumentId, MACHINE_DOCUMENT_ID_RULE } from '@/lib/machineAccess';
 import { emitSecurityBoundaryMetric } from '@/lib/securityBoundaryMetrics.server';
+import { measured, ServerTiming } from '@/lib/serverTiming';
 
 /** Source of `siteId`. `'body'` is deliberately absent — using it won't compile. */
 export type SiteIdSource = 'path' | 'query';
@@ -165,12 +173,43 @@ export const PLAN_GATED_CAPABILITIES: ReadonlyMap<Capability, PlanFlag> = new Ma
 
 const PLAN_GATED_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH']);
 
-export interface SiteHandlerContext {
+/** what a route reads ahead of its checks, by name. */
+export type ReadAheadReads = Record<string, Promise<unknown>>;
+
+/** what `readAhead` is given to read for. auth has not answered yet: read for it, decide nothing on it. */
+export interface ReadAheadTarget {
+  request: NextRequest;
+  /** the uid the session cookie names. */
+  userId: string;
+  siteId: string;
+  /** the route's `machineId`, null on a route without one. */
+  machineId: string | null;
+  /** the site's plan, on a write under a plan-gated capability. rejects for a caller the site does not admit. */
+  plan?: Promise<Plan>;
+  /**
+   * the capability the request runs under, once the capability step has let it
+   * through; null once it has been answered without getting that far. for a
+   * read only a holder of one capability may cause.
+   */
+  capability: Promise<Capability | null>;
+}
+
+export interface SiteHandlerContext<TAhead extends ReadAheadReads = ReadAheadReads> {
   actor: UserActor;
   siteId: string;
   correlationId: string;
   auth: ResolvedAuth;
   scopeCheck: ScopeCheckResult;
+  /** the site's plan, when the plan lockout resolved it for this request: reuse it rather than read it again. */
+  plan?: Plan;
+  /** the request's phase timings, on a route that sets `serverTiming`. */
+  timing?: ServerTiming;
+  /**
+   * what the route's `readAhead` started, when it ran. absent for an api key, a
+   * bearer token and a cookie that names someone else, so the handler reads for
+   * itself then.
+   */
+  ahead?: TAhead;
 }
 
 export interface PlatformHandlerContext {
@@ -180,8 +219,18 @@ export interface PlatformHandlerContext {
   scopeCheck: ScopeCheckResult;
 }
 
-export interface SiteHandlerOptions {
+export interface SiteHandlerOptions<TAhead extends ReadAheadReads = ReadAheadReads> {
   capability: Capability;
+  /**
+   * a lesser capability a caller who lacks `capability` may run under instead.
+   * every step after the capability check (rate limit, plan, the allow and
+   * error audits) then names this one, and the allow row says `asked:
+   * <capability>`; the handler tells which by asking `hasCapability` itself.
+   * checked only where the capability step runs, so the kill switch never
+   * widens it. only swoop's session route sets it: a control ask from someone
+   * who may only watch is answered with a watch session in the same request.
+   */
+  fallbackCapability?: Capability;
   siteIdParam: SiteIdSource;
   /** Audit `target.kind`, default `'site'`; pass the nested kind where it applies. */
   targetKind?: AuditTargetKind;
@@ -242,6 +291,29 @@ export interface SiteHandlerOptions {
    * token; killing or kicking a swoop session.
    */
   admitsNonMembers?: boolean;
+  /**
+   * answer with a `Server-Timing` header, refusals included: `auth`, `site`,
+   * `ratelimit`, `plan` and `allowaudit` as they ran, the handler's own phases
+   * (`ctx.timing`) and `total`. only swoop's session route sets it, to measure
+   * where its time goes from a real browser. a read started ahead is timed from
+   * where the request waits on it, so the phases still add up to `total`.
+   */
+  serverTiming?: boolean;
+  /**
+   * start this request's reads beside auth instead of after it. the wrapper
+   * then starts site access, the kill-switch read and the plan as soon as the
+   * session cookie names a user, and calls this for the route's own reads; all
+   * of it is awaited in the usual order, so every refusal answers as it did.
+   * it runs before the caller is authenticated, so it may only read: no write,
+   * no rate-limit spend, no notification. its reads also run for a caller the
+   * rate limit then refuses, so here the limit no longer stands in front of
+   * the plan lookup (step 9) or the route's reads: a signed-in caller over
+   * budget costs a handful of reads, and tridant at most a call a minute for
+   * each site. a rejection of anything it returns is the handler's to see or
+   * nobody's. only swoop's session route sets it, where a grant is a dozen
+   * serial round trips otherwise.
+   */
+  readAhead?: (target: ReadAheadTarget) => TAhead;
 }
 
 export interface PlatformHandlerOptions {
@@ -260,9 +332,12 @@ export interface PlatformHandlerOptions {
   apiKeyScope?: { resource: ApiKeyResource; permission: ApiKeyPermission };
 }
 
-export type SiteRouteHandler<TParams = Record<string, string | undefined>> = (
+export type SiteRouteHandler<
+  TParams = Record<string, string | undefined>,
+  TAhead extends ReadAheadReads = ReadAheadReads,
+> = (
   request: NextRequest,
-  ctx: SiteHandlerContext,
+  ctx: SiteHandlerContext<TAhead>,
   routeContext: { params: Promise<TParams> },
 ) => Promise<NextResponse> | NextResponse;
 
@@ -520,6 +595,29 @@ async function extractRouteParam(
   return typeof value === 'string' && value.length > 0 ? value : null;
 }
 
+/** the reads one request started ahead of its checks (`readAhead`). */
+interface ReadAhead<TAhead> {
+  /** who they were read for: the uid the session cookie named. */
+  userId: string;
+  siteAccess: Promise<SiteAccessOutcome>;
+  config: Promise<SecurityConfig>;
+  plan: Promise<Plan> | undefined;
+  reads: TAhead;
+}
+
+/** a promise and the function that settles it. */
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((settle) => (resolve = settle));
+  return { promise, resolve };
+}
+
+/** marks a promise started ahead of its await: its rejection is seen where it is awaited, or by nobody. */
+function startedAhead<T>(work: Promise<T>): Promise<T> {
+  work.catch(() => undefined);
+  return work;
+}
+
 function extractRouteParamFromPath(request: NextRequest, paramName: string): string | null {
   const segments = request.nextUrl.pathname.split('/').filter(Boolean);
   const markerByParam: Record<string, string> = {
@@ -541,13 +639,71 @@ function extractRouteParamFromPath(request: NextRequest, paramName: string): str
  * `siteIdParam` must be `'path'` or `'query'`; `'body'` is a compile error —
  * that's the guard against a body siteId disagreeing with the URL.
  */
-export function authorizedSiteHandler<TParams extends Record<string, string | undefined> = Record<string, string | undefined>>(
-  options: SiteHandlerOptions,
+export function authorizedSiteHandler<
+  TParams extends Record<string, string | undefined> = Record<string, string | undefined>,
+  TAhead extends ReadAheadReads = ReadAheadReads,
+>(
+  options: SiteHandlerOptions<TAhead>,
 ) {
-  return function wrap(handler: SiteRouteHandler<TParams>) {
-    return async function authorizedRoute(
+  // the plan is read ahead only where step 9 can ask for it
+  const mayNeedPlan =
+    !options.planExempt &&
+    [options.capability, options.fallbackCapability].some(
+      (capability) => capability !== undefined && PLAN_GATED_CAPABILITIES.has(capability),
+    );
+
+  /**
+   * start what this request will read, for the user its session cookie names.
+   * null when there is nobody to read for (an api key, a bearer token, no
+   * cookie) or an id the checks will refuse: the sdk throws on some of those.
+   */
+  async function startReadAhead(
+    request: NextRequest,
+    routeParamsPromise: Promise<Record<string, string | undefined>>,
+    capability: Promise<Capability | null>,
+  ): Promise<ReadAhead<TAhead> | null> {
+    if (!options.readAhead) return null;
+    try {
+      const [userId, siteId, machineId] = await Promise.all([
+        sessionUserIdHint(request),
+        extractSiteIdFromRequest(request, options.siteIdParam, routeParamsPromise),
+        extractRouteParam(routeParamsPromise, 'machineId'),
+      ]);
+      if (!userId || !siteId || !SITE_ID_RE.test(siteId)) return null;
+      if (machineId !== null && !isMachineDocumentId(machineId)) return null;
+
+      const siteAccess = startedAhead(resolveSiteAccess(userId, siteId));
+      const config = startedAhead(securityConfig.read());
+      const plan =
+        mayNeedPlan && PLAN_GATED_METHODS.has(request.method.toUpperCase())
+          ? startedAhead(
+              siteAccess.then((outcome) => {
+                // no plan is resolved for a caller the site does not admit
+                if (!outcome.ok) throw new Error('site access refused');
+                return resolveSitePlan(siteId, outcome.facts.siteData);
+              }),
+            )
+          : undefined;
+      const reads = options.readAhead({ request, userId, siteId, machineId, plan, capability });
+      Object.values(reads).forEach(startedAhead);
+      return { userId, siteAccess, config, plan, reads };
+    } catch (err) {
+      // an optimisation: the request goes on without it
+      logger.warn('[authorizedSiteHandler] could not read ahead', {
+        context: 'authorizedHandler',
+        data: { err: err instanceof Error ? err.message : String(err) },
+      });
+      return null;
+    }
+  }
+
+  return function wrap(handler: SiteRouteHandler<TParams, TAhead>) {
+    async function runRoute(
       request: NextRequest,
-      routeContext?: { params: Promise<TParams> },
+      routeContext: { params: Promise<TParams> } | undefined,
+      timing: ServerTiming | undefined,
+      /** on a route that reads ahead: tells its reads the capability the request runs under. */
+      capabilityHeld: { promise: Promise<Capability | null>; resolve: (capability: Capability | null) => void } | undefined,
     ): Promise<NextResponse> {
       const correlationId = generateCorrelationId();
       let actor: UserActor | null = null;
@@ -566,13 +722,26 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
         missingVersion = versionCheck.missing === true;
       }
 
-      // 1. Resolve auth.
+      // 1. Resolve auth. A route that reads ahead starts its reads beside it.
+      const authWork = measured(timing, 'auth', resolveAuth(request));
+      let ahead: ReadAhead<TAhead> | null = null;
+      if (capabilityHeld) {
+        // answered just below; handled here too, so it is never unhandled while the cookie is read
+        authWork.catch(() => undefined);
+        ahead = await startReadAhead(request, routeParamsPromise, capabilityHeld.promise);
+      }
       let auth: ResolvedAuth;
       try {
-        auth = await resolveAuth(request);
+        auth = await authWork;
       } catch (err) {
         if (err instanceof ApiAuthError) return authErrorToResponse(err);
         throw err;
+      }
+      // what was read ahead was read for the cookie's user. a bearer token can
+      // name another, and then none of it is this caller's.
+      if (ahead && ahead.userId !== auth.userId) {
+        ahead = null;
+        capabilityHeld?.resolve(null);
       }
 
       // 2. Resolve siteId from path/query (NEVER body).
@@ -653,7 +822,7 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
       // is what lets the parity matrix stay green across this extraction.
       let outcome: SiteAccessOutcome;
       try {
-        outcome = await resolveSiteAccess(auth.userId, siteId);
+        outcome = await measured(timing, 'site', ahead ? ahead.siteAccess : resolveSiteAccess(auth.userId, siteId));
       } catch (err) {
         logger.error('[authorizedSiteHandler] failed to resolve site access', {
           context: 'authorizedHandler',
@@ -734,7 +903,7 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
       }
 
       // 5. Read kill-switch config.
-      const config = await securityConfig.read();
+      const config = await (ahead ? ahead.config : securityConfig.read());
 
       // 6. API-key scope check — ALWAYS runs (never bypassed).
       //
@@ -787,6 +956,9 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
       const capabilityExempt = BYPASS_EXEMPT_CAPABILITIES.has(options.capability);
       const enforcementBypassed: 'capability' | 'rate_limit' | undefined =
         !config.capability_enforcement && !capabilityExempt ? 'capability' : undefined;
+      // the capability this request runs under from here on: `capability`, or
+      // the route's fallback when only that one is held.
+      let capability = options.capability;
       if (config.capability_enforcement || capabilityExempt) {
         // No ownership short-circuit. It existed because self-serve owners are
         // created with global role `member` (lib/actions/bootstrapUser.server.ts),
@@ -794,8 +966,11 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
         // site. The matrix is keyed on per-site standing now, and `owner` is a
         // row in it — so ownership is granted by the matrix rather than routed
         // around it, and `sites/{siteId}.owner` is no longer read here at all.
-        const ok = hasCapability(actor as Actor, options.capability, siteId, routeMachineId ?? undefined);
-        if (!ok) {
+        const holds = (c: Capability) => hasCapability(actor as Actor, c, siteId, routeMachineId ?? undefined);
+        if (!holds(options.capability) && options.fallbackCapability && holds(options.fallbackCapability)) {
+          capability = options.fallbackCapability;
+        }
+        if (!holds(capability)) {
           denyAudit(siteId, {
             correlationId,
             actor,
@@ -808,18 +983,19 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
           return capabilityRefusal(options.capability);
         }
       }
+      capabilityHeld?.resolve(capability);
 
       // 8. Rate-limit check — bypassable.
       let rateLimitBypassed = false;
       let rateLimitResult: RateLimitResult | null = null;
       if (config.rate_limit_enforcement) {
-        const rl = await checkRateLimit(actor as Actor, options.capability, siteId);
+        const rl = await measured(timing, 'ratelimit', checkRateLimit(actor as Actor, capability, siteId));
         rateLimitResult = rl;
         if (!rl.ok) {
           denyAudit(siteId, {
             correlationId,
             actor,
-            capability: options.capability,
+            capability,
             target: { kind: targetKind, id: targetId } as AuditTarget,
             outcome: 'deny',
             denyReason: 'rate_limited',
@@ -845,20 +1021,26 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
       const capabilityPlanKey =
         options.planExempt || !PLAN_GATED_METHODS.has(request.method.toUpperCase())
           ? undefined
-          : PLAN_GATED_CAPABILITIES.get(options.capability);
+          : PLAN_GATED_CAPABILITIES.get(capability);
       const planKeys: PlanFlag[] = [
         ...(auth.keyContext ? (['owlette.api_keys'] as const) : []),
         ...(capabilityPlanKey ? [capabilityPlanKey] : []),
       ];
+      let plan: Plan | undefined;
       if (planKeys.length > 0) {
         // site data in hand, so the owner costs no read and enforcement off costs none at all.
-        const plan = await resolveSitePlan(siteId, outcome.facts.siteData);
-        const missing = planKeys.find((key) => !entitled(plan, key));
+        const resolved = await measured(
+          timing,
+          'plan',
+          ahead?.plan ?? resolveSitePlan(siteId, outcome.facts.siteData),
+        );
+        plan = resolved;
+        const missing = planKeys.find((key) => !entitled(resolved, key));
         if (missing) {
           denyAudit(siteId, {
             correlationId,
             actor,
-            capability: options.capability,
+            capability,
             target: { kind: targetKind, id: targetId } as AuditTarget,
             outcome: 'deny',
             denyReason: 'plan_locked',
@@ -872,17 +1054,19 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
       const bypassMeta: Record<string, unknown> = { route: request.nextUrl.pathname, method: request.method };
       if (enforcementBypassed) bypassMeta.enforcement_bypassed = enforcementBypassed;
       else if (rateLimitBypassed) bypassMeta.enforcement_bypassed = 'rate_limit';
+      // let in on the fallback: the row says what was asked beside what was held
+      if (capability !== options.capability) bypassMeta.asked = options.capability;
 
       try {
-        await writeAuditEntryBlocking(siteId, {
+        await measured(timing, 'allowaudit', writeAuditEntryBlocking(siteId, {
           correlationId,
           actor,
-          capability: options.capability,
+          capability,
           target: { kind: targetKind, id: targetId } as AuditTarget,
           outcome: 'allow',
           metadata: bypassMeta,
           enforcementBypassed: Boolean(enforcementBypassed) || rateLimitBypassed,
-        });
+        }));
       } catch (err) {
         logger.error('[authorizedSiteHandler] allow-audit write failed; refusing handler', {
           context: 'authorizedHandler',
@@ -897,7 +1081,16 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
 
       // 11. Invoke handler.
       try {
-        const ctx: SiteHandlerContext = { actor, siteId, correlationId, auth, scopeCheck };
+        const ctx: SiteHandlerContext<TAhead> = {
+          actor,
+          siteId,
+          correlationId,
+          auth,
+          scopeCheck,
+          plan,
+          timing,
+          ...(ahead ? { ahead: ahead.reads } : {}),
+        };
         const response = await handler(request, ctx, { params: routeParamsPromise as Promise<TParams> });
         if (rateLimitResult) {
           Object.entries(headersForRateLimit(rateLimitResult)).forEach(([key, value]) => {
@@ -910,13 +1103,31 @@ export function authorizedSiteHandler<TParams extends Record<string, string | un
         denyAudit(siteId, {
           correlationId,
           actor,
-          capability: options.capability,
+          capability,
           target: { kind: targetKind, id: targetId } as AuditTarget,
           outcome: 'error',
           errorCode: err instanceof Error ? err.name : 'handler_error',
           metadata: { route: request.nextUrl.pathname, method: request.method },
         });
         throw err;
+      }
+    }
+
+    return async function authorizedRoute(
+      request: NextRequest,
+      routeContext?: { params: Promise<TParams> },
+    ): Promise<NextResponse> {
+      const capabilityHeld = options.readAhead ? deferred<Capability | null>() : undefined;
+      try {
+        if (!options.serverTiming) return await runRoute(request, routeContext, undefined, capabilityHeld);
+        // refusals carry it too: where a refused request spent its time is half the point
+        const timing = new ServerTiming();
+        const response = await runRoute(request, routeContext, timing, capabilityHeld);
+        response.headers.set('Server-Timing', timing.header());
+        return response;
+      } finally {
+        // answered before the capability step, or thrown: the reads waiting on it are let go
+        capabilityHeld?.resolve(null);
       }
     };
   };

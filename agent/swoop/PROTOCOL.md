@@ -657,8 +657,9 @@ anchor plus monotonic elapsed — never the wall clock. at `expiry + 30 s` grace
 - reports the drop to `POST /api/agent/swoop/events` so the audit trail records why the session ended;
 - keeps serving every other viewer — one expired lease never ends anyone else's session.
 
-**the first lease.** the browser presents its connect token as the first `lease`, the moment `swoop-control`
-opens. the host sends that viewer nothing of the machine — no picture, audio, cursor, roster, clipboard or
+**the first lease.** the browser presents a viewer token as the first `lease`, the moment `swoop-control`
+opens. the grant carries one for it (`leaseJwt`: the connect token's claims under a jti of its own), and a page
+whose server sent none asks the lease route. the host sends that viewer nothing of the machine — no picture, audio, cursor, roster, clipboard or
 `hello-host` — until one has verified, and a viewer whose peer connected and that presents none within the same
 30 s grace is dropped the way a missed renewal is.
 

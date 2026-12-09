@@ -258,6 +258,54 @@ describe('resolveSitePlan', () => {
     expect(await resolveSitePlan('s1')).toEqual({ enforced: false, reason: 'superadmin' });
   });
 
+  describe("the owner's role", () => {
+    const userReads = () => mockCollection.mock.calls.filter(([name]) => name === 'users').length;
+
+    beforeEach(() => mockCollection.mockClear());
+
+    it('is read once a minute per process, not on every gate', async () => {
+      await resolveSitePlan('s1', { owner: 'u1' });
+      await resolveSitePlan('s1', { owner: 'u1' });
+      expect(userReads()).toBe(1);
+
+      jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000);
+      try {
+        await resolveSitePlan('s1', { owner: 'u1' });
+      } finally {
+        jest.restoreAllMocks();
+      }
+      expect(userReads()).toBe(2);
+    });
+
+    it('takes a change of role within that minute', async () => {
+      expect(await resolveSitePlan('s1', { owner: 'u1' })).toMatchObject({ enforced: true });
+      mockUsers.u1 = { role: 'superadmin' };
+      jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000);
+      try {
+        expect(await resolveSitePlan('s1', { owner: 'u1' })).toEqual({ enforced: false, reason: 'superadmin' });
+      } finally {
+        jest.restoreAllMocks();
+      }
+    });
+
+    it('is read every time under the e2e seam, so a spec can change it between steps', async () => {
+      process.env.OWLETTE_E2E = '1';
+      await resolveSitePlan('s1', { owner: 'u1' });
+      await resolveSitePlan('s1', { owner: 'u1' });
+      expect(userReads()).toBe(2);
+    });
+
+    it('is not remembered from a read that failed', async () => {
+      mockSites.s1 = site('root');
+      const users = mockCollection.getMockImplementation()!;
+      mockCollection.mockImplementationOnce((name: string) =>
+        name === 'users' ? { doc: () => ({ get: async () => Promise.reject(new Error('unavailable')) }) } : users(name),
+      );
+      expect(await resolveSitePlan('s1', { owner: 'root' })).toMatchObject({ enforced: true });
+      expect(await resolveSitePlan('s1', { owner: 'root' })).toEqual({ enforced: false, reason: 'superadmin' });
+    });
+  });
+
   it('reads an owner with no user doc as not a superadmin', async () => {
     mockSites.s1 = site('ghost');
     expect(await resolveSitePlan('s1')).toMatchObject({ enforced: true });

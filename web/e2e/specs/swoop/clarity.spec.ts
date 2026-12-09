@@ -28,7 +28,13 @@ import { authenticator } from 'otplib';
 import { getAdminDb } from '../../helpers/emulator';
 import { dedicatedUser, seedDedicatedUser } from '../../helpers/coverageSeed';
 import { grantMembership, heartbeatOnlineMachines, seedMachine, seedSite, type TestUser } from '../../helpers/seed';
-import { FakeSwoopHost, HOST_COLOUR, waitForFrameSize } from '../../helpers/swoopHost';
+import {
+  FakeSwoopHost,
+  HOST_COLOUR,
+  installFrameRecordPlayer,
+  waitForFrameSize,
+  type FrameRecordWindow,
+} from '../../helpers/swoopHost';
 
 authenticator.options = { step: 30, window: 1 };
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -202,6 +208,7 @@ test.describe('through a host, at dpr 1', () => {
   }) => {
     // the viewer's own swoop-meta channel, so the host's frame records can be played into it, and
     // every frame of its video dropped, as a gpu counts a video at opacity 0 (the watchdog, below)
+    await page.addInitScript(installFrameRecordPlayer);
     await page.addInitScript(() => {
       const create = RTCPeerConnection.prototype.createDataChannel;
       RTCPeerConnection.prototype.createDataChannel = function (this: RTCPeerConnection, label: string, init?: RTCDataChannelInit) {
@@ -295,19 +302,8 @@ test.describe('through a host, at dpr 1', () => {
       // them all back at once read as a dead picture (pr 494's ci)
       await expect.poll(() => page.evaluate(() => (window as unknown as { swoopMeta?: RTCDataChannel }).swoopMeta?.readyState)).toBe('open');
       await page.evaluate(() => {
-        const channel = (window as unknown as { swoopMeta: RTCDataChannel }).swoopMeta;
-        let frameId = 0;
-        const timer = setInterval(() => {
-          // PROTOCOL.md section 4: a frame record, header version 1, h.264, a recovery point, one fragment
-          const record = new DataView(new ArrayBuffer(48));
-          record.setUint8(0, 1);
-          record.setUint8(1, 1);
-          record.setUint8(3, 1);
-          record.setUint16(6, 1, true);
-          record.setUint32(8, frameId++, true);
-          channel.dispatchEvent(new MessageEvent('message', { data: record.buffer }));
-        }, 33);
-        (window as unknown as { stopMeta: () => void }).stopMeta = () => clearInterval(timer);
+        const viewer = window as unknown as FrameRecordWindow & { swoopMeta: RTCDataChannel; stopMeta: () => void };
+        viewer.stopMeta = viewer.playFrameRecords(viewer.swoopMeta);
       });
       const stalled = page.getByText(/picture stalled|the picture froze/);
       for (let second = 0; second < 12; second += 1) {

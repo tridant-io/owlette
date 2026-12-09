@@ -19,6 +19,7 @@ import { useRouter } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
 import { useMachines } from '@/hooks/useFirestore';
 import { SWOOP_SETTINGS_PATH } from '@/lib/siteSettingsPath';
+import { VIEW_PARAM } from '@/lib/swoop/pickerDisplays';
 import {
   applyBarPosition,
   currentBarPosition,
@@ -54,12 +55,16 @@ const ENDED_RETURN_MS = 800;
 
 export default function SwoopPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ siteId: string; machineId: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { siteId, machineId } = use(params);
+  // the picker's "view" asks to watch, for someone who could control
+  const control = use(searchParams)[VIEW_PARAM] !== '1';
   const { state, error, refusal, endDetail, stats, session, videoRef, canvasRef, stageRef, stepUp, end, reconnect, retryIn, noPath, restarting, signedOut } =
-    useSwoopSession(siteId, machineId);
+    useSwoopSession(siteId, machineId, { control });
   const { isSiteAdmin, isSiteOwner } = useAuth();
   // the keyboard follows the machine's system, read off this one machine's
   // document: a scoped member may read no other. a refused read or an agent
@@ -169,7 +174,7 @@ export default function SwoopPage({
             // and a lapsed sign-in comes back to this machine once signed in
             signInHref={
               signedOut
-                ? `/login?redirect=${encodeURIComponent(`/swoop/${encodeURIComponent(siteId)}/${encodeURIComponent(machineId)}`)}`
+                ? `/login?redirect=${encodeURIComponent(`/swoop/${encodeURIComponent(siteId)}/${encodeURIComponent(machineId)}${control ? '' : `?${VIEW_PARAM}=1`}`)}`
                 : null
             }
             stall={stats.stall.recovery}

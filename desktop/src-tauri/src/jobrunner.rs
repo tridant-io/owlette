@@ -668,7 +668,7 @@ mod tests {
     use serde_json::json;
     use std::io::Read;
     use std::os::unix::fs::symlink;
-    use std::os::unix::net::UnixListener;
+    use std::os::unix::net::{UnixDatagram, UnixListener};
     use std::sync::atomic::AtomicUsize;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -689,9 +689,15 @@ mod tests {
       for dir in [SWOOP_IPC_REL, SWOOP_LOGS_REL, "bin"] {
         fs::create_dir_all(root.join(dir)).expect("a scratch root");
       }
-      let script = root.join("bin").join("owlette-swoop");
-      fs::write(&script, SCRIPT).unwrap();
-      fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+      // written by a child, not here: a child another test forks would copy a
+      // writable fd held here until its exec, and running the sidecar in that
+      // window fails with "text file busy"
+      let written = Command::new("sh")
+        .args(["-c", "printf '%s' \"$1\" > \"$2\" && chmod 755 \"$2\"", "sh", SCRIPT])
+        .arg(root.join("bin").join("owlette-swoop"))
+        .status()
+        .unwrap();
+      assert!(written.success(), "the stand-in sidecar");
       root
     }
 
@@ -838,8 +844,12 @@ mod tests {
     #[test]
     fn a_failed_connect_or_spawn_is_launch_failed() {
       let root = data_root("fail");
-      // a socket nobody listens on any more: the file stays, the connect fails
-      drop(listen(&root.join(SWOOP_IPC_REL).join("s.sock")));
+      // a socket that never takes a stream connect, whoever holds it. not a
+      // dropped listener: a child another test forks holds a copy of the
+      // listening fd until its exec, and a connect in that window succeeds.
+      let socket = root.join(SWOOP_IPC_REL).join("s.sock");
+      let _socket = UnixDatagram::bind(&socket).expect("a socket");
+      fs::set_permissions(&socket, fs::Permissions::from_mode(0o660)).unwrap();
       assert_refused(&launch_with(&root, "args", json!(["run"])), "launch_failed", "no listener");
 
       let root = data_root("fail-spawn");

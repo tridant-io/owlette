@@ -84,6 +84,12 @@ export interface RequestSwoopSessionOptions {
   db?: ReturnType<typeof getAdminDb>;
   /** Override the wall-clock `now`, which mints the command id and ages the heartbeat for the online check. */
   now?: () => number;
+  /**
+   * The machine document's data, as the caller read it earlier in this same
+   * request: the gate decides on it rather than reading the machine again.
+   * Only for a machine the caller found to exist.
+   */
+  machineData?: Record<string, unknown>;
 }
 
 export class RequestSwoopSessionError extends Error {
@@ -97,6 +103,22 @@ export class RequestSwoopSessionError extends Error {
     this.code = code;
     this.detail = detail;
   }
+}
+
+async function readMachine(
+  db: ReturnType<typeof getAdminDb>,
+  siteId: string,
+  machineId: string,
+): Promise<Record<string, unknown>> {
+  const machineSnap = await db.collection('sites').doc(siteId).collection('machines').doc(machineId).get();
+  if (!machineSnap.exists) {
+    throw new RequestSwoopSessionError(
+      404,
+      'not_found',
+      `machine ${machineId} not found on site ${siteId}`,
+    );
+  }
+  return machineSnap.data() ?? {};
 }
 
 export async function requestSwoopSession(
@@ -152,20 +174,7 @@ export async function requestSwoopSession(
 
   // ── machine doc gating ──────────────────────────────────────────────────
   const db = options.db ?? getAdminDb();
-  const machineRef = db
-    .collection('sites')
-    .doc(siteId)
-    .collection('machines')
-    .doc(machineId);
-  const machineSnap = await machineRef.get();
-  if (!machineSnap.exists) {
-    throw new RequestSwoopSessionError(
-      404,
-      'not_found',
-      `machine ${machineId} not found on site ${siteId}`,
-    );
-  }
-  const machineData = machineSnap.data() ?? {};
+  const machineData = options.machineData ?? (await readMachine(db, siteId, machineId));
   // offline as the dashboard reads it, asleep included. a kill is queued even
   // for an offline machine: when it comes back it may still be running a
   // streamer from before it dropped, and the polled command is the last-resort

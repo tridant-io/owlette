@@ -8935,7 +8935,18 @@ paths:
         last five minutes opens the window by itself, so the first machine
         opened after signing in needs neither. Anything other than `control: true` is a watch-only
         session. Watching needs MACHINE_REMOTE_VIEW (20/min per caller), control
-        MACHINE_REMOTE_CONTROL (10/min).
+        MACHINE_REMOTE_CONTROL (10/min). A caller whose site role or swoop mode
+        lets them watch but not control is answered `control: true` with a
+        watch session (`201`, `ctl: false`, counted against the watch limit),
+        never asked for a step-up and never refused for it, so read `ctl`
+        rather than what was asked.
+
+        Every response, refusals included, carries a `Server-Timing` header:
+        how long each phase of the request took, by name only (`auth`,
+        `site`, `ratelimit`, `plan`, `allowaudit`, `gate`, `stepup`,
+        `turn`, `enter`, `audit`, `ring`, `command`, `total`), as far as the
+        request got. `turn`, `ring` and `command` run beside other phases, so
+        the phases do not add up to `total`.
 
         A machine outside the caller's machine scope answers `404` before any
         of the refusals below; inside it, the caller's swoop mode applies.
@@ -8966,7 +8977,9 @@ paths:
                     session.
                 control:
                   type: boolean
-                  description: Request input control rather than watch-only.
+                  description: |
+                    Request input control rather than watch-only. A caller who
+                    may only watch gets a watch session instead (`ctl: false`).
                 clientCaps:
                   type: object
                   additionalProperties: true
@@ -9005,6 +9018,13 @@ paths:
                       viewerId: { type: string, description: Opaque id for this viewer within the session. }
                       ctl: { type: boolean, description: Whether this viewer holds input control. }
                       viewerJwt: { type: string, description: Short-lived viewer token, spent once at connect. }
+                      leaseJwt:
+                        type: string
+                        description: |
+                          The first lease: a viewer token with the same claims and a jti of its
+                          own, presented to the machine on `swoop-control` when it opens
+                          (PROTOCOL.md §10), so the page need not ask the lease route first.
+                          Lives 60 s, like `viewerJwt`.
                       k: { type: string, description: This viewer's own key. Never the session key. }
                       iceServers:
                         type: array
@@ -9055,7 +9075,7 @@ paths:
           description: |
             `code`, in check order: `scope_insufficient`, `capability_missing`
             (the capability gate: your site role or swoop mode does not
-            include what was asked), `api_key_not_permitted` (an api key
+            let you watch, whatever was asked), `api_key_not_permitted` (an api key
             called this route), then swoop policy — `swoop_disabled`,
             `machine_excluded`, `members_may_not_watch` (only for a member
             with no swoop mode of their own). A passkey challenge issued to
