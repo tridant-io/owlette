@@ -8,9 +8,9 @@
  * card has rendered. the section used to say "no display data reported" until
  * then and grew by the canvas when the layout arrived, so every card with its
  * displays open jumped once on load, carrying a menu opened from a card below it
- * out of the window. only windows agents report a layout, so a windows card
- * keeps the panes' room while it waits; a mac or linux card, which never gets
- * one, says so at once.
+ * out of the window. every windows agent reports its displays, so a windows
+ * card keeps the panes' room while it waits; a mac or linux card, whose agent
+ * reports them only from 4.2.16, says so at once and grows when they land.
  */
 
 import React from 'react';
@@ -146,7 +146,7 @@ describe("a card's open displays section", () => {
     expect(card.queryByTestId('display-panes')).toBeNull();
   });
 
-  it.each(['macos', 'linux'] as const)('says so at once on %s, whose agent reports no layout', (osFamily) => {
+  it.each(['macos', 'linux'] as const)('says so at once on %s, whose agent may be too old to report its displays', (osFamily) => {
     mockDisplayState.mockReturnValue({ profile: null, loading: true });
     const card = renderCard(machine({ osFamily }));
 

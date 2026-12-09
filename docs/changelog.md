@@ -14,6 +14,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 ### added
 
 - swoop's machine picker shows each machine's system and displays.
+- a Mac and a Linux machine list their displays on the dashboard and in swoop's machine picker, as a Windows machine does. needs agent 4.2.16.
 - a menu on each machine's card in the picker, on its **…** or a right-click: control, view only, or open on one of its displays.
 
 ### changed

@@ -16,6 +16,7 @@ import threading
 import time
 from types import SimpleNamespace
 
+import display_profile
 import osadapter
 from display_tools import DisplayToolError, audit_set_failed, audit_set_kept
 
@@ -100,6 +101,43 @@ def layout() -> dict:
             'asleep': bool(quartz.CGDisplayIsAsleep(display)),
         })
     return {'platform': 'macos', 'monitors': _described(displays, monitors)}
+
+
+def profile_monitors() -> list:
+    """The displays as the display profile lists them (`display_profile.monitor`).
+
+    In pixels, the size the swoop streamer's roster gives a display, where
+    `layout()` answers in points. A display that mirrors another shows that
+    one's picture and is left out. An asleep one is kept: a kiosk's display is
+    asleep most of the day, and a session wakes it.
+    """
+    quartz, displays = _online()
+    shown = [display for display in displays if not quartz.CGDisplayMirrorsDisplay(display)]
+    monitors = []
+    for display in shown:
+        uuid, mode = _uuid(quartz, display), _current_mode(quartz, display)
+        # unplugged between the list and the read: it has no uuid or no mode
+        if uuid is None or mode is None:
+            continue
+        origin = quartz.CGDisplayBounds(display).origin
+        scale = mode['scalePct'] / 100
+        rotation = round(quartz.CGDisplayRotation(display)) % 360
+        builtin = bool(quartz.CGDisplayIsBuiltin(display))
+        monitors.append(display_profile.monitor(
+            display_id=uuid,
+            position=(round(origin.x * scale), round(origin.y * scale)),
+            # a turned display's mode has its sides swapped already
+            resolution=display_profile.unturned(mode['pixelWidth'], mode['pixelHeight'], rotation),
+            refresh_hz=mode['refreshHz'],
+            rotation=rotation,
+            scale_pct=mode['scalePct'],
+            primary=bool(quartz.CGDisplayIsMain(display)),
+            builtin=builtin,
+            # coregraphics has no name (see layout), and a nameless display is
+            # drawn as its id, a uuid here: the words macos itself uses
+            friendly_name='Built-in Display' if builtin else 'External Display',
+        ))
+    return _described(shown, monitors)
 
 
 def modes() -> dict:

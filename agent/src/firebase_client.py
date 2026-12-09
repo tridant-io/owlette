@@ -1521,14 +1521,17 @@ class FirebaseClient:
 
         # display_manager is windows-only and never ported: it asserts the
         # windows x64 abi while it builds its structures, so importing it on a
-        # mac failed every heartbeat. the try stays, behind the kill switch like
-        # every other lazy display import, for a windows box whose import
-        # breaks - the heartbeat must not go down with it.
-        if sys.platform != 'win32':
-            return self._cached_display_profile
+        # mac failed every heartbeat. a mac and a linux machine build the same
+        # profile from display_profile. the try stays, behind the kill switch
+        # like every other lazy display import, for a box whose import breaks -
+        # the heartbeat must not go down with it.
+        windows = sys.platform == 'win32'
         try:
-            import display_manager
-            import nvapi_display
+            if windows:
+                import display_manager as display_source
+                import nvapi_display
+            else:
+                import display_profile as display_source
         except Exception as e:
             self.logger.debug(f"Display enumeration is not available here: {e}")
             return self._cached_display_profile
@@ -1542,7 +1545,7 @@ class FirebaseClient:
         self._last_display_check = now
 
         try:
-            profile = display_manager.build_display_profile()
+            profile = display_source.build_display_profile()
         except Exception as e:
             self.logger.warning(f"build_display_profile failed: {e}")
             return self._cached_display_profile
@@ -1551,7 +1554,7 @@ class FirebaseClient:
         # signature identity, but build_display_profile() hashed before this flip
         # — hence the recompute below.
         try:
-            mosaic = nvapi_display.detect_mosaic()
+            mosaic = nvapi_display.detect_mosaic() if windows else None
             if mosaic:
                 profile['mosaicActive'] = True
                 profile['mosaicGrids'] = mosaic.get('grids', [])
@@ -1559,7 +1562,7 @@ class FirebaseClient:
             self.logger.debug(f"detect_mosaic failed: {e}")
 
         try:
-            sync = nvapi_display.detect_sync()
+            sync = nvapi_display.detect_sync() if windows else None
             if sync:
                 profile['syncDevices'] = sync.get('devices', [])
         except Exception as e:
@@ -1567,7 +1570,7 @@ class FirebaseClient:
 
         # Recompute so a mosaicActive flip re-uploads even on an identical layout.
         try:
-            profile['signatureHash'] = display_manager.display_signature(profile)
+            profile['signatureHash'] = display_source.display_signature(profile)
         except Exception as e:
             self.logger.warning(f"display_signature failed: {e}")
 

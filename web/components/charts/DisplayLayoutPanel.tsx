@@ -66,6 +66,13 @@ interface DisplayLayoutPanelProps {
    * machines subscription; `displayRemoteApply` gates restore. */
   capabilities?: Record<string, number>;
   /**
+   * the machine's system. only a windows agent stores, restores and tests a
+   * layout, so a mac's or a linux machine's panel shows its displays and its
+   * events, and keeps the one switch its agent reads: enable restore, which is
+   * what lets hoot and the api change a mac's display modes.
+   */
+  osFamily?: string;
+  /**
    * the site's plan leaves out control (`useSitePlan`): restore and the apply
    * self-test send commands, so they give way to a "part of core" row. viewing,
    * storing, editing and the restore settings are configuration, and stay.
@@ -240,10 +247,13 @@ export function DisplayLayoutPanel({
   machineName,
   siteId,
   capabilities,
+  osFamily,
   controlLocked,
   planSite,
   onClose,
 }: DisplayLayoutPanelProps) {
+  // an agent that reports no system is a windows one, as everywhere else
+  const layoutManaged = (osFamily ?? 'windows') === 'windows';
   const { user } = useAuth();
   // a superadmin without a member row reads a machine's displays and changes none of them (adr 0021)
   const memberLocked = useMemberLock(siteId);
@@ -1125,7 +1135,7 @@ export function DisplayLayoutPanel({
 
           <div className="flex items-center gap-1.5">
             {renderTab('live', 'live')}
-            {renderTab(
+            {layoutManaged && renderTab(
               'assigned',
               'stored',
               hasDriftVisible ? String(effectiveDriftCount) : undefined,
@@ -1138,7 +1148,7 @@ export function DisplayLayoutPanel({
             )}
           </div>
 
-          {canAdminMachine && (
+          {canAdminMachine && layoutManaged && (
             <Tooltip>
               <TooltipTrigger asChild>
                 <span
@@ -1176,7 +1186,7 @@ export function DisplayLayoutPanel({
               {/* Restore setup flow: test -> store -> restore. Test is a
                   pre-enable safety check; once restore is enabled, real
                   restore/auto-restore runs are the meaningful verification. */}
-              {!remoteApplyEnabled && !controlLocked && (
+              {layoutManaged && !remoteApplyEnabled && !controlLocked && (
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <span tabIndex={testApplyInFlight ? 0 : -1}>
@@ -1202,7 +1212,7 @@ export function DisplayLayoutPanel({
                   </TooltipContent>
                 </Tooltip>
               )}
-              {activeTab === 'live' && (
+              {layoutManaged && activeTab === 'live' && (
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <span tabIndex={captureDisabled ? 0 : -1}>
@@ -1227,7 +1237,7 @@ export function DisplayLayoutPanel({
                   </TooltipContent>
                 </Tooltip>
               )}
-              {activeTab === 'assigned' && (
+              {layoutManaged && activeTab === 'assigned' && (
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <span tabIndex={editDisabled ? 0 : -1}>
@@ -1252,7 +1262,7 @@ export function DisplayLayoutPanel({
                   </TooltipContent>
                 </Tooltip>
               )}
-              {activeTab === 'assigned' && hasAssignedLayout && (
+              {layoutManaged && activeTab === 'assigned' && hasAssignedLayout && (
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <span tabIndex={actions.applying ? 0 : -1}>
@@ -1273,7 +1283,7 @@ export function DisplayLayoutPanel({
                   </TooltipContent>
                 </Tooltip>
               )}
-              {autoRestoreOn ? (
+              {layoutManaged && autoRestoreOn ? (
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <span
@@ -1313,7 +1323,7 @@ export function DisplayLayoutPanel({
                     allow admins to restore the stored display layout on this machine
                   </TooltipContent>
                 </Tooltip>
-              ) : controlLocked ? (
+              ) : !layoutManaged ? null : controlLocked ? (
                 <ControlUpgradeLink label="restore is part of core" planSite={planSite} className="h-8 px-3 text-xs" />
               ) : (
                 <Tooltip>

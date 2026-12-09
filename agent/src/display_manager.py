@@ -20,7 +20,6 @@ delegates to a helper subprocess spawned into the console user's session via
 import ctypes
 import ctypes.wintypes as wt
 import enum
-import hashlib
 import json
 import logging
 import os
@@ -31,11 +30,13 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from typing import Optional
 
+# the profile's shape and its hashes are every platform's (display_profile);
+# this module is the windows reader of it
+from display_profile import SCHEMA_VERSION, display_signature, edid_hash as _edid_hash  # noqa: F401
 from display_tools import audit_set_failed, audit_set_kept, emit_audit as _emit_audit
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 1
 # 2: a turned display's modes are listed unturned and dpiScales is the
 # display's own range. the dashboard asks again for an older catalogue.
 MODES_CATALOGUE_VERSION = 2
@@ -1141,15 +1142,6 @@ def _serial_from_device_path(device_path: str) -> str:
     return ''
 
 
-def _edid_hash(manufacturer: str, product_code: int, serial: str) -> str:
-    # Identity fields only — deliberately excludes the friendly name, which
-    # Windows reports inconsistently across driver state transitions (RDP
-    # attach/detach, sleep, EDID re-read). Including it made every stored
-    # monitor read "not connected" after a remote session.
-    payload = '{0}|{1}|{2}'.format(manufacturer, product_code, serial)
-    return hashlib.sha1(payload.encode('utf-8')).hexdigest()[:16]
-
-
 def _product_code_to_int(product_code) -> int:
     # Live enumeration hashes the raw int, but Firestore-stored monitors carry
     # a zero-padded hex string ("000A"). Round-trip so recomputed hashes match.
@@ -1960,30 +1952,6 @@ def compute_drift_count(live_monitors, assigned_monitors) -> int:
                 count += 1
                 break
     return count
-
-
-def display_signature(profile: dict) -> str:
-    """Deterministic md5 over the identity fields that define "same topology"."""
-    monitors = []
-    for m in profile.get('monitors', []) or []:
-        monitors.append({
-            'id': m.get('id'),
-            'edidHash': m.get('edidHash'),
-            'position': m.get('position'),
-            'resolution': m.get('resolution'),
-            'refreshHz': m.get('refreshHz'),
-            'rotation': m.get('rotation'),
-            'scalePct': m.get('scalePct'),
-            'primary': m.get('primary'),
-            'connectionType': m.get('connectionType'),
-        })
-    stable = {
-        'schemaVersion': profile.get('schemaVersion'),
-        'monitors': monitors,
-        'mosaicActive': bool(profile.get('mosaicActive', False)),
-    }
-    payload = json.dumps(stable, sort_keys=True, separators=(',', ':'))
-    return hashlib.md5(payload.encode('utf-8')).hexdigest()
 
 
 # Write path — apply_topology / ack_apply / apply_revert_from_sentinel
