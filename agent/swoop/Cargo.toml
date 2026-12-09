@@ -83,7 +83,7 @@ serde_json = "=1.0.154"
 # Typed errors per module (thiserror) with one anyhow chain at the process
 # boundary, so a failure maps onto an exit code instead of a panic.
 thiserror = "=2.0.21"
-anyhow = "=1.0.104"
+anyhow = "=1.0.105"
 
 # JWT segments are base64url without padding.
 base64 = "=0.23.1"
@@ -92,7 +92,7 @@ base64 = "=0.23.1"
 # fingerprint + sid with it. One RustCrypto generation across all three or the
 # digest traits do not line up.
 hmac = "=0.13.0"
-sha2 = "=0.11.1"
+sha2 = "=0.11.3"
 hkdf = "=0.13.0"
 
 # The streamer verifies viewer JWTs itself (EdDSA), independently of the Worker,
@@ -101,10 +101,10 @@ ed25519-dalek = "=3.0.0"
 
 # Bundle secrets and derived keys are wiped on drop; `derive` for the
 # ZeroizeOnDrop the bundle types need.
-zeroize = { version = "=1.9.1", features = ["derive"] }
+zeroize = { version = "=1.9.2", features = ["derive"] }
 
 # Single-use `jti` values and DTLS/ICE nonces.
-rand = "=0.10.3"
+rand = "=0.10.4"
 
 # capture → encode → per-viewer sender hand-offs. Bounded channels with
 # try_send are how a slow viewer drops frames instead of stalling capture.
@@ -125,7 +125,7 @@ tracing = { version = "=0.1.44", default-features = false, features = ["std", "l
 # Vendor DLLs (NVENC, and whatever spike 6.7 picks) are loaded by absolute path
 # at runtime, never linked. Exit condition: none — this is how the binary stays
 # startable on a machine with no GPU vendor runtime at all.
-libloading = "=0.9.0"
+libloading = "=0.9.1"
 
 # The signaling socket — `src/signal/socket.rs`, the one place in this crate
 # that opens one. The rest of `signal/` is sans-IO behind `SignalTransport`.
@@ -151,7 +151,7 @@ tungstenite = { version = "=0.30.0", default-features = false, features = [
 # proxies are not all on 1.3. Exit condition: rustls 0.24, which moves the
 # provider out of the crate's features and is a deliberate re-pin rather than a
 # version bump.
-rustls = { version = "=0.23.46", default-features = false, features = [
+rustls = { version = "=0.23.47", default-features = false, features = [
     "ring",
     "std",
     "tls12",
