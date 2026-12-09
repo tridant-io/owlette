@@ -32,9 +32,22 @@ it('every gpu is one the agent reads: nvidia on any os, apple on a mac', () => {
   }
 });
 
-it('only windows machines report displays, as the agent manages layouts only there', () => {
-  for (const m of machines.filter((m) => m.osFamily !== 'windows')) {
-    expect(getDemoDisplayState(m.machineId).profile).toBeNull();
+it('a mac and a linux machine report their displays as their agents write them, and store no layout', () => {
+  const others = machines.filter((m) => m.osFamily !== 'windows');
+  expect(others.length).toBeGreaterThan(0);
+  for (const m of others) {
+    const { profile, assigned } = getDemoDisplayState(m.machineId);
+    expect(profile?.monitors.length).toBeGreaterThan(0);
+    // only a windows agent stores a layout
+    expect(assigned).toBeNull();
+    for (const monitor of profile!.monitors) {
+      // no ccd ids off windows, and coregraphics reads no edid on a mac
+      expect([monitor.adapterLuid, monitor.targetId]).toEqual(['', 0]);
+      if (m.osFamily === 'macos') {
+        expect(monitor.friendlyName).toMatch(/^(Built-in|External) Display$/);
+        expect([monitor.manufacturerId, monitor.productCode, monitor.serialNumber]).toEqual(['', '', '']);
+      }
+    }
   }
 });
 
