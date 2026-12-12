@@ -18,6 +18,7 @@ import { use, useCallback, useEffect, useRef, useState, useSyncExternalStore } f
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
 import { useMachines } from '@/hooks/useFirestore';
+import { useMachineDisplays } from '@/hooks/useMachineDisplays';
 import { SWOOP_SETTINGS_PATH } from '@/lib/siteSettingsPath';
 import { VIEW_PARAM } from '@/lib/swoop/pickerDisplays';
 import {
@@ -70,6 +71,9 @@ export default function SwoopPage({
   // document: a scoped member may read no other. a refused read or an agent
   // that reports no system is a windows one, and never says the machine left.
   const { machines } = useMachines(siteId, [machineId]);
+  // The profile can lag a hot-plug or omit virtual displays. Warn while waiting,
+  // but let the streamer decide whether it has an output to capture.
+  const displays = useMachineDisplays(siteId, state === 'connecting' ? machineId : null);
   const osFamily = machines.find((machine) => machine.machineId === machineId)?.osFamily ?? 'windows';
   // the overlay covers the picture, so it is off until asked for — and the
   // toolbar is out of reach once fullscreen holds, so the choice is made here.
@@ -169,8 +173,8 @@ export default function SwoopPage({
             // only the site's owner can change its billing, so only the owner is sent to upgrade it
             upgradeHref={isSiteOwner(siteId) ? siteBillingPath(siteId) : null}
             noPath={noPath}
-            // a cancelled step-up is one click from the same confirmation again
-            onTryAgain={stepUp.cancelled ? reconnect : undefined}
+            noMonitorReported={displays?.length === 0}
+            onTryAgain={stepUp.cancelled || refusal === 'no_capture_source' ? reconnect : undefined}
             // and a lapsed sign-in comes back to this machine once signed in
             signInHref={
               signedOut

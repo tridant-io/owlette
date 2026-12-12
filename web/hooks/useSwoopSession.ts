@@ -617,8 +617,8 @@ export function useSwoopSession(
           ? LEFT_SITE
           : kicked
             ? KICKED
-            : reason !== null && machineFailureStops(reason, previous)
-              ? machineFailureCopy(reason)
+            : reason !== null && machineFailureStops(reason, previous, recorded?.detail)
+              ? machineFailureCopy(reason, recorded?.detail)
               : null;
         if (reason === null || why === null) {
           startNext(true);
@@ -1068,8 +1068,8 @@ export function useSwoopSession(
           const reason = ended.reason;
           if (!MACHINE_ENDS.has(reason)) return;
           setEndDetail(ended.detail);
-          const copy = machineFailureCopy(reason);
-          if (copy !== null && machineFailureStops(reason, lastMachineFailureRef.current)) {
+          const copy = machineFailureCopy(reason, ended.detail);
+          if (copy !== null && machineFailureStops(reason, lastMachineFailureRef.current, ended.detail)) {
             // final, as it is when a retry falls due on it: said now, with no countdown first
             lastMachineFailureRef.current = reason;
             setRefusal(reason);

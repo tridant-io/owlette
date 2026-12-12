@@ -38,7 +38,16 @@ jest.mock('@/hooks/useFirestore', () => ({
   useMachines: () => ({ machines: [], loading: false, error: null }),
 }));
 
-const mockView: { state: SwoopSessionState; retryIn: number | null; error: string | null } = {
+const mockDisplays = jest.fn((): [] | null => null);
+jest.mock('@/hooks/useMachineDisplays', () => ({ useMachineDisplays: () => mockDisplays() }));
+
+const mockView: {
+  state: SwoopSessionState;
+  retryIn: number | null;
+  error: string | null;
+  refusal?: string | null;
+  endDetail?: string | null;
+} = {
   state: 'connected',
   retryIn: null,
   error: null,
@@ -59,7 +68,6 @@ const mockAsked = jest.fn();
 jest.mock('@/hooks/useSwoopSession', () => ({
   useSwoopSession: (...asked: unknown[]) => (mockAsked(...asked), {
     ...mockView,
-    refusal: null,
     stats: mockStats,
     session: null,
     videoRef: mockVideoRef,
@@ -114,7 +122,8 @@ function moveTo(view: ReturnType<typeof render>, next: Partial<typeof mockView>)
 const wait = (ms: number) => act(() => jest.advanceTimersByTime(ms));
 
 beforeEach(() => {
-  Object.assign(mockView, { state: 'connected', retryIn: null, error: null });
+  mockDisplays.mockReturnValue(null);
+  Object.assign(mockView, { state: 'connected', retryIn: null, error: null, refusal: null, endDetail: null });
   mockRouter.replace.mockClear();
   jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(APP_UA);
 });
@@ -158,6 +167,30 @@ it('a refusal before any picture keeps its notice: no picture ran, nothing is ov
   expect(mockRouter.replace).not.toHaveBeenCalled();
   expect(close).not.toHaveBeenCalled();
   expect(screen.getByRole('alert')).toBeInTheDocument();
+});
+
+it('warns while waiting for a machine that reported no monitors, then clears the warning on a live picture', async () => {
+  mockDisplays.mockReturnValue([]);
+  mockView.state = 'connecting';
+  const view = await openViewer();
+  expect(screen.getByText('no monitor reported')).toBeInTheDocument();
+  expect(screen.getByText(/monitor is connected to the remote machine/)).toBeInTheDocument();
+  moveTo(view, { state: 'connected' });
+  expect(screen.queryByText('no monitor reported')).toBeNull();
+});
+
+it('keeps the no-display notice and offers a retry when the streamer confirms it', async () => {
+  const view = await openViewer();
+  moveTo(view, {
+    state: 'error',
+    refusal: 'no_capture_source',
+    error: 'no active display detected on this machine.',
+    endDetail: 'capture: no attached output to duplicate',
+  });
+  const alert = screen.getByRole('alert');
+  expect(alert).toHaveTextContent('connect or wake a monitor');
+  expect(alert).not.toHaveTextContent('no attached output to duplicate');
+  expect(screen.getByRole('button', { name: 'try again' })).toBeEnabled();
 });
 
 it('stays while the session counts down to a reconnect', async () => {

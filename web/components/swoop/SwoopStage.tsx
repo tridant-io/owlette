@@ -67,6 +67,8 @@ export interface SwoopStageProps {
   upgradeHref?: string | null;
   /** connecting found no media path; the stage says so instead of a bare "connecting". */
   noPath?: SwoopNoPath | null;
+  /** The last display profile was empty. A live picture supersedes it. */
+  noMonitorReported?: boolean;
   /** asks again for the same machine; the notice offers it first, ahead of the way back. */
   onTryAgain?: () => void;
   /** where a lapsed sign-in signs in again and comes back here; offered first, as `onTryAgain` is. */
@@ -165,6 +167,7 @@ export function SwoopStage({
   settingsHref = null,
   upgradeHref = null,
   noPath,
+  noMonitorReported = false,
   onTryAgain,
   signInHref = null,
   stall = 'none',
@@ -316,11 +319,12 @@ export function SwoopStage({
         </p>
       )}
       {!restartNotice && state !== 'connected' && !settled && stall === 'none' && (
-        <p className={NOTICE}>
+        <p role="status" className={`${NOTICE} px-4 text-center`}>
           <Loader2 className="size-6 animate-spin" aria-hidden />
-          {noPath ? "can't reach this machine from your network" : 'connecting'}
-          {noPath && (
-            <span className={NOTICE_DETAIL}>{noPathDetail(noPath)}</span>
+          {noPath ? "can't reach this machine from your network" : noMonitorReported ? 'no monitor reported' : 'connecting'}
+          {noPath && <span className={NOTICE_DETAIL}>{noPathDetail(noPath)}</span>}
+          {!noPath && noMonitorReported && (
+            <span className={NOTICE_DETAIL}>checking for a live picture. make sure a monitor is connected to the remote machine.</span>
           )}
         </p>
       )}

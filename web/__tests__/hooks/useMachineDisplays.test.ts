@@ -47,6 +47,16 @@ describe('useMachineDisplays', () => {
     expect(result.current).toEqual([{ name: 'DELL', width: 1920, height: 1080, hz: 60, primary: true }]);
   });
 
+  it('distinguishes zero monitors from a failed or incomplete report', () => {
+    const { result } = renderHook(() => useMachineDisplays('site1', 'm1'));
+    emit(PATH, { monitors: [], enumerationFailed: false });
+    expect(result.current).toEqual([]);
+    emit(PATH, { monitors: [], enumerationFailed: true });
+    expect(result.current).toBeNull();
+    emit(PATH, { monitors: [{ friendlyName: 'DELL' }] });
+    expect(result.current).toBeNull();
+  });
+
   it('is null where the machine reports no profile, and when the read fails', () => {
     const { result } = renderHook(() => useMachineDisplays('site1', 'm1'));
     emit(PATH, undefined);

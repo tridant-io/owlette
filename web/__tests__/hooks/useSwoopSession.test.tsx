@@ -1254,6 +1254,21 @@ describe('useSwoopSession — how a session ends', () => {
       expect(mints()).toHaveLength(1);
     });
 
+    it.each(['connecting', 'retry pending'])('stops on the first confirmed empty output list (%s)', async (phase) => {
+      await open();
+      if (phase === 'retry pending') act(() => wired.peer!.onClosed!('timeout'));
+      const endDetail = 'capture: no attached output to duplicate';
+      record = { status: 200, body: { data: { sid: GRANT.sid, state: 'ended', endReason: 'no_capture_source', endDetail } } };
+      await advance(phase === 'connecting' ? 3_000 : 30_000);
+      expect(swoop.state).toBe('error');
+      expect(swoop.error).toMatch(/no active display/);
+      expect(swoop.refusal).toBe('no_capture_source');
+      expect(swoop.endDetail).toBe(endDetail);
+      expect(swoop.retryIn).toBeNull();
+      await advance(60_000);
+      expect(mints()).toHaveLength(1);
+    });
+
     it('a streamer that died at start is retried with its reason, and final the second time in a row', async () => {
       await open();
       record = ended('no_capture_source');
