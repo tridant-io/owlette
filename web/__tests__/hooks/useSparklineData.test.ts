@@ -98,6 +98,24 @@ describe('useAllSparklineData — hourly bucket reads (prod regression)', () => 
     expect(result.current.gpu).toEqual([]);
   });
 
+  it('switches the displayed GPU and disk from cached points, including zero activity', async () => {
+    queryDocs = [bucketDoc('2026-05-24-17', [{
+      ...sample(10, 12, 22, 55, 44),
+      gs: [{ i: 'a', u: 44 }, { i: 'b', u: 0 }],
+      ds: [{ i: 'C:', p: 55 }, { i: 'D:', p: 18 }],
+    }, sample(20, 40, 30, 50, 90)])];
+    const { result, rerender } = renderHook(
+      selection => useAllSparklineData('site', 'render', selection),
+      { initialProps: { gpu: 'a', disk: 'C:' } },
+    );
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.gpu).toEqual([{ t: 10, v: 44 }]);
+    rerender({ gpu: 'b', disk: 'D:' });
+    expect(result.current.gpu).toEqual([{ t: 10, v: 0 }]);
+    expect(result.current.disk).toEqual([{ t: 10, v: 18 }]);
+    expect(unsubscribe).not.toHaveBeenCalled();
+  });
+
   it('keeps only the most recent 60 samples', async () => {
     const seventy = Array.from({ length: 70 }, (_, i) => sample(i + 1, i + 1, 0, 0));
     queryDocs = [bucketDoc('2026-05-24-17', seventy)];

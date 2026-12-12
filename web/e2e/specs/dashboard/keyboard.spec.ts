@@ -13,7 +13,7 @@
  */
 
 import { test, expect, type Locator, type Page } from '../../helpers/test';
-import { Timestamp } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { getAdminDb } from '../../helpers/emulator';
 import { roleState } from '../../helpers/roles';
 import { TEST_SITES, TEST_USERS, seedMachine } from '../../helpers/seed';
@@ -96,6 +96,53 @@ test.describe('dashboard keyboard — admin on site-A', () => {
     await tabTo(page, cpuCell, 10);
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('metrics-detail-close-button')).toBeVisible({ timeout: 15_000 });
+  });
+
+  test('GPU and disk choices survive a reload and follow the machine into card view', async ({ page }) => {
+    const profile = machineDoc().collection('hardware').doc('profile');
+    const preferences = getAdminDb().doc(`users/${TEST_USERS.admin.uid}/devicePrefs/global`);
+    const key = `${SITE_ID}/${MACHINE_ID}`;
+    await profile.set({
+      gpus: [{ id: 'GPU-abc1', name: 'RTX 4070' }, { id: 'GPU-def2', name: 'RTX 4090' }],
+      disks: [{ id: 'C:', totalGb: 100 }, { id: 'D:', totalGb: 100 }],
+    });
+    try {
+      await machineDoc().set({ metrics: {
+        gpus: { 'GPU-abc1': { usagePercent: 4 }, 'GPU-def2': { usagePercent: 85 } },
+        disks: { 'C:': { usedGb: 30, percent: 30 }, 'D:': { usedGb: 72, percent: 72 } },
+        primary: { gpu: 'GPU-abc1', disk: 'C:' },
+      } }, { merge: true });
+      await page.goto('/dashboard');
+      await page.getByRole('button', { name: 'list view' }).click();
+      const row = page.getByTestId('machine-row').filter({ hasText: MACHINE_ID });
+      const gpu = row.getByRole('button', { name: /choose gpu/ });
+      const disk = row.getByRole('button', { name: /choose disk/ });
+      await expect(gpu).toHaveText('RTX 4090');
+      await expect(disk).toHaveText('C:');
+      await gpu.press('Enter');
+      await page.getByRole('menuitemradio', { name: 'RTX 4070' }).click();
+      await disk.click();
+      await page.getByRole('menuitemradio', { name: 'D:' }).click();
+      await expect(row.getByRole('button', { name: /processes for/ })).toHaveAttribute('aria-expanded', 'false');
+      await expect(page.getByTestId('metrics-detail-close-button')).toHaveCount(0);
+      await expect.poll(async () => (await preferences.get()).data()?.cardView?.[key])
+        .toMatchObject({ gpu: 'GPU-abc1', disk: 'D:' });
+
+      await page.reload();
+      await page.getByRole('button', { name: 'card view' }).click();
+      const card = page.getByTestId('machine-card').filter({ hasText: MACHINE_ID });
+      await expect(card.getByRole('button', { name: /choose gpu/ })).toHaveText('RTX 4070');
+      await expect(card.getByRole('button', { name: /choose disk/ })).toHaveText('D:');
+      await card.getByRole('button', { name: /choose gpu/ }).click();
+      await page.getByRole('menuitemradio', { name: 'auto (most active)' }).click();
+      await expect(page.getByTestId('metrics-detail-close-button')).toHaveCount(0);
+      await page.getByRole('button', { name: 'list view' }).click();
+      await expect(gpu).toHaveText('RTX 4090');
+      await expect(disk).toHaveText('D:');
+    } finally {
+      await preferences.set({ cardView: { [key]: FieldValue.delete() } }, { merge: true });
+      await profile.delete();
+    }
   });
 
   test('card view: a metric tile opens the panel from the keyboard', async ({ page }) => {

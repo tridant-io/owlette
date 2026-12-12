@@ -62,11 +62,11 @@ temperatures use hardware thresholds instead: normal below 70 °C, warning from 
 
 ### picking which device a row shows
 
-a machine with more than one CPU, disk, GPU or network interface gets a small dropdown on that metric row; with one device there is no dropdown.
+in list view, click the GPU name or disk beside the usage percentage to switch devices for that machine. the same menus appear in the expanded metrics on a card. matching GPUs are numbered so you can tell them apart. a machine with one device shows its name without a menu.
 
-**auto (most active)** is the default: the row follows whichever device the agent reports as primary. pick a specific device and the row pins to it.
+**auto (most active)** follows the GPU with the highest utilization and the disk with the most activity. when disk activity is unavailable, owlette uses the agent's primary disk. if a pinned device stops reporting, the row automatically shows a live one.
 
-the choice is yours alone. it is remembered per machine in card view, and once for the whole table in list view (in the column header). if a pinned device disappears from a machine — a disk unmounted, a NIC removed — the row falls back to the primary device rather than going blank.
+the column headers set defaults for the table. your GPU and disk choices override those defaults per machine and follow you between list and card views across sign-ins. pick **use column default** to follow a pinned column again. CPU and network choices stay separate for cards and the table.
 
 ---
 

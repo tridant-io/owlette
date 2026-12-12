@@ -40,10 +40,10 @@ import { formatStorageRange } from '@/lib/storageUtils';
 import { getUsageColorClass } from '@/lib/usageColorUtils';
 import { formatHeartbeatTime, formatMachineLocalClock, formatTimezoneShortName, getDisplayTimezone } from '@/lib/timeUtils';
 import { machineClockTooltip } from '@/lib/scheduleClockCopy';
-import { formatThroughput } from '@/lib/networkUtils';
+import { formatThroughput, formatThroughputShort } from '@/lib/networkUtils';
 import { DISK_IO_COLORS, formatDiskIO } from '@/lib/diskIOUtils';
-import { resolveDevice, unionIds } from '@/lib/deviceResolvers';
-import { type DeviceKind, type DeviceSelection } from '@/hooks/useDevicePrefs';
+import { dashboardDevices, gpuModel, resolveDevice, unionIds } from '@/lib/deviceResolvers';
+import type { DeviceKind, DeviceSelection, UseDevicePrefsResult } from '@/hooks/useDevicePrefs';
 import { useCanAdminMachine } from '@/hooks/useCanAdminMachine';
 import { useMemberLock } from '@/hooks/useMemberLock';
 import { useAllSparklineData } from '@/hooks/useSparklineData';
@@ -66,54 +66,92 @@ interface ShowDropdownFlags {
   nic: boolean;
 }
 
-interface DeviceColumnHeaderProps {
+interface DeviceMenuProps {
   label: string;
   kind: DeviceKind;
   showDropdown: boolean;
-  ids: string[];
+  options: (string | { id: string; label: string })[];
   selectedId: string | undefined;
   onSelect: (kind: DeviceKind, id: string | null) => void;
+  machineId?: string;
+  columnDefault?: string;
 }
 
-function DeviceColumnHeader({
-  label,
-  kind,
-  showDropdown,
-  ids,
-  selectedId,
-  onSelect,
-}: DeviceColumnHeaderProps) {
-  if (!showDropdown) {
-    return <>{label}</>;
-  }
-  const displayLabel = selectedId ? `${label}: ${selectedId}` : label;
+function DeviceMenu({
+  label, kind, showDropdown, options, selectedId, onSelect, machineId, columnDefault,
+}: DeviceMenuProps) {
+  if (!showDropdown) return <span className="truncate" title={label}>{label}</span>;
+
+  const items = options.map(option => typeof option === 'string' ? { id: option, label: option } : option);
+  const selected = items.find(item => item.id === selectedId)?.id;
+  const displayLabel = !machineId && selected ? `${label}: ${selected}` : label;
+  const inherit = columnDefault && !selectedId;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className="inline-flex items-center gap-1 text-foreground cursor-pointer"
+          aria-label={machineId ? `choose ${kind} for ${machineId}, showing ${label}` : undefined}
+          title={displayLabel}
+          onClick={e => e.stopPropagation()}
+          className={cn('inline-flex max-w-full min-w-0 items-center gap-1 cursor-pointer',
+            machineId ? 'relative z-[2] rounded text-xs text-muted-foreground hover:text-foreground hover:bg-muted' : 'text-foreground')}
         >
-          <span>{displayLabel}</span>
-          <ChevronDown className="h-3 w-3 opacity-70" />
+          <span className="truncate">{displayLabel}</span>
+          <ChevronDown className="h-3 w-3 shrink-0 opacity-80" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="border-border bg-raised">
+      <DropdownMenuContent align="start" className="border-border bg-raised" onClick={e => e.stopPropagation()}>
         <DropdownMenuRadioGroup
-          value={selectedId ?? ''}
-          onValueChange={(value) => onSelect(kind, value === '' ? null : value)}
+          value={inherit ? 'column' : selected ?? ''}
+          onValueChange={value => {
+            if (columnDefault && value === 'column') onSelect(kind, null);
+            else onSelect(kind, value || (columnDefault ? 'auto' : null));
+          }}
         >
+          {columnDefault && (
+            <DropdownMenuRadioItem value="column" className="cursor-pointer">
+              use column default
+            </DropdownMenuRadioItem>
+          )}
           <DropdownMenuRadioItem value="" className="cursor-pointer">
             auto (most active)
           </DropdownMenuRadioItem>
-          {ids.map((id) => (
+          {items.map(({ id, label }) => (
             <DropdownMenuRadioItem key={id} value={id} className="cursor-pointer">
-              {id}
+              {label}
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+export function MachineDevicePicker({
+  kind, machineId, options, current, pins, columns, onPick,
+}: {
+  kind: 'gpu' | 'disk';
+  machineId: string;
+  options: { id: string; label: string }[];
+  current: { id: string };
+  pins?: DeviceSelection;
+  columns?: DeviceSelection;
+  onPick?: UseDevicePrefsResult['setMachinePref'];
+}) {
+  const label = options.find(o => o.id === current.id)?.label;
+  if (!label) return null;
+  return (
+    <DeviceMenu
+      kind={kind}
+      machineId={machineId}
+      label={label}
+      showDropdown={options.length > 1 && !!onPick}
+      options={options}
+      selectedId={pins?.[kind]}
+      columnDefault={columns?.[kind]}
+      onSelect={(_, id) => onPick?.(machineId, kind, id)}
+    />
   );
 }
 
@@ -164,42 +202,42 @@ const MachineTableHeader = memo(function MachineTableHeader({
         <TableHead className="text-foreground w-[130px]">hostname</TableHead>
         <TableHead className="text-foreground w-[72px]">status</TableHead>
         <TableHead className="text-foreground w-0 overflow-hidden !px-0 sm:w-[150px] sm:overflow-visible sm:!px-2">
-          <DeviceColumnHeader
+          <DeviceMenu
             label="cpu"
             kind="cpu"
             showDropdown={showDropdown.cpu}
-            ids={deviceUnion.cpus}
+            options={deviceUnion.cpus}
             selectedId={listPref.cpu}
             onSelect={setListPref}
           />
         </TableHead>
         <TableHead className="text-foreground w-0 overflow-hidden !px-0 sm:w-[110px] sm:overflow-visible sm:!px-2">ram</TableHead>
         <TableHead className="text-foreground w-0 overflow-hidden !px-0 lg:w-[150px] lg:overflow-visible lg:!px-2">
-          <DeviceColumnHeader
+          <DeviceMenu
             label="disk"
             kind="disk"
             showDropdown={showDropdown.disk}
-            ids={deviceUnion.disks}
+            options={deviceUnion.disks}
             selectedId={listPref.disk}
             onSelect={setListPref}
           />
         </TableHead>
         <TableHead className="text-foreground w-0 overflow-hidden !px-0 lg:w-[190px] lg:overflow-visible lg:!px-2">
-          <DeviceColumnHeader
+          <DeviceMenu
             label="gpu"
             kind="gpu"
             showDropdown={showDropdown.gpu}
-            ids={deviceUnion.gpus}
+            options={deviceUnion.gpus}
             selectedId={listPref.gpu}
             onSelect={setListPref}
           />
         </TableHead>
         <TableHead className="text-foreground w-0 overflow-hidden !px-0 xl:w-[130px] xl:overflow-visible xl:!px-2">
-          <DeviceColumnHeader
+          <DeviceMenu
             label="network"
             kind="nic"
             showDropdown={showDropdown.nic}
-            ids={deviceUnion.nics}
+            options={deviceUnion.nics}
             selectedId={listPref.nic}
             onSelect={setListPref}
           />
@@ -230,7 +268,7 @@ export function MachineTable({
   const deviceUnion = useMemo<DeviceUnion>(() => ({
     cpus:  unionIds(machines.map(m => m.devices?.cpus?.map(c => c.id) ?? [])),
     disks: unionIds(machines.map(m => m.devices?.disks?.map(d => d.id) ?? [])),
-    gpus:  unionIds(machines.map(m => m.devices?.gpus?.map(g => g.id) ?? [])),
+    gpus:  unionIds(machines.map(m => m.devices?.gpus?.map(gpuModel) ?? [])),
     nics:  unionIds(machines.map(m => m.devices?.nics?.map(n => n.id) ?? [])),
   }), [machines]);
   const showDropdown = useMemo<ShowDropdownFlags>(() => ({
@@ -296,9 +334,7 @@ interface MachineRowProps {
   noSwoop?: boolean;
   onSiteSettings?: () => void;
   showLocalClock?: boolean;
-  /** Column-dropdown selection (cpu/disk/gpu/nic). Unset kinds fall back to the machine's
-   * reported primary device, which is also what "auto (most active)" selects. */
-  listPref?: DeviceSelection;
+  devicePrefs?: UseDevicePrefsResult;
   /** set when the machine falls outside owlette free's limit (`useSitePlan`): the machines it covers. */
   planLimit?: number | null;
   controlLocked?: boolean;
@@ -339,7 +375,7 @@ export const MachineRow = memo(function MachineRow({
   noSwoop,
   onSiteSettings,
   showLocalClock,
-  listPref,
+  devicePrefs,
   planLimit,
   controlLocked,
   swoopLocked,
@@ -377,11 +413,12 @@ export const MachineRow = memo(function MachineRow({
       }
     };
   }, [isExpanded, heldExpanded]);
-  const pref = listPref ?? {};
+  const pref = devicePrefs?.prefs.listView ?? {};
+  const pins = devicePrefs?.machinePref(machine.machineId);
+  const { diskDevice, gpuDevice, diskOptions, gpuOptions, history } = dashboardDevices(machine, pins, pref);
+  const picker = { machineId: machine.machineId, pins, columns: pref, onPick: devicePrefs?.setMachinePref };
   const primary = machine.metrics?.primary;
   const cpuDevice = resolveDevice(machine.devices?.cpus, pref.cpu, primary?.cpu);
-  const diskDevice = resolveDevice(machine.devices?.disks, pref.disk, primary?.disk);
-  const gpuDevice = resolveDevice(machine.devices?.gpus, pref.gpu, primary?.gpu);
   const nicDevice = resolveDevice(machine.devices?.nics, pref.nic, primary?.nic);
 
   // shows used alone when no total can be resolved.
@@ -397,7 +434,7 @@ export const MachineRow = memo(function MachineRow({
   const memberLocked = useMemberLock(currentSiteId);
   const canConfigure = canAdminMachine && !memberLocked;
   const isMuted = fullPrefs.mutedMachines.includes(machine.machineId);
-  const sparklineData = useAllSparklineData(currentSiteId, planLocked ? null : machine.machineId);
+  const sparklineData = useAllSparklineData(currentSiteId, planLocked ? null : machine.machineId, history);
 
   // Drift dot reads the heartbeat's `metrics.displayDriftCount` instead of opening per-row
   // subscriptions to displayProfiles + displayAssignments.
@@ -645,25 +682,31 @@ export const MachineRow = memo(function MachineRow({
               className="text-foreground p-0 w-0 lg:w-[150px] overflow-hidden"
               onClick={(e) => { e.stopPropagation(); onMetricClick?.('disk'); }}
             >
-              <button
-                type="button"
-                aria-label={`open disk history for ${machine.machineId}`}
-                className={cn('relative block w-full text-left cursor-pointer hover:bg-[var(--surface-hover)] dark:hover:bg-muted/50 transition-colors overflow-hidden invisible lg:visible', staleClass)}
-              >
+              <div className={cn('@container/disk relative cursor-pointer hover:bg-[var(--surface-hover)] dark:hover:bg-muted/50 transition-colors overflow-hidden invisible lg:visible', staleClass)}>
+                <button
+                  type="button"
+                  aria-label={`open disk history for ${machine.machineId}`}
+                  className="absolute inset-0 z-[1] cursor-pointer"
+                />
                 <div className="opacity-80">
                   <SparklineChart data={sparklineData.disk} color="disk" height={52} loading={sparklineData.loading} />
                 </div>
                 <div className={`absolute left-0 top-0 bottom-0 w-0.5 ${getUsageColorClass(diskDevice?.percent ?? 0)}`} />
-                <div className="absolute inset-0 flex items-end gap-3 p-2 pl-2.5 overflow-hidden">
-                  {diskDevice && typeof diskDevice.percent === 'number' && typeof diskDevice.usedGb === 'number' ? (
+                <div className="absolute inset-0 flex items-end gap-1 p-2 pl-2.5 overflow-hidden">
+                  {diskDevice && typeof diskDevice.percent === 'number' ? (
                     <>
                       <div className="min-w-0">
-                        <div className="text-sm font-semibold">{diskDevice.percent}%</div>
-                        <div className="text-muted-foreground text-xs truncate" title={diskDevice.id}>
-                          {typeof diskDevice.totalGb === 'number'
-                            ? formatStorageRange(diskDevice.usedGb, diskDevice.totalGb)
-                            : `${diskDevice.usedGb.toFixed(1)} GB`}
+                        <div className="flex items-center gap-1 text-sm font-semibold">
+                          {diskDevice.percent}%
+                          <MachineDevicePicker {...picker} kind="disk" current={diskDevice} options={diskOptions} />
                         </div>
+                        {typeof diskDevice.usedGb === 'number' && (
+                          <div className="text-muted-foreground text-xs truncate" title={diskDevice.id}>
+                            {typeof diskDevice.totalGb === 'number'
+                              ? formatStorageRange(diskDevice.usedGb, diskDevice.totalGb)
+                              : `${diskDevice.usedGb.toFixed(1)} GB`}
+                          </div>
+                        )}
                       </div>
                       {(() => {
                         const io = machine.metrics?.diskio?.[diskDevice.id];
@@ -675,8 +718,15 @@ export const MachineRow = memo(function MachineRow({
                               <span style={{ color: DISK_IO_COLORS.write }}>w</span>
                             </div>
                             <div className="flex flex-col text-left tabular-nums">
-                              <span style={{ color: DISK_IO_COLORS.read }}>{formatDiskIO(io.readBps)}</span>
-                              <span style={{ color: DISK_IO_COLORS.write }}>{formatDiskIO(io.writeBps)}</span>
+                              {(['read', 'write'] as const).map(channel => {
+                                const rate = io[`${channel}Bps`];
+                                return (
+                                  <span key={channel} style={{ color: DISK_IO_COLORS[channel] }}>
+                                    <span className="@min-[180px]/disk:hidden">{formatThroughputShort(rate)}</span>
+                                    <span className="hidden @min-[180px]/disk:inline">{formatDiskIO(rate)}</span>
+                                  </span>
+                                );
+                              })}
                             </div>
                           </div>
                         );
@@ -684,27 +734,28 @@ export const MachineRow = memo(function MachineRow({
                     </>
                   ) : '-'}
                 </div>
-              </button>
+              </div>
             </TableCell>
             {/* GPU with Sparkline */}
             <TableCell
               className="text-foreground p-0 w-0 lg:w-[190px] overflow-hidden"
               onClick={(e) => { e.stopPropagation(); onMetricClick?.('gpu'); }}
             >
-              <button
-                type="button"
-                aria-label={`open gpu history for ${machine.machineId}`}
-                className={cn('relative block w-full text-left cursor-pointer hover:bg-[var(--surface-hover)] dark:hover:bg-muted/50 transition-colors overflow-hidden invisible lg:visible', staleClass)}
-              >
+              <div className={cn('relative cursor-pointer hover:bg-[var(--surface-hover)] dark:hover:bg-muted/50 transition-colors overflow-hidden invisible lg:visible', staleClass)}>
+                <button
+                  type="button"
+                  aria-label={`open gpu history for ${machine.machineId}`}
+                  className="absolute inset-0 z-[1] cursor-pointer"
+                />
                 <div className="opacity-80">
                   <SparklineChart data={sparklineData.gpu} color="gpu" height={52} loading={sparklineData.loading} />
                 </div>
                 <div className={`absolute left-0 top-0 bottom-0 w-0.5 ${getUsageColorClass(gpuDevice?.usagePercent ?? 0)}`} />
                 <div className="absolute inset-0 flex items-center p-2 pl-2.5 overflow-hidden">
-                  {gpuDevice && gpuDevice.name && gpuDevice.name !== 'N/A' && typeof gpuDevice.usagePercent === 'number' ? (
+                  {gpuDevice && typeof gpuDevice.usagePercent === 'number' ? (
                     <div className="min-w-0 flex-1">
-                      <div className="text-xs text-muted-foreground truncate" title={gpuDevice.name}>
-                        {gpuDevice.name}
+                      <div className="flex text-xs text-muted-foreground">
+                        <MachineDevicePicker {...picker} kind="gpu" current={gpuDevice} options={gpuOptions} />
                       </div>
                       <div className="text-sm font-semibold whitespace-nowrap">
                         {gpuDevice.usagePercent}%
@@ -724,7 +775,7 @@ export const MachineRow = memo(function MachineRow({
                     <span className="text-muted-foreground">N/A</span>
                   )}
                 </div>
-              </button>
+              </div>
             </TableCell>
             {/* Network */}
             <TableCell

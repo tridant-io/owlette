@@ -8,7 +8,7 @@ import type { TimeRange } from '@/components/charts/TimeRangeSelector';
 
 interface DemoContextType {
   isDemo: true;
-  getSparklineData: (machineId: string) => DemoSparklineData;
+  getSparklineData: (machineId: string, diskId?: string, gpuId?: string) => DemoSparklineData;
   getHistoricalData: (machineId: string, timeRange: TimeRange) => ChartDataPoint[];
   getDisplayState: (machineId: string) => DemoDisplayState;
   /** the header's site switcher counts, by site id */
