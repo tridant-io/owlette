@@ -474,10 +474,10 @@ test('episode 3 — install owlette & pair your first machine', async ({ browser
         // Anchored ^…$ so it can only resolve to the command box itself; every
         // ancestor carries more text. Also proves the rendered command picked up
         // the seeded version — without installer_metadata the box would read
-        // "Owlette-Installer-v....exe".
+        // ".\Owlette-Installer-v....exe".
         const commandBox = dialog.getByText(
           new RegExp(
-            `^Owlette-Installer-v${LATEST_VERSION.replace(/\./g, '\\.')}\\.exe\\s+/ADD=[a-z-]+\\s+/SILENT$`,
+            String.raw`^\.\\Owlette-Installer-v${LATEST_VERSION.replace(/\./g, '\\.')}\.exe\s+/ADD=[a-z-]+\s+/SILENT$`,
           ),
         );
         await expect(commandBox).toBeVisible();

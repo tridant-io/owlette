@@ -38,7 +38,10 @@ test.describe('add machine generate code — admin', () => {
     await dialog.getByRole('button', { name: 'generate code' }).last().click();
 
     await expect(dialog.getByText('code ready')).toBeVisible();
-    await expect(dialog.getByText(new RegExp(`/ADD=${PHRASE} /SILENT$`))).toBeVisible();
+    const command = dialog.getByText(new RegExp(String.raw`^\.\\Owlette-Installer-v\S+\.exe /ADD=${PHRASE} /SILENT$`));
+    await expect(command).toBeVisible();
+    await dialog.getByRole('button', { name: 'copy windows silent install command' }).click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await command.innerText());
     await expect(dialog.getByText(`{"phrase": "${PHRASE}"}`, { exact: true })).toBeVisible();
     await expect(dialog.getByText(/pair from the app/)).toHaveCount(0);
     await expect(dialog.getByRole('link', { name: /paths and commands/ })).toHaveAttribute(

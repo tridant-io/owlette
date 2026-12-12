@@ -13,13 +13,9 @@
  * the choice is shared state: switching moves the picture for everyone watching,
  * which is why the host gates it on `ctl` and why the footer says so.
  *
- * **there is no headless message here.** a machine with no attached output
- * fails to start a streamer at all (exit 12), so a viewer never reaches this
- * page, and a machine that loses its outputs mid-session reports `displays:
- * "headless"` on §6's `status` — host→service, with no host→viewer field to
- * carry it. the dummy-plug message belongs on the machine's dashboard page,
- * which reads that status; inventing a wire convention for it here would be a
- * second protocol.
+ * an empty picker is not evidence of a missing monitor. the stage warns
+ * from the machine's display profile while connecting and the streamer's
+ * recorded exit when it found no attached output.
  */
 
 import { useSyncExternalStore } from 'react';

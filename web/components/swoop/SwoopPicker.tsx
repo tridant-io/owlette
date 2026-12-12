@@ -407,7 +407,9 @@ function PickerCard({
   // a card that stops being ready drops its menu, so the menu cannot come back on its own
   if (!ready && menuOpen) setMenuOpen(false);
   // one display is written out, more are a count: their list is in the menu
-  const shown = displays?.length ? (displays.length === 1 ? displayMode(displays[0]) : `${displays.length} displays`) : null;
+  const shown = displays?.length
+    ? displays.length === 1 ? displayMode(displays[0]) : `${displays.length} displays`
+    : displays ? 'no monitor reported' : null;
   const listed = displays && displays.length > 1 ? displays : [];
   const unpickable = control && listed.some((display) => !canPickDisplay(display, listed));
   const hasLine = !ready || !control || shown !== null;

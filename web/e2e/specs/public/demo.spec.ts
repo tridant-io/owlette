@@ -135,7 +135,7 @@ test.describe('signed out', () => {
     await dialog.getByRole('button', { name: 'generate code' }).first().click();
     await dialog.getByRole('button', { name: 'generate code' }).last().click();
     await expect(dialog.getByText('code ready')).toBeVisible();
-    await expect(dialog.getByText(new RegExp(`^Owlette-Installer-v\\d+\\.\\d+\\.\\d+\\.exe /ADD=${DEMO_PAIR_PHRASE}`))).toBeVisible();
+    await expect(dialog.getByText(new RegExp(String.raw`^\.\\Owlette-Installer-v\d+\.\d+\.\d+\.exe /ADD=${DEMO_PAIR_PHRASE}`))).toBeVisible();
     await attachPicture(page, dialog, 'demo, add machine, generated code, dark');
 
     expect(hits.filter((hit) => hit !== SIGNED_OUT_SESSION_DROP)).toEqual([]);

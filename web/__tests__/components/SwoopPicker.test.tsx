@@ -240,6 +240,15 @@ describe('SwoopPicker', () => {
     expect(card('m1')).toBeEnabled();
   });
 
+  it('warns on an empty monitor report but still lets the streamer check for a picture', async () => {
+    machines = [machine('m1')];
+    displaysOf = { m1: [] };
+    renderPicker();
+    const button = await screen.findByTestId('swoop-picker-machine-m1');
+    expect(button).toHaveAccessibleDescription('no monitor reported');
+    expect(button).toBeEnabled();
+  });
+
   it("writes one display out and counts more, on the card's last line", async () => {
     machines = [machine('m-one'), machine('m-two'), machine('m-none')];
     displaysOf = { 'm-one': [UHD], 'm-two': [{ ...UHD, primary: true }, UHD] };

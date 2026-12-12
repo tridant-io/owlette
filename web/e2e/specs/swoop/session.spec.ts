@@ -471,6 +471,35 @@ test.describe('the viewer page', () => {
     await page.getByRole('button', { name: /end session/i }).click();
   });
 
+  test('an empty display report warns while connecting and a confirmed missing output offers a retry', async ({ page }) => {
+    const id = `mach-headless-${SUFFIX}`;
+    const machine = getAdminDb().doc(`sites/${SITE_ID}/machines/${id}`);
+    await seedMachine(SITE_ID, id, { monitorCount: 0 });
+    await machine.collection('hardware').doc('display').set({ monitors: [], enumerationFailed: false });
+    await signIn(page, watcher);
+    const minted = page.waitForResponse(
+      (r) => r.url().endsWith('/swoop/sessions') && r.request().method() === 'POST' && r.status() === 201,
+    );
+    await page.goto(`/swoop/${SITE_ID}/${id}?view=1`);
+    const { data } = await (await minted).json();
+    await expect(page.getByText('no monitor reported')).toBeVisible();
+
+    // What the agent records for exit 12 after a successful, empty enumeration.
+    await machine.collection('swoop_sessions').doc(data.sid).update({
+      state: 'ended',
+      endReason: 'no_capture_source',
+      endDetail: 'capture: no attached output to duplicate',
+    });
+    await expect(alertLine(page)).toContainText('no active display detected');
+    await expect(alertLine(page)).toContainText('connect or wake a monitor');
+    await expect(alertLine(page)).not.toContainText('reconnecting');
+
+    await machine.collection('hardware').doc('display').update({ monitors: [{ resolution: { width: 1920, height: 1080 } }] });
+    await page.getByRole('button', { name: 'try again' }).click();
+    await expect(page.getByText('connecting', { exact: true })).toBeVisible();
+    await expect(page.getByText('no monitor reported')).toHaveCount(0);
+  });
+
   test('a codec choice is kept for the machine and starts a new session whose offer carries it', async ({ page }) => {
     // every offer the page makes, as it hands it to its own connection: the
     // emulator has no signalling worker to read one off.

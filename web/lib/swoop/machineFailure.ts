@@ -42,15 +42,21 @@ const STOPS_ON_REPEAT: ReadonlySet<SwoopMachineFailureReason> = new Set<SwoopMac
   'spawn_failed',
 ]);
 
+// The streamer reports this only when it enumerated outputs successfully and
+// found none. A failed enumeration or duplication also exits with no_capture_source.
+const NO_ATTACHED_OUTPUT = 'capture: no attached output to duplicate';
+
 /** the sentence for a recorded end reason, or null when it is not a machine failure. */
-export function machineFailureCopy(reason: unknown): string | null {
+export function machineFailureCopy(reason: unknown, detail?: string | null): string | null {
+  if (reason === 'no_capture_source' && detail === NO_ATTACHED_OUTPUT) return 'no active display detected on this machine.';
   return typeof reason === 'string' && Object.hasOwn(MACHINE_FAILURE_COPY, reason)
     ? MACHINE_FAILURE_COPY[reason as SwoopMachineFailureReason]
     : null;
 }
 
 /** whether `reason` ends the ladder, given the reason the session before it ended with. */
-export function machineFailureStops(reason: string, previous: string | null): boolean {
+export function machineFailureStops(reason: string, previous: string | null, detail?: string | null): boolean {
+  if (reason === 'no_capture_source' && detail === NO_ATTACHED_OUTPUT) return true;
   if (machineFailureCopy(reason) === null) return false;
   return !STOPS_ON_REPEAT.has(reason as SwoopMachineFailureReason) || previous === reason;
 }
@@ -118,6 +124,7 @@ function nvidiaDriver(clauses: readonly DetailClause[]): string | null {
  */
 export function failureCause(detail: unknown): string | null {
   if (typeof detail !== 'string') return null;
+  if (detail === NO_ATTACHED_OUTPUT) return 'connect or wake a monitor, or plug in a display emulator, then try again.';
   const clauses = detailClauses(detail);
   const nvenc = clauses.find((clause) => clause.rung === 'nvenc');
   if (!nvenc) return null;
