@@ -106,9 +106,28 @@ test.describe('signed out', () => {
     for (const column of ['disk', 'gpu', 'network']) {
       await expect(header.getByRole('button', { name: column, exact: true })).toBeVisible();
     }
+    await header.getByRole('button', { name: 'gpu', exact: true }).click();
+    await expect(page.getByRole('menuitemradio', { name: 'Apple M4 Pro' })).toBeVisible();
+    await expect(page.getByRole('menuitemradio', { name: /^GPU[0-9-]/ })).toHaveCount(0);
+    await page.keyboard.press('Escape');
     await header.getByRole('button', { name: 'disk', exact: true }).click();
     await page.getByRole('menuitemradio', { name: 'D:', exact: true }).click();
     await expect(header.getByRole('button', { name: 'disk: D:', exact: true })).toBeVisible();
+
+    const render = page.getByTestId('machine-row').filter({ hasText: 'render-server-01' });
+    await render.getByRole('button', { name: /choose gpu/ }).click();
+    await expect(page.getByRole('menuitemradio', { name: /GPU 1 · NVIDIA RTX PRO 6000/ })).toBeVisible();
+    await page.getByRole('menuitemradio', { name: /GPU 2 · NVIDIA RTX PRO 6000/ }).click();
+    await expect(render.getByRole('button', { name: /choose gpu/ })).toHaveText(/GPU 2 · NVIDIA/);
+    await render.getByRole('button', { name: /choose disk/ }).click();
+    await page.getByRole('menuitemradio', { name: 'C:', exact: true }).click();
+    await expect(render.getByRole('button', { name: /choose disk/ })).toHaveText('C:');
+    await expect(page.getByRole('button', { name: /choose disk .*showing D:/ }).first()).toBeVisible();
+    const close = page.getByTestId('metrics-detail-close-button');
+    await expect(close).toHaveCount(0);
+    await render.getByRole('button', { name: /open gpu history/ }).click();
+    await expect(page.getByRole('button', { name: 'GPU 2 · NVIDIA RTX PRO 6000 (Blackwell)', exact: true })).toBeVisible();
+    await close.click();
 
     await page.getByRole('button', { name: 'card view' }).click();
     const card = page.getByTestId('machine-card').first();

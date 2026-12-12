@@ -43,12 +43,13 @@ import { useMinuteTick } from '@/hooks/useMinuteTick';
 import { formatThroughput, formatThroughputShort } from '@/lib/networkUtils';
 import { DISK_IO_COLORS, formatDiskIO } from '@/lib/diskIOUtils';
 import { useAllSparklineData } from '@/hooks/useSparklineData';
-import { useDevicePrefs, type DeviceKind, type DeviceSelection } from '@/hooks/useDevicePrefs';
+import type { DeviceKind, DeviceSelection, UseDevicePrefsResult } from '@/hooks/useDevicePrefs';
+import { MachineDevicePicker } from './MachineListView';
 import { useCanAdminMachine } from '@/hooks/useCanAdminMachine';
 import { useMemberLock } from '@/hooks/useMemberLock';
 import { useDisplayState } from '@/hooks/useDisplayState';
 import { DisplayCanvas } from '@/components/charts/DisplayCanvas';
-import { resolveDevice, shouldShowDeviceDropdown } from '@/lib/deviceResolvers';
+import { dashboardDevices, resolveDevice, shouldShowDeviceDropdown } from '@/lib/deviceResolvers';
 import { effectiveLaunchMode } from '@/lib/processLaunch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import type { Machine, Process, LaunchMode, ScheduleBlock } from '@/hooks/useFirestore';
@@ -56,6 +57,7 @@ import type { SitePlan } from '@/hooks/useSitePlan';
 import type { MetricType } from '@/components/charts';
 
 interface MachineCardViewProps {
+  devicePrefs?: UseDevicePrefsResult;
   machines: Machine[];
   statsExpanded: boolean;
   processesExpanded: boolean;
@@ -128,7 +130,8 @@ interface MachineCardProps extends MachineCardHandlers {
   swoopOff?: boolean;
   noSwoop?: boolean;
   cardPref: DeviceSelection;
-  onSetCardPref: (machineId: string, kind: DeviceKind, id: string | null) => void;
+  listPref?: DeviceSelection;
+  onSetCardPref?: UseDevicePrefsResult['setMachinePref'];
   showLocalClock?: boolean;
   /** set when the machine falls outside owlette free's limit: the machines it covers. */
   planLimit?: number | null;
@@ -188,6 +191,7 @@ const MachineCard = memo(function MachineCard({
   swoopOff,
   noSwoop,
   cardPref,
+  listPref,
   onSetCardPref,
   onToggleStats,
   onToggleProcesses,
@@ -242,8 +246,6 @@ const MachineCard = memo(function MachineCard({
     });
     if (queued) setApproveOpen(false);
   };
-
-  const sparklineData = useAllSparklineData(currentSiteId, planLocked ? null : machine.machineId);
 
   // Always subscribed so the COLLAPSED summary can show resolutions instead
   // of "no data". No assigned-layout sub — the drift dot reads the
@@ -300,16 +302,14 @@ const MachineCard = memo(function MachineCard({
       ? `${localTzShort}, ${localClock} local`
       : null;
 
-  // Resolve per-card device selection (user pref → primary → first).
+  const { diskDevice, gpuDevice, diskOptions, gpuOptions, history } = dashboardDevices(machine, cardPref, listPref);
+  const sparklineData = useAllSparklineData(currentSiteId, planLocked ? null : machine.machineId, history);
+  const picker = { machineId, pins: cardPref, columns: listPref, onPick: onSetCardPref };
   const primary = machine.metrics?.primary;
   const cpuDevice = resolveDevice(machine.devices?.cpus, cardPref.cpu, primary?.cpu);
-  const diskDevice = resolveDevice(machine.devices?.disks, cardPref.disk, primary?.disk);
-  const gpuDevice = resolveDevice(machine.devices?.gpus, cardPref.gpu, primary?.gpu);
   const nicDevice = resolveDevice(machine.devices?.nics, cardPref.nic, primary?.nic);
 
   const showCpuDropdown = shouldShowDeviceDropdown(machine.devices?.cpus);
-  const showDiskDropdown = shouldShowDeviceDropdown(machine.devices?.disks);
-  const showGpuDropdown = shouldShowDeviceDropdown(machine.devices?.gpus);
   const showNicDropdown = shouldShowDeviceDropdown(machine.devices?.nics);
 
   const memory = machine.metrics?.memory;
@@ -324,7 +324,7 @@ const MachineCard = memo(function MachineCard({
   ) => (
     <Select
       value={currentId ?? 'auto'}
-      onValueChange={(v) => onSetCardPref(machineId, kind, v === 'auto' ? null : v)}
+      onValueChange={(v) => onSetCardPref?.(machineId, kind, v === 'auto' ? null : v)}
     >
       <SelectTrigger
         size="sm"
@@ -769,16 +769,13 @@ const MachineCard = memo(function MachineCard({
               <div className={`absolute left-0 top-0 bottom-0 w-1 ${getUsageColorClass(diskDevice.percent)}`} />
               {/* Content */}
               <div className="relative z-10 flex items-center justify-between px-3 py-2.5 pl-4">
-                <div className="flex items-center gap-3">
-                  <span className="text-sm font-medium text-muted-foreground">disk</span>
-                  <span className="text-xs text-muted-foreground hidden sm:block">
-                    {diskDevice.id}
-                    {diskDevice.usedGb != null && diskDevice.totalGb != null && (
-                      <> &nbsp;{diskDevice.usedGb.toFixed(1)} / {diskDevice.totalGb.toFixed(1)} GB</>
-                    )}
-                  </span>
-                  {showDiskDropdown && machine.devices?.disks && (
-                    renderDeviceSelect('disk', machine.devices.disks, cardPref.disk, (id) => id)
+                <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                  <span className="text-sm font-medium">disk</span>
+                  <MachineDevicePicker {...picker} kind="disk" current={diskDevice} options={diskOptions} />
+                  {diskDevice.usedGb != null && diskDevice.totalGb != null && (
+                    <span className="truncate hidden sm:block">
+                      {diskDevice.usedGb.toFixed(1)} / {diskDevice.totalGb.toFixed(1)} GB
+                    </span>
                   )}
                 </div>
                 <div className="flex items-center gap-3 flex-shrink-0">
@@ -823,15 +820,9 @@ const MachineCard = memo(function MachineCard({
               <div className="relative z-10 flex items-center justify-between px-3 py-2.5 pl-4">
                 <div className="flex items-center gap-3 min-w-0">
                   <span className="text-sm font-medium text-muted-foreground">gpu</span>
-                  <span className="text-xs text-muted-foreground truncate hidden sm:block" title={gpuDevice.name || gpuDevice.id}>
-                    {gpuDevice.name || gpuDevice.id}
-                  </span>
-                  {showGpuDropdown && machine.devices?.gpus && (
-                    renderDeviceSelect('gpu', machine.devices.gpus, cardPref.gpu, (id) => {
-                      const d = machine.devices?.gpus.find(x => x.id === id);
-                      return d?.name || id;
-                    })
-                  )}
+                  <div className="flex min-w-0 text-xs text-muted-foreground">
+                    <MachineDevicePicker {...picker} kind="gpu" current={gpuDevice} options={gpuOptions} />
+                  </div>
                 </div>
                 <div className="flex items-center gap-3 flex-shrink-0">
                   <span className="text-lg font-bold text-foreground tabular-nums">{gpuDevice.usagePercent}%</span>
@@ -1311,6 +1302,7 @@ const MachineCard = memo(function MachineCard({
 });
 
 export function MachineCardView({
+  devicePrefs,
   machines,
   statsExpanded,
   processesExpanded,
@@ -1328,7 +1320,6 @@ export function MachineCardView({
   const { userPreferences, isSiteAdmin } = useAuth();
   const canAdminMachine = useCanAdminMachine(currentSiteId);
   const canSiteAdmin = isSiteAdmin(currentSiteId);
-  const { prefs, setCardPref } = useDevicePrefs();
   const temperaturePrefs = useMemo(
     () => ({ temperatureUnit: userPreferences.temperatureUnit }),
     [userPreferences.temperatureUnit],
@@ -1361,8 +1352,9 @@ export function MachineCardView({
           isMachineAdmin={canAdminMachine(machine.machineId)}
           swoopOff={swoopOff}
           noSwoop={noSwoop}
-          cardPref={prefs.cardView[machine.machineId] ?? NO_CARD_PREF}
-          onSetCardPref={setCardPref}
+          cardPref={devicePrefs?.machinePref(machine.machineId) ?? NO_CARD_PREF}
+          listPref={devicePrefs?.prefs.listView}
+          onSetCardPref={devicePrefs?.setMachinePref}
           schedulesFollowSiteTime={schedulesFollowSiteTime}
           showLocalClock={showLocalClock}
           planLimit={sitePlan?.machineLimitFor(machine.machineId)}

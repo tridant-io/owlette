@@ -666,7 +666,7 @@ function generateSparkline(
   return result;
 }
 
-export function getDemoSparklineData(machineId: string): DemoSparklineData {
+export function getDemoSparklineData(machineId: string, diskId?: string, gpuId?: string): DemoSparklineData {
   const def = machineDefs.find(m => m.id === machineId);
   if (!def || !def.online || def.rebooting) {
     return { cpu: [], memory: [], disk: [], gpu: [], loading: false };
@@ -674,12 +674,14 @@ export function getDemoSparklineData(machineId: string): DemoSparklineData {
 
   const seed = machineId.split('').reduce((a, c) => a + c.charCodeAt(0), 0);
   const rand = seededRandom(seed);
+  const disk = diskId && diskId !== deviceIds(def).disks[0] ? Math.max(5, def.diskBase - 12) : def.diskBase;
+  const gpu = gpuId && gpuId !== 'GPU0' ? def.extraGpus?.[Number(gpuId.slice(3)) - 1] : def.gpu;
 
   return {
     cpu: generateSparkline(rand, def.cpuBase, 12),
     memory: generateSparkline(rand, def.memBase, 6),
-    disk: generateSparkline(rand, def.diskBase, 2),
-    gpu: def.gpu ? generateSparkline(rand, def.gpu.usageBase, 15) : [],
+    disk: generateSparkline(rand, disk, 2),
+    gpu: gpu ? generateSparkline(rand, gpu.usageBase, 15) : [],
     loading: false,
   };
 }

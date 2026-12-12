@@ -202,8 +202,7 @@ export default function DashboardPage() {
     : DEFAULT_SCHEDULE;
 
   const { machines, loading: machinesLoading, error: machinesError, killProcess, setLaunchMode, updateProcess, deleteProcess, createProcess, restartMachine, shutdownMachine, cancelRestart, dismissRestartPending, captureScreenshot } = useMachines(currentSiteId, scope);
-  const { prefs: devicePrefs, setListPref } = useDevicePrefs();
-  const listPref = devicePrefs.listView;
+  const devicePrefs = useDevicePrefs(currentSiteId);
   const { presets: schedulePresets, createPreset, deletePreset: deleteSchedulePreset, updatePreset: updateSchedulePreset } = useSchedulePresets(currentSiteId);
   // deployments span the site, so a scoped member opens no listener ('' reads nothing)
   const { checkMachineHasActiveDeployment } = useDeployments(scope === null ? currentSiteId : '');
@@ -1111,6 +1110,7 @@ export default function DashboardPage() {
             {viewType === 'card' && (
               <div className="animate-in fade-in duration-300">
                 <MachineCardView
+                  devicePrefs={devicePrefs}
                   machines={machines}
                   schedulesFollowSiteTime={currentSite?.schedulesFollowSiteTime}
                   statsExpanded={userPreferences.statsExpanded}
@@ -1149,14 +1149,14 @@ export default function DashboardPage() {
 
             {/* List View — only rendered when active */}
             {viewType === 'list' && (
-              <MachineTable machines={machines} listPref={listPref} setListPref={setListPref}>
+              <MachineTable machines={machines} listPref={devicePrefs.prefs.listView} setListPref={devicePrefs.setListPref}>
                 {machines.map((machine) => (
                   <MachineRow
                     key={machine.machineId}
                     {...rowHandlers.get(machine.machineId)!}
                     machine={machine}
                     schedulesFollowSiteTime={currentSite?.schedulesFollowSiteTime}
-                    listPref={listPref}
+                    devicePrefs={devicePrefs}
                     isExpanded={expandedMachineIds.has(machine.machineId)}
                     currentSiteId={currentSiteId}
                     siteTimezone={currentSite?.timezone || 'UTC'}

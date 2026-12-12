@@ -32,6 +32,7 @@ import {
 } from './metricsTabs';
 import { useHistoricalMetrics } from '@/hooks/useHistoricalMetrics';
 import { useDemoContext } from '@/contexts/DemoContext';
+import { gpuLabel } from '@/lib/deviceResolvers';
 import { getNicColors, getDiskColors, getGpuColors, formatThroughput } from '@/lib/networkUtils';
 import { DISK_IO_COLORS, formatDiskIO, isDiskIOKey, parseDiskIOKey, computeNiceByteTicks } from '@/lib/diskIOUtils';
 import { useAuth } from '@/contexts/AuthContext';
@@ -405,23 +406,15 @@ export function MetricsDetailPanel({
     return arr;
   }, [chartData, gpus]);
 
-  // "GPU" when single, "GPU N" when multiple; index follows sorted gpuNames.
-  // Toggles, legend, stats cards, and ChartTooltip all use this label.
-  const gpuDisplayLabel = useCallback(
-    (id: string): string => {
-      if (gpuNames.length <= 1) return 'GPU';
-      const idx = gpuNames.indexOf(id);
-      return idx >= 0 ? `GPU ${idx + 1}` : 'GPU';
-    },
-    [gpuNames],
-  );
-
-  // chart-key → display label for ChartTooltip; the raw key is the cloud function's gpu.name.
+  // Reuse the row's model names and numbering. A retired GPU may only have history.
   const gpuLabels = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const id of gpuNames) m.set(id, gpuDisplayLabel(id));
-    return m;
-  }, [gpuNames, gpuDisplayLabel]);
+    const labels = new Map(gpus?.map((gpu, i) => [gpu.id, gpuLabel(gpu, i, gpus)]));
+    gpuNames.forEach((id, i) => {
+      if (!labels.has(id)) labels.set(id, gpuNames.length === 1 ? 'GPU' : `GPU ${i + 1}`);
+    });
+    return labels;
+  }, [gpuNames, gpus]);
+  const gpuDisplayLabel = useCallback((id: string) => gpuLabels.get(id) ?? 'GPU', [gpuLabels]);
 
   // Volume ids from the flat `{volumeId}_io_{channel}` keys; sorted for stable toggle order.
   const volumeIds = useMemo(() => {

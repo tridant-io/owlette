@@ -1,11 +1,10 @@
 'use client';
 
-import { useEffect, useState, useRef, useCallback } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import {
   doc,
   onSnapshot,
   setDoc,
-  updateDoc,
   deleteField,
 } from 'firebase/firestore';
 import { useAuth } from '@/contexts/AuthContext';
@@ -30,13 +29,13 @@ export interface UseDevicePrefsResult {
   prefs: DevicePrefs;
   loading: boolean;
   setListPref: (kind: DeviceKind, id: string | null) => void;
-  setCardPref: (machineId: string, kind: DeviceKind, id: string | null) => void;
+  machinePref: (machineId: string) => DeviceSelection | undefined;
+  setMachinePref: (machineId: string, kind: DeviceKind, id: string | null) => void;
 }
 
 const DEFAULT_PREFS: DevicePrefs = { listView: {}, cardView: {} };
-const DEBOUNCE_MS = 300;
 
-export function useDevicePrefs(): UseDevicePrefsResult {
+export function useDevicePrefs(siteId: string): UseDevicePrefsResult {
   const { user } = useAuth();
   // a signed-in visitor's own prefs are neither read nor written from the demo
   const demo = useDemoContext();
@@ -44,16 +43,6 @@ export function useDevicePrefs(): UseDevicePrefsResult {
 
   const [prefs, setPrefs] = useState<DevicePrefs>(DEFAULT_PREFS);
   const [loading, setLoading] = useState<boolean>(true);
-
-  // Buffers pending field-path writes until the debounce timer fires.
-  // Value `null` means "delete this path" (serialized as deleteField()).
-  const pendingRef = useRef<Map<string, string | null>>(new Map());
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const uidRef = useRef<string | null>(uid);
-
-  useEffect(() => {
-    uidRef.current = uid;
-  }, [uid]);
 
   useEffect(() => {
     if (!db || !uid) return;
@@ -87,81 +76,40 @@ export function useDevicePrefs(): UseDevicePrefsResult {
     };
   }, [uid]);
 
-  const flush = useCallback(async (): Promise<void> => {
-    const currentUid = uidRef.current;
-    if (!db || !currentUid) {
-      pendingRef.current.clear();
+  const machinePref = useCallback((machineId: string) => {
+    // Older cards saved by hostname alone. New choices also distinguish sites.
+    return prefs.cardView[`${siteId}/${machineId}`] ?? prefs.cardView[machineId];
+  }, [prefs.cardView, siteId]);
+
+  // One merge per choice. Literal map keys also work for hostnames containing dots.
+  // Firestore immediately echoes local writes to the listener. The demo stays in memory.
+  const save = useCallback((kind: DeviceKind, id: string | null, machineId?: string) => {
+    const key = machineId && `${siteId}/${machineId}`;
+    if (uid && db) {
+      const value = id ?? deleteField();
+      const legacy = key && machineId && !prefs.cardView[key] ? prefs.cardView[machineId] : undefined;
+      const changes = { ...legacy, [kind]: value };
+      // An empty map also records that the last legacy pin was cleared for this site.
+      if (legacy && id === null) delete changes[kind];
+      const patch = key ? { cardView: { [key]: changes } } : { listView: changes };
+      void setDoc(doc(db, 'users', uid, 'devicePrefs', 'global'), patch, { merge: true })
+        .catch(err => console.error('Error writing device prefs:', err));
       return;
     }
-    const pending = pendingRef.current;
-    if (pending.size === 0) return;
 
-    const ref = doc(db, 'users', currentUid, 'devicePrefs', 'global');
-    const updates: Record<string, unknown> = {};
-    for (const [path, value] of pending.entries()) {
-      updates[path] = value === null ? deleteField() : value;
-    }
-    pending.clear();
-
-    try {
-      // updateDoc interprets dotted keys as nested field paths and supports
-      // deleteField() sentinels. Ensure the doc exists first — updateDoc
-      // rejects on missing docs, and setDoc({merge:true}) treats dotted keys
-      // as literal field names rather than paths.
-      await setDoc(ref, {}, { merge: true });
-      await updateDoc(ref, updates);
-    } catch (err) {
-      console.error('Error writing device prefs:', err);
-    }
-  }, []);
-
-  const schedule = useCallback((): void => {
-    if (timerRef.current) clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => {
-      timerRef.current = null;
-      void flush();
-    }, DEBOUNCE_MS);
-  }, [flush]);
-
-  // with no uid (the demo) a pick still shows, kept in this hook's state alone: it goes
-  // when the component holding it unmounts, as card view's does on a switch to list.
-  const setListPref = useCallback((kind: DeviceKind, id: string | null): void => {
-    // Optimistic local update so UI reflects selection immediately.
-    setPrefs((prev) => {
-      const next: DeviceSelection = { ...prev.listView };
+    setPrefs(prev => {
+      const next = { ...(key ? prev.cardView[key] : prev.listView) };
       if (id === null) delete next[kind];
       else next[kind] = id;
-      return { ...prev, listView: next };
+      return key
+        ? { ...prev, cardView: { ...prev.cardView, [key]: next } }
+        : { ...prev, listView: next };
     });
-    if (!uidRef.current) return;
-    pendingRef.current.set(`listView.${kind}`, id);
-    schedule();
-  }, [schedule]);
+  }, [uid, siteId, prefs.cardView]);
 
-  const setCardPref = useCallback((machineId: string, kind: DeviceKind, id: string | null): void => {
-    setPrefs((prev) => {
-      const nextCard = { ...prev.cardView };
-      const entry: DeviceSelection = { ...(nextCard[machineId] ?? {}) };
-      if (id === null) delete entry[kind];
-      else entry[kind] = id;
-      nextCard[machineId] = entry;
-      return { ...prev, cardView: nextCard };
-    });
-    if (!uidRef.current) return;
-    pendingRef.current.set(`cardView.${machineId}.${kind}`, id);
-    schedule();
-  }, [schedule]);
+  const setMachinePref = useCallback((machineId: string, kind: DeviceKind, id: string | null) => {
+    save(kind, id, machineId);
+  }, [save]);
 
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
-        // Fire-and-forget final flush so in-flight edits aren't lost on unmount.
-        void flush();
-      }
-    };
-  }, [flush]);
-
-  return { prefs, loading: uid ? loading : false, setListPref, setCardPref };
+  return { prefs, loading: uid ? loading : false, setListPref: save, machinePref, setMachinePref };
 }
