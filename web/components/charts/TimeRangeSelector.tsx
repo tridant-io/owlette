@@ -1,14 +1,9 @@
 'use client';
 
-/**
- * TimeRangeSelector Component
- *
- * A button group for selecting time ranges for metric charts.
- * Options: Day, Week, Month, Year, All
- *
- * Used by MetricsDetailPanel to control the chart's time window.
- */
-
+import { ChevronDown } from 'lucide-react';
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
@@ -30,9 +25,30 @@ const ranges: { value: TimeRange; label: string }[] = [
 ];
 
 export function TimeRangeSelector({ value, onChange, className }: TimeRangeSelectorProps) {
+  const current = ranges.find(r => r.value === value)?.label;
   return (
-    // tighter below sm so all six fit one row at 390px; wraps rather than clips if not
-    <div role="group" aria-label="time range" className={cn('flex flex-wrap gap-1 sm:gap-1.5', className)}>
+    <div role="group" aria-label="time range" className={cn('flex shrink-0 gap-1.5', className)}>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost" size="sm"
+            aria-label={`time range, ${current}`}
+            className="border border-border bg-card text-xs text-muted-foreground has-[>svg]:px-2 @min-[940px]:hidden"
+          >
+            {current}
+            <ChevronDown />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuRadioGroup value={value} onValueChange={(v) => onChange(v as TimeRange)}>
+            {ranges.map((range) => (
+              <DropdownMenuRadioItem key={range.value} value={range.value}>
+                {range.label}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
       {ranges.map((range) => {
         const isSelected = value === range.value;
         return (
@@ -41,15 +57,18 @@ export function TimeRangeSelector({ value, onChange, className }: TimeRangeSelec
             variant="ghost"
             size="sm"
             aria-pressed={isSelected}
+            aria-label={range.label}
+            title={range.label}
             className={cn(
-              'h-8 px-2.5 sm:px-3 text-xs transition-colors',
+              'hidden @min-[940px]:inline-flex h-8 px-2 @min-[1200px]:px-3 text-xs transition-colors',
               isSelected
-                ? 'bg-accent text-foreground border-transparent ring-1 ring-primary/40'
+                ? 'bg-accent text-foreground border border-transparent ring-1 ring-primary/40'
                 : 'bg-card text-muted-foreground border border-border'
             )}
             onClick={() => onChange(range.value)}
           >
-            {range.label}
+            <span className="@max-[1200px]:hidden">{range.label}</span>
+            <span className="@min-[1200px]:hidden">{range.value === '1m' ? '1mo' : range.value}</span>
           </Button>
         );
       })}

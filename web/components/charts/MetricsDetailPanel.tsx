@@ -2,7 +2,7 @@
 
 /** Expanded chart view that replaces the top stats cards when a sparkline is clicked. */
 
-import { Fragment, useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import { useState, useMemo, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import {
   LineChart,
   Line,
@@ -21,18 +21,22 @@ import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { SearchRow } from '@/components/SearchRow';
-import { X, ToggleLeft, ToggleRight, Monitor, HardDrive, ArrowDownUp, ArrowUp, ArrowDown, Thermometer, ChevronDown, Check, Pin } from 'lucide-react';
+import { X, ToggleLeft, ToggleRight, Monitor, HardDrive, ArrowDownUp, ArrowUp, ArrowDown, Thermometer, ChevronDown, ChevronLeft, ChevronRight, Check, Pin } from 'lucide-react';
 import { TimeRangeSelector, type TimeRange } from './TimeRangeSelector';
 import { ChartTooltip, metricConfig, type MetricType } from './ChartTooltip';
 import {
   serializeTabs,
   deserializeTabs,
   initialMetricToState,
-  type TabSelection,
+  normalizeTabId,
+  METRIC_PREFIX, GPU_PREFIX, DISK_PREFIX, DISK_IO_PREFIX, NIC_PREFIX,
 } from './metricsTabs';
 import { useHistoricalMetrics } from '@/hooks/useHistoricalMetrics';
 import { useDemoContext } from '@/contexts/DemoContext';
-import { gpuLabel } from '@/lib/deviceResolvers';
+import { gpuLabel, gpuModel, resolveDevice } from '@/lib/deviceResolvers';
+import { resolveMemoryTotalGb } from '@/lib/machineMemory';
+import type { Machine } from '@/hooks/useFirestore';
+import { Tooltip as Hint, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
 import { getNicColors, getDiskColors, getGpuColors, formatThroughput } from '@/lib/networkUtils';
 import { DISK_IO_COLORS, formatDiskIO, isDiskIOKey, parseDiskIOKey, computeNiceByteTicks } from '@/lib/diskIOUtils';
 import { useAuth } from '@/contexts/AuthContext';
@@ -45,8 +49,7 @@ interface MetricsDetailPanelProps {
   siteId: string;
   initialMetric?: MetricType;
   onClose: () => void;
-  /** GPU profile keyed by UUID — supplies friendly labels; UUID stays the chart-data key. */
-  gpus?: ReadonlyArray<{ id: string; name?: string }>;
+  machine?: Pick<Machine, 'devices' | 'metrics'>;
   /** Site machines; past MACHINE_SWITCHER_MIN the title becomes a switcher dropdown. */
   machines?: ReadonlyArray<{ machineId: string; online: boolean }>;
   /** Invoked when a different machine is picked from the title dropdown. */
@@ -99,7 +102,7 @@ function MachineSwitcher({
           type="button"
           aria-label="switch machine"
           // the header's menu triggers' sweep, held while the list is open (aria-expanded)
-          className="btn-sweep flex min-w-0 items-center gap-2 text-xl font-semibold text-foreground -ml-1.5 px-1.5 py-0.5 rounded-md cursor-pointer"
+          className="btn-sweep flex min-w-0 max-w-full items-center gap-2 text-xl font-semibold text-foreground relative -left-1.5 px-1.5 py-0.5 rounded-md cursor-pointer"
         >
           <Monitor className="h-5 w-5 shrink-0 text-muted-foreground" />
           <span className="truncate">{label}</span>
@@ -209,7 +212,7 @@ function toggleButtonClass(isSelected: boolean): string {
   return cn(
     'text-xs h-8 px-3 transition-colors',
     isSelected
-      ? 'bg-accent text-foreground border-transparent ring-1 ring-primary/40'
+      ? 'bg-accent text-foreground border border-transparent ring-1 ring-primary/40'
       : 'bg-card text-muted-foreground border border-border',
   );
 }
@@ -240,14 +243,184 @@ function tempSiblingOf(metric: MetricType): MetricType | null {
   return null;
 }
 
-/** Starting TabSelection. An explicit graphTabs entry — even an empty one — wins, so a
- *  deliberate deselect-all survives remounts; only an absent entry falls back. */
-function resolveSelection(
-  persistedIds: string[] | undefined,
-  initialMetric: MetricType,
-): TabSelection {
-  if (persistedIds !== undefined) return deserializeTabs(persistedIds);
-  return initialMetricToState(initialMetric);
+/** A toggle can draw two lines, but gets one entry in the hardware summary. */
+type GraphToggle = {
+  id: string;
+  label: string;
+  detail: string;
+  color: string;
+  pairedId?: string;
+  temperature?: string;
+  receive?: string;
+  icon?: typeof HardDrive;
+  compact?: string;
+  number?: string;
+};
+
+function capacity(gb?: number | null) {
+  if (!gb || gb <= 0 || !Number.isFinite(gb)) return '';
+  return gb >= 1000 ? `${+(gb / 1000).toFixed(2)} TB` : `${+gb.toFixed(1)} GB`;
+}
+
+function hardware(...parts: (string | undefined)[]) {
+  return parts.filter(Boolean).join(' · ');
+}
+
+function MetricSummary({ selected }: { selected: GraphToggle[] }) {
+  if (!selected.length) return null;
+  return (
+    <div className="flex min-w-0 items-center gap-2 @min-[590px]:border-l @min-[590px]:border-border @min-[590px]:pl-4 @max-[590px]:col-span-2">
+      <span aria-live="polite" className="truncate text-[13px] @min-[590px]:text-[15px] text-muted-foreground" title={selected[0].detail}>
+        {selected[0].detail}
+      </span>
+      {selected.length > 1 && (
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button size="xs" variant="ghost" className="h-6 border border-border px-2 text-xs text-muted-foreground">
+              +{selected.length - 1} more
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="start" aria-label="selected metrics" className="max-h-72 w-fit max-w-[min(28rem,90vw)] divide-y divide-border overflow-y-auto p-1 text-sm">
+            {selected.map(({ id, color, detail }) => (
+              <div key={id} className="flex items-center gap-2.5 px-3 py-2">
+                <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: color }} />
+                <span className="min-w-0 break-words">{detail}</span>
+              </div>
+            ))}
+          </PopoverContent>
+        </Popover>
+      )}
+    </div>
+  );
+}
+
+/** Fit the actual devices on this machine. A crowded panel shortens models first,
+ * then keeps just the GPU numbers. Only the metric strip can scroll. */
+function MetricToggles({ toggles, selected, onChange }: {
+  toggles: GraphToggle[];
+  selected: GraphToggle[];
+  onChange: (toggle?: GraphToggle) => void;
+}) {
+  const strip = useRef<HTMLDivElement>(null);
+  const previous = useRef<HTMLButtonElement>(null);
+  const next = useRef<HTMLButtonElement>(null);
+  const focusedId = selected[0]?.id;
+  const labels = toggles.map(t => t.label + (t.temperature ?? '')).join('\n');
+
+  const updateArrows = useCallback(() => {
+    const el = strip.current;
+    if (!el || !previous.current || !next.current) return;
+    previous.current.disabled = el.scrollLeft < 1;
+    next.current.disabled = el.scrollLeft + el.clientWidth >= el.scrollWidth - 1;
+  }, []);
+
+  useLayoutEffect(() => {
+    const el = strip.current!;
+    const rail = el.parentElement!;
+    const fit = () => {
+      rail.removeAttribute('data-scroll');
+      el.removeAttribute('data-compact');
+      el.removeAttribute('data-minimal');
+      if (el.scrollWidth > el.clientWidth) el.setAttribute('data-compact', '');
+      if (el.scrollWidth > el.clientWidth) el.setAttribute('data-minimal', '');
+      if (el.scrollWidth > el.clientWidth) {
+        rail.setAttribute('data-scroll', '');
+        // Keep the selected metric in view without moving the dashboard vertically.
+        const active = el.querySelector<HTMLElement>('[data-current]');
+        if (active) {
+          const end = active.offsetLeft + active.offsetWidth;
+          let first = active;
+          while (first.previousElementSibling instanceof HTMLElement &&
+            end - first.previousElementSibling.offsetLeft < el.clientWidth) {
+            first = first.previousElementSibling;
+          }
+          el.scrollLeft = first.offsetLeft - 1;
+        }
+      }
+      updateArrows();
+    };
+    fit();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(fit);
+    observer.observe(rail);
+    // Keep partially visible buttons out of the way of the scroll arrows.
+    const edges = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
+      for (const entry of entries) entry.target.toggleAttribute('data-clipped', entry.intersectionRatio < 0.98);
+    }, { root: el, threshold: 0.98 });
+    for (const button of el.children) edges?.observe(button);
+    return () => {
+      observer.disconnect();
+      edges?.disconnect();
+    };
+  }, [labels, focusedId, updateArrows]);
+
+  const move = (direction: number) => {
+    const el = strip.current!;
+    el.scrollBy({ left: direction * el.clientWidth * 0.75, behavior: 'smooth' });
+  };
+  const all = selected.length === toggles.length;
+  const arrowClass = 'hidden group-data-[scroll]/rail:inline-flex w-6 @max-[590px]:w-[22px] border border-border bg-card text-muted-foreground';
+  return (
+    <div className="group/rail flex min-w-0 flex-1 items-center gap-1">
+      <IconButton ref={previous} label="previous metrics" size="icon-sm" variant="ghost" className={arrowClass} onClick={() => move(-1)}>
+        <ChevronLeft />
+      </IconButton>
+      <div
+        ref={strip} role="group" aria-label="metrics" onScroll={updateArrows}
+        className="group/metrics relative flex min-w-0 flex-1 snap-x scroll-px-px gap-1.5 overflow-x-auto overscroll-x-contain p-px [scrollbar-width:none] @max-[590px]:gap-1 [&>[data-clipped]]:pointer-events-none [&>[data-clipped]]:opacity-0"
+      >
+        <IconButton
+          label={all ? 'clear all' : 'show all metrics'} variant="ghost" size="icon-sm"
+          onClick={() => onChange()}
+          className="snap-start bg-card border border-border text-muted-foreground hover:text-foreground"
+        >
+          {all ? <ToggleRight /> : <ToggleLeft />}
+        </IconButton>
+        {toggles.map((toggle) => {
+          const { id, label, detail, color, icon: Icon, temperature, receive, compact, number } = toggle;
+          const pressed = selected.includes(toggle);
+          return (
+            <Hint key={id}>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost" size="sm" aria-label={Icon ? detail : label}
+                  data-current={selected[0] === toggle ? '' : undefined} aria-pressed={pressed}
+                  onClick={() => onChange(toggle)}
+                  className={cn(
+                    toggleButtonClass(pressed),
+                    'snap-start max-w-full gap-3 @max-[1400px]:gap-2 @max-[1400px]:px-2 @max-[1400px]:has-[>svg]:px-2',
+                    '@max-[590px]:gap-1.5 @max-[590px]:px-1.5 @max-[590px]:has-[>svg]:px-1.5',
+                    receive && 'min-w-24 shrink',
+                    number && 'group-data-[compact]/metrics:max-w-60 @max-[590px]:px-1',
+                  )}
+                >
+                  {Icon ? <Icon style={{ color }} /> : (
+                    <span className="inline-flex items-center gap-0.5 shrink-0">
+                      <span className="size-2 rounded-full" style={{ backgroundColor: color }} />
+                      {temperature && <Thermometer className="size-4 @max-[590px]:size-3" style={{ color: temperature }} />}
+                      {receive && <span className="size-2 rounded-full" style={{ backgroundColor: receive }} />}
+                    </span>
+                  )}
+                  {number ? (
+                    <>
+                      <span className="group-data-[compact]/metrics:hidden">{label}</span>
+                      <span className="hidden truncate group-data-[compact]/metrics:inline">
+                        {number}{compact && <span className="group-data-[minimal]/metrics:hidden"> · {compact}</span>}
+                      </span>
+                    </>
+                  ) : <span className="max-w-56 truncate">{label}</span>}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent className="max-w-[min(26rem,90vw)] break-words">{detail}</TooltipContent>
+            </Hint>
+          );
+        })}
+      </div>
+      <IconButton ref={next} label="more metrics" size="icon-sm" variant="ghost" className={arrowClass} onClick={() => move(1)}>
+        <ChevronRight />
+      </IconButton>
+    </div>
+  );
 }
 
 /** Chart child, since recharts' hooks only work inside the chart: reports the device of
@@ -294,7 +467,7 @@ export function MetricsDetailPanel({
   siteId,
   initialMetric = 'cpu',
   onClose,
-  gpus,
+  machine,
   machines,
   onSwitchMachine,
 }: MetricsDetailPanelProps) {
@@ -308,23 +481,15 @@ export function MetricsDetailPanel({
   const isDemo = demo != null;
   const graphTabs = isDemo ? undefined : userPreferences.graphTabs;
 
-  // Seed from persisted selection on first render — no default-then-restored flash.
-  // The dashboard writes click intent to graphTabs before this panel mounts.
-  const [selectedMetrics, setSelectedMetrics] = useState<MetricType[]>(
-    () => resolveSelection(graphTabs?.[machineId], initialMetric).metrics,
-  );
-  const [selectedNics, setSelectedNics] = useState<string[]>(
-    () => resolveSelection(graphTabs?.[machineId], initialMetric).nics,
-  );
-  const [selectedDisks, setSelectedDisks] = useState<string[]>(
-    () => resolveSelection(graphTabs?.[machineId], initialMetric).disks,
-  );
-  const [selectedGpus, setSelectedGpus] = useState<string[]>(
-    () => resolveSelection(graphTabs?.[machineId], initialMetric).gpus,
-  );
-  const [selectedDiskIO, setSelectedDiskIO] = useState<string[]>(
-    () => resolveSelection(graphTabs?.[machineId], initialMetric).diskIO,
-  );
+  const gpus = machine?.devices?.gpus;
+  const savedTabs = graphTabs?.[machineId];
+  const initialTabs = useMemo(() => savedTabs === undefined
+    ? serializeTabs(initialMetricToState(initialMetric))
+    : [...new Set(savedTabs.map(normalizeTabId))], [savedTabs, initialMetric]);
+  const [tabIds, setTabIds] = useState(initialTabs);
+  const {
+    metrics: selectedMetrics, disks: selectedDisks, diskIO: selectedDiskIO, gpus: selectedGpus, nics: selectedNics,
+  } = useMemo(() => deserializeTabs(tabIds), [tabIds]);
   const [timeRange, setTimeRangeState] = useState<TimeRange>(
     () => (isDemo ? undefined : userPreferences.graphTimeRange) || '1h',
   );
@@ -409,9 +574,11 @@ export function MetricsDetailPanel({
   // Reuse the row's model names and numbering. A retired GPU may only have history.
   const gpuLabels = useMemo(() => {
     const labels = new Map(gpus?.map((gpu, i) => [gpu.id, gpuLabel(gpu, i, gpus)]));
-    gpuNames.forEach((id, i) => {
-      if (!labels.has(id)) labels.set(id, gpuNames.length === 1 ? 'GPU' : `GPU ${i + 1}`);
-    });
+    // History-only devices must not reuse numbers held by a profiled board.
+    let next = labels.size;
+    for (const id of gpuNames) {
+      if (!labels.has(id)) labels.set(id, !next && gpuNames.length === 1 ? 'GPU' : `GPU ${++next}`);
+    }
     return labels;
   }, [gpuNames, gpus]);
   const gpuDisplayLabel = useCallback((id: string) => gpuLabels.get(id) ?? 'GPU', [gpuLabels]);
@@ -438,19 +605,11 @@ export function MetricsDetailPanel({
     return Array.from(all).sort();
   }, [diskNames, volumeIds]);
 
-  // Mirror persisted selection; graphTabs is the source of truth (the dashboard merges
-  // click intent at click time). An empty array is an explicit deselect-all, not "unset".
+  // An empty saved list is an explicit deselect-all. Sync external changes and machine switches.
   useEffect(() => {
-    const next = resolveSelection(graphTabs?.[machineId], initialMetric);
-
-    // Sync from external persisted state; guarded setters no-op when nothing changed.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSelectedMetrics((prev) => (sameStringArray(prev, next.metrics) ? prev : next.metrics));
-    setSelectedNics((prev) => (sameStringArray(prev, next.nics) ? prev : next.nics));
-    setSelectedDisks((prev) => (sameStringArray(prev, next.disks) ? prev : next.disks));
-    setSelectedGpus((prev) => (sameStringArray(prev, next.gpus) ? prev : next.gpus));
-    setSelectedDiskIO((prev) => (sameStringArray(prev, next.diskIO) ? prev : next.diskIO));
-  }, [machineId, initialMetric, graphTabs]);
+    setTabIds(prev => sameStringArray(prev, initialTabs) ? prev : initialTabs);
+  }, [machineId, initialTabs]);
 
   // Opening on a generic 'disk'/'gpu' for a machine with per-device history: expand to
   // every per-device line once data lands, or the chart is blank (generics are filtered
@@ -470,10 +629,10 @@ export function MetricsDetailPanel({
     if (initialMetric === 'disk' && diskNames.length > 0) {
       didExpandInitialDevice.current = true;
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      setSelectedDisks((prev) => (prev.length > 0 ? prev : diskNames));
+      setTabIds(diskNames.map(id => DISK_PREFIX + id));
     } else if (initialMetric === 'gpu' && gpuNames.length > 0) {
       didExpandInitialDevice.current = true;
-      setSelectedGpus((prev) => (prev.length > 0 ? prev : gpuNames));
+      setTabIds(gpuNames.map(id => GPU_PREFIX + id));
     }
   }, [chartData, graphTabs, machineId, initialMetric, diskNames, gpuNames]);
 
@@ -531,85 +690,6 @@ export function MetricsDetailPanel({
   // Selected line count; each disk-IO toggle counts 2 (read + write).
   const totalSelected =
     effectiveMetrics.length + selectedNics.length + selectedDisks.length + selectedGpus.length + effectiveDiskIO.length * 2;
-
-  const persistSelections = useCallback((sel: Partial<TabSelection>) => {
-    if (isDemo) return; // demo selections are local-only — never touch real prefs
-    const merged: TabSelection = {
-      metrics: sel.metrics ?? selectedMetrics,
-      nics: sel.nics ?? selectedNics,
-      disks: sel.disks ?? selectedDisks,
-      gpus: sel.gpus ?? selectedGpus,
-      diskIO: sel.diskIO ?? selectedDiskIO,
-    };
-    const ids = serializeTabs(merged);
-    updateUserPreferences(
-      { graphTabs: { ...(graphTabs || {}), [machineId]: ids } },
-      { silent: true },
-    ).catch(() => { /* fire-and-forget; matches statsExpanded pattern */ });
-  }, [isDemo, selectedMetrics, selectedNics, selectedDisks, selectedGpus, selectedDiskIO, graphTabs, machineId, updateUserPreferences]);
-
-  // Flip a base metric and its temperature sibling in lock-step.
-  const togglePairedMetric = (base: MetricType, temp: MetricType | null) => {
-    setSelectedMetrics((prev) => {
-      const isOn = prev.includes(base);
-      const stripped = prev.filter((m) => m !== base && m !== temp);
-      const next = isOn ? stripped : [...stripped, base, ...(temp ? [temp] : [])];
-      persistSelections({ metrics: next });
-      return next;
-    });
-  };
-
-  const toggleNic = (nicName: string) => {
-    setSelectedNics((prev) => {
-      if (prev.includes(nicName)) {
-        const next = prev.filter((n) => n !== nicName);
-        persistSelections({ nics: next });
-        return next;
-      }
-      const next = [...prev, nicName];
-      persistSelections({ nics: next });
-      return next;
-    });
-  };
-
-  const toggleDisk = (diskName: string) => {
-    setSelectedDisks((prev) => {
-      if (prev.includes(diskName)) {
-        const next = prev.filter((d) => d !== diskName);
-        persistSelections({ disks: next });
-        return next;
-      }
-      const next = [...prev, diskName];
-      persistSelections({ disks: next });
-      return next;
-    });
-  };
-
-  const toggleGpu = (gpuName: string) => {
-    setSelectedGpus((prev) => {
-      if (prev.includes(gpuName)) {
-        const next = prev.filter((g) => g !== gpuName);
-        persistSelections({ gpus: next });
-        return next;
-      }
-      const next = [...prev, gpuName];
-      persistSelections({ gpus: next });
-      return next;
-    });
-  };
-
-  const toggleDiskIO = (volumeId: string) => {
-    setSelectedDiskIO((prev) => {
-      const next = prev.includes(volumeId)
-        ? prev.filter((v) => v !== volumeId)
-        : [...prev, volumeId];
-      persistSelections({ diskIO: next });
-      return next;
-    });
-  };
-
-  // Per-device auto-select lives in the dashboard click handler: doing it at mount
-  // clobbered an explicit toggle-all-off, indistinguishable from first-ever open here.
 
   const hour12 = (userPreferences.timeFormat || '12h') === '12h';
 
@@ -801,27 +881,106 @@ export function MetricsDetailPanel({
 
   const hasSelection = totalSelected > 0;
 
-  // All-selected = every visible toggle is on.
-  const allSelected =
-    effectiveMetrics.length === availableMetrics.length &&
-    selectedNics.length === nicNames.length &&
-    selectedDisks.length === diskNames.length &&
-    selectedGpus.length === gpuNames.length &&
-    effectiveDiskIO.length === volumeIds.length;
+  const toggles = useMemo(() => {
+    const result: GraphToggle[] = [];
+    const devices = machine?.devices;
+    const { primary, memory } = machine?.metrics ?? {};
+    const cpu = resolveDevice(devices?.cpus, null, primary?.cpu);
+    const ram = capacity(resolveMemoryTotalGb(memory));
+    const diskDetail = (id: string, activity = false) => {
+      const disk = devices?.disks.find(d => d.id === id);
+      const name = disk?.label && disk.label !== id ? `${id} ${disk.label}` : id;
+      return hardware(name, capacity(disk?.totalGb), activity ? 'read & write' : 'storage');
+    };
+    const gpuDetail = (id: string) => {
+      const index = gpus?.findIndex(g => g.id === id) ?? -1;
+      const gpu = gpus?.[index];
+      const number = index >= 0 ? `GPU ${index + 1}` : gpuDisplayLabel(id);
+      const model = gpu && gpuModel(gpu, index);
+      const vram = capacity(gpu?.vramTotalGb);
+      return {
+        number,
+        detail: hardware(number, model !== number ? model : undefined, vram && `${vram} VRAM`),
+        compact: model !== number
+          ? model?.replace(/^(NVIDIA |AMD )?(Quadro |GeForce )?/i, '').replace(/\s+\([^)]*\)$/, '')
+          : undefined,
+      };
+    };
 
-  const toggleAll = () => {
-    // True on/off: all-selected clears every toggle, otherwise select all.
-    const nextMetrics: MetricType[] = allSelected ? [] : [...availableMetrics];
-    const nextNics = allSelected ? [] : [...nicNames];
-    const nextDisks = allSelected ? [] : [...diskNames];
-    const nextGpus = allSelected ? [] : [...gpuNames];
-    const nextDiskIO: string[] = allSelected ? [] : [...volumeIds];
-    setSelectedMetrics(nextMetrics);
-    setSelectedNics(nextNics);
-    setSelectedDisks(nextDisks);
-    setSelectedGpus(nextGpus);
-    setSelectedDiskIO(nextDiskIO);
-    persistSelections({ metrics: nextMetrics, nics: nextNics, disks: nextDisks, gpus: nextGpus, diskIO: nextDiskIO });
+    for (const metric of availableMetrics) {
+      if (metric === 'cpuTemp' || metric === 'gpuTemp') continue;
+      const { color, label } = metricConfig[metric];
+      const temp = tempSiblingOf(metric);
+      const toggle: GraphToggle = { id: METRIC_PREFIX + metric, label, color, detail: label };
+      if (temp) {
+        toggle.pairedId = METRIC_PREFIX + temp;
+        if (availableMetrics.includes(temp)) toggle.temperature = metricConfig[temp].color;
+      }
+      if (metric === 'cpu') {
+        toggle.detail = hardware(
+          cpu?.model && cpu.model !== 'Unknown' && cpu.model !== cpu.id ? cpu.model : label,
+          cpu?.physicalCores ? `${cpu.physicalCores} core${cpu.physicalCores === 1 ? '' : 's'}` : undefined,
+          cpu?.logicalCores ? `${cpu.logicalCores} thread${cpu.logicalCores === 1 ? '' : 's'}` : undefined,
+        );
+      } else if (metric === 'memory' && ram) {
+        toggle.detail = `${ram} RAM`;
+      } else if (metric === 'disk') {
+        const disk = resolveDevice(devices?.disks, null, primary?.disk);
+        if (disk) toggle.detail = diskDetail(disk.id);
+      } else if (metric === 'gpu') {
+        const gpu = resolveDevice(gpus, null, primary?.gpu);
+        if (gpu) toggle.detail = gpuDetail(gpu.id).detail;
+      }
+      result.push(toggle);
+    }
+    // Keep usage and read/write activity adjacent for each drive.
+    for (const drive of driveOrder) {
+      const i = diskNames.indexOf(drive);
+      if (i >= 0) result.push({
+        id: DISK_PREFIX + drive, label: drive, detail: diskDetail(drive), icon: HardDrive, color: getDiskColors(i),
+      });
+      if (volumeIds.includes(drive)) result.push({
+        id: DISK_IO_PREFIX + drive, label: drive, detail: diskDetail(drive, true), icon: ArrowDownUp, color: DISK_IO_COLORS.read,
+      });
+    }
+    gpuNames.forEach((id, i) => {
+      const colors = getGpuColors(i);
+      result.push({
+        id: GPU_PREFIX + id, label: gpuDisplayLabel(id), ...gpuDetail(id),
+        color: colors.usage, temperature: colors.temp,
+      });
+    });
+    nicNames.forEach((name, i) => {
+      const speed = devices?.nics.find(n => n.id === name)?.linkSpeedMbps;
+      const rate = speed && speed > 0 ? (speed >= 1000 ? `${speed / 1000} Gbps` : `${speed} Mbps`) : undefined;
+      const { tx, rx } = getNicColors(i);
+      result.push({ id: NIC_PREFIX + name, label: name, detail: hardware(name, rate), color: tx, receive: rx });
+    });
+    return result;
+  }, [machine, availableMetrics, driveOrder, diskNames, volumeIds, gpus, gpuNames, gpuDisplayLabel, nicNames]);
+
+  // The existing tab ids preserve click order across metric types. Hidden temperature
+  // siblings and devices absent from this range don't count as extra selections.
+  const selected = useMemo(() => {
+    const byId = new Map(toggles.map(t => [t.id, t]));
+    return tabIds.map(id => byId.get(id)).filter((t): t is GraphToggle => !!t).reverse();
+  }, [toggles, tabIds]);
+
+  const toggleMetric = (toggle?: GraphToggle) => {
+    const idsFor = (t: GraphToggle) => t.pairedId && t.temperature ? [t.id, t.pairedId] : [t.id];
+    let ids: string[];
+    if (!toggle) {
+      ids = selected.length === toggles.length ? [] : toggles.flatMap(idsFor);
+    } else {
+      const rest = tabIds.filter(id => id !== toggle.id && id !== toggle.pairedId);
+      ids = selected.includes(toggle) ? rest : [...rest, ...idsFor(toggle)];
+    }
+    setTabIds(ids);
+    if (isDemo) return;
+    updateUserPreferences(
+      { graphTabs: { ...(graphTabs || {}), [machineId]: ids } },
+      { silent: true },
+    ).catch(() => { /* fire-and-forget, like the range preference */ });
   };
 
   // Active Line dataKeys. `hidden` renders a transparent stroke (tooltip-only data);
@@ -1076,28 +1235,29 @@ export function MetricsDetailPanel({
   const leftScale = scaleOf(labelAxes[0] ?? 'default');
   const hasRightColumn = shownAxes.length > 1;
   const rightScale = hasRightColumn && labelAxes.length > 1 ? scaleOf(labelAxes[1]) : null;
-  // Starts at percent's width, which also pads the stats grid when nothing is shown.
   const columnWidth = shownAxes.reduce((width, axis) => Math.max(width, AXIS_WIDTHS[axis]), AXIS_WIDTHS.default);
 
   return (
     <Card className="border-border bg-card-sunken py-0 gap-0">
-      <CardContent className="p-4">
-        {/* Title row */}
-        <div className="flex items-center gap-3 mb-3">
-          {onSwitchMachine && machines && machines.length > MACHINE_SWITCHER_MIN ? (
-            <MachineSwitcher
-              currentId={machineId}
-              label={machineName || machineId}
-              machines={machines}
-              onSelect={onSwitchMachine}
-            />
-          ) : (
-            <span className="flex min-w-0 items-center gap-2 text-xl font-semibold text-foreground">
-              <Monitor className="h-5 w-5 shrink-0 text-muted-foreground" />
-              <span className="truncate">{machineName || machineId}</span>
-            </span>
-          )}
-          <div className="flex-1" />
+      <CardContent className="@container p-3 sm:p-4">
+        {/* On narrow panels only the description moves below the machine name. */}
+        <div className="mb-3 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 @min-[590px]:flex">
+          <div className="min-w-0 @min-[590px]:max-w-[48%] @min-[590px]:shrink-0">
+            {onSwitchMachine && machines && machines.length > MACHINE_SWITCHER_MIN ? (
+              <MachineSwitcher
+                currentId={machineId}
+                label={machineName || machineId}
+                machines={machines}
+                onSelect={onSwitchMachine}
+              />
+            ) : (
+              <span className="flex min-w-0 items-center gap-2 text-xl font-semibold text-foreground">
+                <Monitor className="h-5 w-5 shrink-0 text-muted-foreground" />
+                <span className="truncate">{machineName || machineId}</span>
+              </span>
+            )}
+          </div>
+          <MetricSummary selected={selected} />
           {/* Capture scenes dismiss the panel by this testid. */}
           <IconButton
             label="close"
@@ -1105,7 +1265,7 @@ export function MetricsDetailPanel({
             size="icon-sm"
             onClick={onClose}
             data-testid="metrics-detail-close-button"
-            className="bg-card border border-border text-muted-foreground hover:text-foreground shrink-0"
+            className="col-start-2 row-start-1 ml-auto bg-card border border-border text-muted-foreground hover:text-foreground shrink-0"
           >
             <X className="h-4 w-4" />
           </IconButton>
@@ -1126,147 +1286,9 @@ export function MetricsDetailPanel({
           </div>
         ) : (
         <div className="animate-in fade-in duration-100">
-        {/* Controls row — wraps on a phone so the time range keeps a reachable row
-            instead of being clipped by the dashboard's overflow-hidden slide wrapper. */}
-        <div className="flex flex-wrap items-center gap-3 mb-3">
-          {/* Metric toggle buttons - left aligned */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <IconButton
-              label={allSelected ? 'clear all' : 'show all metrics'}
-              variant="ghost"
-              size="icon-sm"
-              onClick={toggleAll}
-              className="bg-card border border-border text-muted-foreground hover:text-foreground shrink-0"
-            >
-              {allSelected ? (
-                <ToggleRight className="h-4 w-4" />
-              ) : (
-                <ToggleLeft className="h-4 w-4" />
-              )}
-            </IconButton>
-            {availableMetrics
-              .filter((m) => m !== 'cpuTemp' && m !== 'gpuTemp')
-              .map((metric) => {
-                const config = metricConfig[metric];
-                const temp = tempSiblingOf(metric);
-                const hasTemp = temp !== null && availableMetrics.includes(temp);
-                const tempConfig = hasTemp && temp ? metricConfig[temp] : null;
-                const isSelected = effectiveMetrics.includes(metric);
-
-                return (
-                  <Button
-                    key={metric}
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => togglePairedMetric(metric, hasTemp ? temp : null)}
-                    aria-pressed={isSelected}
-                    className={toggleButtonClass(isSelected)}
-                    title={hasTemp ? `${config.label} — usage & temperature` : undefined}
-                  >
-                    <span className="inline-flex items-center gap-0.5 shrink-0">
-                      <span className="w-2 h-2 rounded-full" style={{ backgroundColor: config.color }} />
-                      {tempConfig && (
-                        <Thermometer className="w-3 h-3" style={{ color: tempConfig.color }} />
-                      )}
-                    </span>
-                    <span className="ml-1.5">{config.label}</span>
-                  </Button>
-                );
-              })}
-
-            {/* Per-drive toggle pair: STORAGE (`<HardDrive>` = capacity %) then
-                ACTIVITY (`<ArrowDownUp>` = read+write % of max bandwidth). Grouped
-                by drive so each letter's two buttons sit next to each other
-                (C storage → C activity → L storage → L activity) rather than
-                separated by type. A drive missing one axis (e.g. no IO data)
-                simply renders whichever button it has. */}
-            {driveOrder.map((drive) => {
-              const diskIdx = diskNames.indexOf(drive);
-              const hasStorage = diskIdx >= 0;
-              const hasActivity = volumeIds.includes(drive);
-              const storageSelected = selectedDisks.includes(drive);
-              const activitySelected = selectedDiskIO.includes(drive);
-              const storageColor = hasStorage ? getDiskColors(diskIdx) : undefined;
-              return (
-                <Fragment key={drive}>
-                  {hasStorage && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => toggleDisk(drive)}
-                      aria-pressed={storageSelected}
-                      className={toggleButtonClass(storageSelected)}
-                      title={`${drive} — disk usage`}
-                    >
-                      <HardDrive className="w-3 h-3 shrink-0" style={{ color: storageColor }} />
-                      <span className="ml-1.5">{drive}</span>
-                    </Button>
-                  )}
-                  {hasActivity && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => toggleDiskIO(drive)}
-                      aria-pressed={activitySelected}
-                      className={toggleButtonClass(activitySelected)}
-                      title={`${drive} — read/write activity (% of max bandwidth)`}
-                    >
-                      <ArrowDownUp className="w-3 h-3 shrink-0" style={{ color: DISK_IO_COLORS.read }} />
-                      <span className="ml-1.5">{drive}</span>
-                    </Button>
-                  )}
-                </Fragment>
-              );
-            })}
-
-            {/* Per-GPU toggle buttons */}
-            {gpuNames.map((gpuName, gpuIdx) => {
-              const isSelected = selectedGpus.includes(gpuName);
-              const colors = getGpuColors(gpuIdx);
-
-              return (
-                <Button
-                  key={`gpu-${gpuName}`}
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => toggleGpu(gpuName)}
-                  aria-pressed={isSelected}
-                  className={toggleButtonClass(isSelected)}
-                >
-                  <span className="inline-flex items-center gap-0.5 shrink-0">
-                    <span className="w-2 h-2 rounded-full" style={{ backgroundColor: colors.usage }} />
-                    <Thermometer className="w-3 h-3" style={{ color: colors.temp }} />
-                  </span>
-                  <span className="ml-1.5">{gpuDisplayLabel(gpuName)}</span>
-                </Button>
-              );
-            })}
-
-            {/* NIC toggle buttons */}
-            {nicNames.map((nicName, nicIdx) => {
-              const isSelected = selectedNics.includes(nicName);
-              const colors = getNicColors(nicIdx);
-
-              return (
-                <Button
-                  key={`nic-${nicName}`}
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => toggleNic(nicName)}
-                  aria-pressed={isSelected}
-                  className={toggleButtonClass(isSelected)}
-                >
-                  <span className="flex gap-0.5 shrink-0">
-                    <span className="w-2 h-2 rounded-full" style={{ backgroundColor: colors.tx }} />
-                    <span className="w-2 h-2 rounded-full" style={{ backgroundColor: colors.rx }} />
-                  </span>
-                  <span className="ml-1.5">{nicName}</span>
-                </Button>
-              );
-            })}
-          </div>
-
-          <TimeRangeSelector value={timeRange} onChange={setTimeRange} className="ml-auto" />
+        <div className="mb-3 flex min-w-0 items-center gap-2 @min-[940px]:gap-3">
+          <MetricToggles toggles={toggles} selected={selected} onChange={toggleMetric} />
+          <TimeRangeSelector value={timeRange} onChange={setTimeRange} />
         </div>
 
         {/* Chart Area — leaving it drops the cursor's label focus. */}
@@ -1405,12 +1427,10 @@ export function MetricsDetailPanel({
           )}
         </div>
 
-        {/* Stats Summary — left padding matches the chart's left axis width so
-            cards align with the chart's plot area (the "0" on the x-axis). */}
+        {/* Center each row of summary cards across the entire chart. */}
         {chartData.length > 0 && hasSelection && (
           <div
-            className="mt-2 flex flex-wrap gap-2"
-            style={{ paddingLeft: columnWidth }}
+            className="mt-3 flex flex-wrap justify-center gap-2.5"
             onMouseLeave={() => setHoveredKey(null)}
           >
             {statsKeys.map(({ key, valueKey, label, color, isNetwork, unit: explicitUnit, format, showThermometer, direction }) => {
@@ -1451,12 +1471,11 @@ export function MetricsDetailPanel({
                   aria-pressed={isPinned}
                   title={isPinned ? 'click to unpin' : 'click to pin'}
                   className={cn(
-                    // wraps the stats under the label when a phone-width row can't hold both
-                    'relative flex max-w-full flex-wrap items-center gap-x-4 gap-y-1.5 px-3 py-2 rounded-lg bg-secondary border border-border/60 transition cursor-pointer',
+                    'relative flex max-w-full items-center gap-3.5 rounded-lg border border-border/60 bg-card py-[9px] pl-4 pr-3.5 transition cursor-pointer',
+                    '@max-[590px]:w-full @max-[590px]:justify-between @max-[590px]:gap-1.5 @max-[590px]:py-2 @max-[590px]:pr-2',
                     isPinned ? 'bg-accent ring-1 ring-primary/40' : 'hover:bg-accent/40',
                     activePinnedKey !== null && !isPinned && 'opacity-50 hover:opacity-100 focus-visible:opacity-100',
                   )}
-                  style={{ borderLeftColor: color, borderLeftWidth: '3px' }}
                   onMouseEnter={() => setHoveredKey(key)}
                   onClick={() => togglePin(key)}
                   onKeyDown={(e) => {
@@ -1466,6 +1485,11 @@ export function MetricsDetailPanel({
                     }
                   }}
                 >
+                  <span
+                    aria-hidden
+                    className="pointer-events-none absolute inset-y-1.5 left-1.5 w-[3px] rounded-full"
+                    style={{ backgroundColor: color }}
+                  />
                   {isPinned && (
                     <span className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full border border-primary/50 bg-card text-primary">
                       <Pin className="h-2.5 w-2.5" aria-hidden />
@@ -1476,28 +1500,31 @@ export function MetricsDetailPanel({
                       for NIC TX/RX. Both disambiguate siblings that share the
                       same base label (CPU usage vs CPU temp, Ethernet TX vs
                       Ethernet RX). */}
-                  <div className="inline-flex items-center gap-1 text-xs font-medium text-foreground">
-                    {label}
+                  <div className="inline-flex min-h-[26px] min-w-0 items-center gap-1 border-r border-border pr-3.5 text-xs font-medium text-foreground @max-[590px]:pr-2">
+                    <span className="wrap-anywhere">{label}</span>
                     {showThermometer && <Thermometer className="h-3 w-3 shrink-0" />}
                     {direction === 'tx' && <ArrowUp className="h-3 w-3 shrink-0" />}
                     {direction === 'rx' && <ArrowDown className="h-3 w-3 shrink-0" />}
                   </div>
-                  {/* Stats — enclosed section floated right, ordered min / avg / max. */}
-                  <div className="flex shrink-0 items-center gap-3 rounded-md border border-border/50 bg-background/40 px-2.5 py-1 text-xs">
-                    <div className="text-center leading-tight">
-                      <div className="text-[10px] text-muted-foreground">min</div>
-                      <div className="font-semibold text-foreground whitespace-nowrap">{fmtMin}</div>
+                  <div className="flex gap-3.5 text-center text-xs leading-tight tabular-nums @max-[360px]:gap-2">
+                    <div>
+                      <div className="mb-0.5 text-[11px] text-muted-foreground">min</div>
+                      <div className="font-semibold text-foreground">{fmtMin}</div>
                     </div>
-                    <div className="text-center leading-tight">
-                      <div className="text-[10px] text-muted-foreground">avg</div>
-                      <div className="font-semibold text-foreground whitespace-nowrap">
+                    <div>
+                      <div className="mb-0.5 text-[11px] text-muted-foreground">avg</div>
+                      <div className="font-semibold text-foreground">
                         {fmtAvg}
-                        {isNetwork && <span className="text-muted-foreground ml-0.5 font-normal">({formatThroughput(avgThroughput)})</span>}
+                        {isNetwork && (
+                          <span className="ml-0.5 inline-block whitespace-nowrap font-normal text-muted-foreground @max-[360px]:ml-0 @max-[360px]:block">
+                            ({formatThroughput(avgThroughput)})
+                          </span>
+                        )}
                       </div>
                     </div>
-                    <div className="text-center leading-tight">
-                      <div className="text-[10px] text-muted-foreground">max</div>
-                      <div className="font-semibold text-foreground whitespace-nowrap">{fmtMax}</div>
+                    <div>
+                      <div className="mb-0.5 text-[11px] text-muted-foreground">max</div>
+                      <div className="font-semibold text-foreground">{fmtMax}</div>
                     </div>
                   </div>
                 </div>

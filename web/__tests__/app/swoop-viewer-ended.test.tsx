@@ -54,6 +54,7 @@ const mockView: {
 };
 const mockStats = {
   signal: 'open',
+  receiver: { metaRecords: 0 },
   feedback: null,
   frame: null,
   leaseExpiresAt: 0,
@@ -122,6 +123,7 @@ function moveTo(view: ReturnType<typeof render>, next: Partial<typeof mockView>)
 const wait = (ms: number) => act(() => jest.advanceTimersByTime(ms));
 
 beforeEach(() => {
+  mockStats.receiver.metaRecords = 0;
   mockDisplays.mockReturnValue(null);
   Object.assign(mockView, { state: 'connected', retryIn: null, error: null, refusal: null, endDetail: null });
   mockRouter.replace.mockClear();
@@ -177,6 +179,32 @@ it('warns while waiting for a machine that reported no monitors, then clears the
   expect(screen.getByText(/monitor is connected to the remote machine/)).toBeInTheDocument();
   moveTo(view, { state: 'connected' });
   expect(screen.queryByText('no monitor reported')).toBeNull();
+});
+
+it('suggests a monitor check on a slow start and clears it for the next connection', async () => {
+  const view = await openViewer();
+  moveTo(view, { state: 'connecting' });
+  wait(4_999);
+  expect(screen.getByText('connecting')).toBeInTheDocument();
+  wait(1);
+  expect(screen.getByText(/monitor is connected and awake/)).toBeInTheDocument();
+  expect(screen.queryByText('no monitor reported')).toBeNull();
+  moveTo(view, { state: 'connected' });
+  expect(screen.queryByText(/monitor is connected and awake/)).toBeNull();
+  moveTo(view, { state: 'connecting' });
+  expect(screen.getByText('connecting')).toBeInTheDocument();
+});
+
+it('stops suggesting a monitor check as soon as the host sends video, even before playback', async () => {
+  const view = await openViewer();
+  mockDisplays.mockReturnValue([]);
+  moveTo(view, { state: 'connecting' });
+  expect(screen.getByText('no monitor reported')).toBeInTheDocument();
+  mockStats.receiver.metaRecords = 1;
+  moveTo(view, { state: 'connecting' });
+  expect(screen.queryByText(/monitor/)).toBeNull();
+  wait(5_000);
+  expect(screen.getByText('starting video')).toBeInTheDocument();
 });
 
 it('keeps the no-display notice and offers a retry when the streamer confirms it', async () => {
