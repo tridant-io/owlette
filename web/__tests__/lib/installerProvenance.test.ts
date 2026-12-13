@@ -1,3 +1,4 @@
+/** @jest-environment node */
 import { releaseDigests } from '@/lib/installerProvenance';
 
 const mockVerify = jest.fn();
