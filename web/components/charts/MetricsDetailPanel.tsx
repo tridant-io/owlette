@@ -1472,7 +1472,7 @@ export function MetricsDetailPanel({
                   title={isPinned ? 'click to unpin' : 'click to pin'}
                   className={cn(
                     'relative flex max-w-full items-center gap-3.5 rounded-lg border border-border/60 bg-card py-[9px] pl-4 pr-3.5 transition cursor-pointer',
-                    '@max-[590px]:w-full @max-[590px]:justify-between @max-[590px]:gap-1.5 @max-[590px]:p-2 @max-[590px]:pl-2.5',
+                    '@max-[590px]:w-full @max-[590px]:justify-between @max-[590px]:gap-1.5 @max-[590px]:py-2 @max-[590px]:pr-2',
                     isPinned ? 'bg-accent ring-1 ring-primary/40' : 'hover:bg-accent/40',
                     activePinnedKey !== null && !isPinned && 'opacity-50 hover:opacity-100 focus-visible:opacity-100',
                   )}
@@ -1487,7 +1487,7 @@ export function MetricsDetailPanel({
                 >
                   <span
                     aria-hidden
-                    className="pointer-events-none absolute inset-y-1.5 -left-px w-[3px] rounded-full"
+                    className="pointer-events-none absolute inset-y-1.5 left-1.5 w-[3px] rounded-full"
                     style={{ backgroundColor: color }}
                   />
                   {isPinned && (
