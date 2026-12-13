@@ -351,7 +351,12 @@ If omitted, the server computes the checksum.
 
 ## demote / rollback
 
-Promotion checks the destination version's attestation even during rollback. If an older release used a different local build, publish a verified forward fix.
+Every upload requires the signed GitHub build. **Set as latest** also checks the destination's attestation, with one exception for six files published before that requirement.
+
+- From a newer version, you can roll back to **4.2.15** or **4.2.16**. After rolling back to 4.2.15, you can restore **4.2.16**. The exception cannot initialize an empty release list.
+- For these two versions, the server streams all three original files from this environment's download bucket and checks the SHA-256 hashes and sizes recorded in [setLatestProof.ts](../../web/app/api/installer/[version]/set-latest/setLatestProof.ts). Dev and production served identical files when those hashes were recorded. These files differ from the GitHub builds for the same tags.
+- The transaction checks the current version, all three platform records, their exact filenames and URLs, and the Windows fields older clients use. HTTP 412 with `rollback_unverified` leaves `latest` unchanged. Check the target, bucket availability and file records. Never edit a hash to make a file pass.
+- A successful `set_latest` audit entry records `verification` as `historical` or `github`. For any other local build, publish a signed forward fix.
 
 Demote by pointing `latest` back at the previous good version, which must still be in `installer_metadata` and not soft-deleted. Any one of:
 
@@ -365,7 +370,7 @@ curl -s -X POST "$BASE_URL/api/installer/<version>/set-latest" \
   -H "Idempotency-Key: installer-set-latest-<version>-$(date +%s)"
 ```
 
-A key with `installer=*:write` alone is refused here. The call moves the pointer in one transaction. On dev it also registers the version with tridant id, which yanks any registered release above it, and the download host refuses a re-upload of a file it already holds (`409 installer_published`); prod does neither until it is promoted to 4.x. Either way, never re-upload the old version to demote.
+An `installer=*:write` key alone cannot move the pointer. After the transaction, Owlette registers the target with tridant id and yanks newer registered versions. Check the sync result. Never re-upload an old version to demote.
 
 Soft-delete is gated by `min-active-versions >= 2`; the system should not delete the only active version.
 

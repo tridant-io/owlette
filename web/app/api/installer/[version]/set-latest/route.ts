@@ -27,7 +27,8 @@ import {
   type InstallerVersionRecord,
 } from '@/lib/installerVersionResponse.server';
 import { syncInstallerRelease } from '@/lib/tridantRelease.server';
-import { installerProof, proofFailure } from '@/lib/installerProof.server';
+import { proofFailure } from '@/lib/installerProof.server';
+import { setLatestProof } from './setLatestProof';
 import {
   applyAuthDeprecations,
   readAndParseJsonBody,
@@ -75,7 +76,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
 
         // Keep network I/O out of transaction retries. Match the transaction's
         // current record, including every platform and the legacy Windows alias.
-        const matches = await installerProof(version).catch(() => null);
+        const { source, matches } = await setLatestProof(version);
         const result = await db.runTransaction(async (tx) => {
           const versionSnap = await tx.get(versionRef);
           if (!versionSnap.exists) {
@@ -86,7 +87,9 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
             return { kind: 'deleted' as const };
           }
 
-          if (!matches?.(data)) return { kind: 'unverified' as const };
+          // Recheck the direction of a historical rollback on every transaction retry.
+          const current = source === 'historical' ? (await tx.get(latestRef)).data()?.version : undefined;
+          if (!matches?.(data, current)) return { kind: 'unverified' as const };
 
           const now = Date.now();
           const latestData = installerVersionResponse(version, {
@@ -101,7 +104,18 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         });
 
         if (result.kind === 'unverified') {
-          return proofFailure(`/api/installer/${version}/set-latest`, !matches);
+          const instance = `/api/installer/${version}/set-latest`;
+          if (source === 'historical') {
+            return problem({
+              type: ProblemType.PreconditionFailed,
+              title: 'installer rollback unavailable',
+              detail: 'Check the current version and all three original installer files. The latest version has not changed.',
+              status: 412,
+              code: 'rollback_unverified',
+              instance,
+            });
+          }
+          return proofFailure(instance, !matches);
         }
 
         if (result.kind === 'not_found') {
@@ -136,6 +150,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
             endpoint: `/api/installer/${version}/set-latest`,
             method: 'POST',
             verb: 'set_latest',
+            verification: source,
           },
         });
 
