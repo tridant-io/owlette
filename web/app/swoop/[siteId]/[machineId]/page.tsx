@@ -173,7 +173,7 @@ export default function SwoopPage({
             // only the site's owner can change its billing, so only the owner is sent to upgrade it
             upgradeHref={isSiteOwner(siteId) ? siteBillingPath(siteId) : null}
             noPath={noPath}
-            noMonitorReported={displays?.length === 0}
+            displayStatus={stats.receiver.metaRecords > 0 ? 'streaming' : displays?.length === 0 ? 'missing' : undefined}
             onTryAgain={stepUp.cancelled || refusal === 'no_capture_source' ? reconnect : undefined}
             // and a lapsed sign-in comes back to this machine once signed in
             signInHref={

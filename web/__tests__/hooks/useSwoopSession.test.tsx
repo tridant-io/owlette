@@ -1254,14 +1254,30 @@ describe('useSwoopSession — how a session ends', () => {
       expect(mints()).toHaveLength(1);
     });
 
-    it.each(['connecting', 'retry pending'])('stops on the first confirmed empty output list (%s)', async (phase) => {
+    it.each([
+      ['connecting', 'capture: no attached output to duplicate', /no active display/],
+      ['retry pending', 'capture: no attached output to duplicate', /no active display/],
+      [
+        'connecting',
+        String.raw`capture: could not duplicate \\.\DISPLAY2: no attached output named \\.\DISPLAY2 (0x887A0002); display \\.\DISPLAY2 1920x1080`,
+        /selected display/,
+      ],
+      [
+        'retry pending',
+        String.raw`capture: capture of \\.\DISPLAY1 failed: no attached output named \\.\DISPLAY1 (0x887A0002)`,
+        /selected display/,
+      ],
+    ] as const)('stops on the first confirmed missing display (%s, %s)', async (phase, endDetail, message) => {
       await open();
-      if (phase === 'retry pending') act(() => wired.peer!.onClosed!('timeout'));
-      const endDetail = 'capture: no attached output to duplicate';
+      if (phase === 'retry pending') {
+        // Capture can fail well after the initial record checks have finished.
+        await advance(43_000);
+        act(() => wired.peer!.onClosed!('timeout'));
+      }
       record = { status: 200, body: { data: { sid: GRANT.sid, state: 'ended', endReason: 'no_capture_source', endDetail } } };
       await advance(phase === 'connecting' ? 3_000 : 30_000);
       expect(swoop.state).toBe('error');
-      expect(swoop.error).toMatch(/no active display/);
+      expect(swoop.error).toMatch(message);
       expect(swoop.refusal).toBe('no_capture_source');
       expect(swoop.endDetail).toBe(endDetail);
       expect(swoop.retryIn).toBeNull();

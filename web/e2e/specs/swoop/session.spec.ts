@@ -500,6 +500,29 @@ test.describe('the viewer page', () => {
     await expect(page.getByText('no monitor reported')).toHaveCount(0);
   });
 
+  test('a monitor still listed by Windows can be missing when capture starts', async ({ page }) => {
+    const id = `mach-missing-output-${SUFFIX}`;
+    const machine = getAdminDb().doc(`sites/${SITE_ID}/machines/${id}`);
+    await seedMachine(SITE_ID, id, { monitorCount: 1 });
+    await signIn(page, watcher);
+    const granted = nextGrant(page, id);
+    await page.goto(`/swoop/${SITE_ID}/${id}?view=1`);
+    const { sid } = await granted;
+    await expect(page.getByText('connecting', { exact: true })).toBeVisible();
+    await expect(page.getByText(/monitor is connected and awake/)).toBeVisible({ timeout: 10_000 });
+
+    // Windows listed DISPLAY1, but the streamer lost it before the first picture.
+    await machine.collection('swoop_sessions').doc(sid).update({
+      state: 'ended',
+      endReason: 'no_capture_source',
+      endDetail: String.raw`capture: capture of \\.\DISPLAY1 failed: no attached output named \\.\DISPLAY1 (0x887A0002)`,
+    });
+    await expect(alertLine(page)).toContainText("can't find the selected display", { timeout: 10_000 });
+    await expect(alertLine(page)).toContainText('connect or wake a monitor');
+    await expect(alertLine(page)).not.toContainText(/0x887A0002|reconnecting/);
+    await expect(page.getByRole('button', { name: 'try again' })).toBeEnabled();
+  });
+
   test('a codec choice is kept for the machine and starts a new session whose offer carries it', async ({ page }) => {
     // every offer the page makes, as it hands it to its own connection: the
     // emulator has no signalling worker to read one off.
@@ -809,6 +832,9 @@ test.describe('through a host', () => {
       await expect(page.getByText('connecting', { exact: true })).toBeVisible();
 
       const secondGrant = nextGrant(page, FIRST_PICTURE_ID);
+      // The machine is sending frames, so a stalled decoder should never suggest a missing monitor.
+      await expect(page.getByText('starting video', { exact: true })).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByText(/monitor is connected and awake/)).toHaveCount(0);
       // gone in the ladder's one or two seconds, so waited for in the page rather than polled
       await page.getByText('picture stalled — reconnecting').waitFor({ timeout: 30_000 });
       const report = (await reported).postDataJSON() as { action: string; hostFrames: number; stalledMs: number };
