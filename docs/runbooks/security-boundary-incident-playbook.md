@@ -144,7 +144,7 @@ W9 requires managed Firestore export of security-boundary audit data to GCS with
 Export source:
 
 - Site audit rows: collection group `audit_log` under `sites/{siteId}/audit_log`.
-- Platform audit rows: collection group `entries` under `global/audit_log/entries`.
+- The [daily audit archive](manual-infrastructure.md#daily-audit-archive) holds eligible platform records. Keep the shared `entries` collection group out of managed snapshots because it includes short-lived sign-in records.
 
 Config:
 
@@ -154,7 +154,7 @@ Provisioning outline:
 
 1. Create the export bucket with uniform bucket-level access and lifecycle retention of at least 2555 days.
 2. Grant the scheduler/export service account Firestore import/export and bucket object-write permissions.
-3. Deploy the functions: `exportSecurityBoundaryAuditDevDaily` (`functions/src/securityBoundaryAuditExport.ts`) calls Firestore Admin `exportDocuments` for `audit_log` and `entries` daily at 06:30 UTC, and its Cloud Scheduler job comes with the deploy. Outside `owlette-dev-3838a` it returns early until its project guard is removed ([manual-infrastructure.md](manual-infrastructure.md)).
+3. Deploy `exportSecurityBoundaryAuditDevDaily` in dev. The scheduler exports only the `audit_log` collection group at 06:30 UTC.
 4. Run a one-time export into a dated prefix.
 5. Verify the operation completes and objects land in GCS.
 
@@ -162,7 +162,7 @@ Restore drill:
 
 1. Pick one small dated export prefix.
 2. Import into a disposable Firebase project, not prod.
-3. Query one site audit row by `correlationId` and one platform audit row by `correlationId`.
+3. Query one site audit row by `correlationId`. Check platform rows separately in the daily archive.
 4. Confirm timestamps, actor, capability, target, outcome, and metadata match the source incident record.
 5. Delete the disposable project or database after the drill.
 
