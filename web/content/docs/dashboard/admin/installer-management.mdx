@@ -79,6 +79,8 @@ finalize can refuse:
 
 `set as latest` on a row asks **set as latest version**, "Set version X as the latest version for all platforms?", and **OK** calls `POST /api/installer/{version}/set-latest`. that rewrites `installer_metadata/latest` with every file the version has. it is also how you roll back when a newer installer has a problem. a soft-deleted version is refused (`version_deleted`). it then registers the version with tridant id and yanks any newer registered version there; see [tridant id](#tridant-id).
 
+**historical releases.** you can roll back from a newer version to 4.2.15 or 4.2.16, or restore 4.2.16 after rolling back to 4.2.15. owlette checks the original Windows, macOS and Linux files against their recorded sizes and checksums. if you see `rollback_unverified` (412), check the current version and all three original files. latest stays unchanged. this exception applies only to **set as latest**. every upload still requires a signed GitHub build.
+
 the latest version is what everyone gets:
 
 - the dashboard's download button and the `/download` link; see below
