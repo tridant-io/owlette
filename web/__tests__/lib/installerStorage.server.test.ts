@@ -122,13 +122,14 @@ describe('presignInstallerUpload', () => {
 describe('readInstaller', () => {
   it('hashes the object as it streams and counts its bytes', async () => {
     process.env.ROOST_ENV = 'prod';
-    mockSend.mockResolvedValue({ Body: chunks('hello ', 'world'), ContentType: 'application/vnd.debian.binary-package' });
+    mockSend.mockResolvedValue({ ETag: 'upload-tag', Body: chunks('hello ', 'world'), ContentType: 'application/vnd.debian.binary-package' });
 
     const result = await readInstaller('uploads/u1');
 
     expect(result).toEqual({
       size: 11,
       sha256: createHash('sha256').update('hello world').digest('hex'),
+      etag: 'upload-tag',
       contentType: 'application/vnd.debian.binary-package',
     });
     expect(mockSend.mock.calls[0][0].input).toEqual({ Bucket: 'owlette-downloads', Key: 'uploads/u1' });
@@ -171,7 +172,7 @@ describe('staging and publishing', () => {
   it('copies a staged upload to its public name with its sha256', async () => {
     mockSend.mockResolvedValue({});
 
-    await publishInstaller('uploads/u1', 'Owlette-Installer-v4.1.7.pkg', 'e'.repeat(64), 'application/octet-stream');
+    await publishInstaller('uploads/u1', 'Owlette-Installer-v4.1.7.pkg', 'e'.repeat(64), 'application/octet-stream', 'upload-tag');
 
     expect(mockSend.mock.calls[0][0]).toEqual({
       kind: 'copy',
@@ -179,6 +180,7 @@ describe('staging and publishing', () => {
         Bucket: 'owlette-downloads-staging',
         Key: 'Owlette-Installer-v4.1.7.pkg',
         CopySource: 'owlette-downloads-staging/uploads/u1',
+        CopySourceIfMatch: 'upload-tag',
         MetadataDirective: 'REPLACE',
         ContentType: 'application/octet-stream',
         Metadata: { sha256: 'e'.repeat(64) },

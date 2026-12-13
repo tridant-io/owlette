@@ -7,9 +7,11 @@
  * carries them all.
  *
  * Usage:
- *   node scripts/upload-installer.mjs --env dev|prod --version X.Y.Z [--notes "…"] [--set-latest] [--key-tag <tag>] [--allow-unsigned] <file>…
+ *   node scripts/upload-installer.mjs --env dev|prod --version X.Y.Z [--notes "…"] [--set-latest] [--key-tag <tag>] [--verify-only] [<file>…]
  *   node scripts/upload-installer.mjs --env dev|prod --version X.Y.Z [--notes "…"] --notes-only
  *
+ *   With no paths, fetch the three installers from the tagged GitHub Release.
+ *   --verify-only  verify signatures and hashes without contacting Owlette.
  *   <file>   Owlette-Installer-vX.Y.Z.exe | .pkg | .deb — the platform is the
  *            extension (windows_x64 / macos_arm64 / linux_x64), one file each.
  *   --notes  the release notes; without it, the version's `## [X.Y.Z]` section of
@@ -39,7 +41,9 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, mkdtempSync, readFileSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { pipeline } from 'node:stream/promises';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { basename, dirname, extname, join, resolve } from 'node:path';
@@ -52,7 +56,7 @@ const EXTENSIONS = Object.keys(PLATFORM_BY_EXT).join(', ');
 function usage(message) {
   console.error(`error: ${message}\n`);
   console.error(
-    'Usage: node scripts/upload-installer.mjs --env dev|prod --version X.Y.Z [--notes "…"] [--set-latest] [--key-tag <tag>] [--allow-unsigned] <file>…\n' +
+    'Usage: node scripts/upload-installer.mjs --env dev|prod --version X.Y.Z [--notes "…"] [--set-latest] [--key-tag <tag>] [--verify-only] [<file>…]\n' +
       '       node scripts/upload-installer.mjs --env dev|prod --version X.Y.Z [--notes "…"] --notes-only',
   );
   process.exit(1);
@@ -81,6 +85,7 @@ for (let i = 0; i < args.length; i += 1) {
   else if (name === 'notes') options.notes = value();
   else if (name === 'notes-only') options.notesOnly = true;
   else if (name === 'set-latest') options.setLatest = true;
+  else if (name === 'verify-only') options.verifyOnly = true;
   else if (name === 'key-tag') options.keyTag = value();
   else if (name === 'allow-unsigned') options.allowUnsigned = true;
   else usage(`unknown option --${name}`);
@@ -93,7 +98,7 @@ if (notesOnly && paths.length > 0) usage('--notes-only takes no files');
 if (notesOnly && (setLatest || keyTag || options.allowUnsigned)) {
   usage('--notes-only promotes, tags and uploads nothing: drop --set-latest, --key-tag and --allow-unsigned');
 }
-if (!notesOnly && paths.length === 0) usage(`give at least one installer file (${EXTENSIONS})`);
+if (options.verifyOnly && (notesOnly || setLatest)) usage('--verify-only cannot update notes or promote');
 if (!/^[a-z0-9-]*$/.test(keyTag)) usage('--key-tag may hold only a-z, 0-9 and -');
 
 /** The body of the version's `## [X.Y.Z]` section, without its heading. */
@@ -106,9 +111,36 @@ function changelogSection(release) {
 }
 
 const notes = options.notes ?? changelogSection(version);
-if (notes === null) usage(`docs/changelog.md has no ## [${version}] section; add it, or pass --notes`);
+if (!options.verifyOnly && notes === null) usage(`docs/changelog.md has no ## [${version}] section; add it, or pass --notes`);
 const keySuffix = keyTag ? `-${keyTag}` : '';
 
+// Verify every file before the first upload. A partial local rebuild must not
+// publish even the first platform. The API checks the stored bytes independently.
+let approved;
+if (!notesOnly) {
+  const { releaseDigests } = await import('../web/lib/installerProvenance.ts');
+  approved = await releaseDigests(version);
+  if (!paths.length) {
+    const temp = mkdtempSync(join(tmpdir(), 'owlette-release-'));
+    const fetched = [];
+    process.once('exit', () => {
+      for (const file of fetched) if (existsSync(file)) unlinkSync(file);
+      rmdirSync(temp);
+    });
+    for (const ext of Object.keys(PLATFORM_BY_EXT)) {
+      const file = `Owlette-Installer-v${version}${ext}`;
+      if (!approved.has(file)) usage(`installer missing from attestation: ${file}`);
+      const response = await fetch(`https://github.com/tridant-io/owlette/releases/download/v${version}/${file}`, {
+        signal: AbortSignal.timeout(300_000),
+      });
+      if (!response.ok || !response.body) usage(`cannot download ${file} (HTTP ${response.status})`);
+      const path = join(temp, file);
+      fetched.push(path);
+      await pipeline(response.body, createWriteStream(path, { flags: 'wx' }));
+      paths.push(path);
+    }
+  }
+}
 const targets = paths.map((given) => {
   const path = resolve(given);
   if (!existsSync(path)) usage(`file not found: ${path}`);
@@ -139,6 +171,12 @@ function checkWindowsSignature({ path, fileName, platform }) {
   }
 }
 targets.forEach(checkWindowsSignature);
+for (const target of targets) {
+  target.checksum = await sha256File(target.path);
+  if (approved.get(target.fileName) !== target.checksum) usage(`${target.fileName} does not match the signed GitHub release`);
+  console.log(`verified ${target.fileName} ${target.checksum}`);
+}
+if (options.verifyOnly) process.exit(0);
 
 // --- credentials ----------------------------------------------------------------
 function loadEnvFile(path) {
@@ -257,7 +295,7 @@ function printTridant(result) {
 // --- the upload -------------------------------------------------------------------
 async function uploadOne(target, promote) {
   const { path, fileName, platform, size } = target;
-  const checksum = await sha256File(path);
+  const checksum = target.checksum;
   console.log(`${platform}  ${fileName}  ${formatMb(size)}  ${checksum}`);
 
   const intent = await api('POST', '/api/installer/upload', {

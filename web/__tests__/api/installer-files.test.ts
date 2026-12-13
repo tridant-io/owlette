@@ -13,6 +13,13 @@ jest.mock('@sentry/nextjs', () => ({
   captureMessage: jest.fn(),
 }));
 
+jest.mock('@/lib/installerProvenance', () => ({
+  releaseDigests: jest.fn(async (version: string) => new Map([
+    [`Owlette-Installer-v${version}.exe`, (version === '3.3.0' ? 'c' : 'a').repeat(64)],
+    [`Owlette-Installer-v${version}.pkg`, 'b'.repeat(64)],
+  ])),
+}));
+
 jest.mock('@/lib/auditLogClient', () => ({
   emitApiKeyUsed: jest.fn(),
   emitMutation: jest.fn(),
@@ -261,6 +268,30 @@ describe('GET /api/installer/latest', () => {
 });
 
 describe('POST /api/installer/{version}/set-latest', () => {
+  it('keeps the old pointer when a second platform does not match its signed digest', async () => {
+    authedAsSuperadmin('admin');
+    seedTwoFileVersion('3.4.0');
+    seedLatest('3.3.0');
+    const { releaseDigests } = await import('@/lib/installerProvenance');
+    jest.mocked(releaseDigests).mockResolvedValueOnce(new Map([
+      ['Owlette-Installer-v3.4.0.exe', 'a'.repeat(64)],
+      ['Owlette-Installer-v3.4.0.pkg', 'f'.repeat(64)],
+    ]));
+    const res = await setLatestRequest('3.4.0');
+    expect(res.status).toBe(412);
+    expect((await res.json()).code).toBe('provenance_mismatch');
+    expect(docStore['installer_metadata/latest']?.version).toBe('3.3.0');
+  });
+
+  it('does not promote when signature verification is unavailable', async () => {
+    authedAsSuperadmin('admin');
+    seedTwoFileVersion('3.4.0');
+    const { releaseDigests } = await import('@/lib/installerProvenance');
+    jest.mocked(releaseDigests).mockRejectedValueOnce(new Error('cannot verify'));
+    expect((await setLatestRequest('3.4.0')).status).toBe(412);
+    expect(docStore['installer_metadata/latest']).toBeUndefined();
+  });
+
   it('writes files into installer_metadata/latest and returns them', async () => {
     authedAsSuperadmin('admin');
     seedTwoFileVersion('3.4.0');

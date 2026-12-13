@@ -471,14 +471,12 @@ test('episode 3 — install owlette & pair your first machine', async ({ browser
         );
         await narrate(page, 'b09 a pre-authorized phrase', 2.5);
 
-        // Anchored ^…$ so it can only resolve to the command box itself; every
-        // ancestor carries more text. Also proves the rendered command picked up
-        // the seeded version — without installer_metadata the box would read
-        // ".\Owlette-Installer-v....exe".
+        // Use the same version and phrase as the seeded installer and the mint response.
+        // Exact matching keeps the locator on the command box itself.
+        expect(generatedPhrase).toBeTruthy();
         const commandBox = dialog.getByText(
-          new RegExp(
-            String.raw`^\.\\Owlette-Installer-v${LATEST_VERSION.replace(/\./g, '\\.')}\.exe\s+/ADD=[a-z-]+\s+/SILENT$`,
-          ),
+          `.\\Owlette-Installer-v${LATEST_VERSION}.exe /ADD=${generatedPhrase} /SILENT`,
+          { exact: true },
         );
         await expect(commandBox).toBeVisible();
         await highlight(page, commandBox, 2400);

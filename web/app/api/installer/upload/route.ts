@@ -53,6 +53,7 @@ import {
   readInstaller,
 } from '@/lib/installerStorage.server';
 import { syncInstallerRelease } from '@/lib/tridantRelease.server';
+import { installerProof, proofFailure } from '@/lib/installerProof.server';
 import {
   applyAuthDeprecations,
   readAndParseJsonBody,
@@ -189,7 +190,8 @@ export async function POST(request: NextRequest) {
           uploadUrl = await presignInstallerUpload(storagePath, contentType, SIGNED_URL_EXPIRY_MINUTES * 60);
         } else {
           const bucket = getAdminStorage().bucket();
-          storagePath = `agent-installers/versions/${version}/${installerFileName(version, platform)}`;
+          // A new upload never writes to an already promoted object's URL.
+          storagePath = `agent-installers/versions/${version}/${uploadId}/${installerFileName(version, platform)}`;
           uploadUrl = IS_E2E
             ? `http://127.0.0.1:9199/v0/b/${encodeURIComponent(bucket.name)}/o/${encodeURIComponent(storagePath)}?uploadType=media`
             : (
@@ -375,6 +377,12 @@ export async function PUT(request: NextRequest) {
           });
         }
 
+        const matches = await installerProof(version).catch(() => null);
+        if (!matches) return proofFailure('/api/installer/upload', true);
+        if (!matches({ files: { [platform]: { download_url: downloadUrl, checksum_sha256: finalChecksum } } })) {
+          return proofFailure('/api/installer/upload');
+        }
+
         // the public name may hold bytes no record mentions any more, e.g. a
         // deleted version's file, so the object itself is asked
         const publishedSha = onR2 ? await publishedInstallerSha256(objectName) : null;
@@ -402,6 +410,27 @@ export async function PUT(request: NextRequest) {
           .collection('versions')
           .doc(version);
         const latestRef = db.collection('installer_metadata').doc('latest');
+
+        const differs = () => problem({
+          type: ProblemType.Conflict,
+          title: 'installer differs from the published file',
+          status: 409,
+          detail: `v${version} already has a different ${platform} file. Upload the original or bump the version.`,
+          instance: '/api/installer/upload',
+          code: 'installer_differs',
+        });
+
+        // Publish only the object generation we hashed. A failed copy leaves
+        // both metadata and latest untouched, so the upload can be retried.
+        if (onR2 && publishedSha === null) {
+          const previous = (await versionRef.get()).data();
+          const prior = previous && !previous.deletedAt ? normalizeInstallerFiles(previous)[platform] : null;
+          if (prior?.checksum_sha256 && prior.checksum_sha256 !== finalChecksum) {
+            return differs();
+          }
+          if (!stored.etag) throw new Error('Installer storage returned no ETag');
+          await publishInstaller(uploadData.storagePath, objectName, finalChecksum, stored.contentType, stored.etag);
+        }
 
         // one transaction so two platforms finalizing at once both land in `files`
         const finalized = await db.runTransaction(async (tx) => {
@@ -432,6 +461,7 @@ export async function PUT(request: NextRequest) {
             ...alias,
             files: { ...(fresh ? {} : existing.files), [platform]: fileEntry },
           };
+          if (uploadData.setAsLatest && !matches(merged)) return { kind: 'unverified' as const };
           tx.set(versionRef, merged);
           if (uploadData.setAsLatest) {
             // the registration state belongs to the version, not the pointer
@@ -447,23 +477,8 @@ export async function PUT(request: NextRequest) {
           return { kind: 'merged' as const, merged };
         });
 
-        if (finalized.kind === 'differs') {
-          return problem({
-            type: ProblemType.Conflict,
-            title: 'installer differs from the published file',
-            status: 409,
-            detail: `v${version} is already published with a different ${platform} file; upload the same bytes, or bump the version`,
-            instance: '/api/installer/upload',
-            code: 'installer_differs',
-          });
-        }
-
-        // only now, with every check passed and the record written, does the
-        // file reach its public name; a failed copy leaves the upload pending,
-        // so finalizing it again finishes the job
-        if (onR2 && publishedSha === null) {
-          await publishInstaller(uploadData.storagePath, objectName, finalChecksum, stored.contentType);
-        }
+        if (finalized.kind === 'unverified') return proofFailure('/api/installer/upload');
+        if (finalized.kind === 'differs') return differs();
 
         await db
           .collection('installer_uploads')
@@ -516,6 +531,7 @@ export async function PUT(request: NextRequest) {
 }
 
 interface StoredUpload {
+  etag?: string;
   size: number;
   sha256: string;
   contentType: string;
@@ -553,11 +569,13 @@ async function readFirebaseUpload(storagePath: string): Promise<StoredUpload | n
   if (!exists) return null;
 
   const [metadata] = await file.getMetadata();
-  const [fileBuffer] = await file.download();
+  const pinned = bucket.file(storagePath, { generation: metadata.generation });
+  const [fileBuffer] = await pinned.download();
   // the emulator cannot sign urls; its media endpoint is the public read
   const downloadUrl = IS_E2E
     ? `http://127.0.0.1:9199/v0/b/${encodeURIComponent(bucket.name)}/o/${encodeURIComponent(storagePath)}?alt=media`
-    : (await file.getSignedUrl({ action: 'read', expires: new Date('2030-01-01') }))[0];
+    : (await pinned.getSignedUrl({ action: 'read', expires: new Date('2030-01-01'),
+        queryParams: { generation: String(metadata.generation) } }))[0];
   return {
     size: parseInt(metadata.size as string, 10) || 0,
     sha256: createHash('sha256').update(fileBuffer).digest('hex'),
