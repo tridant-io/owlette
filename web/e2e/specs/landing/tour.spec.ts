@@ -5,12 +5,12 @@ test.use({ storageState: { cookies: [], origins: [] } });
 test('the tour loads only on request and returns focus when closed', async ({ page }) => {
   const media: string[] = [];
   page.on('request', (request) => {
-    if (request.url().includes('.mp4')) media.push(request.url());
+    if (/\/landing-screens\/owlette(-portrait)?\.mp4/.test(request.url())) media.push(request.url());
   });
   await page.goto('/');
   const play = page.getByRole('button', { name: /watch the tour 0:44/ });
   await expect(play).toBeVisible();
-  await expect(page.locator('video')).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(media).toEqual([]);
 
   await play.click();
@@ -26,7 +26,7 @@ test('the tour loads only on request and returns focus when closed', async ({ pa
   await expect(play).toBeFocused();
 });
 
-test('the mobile menu leads to swoop and the portrait cut starts at its chapter', async ({ page }) => {
+test('the mobile menu leads to the Swoop loop', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
   await page.getByRole('button', { name: 'open menu' }).click();
@@ -35,13 +35,25 @@ test('the mobile menu leads to swoop and the portrait cut starts at its chapter'
   await expect(section.getByRole('heading')).toBeInViewport();
   await expect(section).toContainText('Windows PC or Mac');
   await expect(section.getByRole('link')).toHaveAttribute('href', '/docs/dashboard/swoop');
+  await expect(section.locator('video')).toHaveAttribute('src', '/landing-screens/loops/swoop.mp4');
+  await expect(section.locator('video')).toHaveJSProperty('duration', 5.7);
+});
 
-  await section.getByRole('button', { name: /starting at swoop/ }).click();
-  const player = page.locator('video');
+test('expanding the hero on a phone opens the portrait tour and pauses the preview', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  const preview = page.locator('video[aria-label="Owlette in action"]');
+  await expect(preview).toHaveJSProperty('paused', false);
+  const expand = page.getByRole('button', { name: 'open the full tour' });
+  await expand.click();
+  const player = page.getByRole('dialog').locator('video');
   await expect(player).toBeVisible();
+  await expect(preview).toHaveJSProperty('paused', true);
   await expect.poll(() => player.evaluate((video: HTMLVideoElement) => video.currentSrc)).toMatch(
-    /owlette-portrait\.mp4#t=4\.5$/,
+    /owlette-portrait\.mp4$/,
   );
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(player).toHaveCount(0);
+  await expect(preview).toHaveJSProperty('paused', false);
+  await expect(expand).toBeFocused();
 });

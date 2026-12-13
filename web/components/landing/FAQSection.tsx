@@ -1,33 +1,20 @@
 'use client';
 
-import { useState } from 'react';
-import React from 'react';
-import { Plus, Minus } from 'lucide-react';
-import {
-  AFTER_BETA,
-  FREE_COVERS,
-  FREE_PERIOD,
-  INCLUDED_STORAGE,
-  PRICING_FACTS,
-  STORAGE_OVERAGE,
-  perMachineMonth,
-  usd,
-} from '@/lib/product-facts';
+import { useState, type ReactNode } from 'react';
+import { FREE_PERIOD, FREE_SCOPE, INCLUDED_STORAGE, STORAGE_OVERAGE } from '@/lib/product-facts';
+import styles from './Motion.module.css';
 
-const faqs: { q: string; a: React.ReactNode }[] = [
+const faqs: { q: string; a: ReactNode }[] = [
   {
     q: "is it actually free?",
-    a: `${FREE_PERIOD}, yes — every tier, no credit card, no trial clock. ${AFTER_BETA} owlette free covers ${FREE_COVERS}. core is ${perMachineMonth(
-      PRICING_FACTS.core.list,
-    )} for monitoring, process control, displays, swoop, and alerts. pro is ${perMachineMonth(
-      PRICING_FACTS.pro.list,
-    )} (${
-      PRICING_FACTS.pro.minMachines
-    }-machine minimum) and adds deployment, hoot, talons, the public API, CLI, SDK, webhooks, and roost — incremental project sync with ${INCLUDED_STORAGE} included storage per site. each site has its own plan and is billed on its own. the first ${
-      PRICING_FACTS.foundersCohort
-    } customers keep a founders rate of ${usd(PRICING_FACTS.core.founders)} core / ${usd(
-      PRICING_FACTS.pro.founders,
-    )} pro, permanently. no per-user fees on any tier.`,
+    a: (
+      <>
+        yes. every feature is {FREE_PERIOD}, no credit card required. after that, the free plan covers {FREE_SCOPE}.{' '}
+        <a href="#pricing" className="whitespace-nowrap text-accent-cyan underline-offset-4 hover:underline">
+          compare plans <span aria-hidden>→</span>
+        </a>
+      </>
+    ),
   },
   {
     q: "does it work on mac or linux?",
@@ -66,77 +53,37 @@ const faqs: { q: string; a: React.ReactNode }[] = [
 export function FAQSection() {
   const [openIndex, setOpenIndex] = useState<number | null>(null);
 
-  // Matches the grid-template-rows collapse transition (0.3s) + a small buffer.
-  const COLLAPSE_MS = 320;
-
-  const toggle = (i: number, el: HTMLElement | null) => {
-    if (openIndex === i) {
-      setOpenIndex(null);
-      return;
-    }
-    // If an item above is open, let its panel finish collapsing before anchoring.
-    // (block: 'start' honours the global scroll-padding-top, so it clears the header.)
-    const delay = openIndex !== null && openIndex < i ? COLLAPSE_MS : 0;
-    setOpenIndex(i);
-    if (!el) return;
-    setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }), delay);
-  };
-
   return (
-    <section id="faq" className="pt-16 sm:pt-24 pb-32 sm:pb-48 px-4 sm:px-6 -scroll-mt-8 sm:-scroll-mt-16">
-      <div className="max-w-3xl mx-auto">
-        <div className="text-center mb-10 sm:mb-14">
-          <h2 className="section-headline text-foreground mb-4">
-            questions, answered.
-          </h2>
-        </div>
-
-        <div className={`border-t transition-colors duration-300 ${openIndex === 0 ? 'border-transparent' : 'border-border'}`}>
-          {faqs.map((faq, i) => {
-            const isOpen = openIndex === i;
-            return (
-              <React.Fragment key={i}>
-              {/* a white wash vanishes on paper, so day hovers with the shared
-                  surface tint and night keeps its faint white */}
-              <div
-                className={`group px-6 transition-all duration-300 ${
-                  isOpen ? 'bg-card/60 rounded-2xl border border-border' : 'hover:bg-[var(--surface-hover)] dark:hover:bg-elevation-ring/40'
-                }`}
-              >
+    <section id="faq" className="relative px-5 pt-16 pb-32 sm:pt-24 sm:pb-48">
+      <div className="mx-auto max-w-[800px]">
+        <h2 className="section-headline mb-8 text-center text-foreground sm:mb-12">questions, answered.</h2>
+        {faqs.map((faq, i) => {
+          const isOpen = openIndex === i;
+          return (
+            <div key={faq.q} className="border-t border-border last:border-b">
+              <h3>
                 <button
-                  onClick={(e) => toggle(i, e.currentTarget)}
-                  className="w-full flex items-center justify-between gap-4 py-7 text-left cursor-pointer"
+                  type="button"
+                  onClick={() => setOpenIndex(isOpen ? null : i)}
                   aria-expanded={isOpen}
+                  aria-controls={`faq-answer-${i}`}
+                  className="group flex w-full cursor-pointer items-center justify-between gap-4 py-5 text-left text-[17px] font-medium hover:text-accent-cyan aria-expanded:text-accent-cyan motion-safe:transition-colors sm:py-6 sm:text-xl"
                 >
-                  <span className={`text-base sm:text-lg font-medium transition-colors duration-300 ${isOpen ? 'text-accent-cyan' : 'text-foreground/80 group-hover:text-foreground'}`}>
-                    {faq.q}
+                  {faq.q}
+                  <span aria-hidden className="grid size-5 shrink-0 place-items-center text-muted-foreground group-aria-expanded:text-accent-cyan">
+                    <span className="col-start-1 row-start-1 h-0.5 w-3.5 rounded-full bg-current" />
+                    <span className="col-start-1 row-start-1 h-0.5 w-3.5 rotate-90 rounded-full bg-current group-aria-expanded:rotate-0 group-aria-expanded:opacity-0 motion-safe:transition-[rotate,opacity] motion-safe:duration-300" />
                   </span>
-                  {isOpen
-                    ? <Minus className="w-4 h-4 text-accent-cyan shrink-0" />
-                    : <Plus className="w-4 h-4 text-muted-foreground shrink-0 group-hover:text-foreground transition-colors" />
-                  }
                 </button>
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateRows: isOpen ? '1fr' : '0fr',
-                    transition: 'grid-template-rows 0.3s ease',
-                  }}
-                >
-                  <div className="overflow-hidden">
-                    <p className="pb-8 text-base sm:text-lg text-muted-foreground leading-loose">
-                      {faq.a}
-                    </p>
-                  </div>
+              </h3>
+              <div id={`faq-answer-${i}`} inert={!isOpen} className={styles.answer}>
+                <div className="min-h-0 overflow-hidden">
+                  <p className="pb-7 text-pretty text-[17px] leading-relaxed text-muted-foreground">{faq.a}</p>
                 </div>
               </div>
-              {i < faqs.length - 1 && (
-                <div className={`border-b transition-colors duration-300 ${isOpen || openIndex === i + 1 ? 'border-transparent' : 'border-border'}`} />
-              )}
-              </React.Fragment>
-            );
-          })}
-        </div>
+            </div>
+          );
+        })}
       </div>
     </section>
   );
