@@ -15,7 +15,7 @@ if ($bucketNames -notcontains "$project-audit-archive") {
 }
 # Seven calendar years including leap days. Never lock a retention policy from this script.
 $settings = Invoke-ArchiveCloud storage buckets describe $bucket --format=json | ConvertFrom-Json
-if ($settings.name -ne "$project-audit-archive" -or $settings.retention_policy.isLocked -or $settings.retention_policy.is_locked) {
+if ($settings.name -ne "$project-audit-archive" -or $settings.retention_policy.isLocked -or $settings.retention_policy.is_locked -or [int64]$settings.retention_policy.retentionPeriod -gt 220881600) {
     throw "Unexpected bucket or locked retention"
 }
 Invoke-ArchiveCloud storage buckets update $bucket --uniform-bucket-level-access --public-access-prevention --retention-period=2557d --lifecycle-file="$PSScriptRoot/audit-archive-lifecycle.json"
@@ -25,7 +25,17 @@ if ($accounts -notcontains $account) {
     Invoke-ArchiveCloud iam service-accounts create audit-archive --display-name="Owlette audit archive writer"
 }
 # Read Firestore and prior completion manifests. No update, overwrite or delete grant.
-Invoke-ArchiveCloud projects add-iam-policy-binding $project --member="serviceAccount:$account" --role=roles/datastore.viewer --condition=None --format=none
+# Newly created identities can take a minute to reach project IAM.
+for ($attempt = 0; ; $attempt++) {
+    $result = & { $ErrorActionPreference = "Continue"
+        gcloud.cmd projects add-iam-policy-binding $project --member="serviceAccount:$account" --role=roles/datastore.viewer --condition=None --format=none --quiet 2>&1
+    }
+    if ($LASTEXITCODE -eq 0) { break }
+    if ($attempt -ge 5 -or "$result" -notmatch 'Service account .* does not exist') {
+        throw "Could not grant archive reader access. $result"
+    }
+    Start-Sleep -Seconds 10
+}
 foreach ($role in @("roles/storage.objectCreator", "roles/storage.objectViewer")) {
     Invoke-ArchiveCloud storage buckets add-iam-policy-binding $bucket --member="serviceAccount:$account" --role=$role --format=none
 }

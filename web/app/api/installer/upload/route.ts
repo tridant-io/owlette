@@ -64,6 +64,7 @@ import {
 const VERSION_REGEX = /^\d+\.\d+\.\d+$/;
 const SIGNED_URL_EXPIRY_MINUTES = 15;
 const IS_E2E = process.env.OWLETTE_E2E === '1';
+const STORAGE_EMULATOR = process.env.FIREBASE_STORAGE_EMULATOR_HOST || '127.0.0.1:9199';
 
 interface UploadStartBody {
   version?: unknown;
@@ -193,7 +194,7 @@ export async function POST(request: NextRequest) {
           // A new upload never writes to an already promoted object's URL.
           storagePath = `agent-installers/versions/${version}/${uploadId}/${installerFileName(version, platform)}`;
           uploadUrl = IS_E2E
-            ? `http://127.0.0.1:9199/v0/b/${encodeURIComponent(bucket.name)}/o/${encodeURIComponent(storagePath)}?uploadType=media`
+            ? `http://${STORAGE_EMULATOR}/v0/b/${encodeURIComponent(bucket.name)}/o/${encodeURIComponent(storagePath)}?uploadType=media`
             : (
                 await bucket.file(storagePath).getSignedUrl({
                   action: 'write',
@@ -573,7 +574,7 @@ async function readFirebaseUpload(storagePath: string): Promise<StoredUpload | n
   const [fileBuffer] = await pinned.download();
   // the emulator cannot sign urls; its media endpoint is the public read
   const downloadUrl = IS_E2E
-    ? `http://127.0.0.1:9199/v0/b/${encodeURIComponent(bucket.name)}/o/${encodeURIComponent(storagePath)}?alt=media`
+    ? `http://${STORAGE_EMULATOR}/v0/b/${encodeURIComponent(bucket.name)}/o/${encodeURIComponent(storagePath)}?alt=media`
     : (await pinned.getSignedUrl({ action: 'read', expires: new Date('2030-01-01'),
         queryParams: { generation: String(metadata.generation) } }))[0];
   return {

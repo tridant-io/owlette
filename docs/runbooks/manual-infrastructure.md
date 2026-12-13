@@ -50,7 +50,7 @@ work simply never happens. Those are the rows that bite.
 | R2 buckets + CORS policy | manual | `node scripts/provision-r2.mjs --verify-only`, then `node scripts/provision-r2.mjs` | account-wide (creates all six buckets: four roost, two issue-logs) | LOUD — exits 1 on a bad token, on R2 not enabled, and on any CORS PUT failure (`scripts/provision-r2.mjs:307`). Note the CORS rules are a **full-replace PUT** (`:210`), one rule per bucket in `CORS_RULES`: the two *content* buckets take GET/PUT/HEAD from the hosted and localhost origins; the two *issue-logs* buckets take only PUT with a `content-type` header (dashboard issue attachments upload from the browser; downloads are redirects CORS never sees), the prod one from the hosted origins only; the manifest buckets are deliberately CORS-less. This script is the sole source of truth for allowed origins. |
 | R2 S3-compatible access keys | one-time bootstrap | dashboard only: R2 → Manage R2 API Tokens → Object Read & Write over the four buckets; then set `R2_S3_ACCESS_KEY_ID`, `R2_S3_SECRET_ACCESS_KEY`, `R2_S3_ENDPOINT` | yes (env vars) | LOUD at runtime (uploads fail) with a **SILENT** variant: if `ROOST_ENV` is not explicitly `prod` on the prod service, `r2Client.server.ts:31-46` defaults to dev and prod writes land in the **dev bucket** with no error. |
 | R2 object lifecycle rules | manual (issue-logs buckets only) | `node scripts/provision-r2.mjs` re-applies it: on `owlette-dev-issue-logs` and `owlette-prod-issue-logs`, delete every object 30 days after upload (`putBucketLifecycle`, `scripts/provision-r2.mjs:226`). Check it in the dashboard: R2 → bucket → Settings → Object lifecycle rules | account-wide | LOUD at apply — exits 1 on any lifecycle PUT failure. It is a **full-replace PUT**, so a rule added by hand in the dashboard is dropped on the next run; the script restates R2's default 7-day multipart abort for the same reason. **SILENT** if never run: attached issue logs are kept forever, and the privacy policy's 30 days is untrue. The four roost buckets still have no lifecycle policy, so abandoned staged uploads accumulate and there is no deleted-object recovery window; `docs/internal/threat-model.md:350` and `:518` call for both. |
-| GCS bucket + SA for the security-boundary audit export | one-time bootstrap | five `gcloud` commands — see [per-environment bootstrap](#per-environment-bootstrap) | yes | **SILENT, and silent right now in prod** — `functions/src/securityBoundaryAuditExport.ts:132-137` guards on project id, logs `skipping — prod export infra not yet provisioned`, and returns success. The daily 06:30 UTC job (`:120-121`) reports green while exporting nothing. Before turning it on in prod: it exports every `entries` collection, sign-in records included, into a bucket kept 2555 days, which breaks the privacy policy's 400 days for them. |
+| Daily audit archive | one-time bootstrap | [set up the archive](#daily-audit-archive) | yes | The job verifies each stored part before writing its manifest. Cloud Monitoring alerts on a missed archive. |
 | Cloud Monitoring uptime check + alert policies | one-time bootstrap | console only: GCP → Monitoring → Uptime checks / Alerting. The dev resource ids are recorded in `infra/monitoring/security-boundary-alerts.yaml:20-23` and `:136` — record the prod ones the same way | yes | **SILENT** — that file is `environment: dev` at `:3` and every id in it names a dev project. There is no prod synthetic probe and no prod alert policy; those pages never fire for production. |
 | Railway env vars (dev + prod services) | manual | `node scripts/sync-env.mjs check` (exit 1 on drift), writes via Railway UI/CLI | yes | MIXED — a missing `NEXT_PUBLIC_*` is **silent** (inlined at build time; redeploy after adding it). A missing server secret is loud at boot or first use. A missing `ROOST_ENV` is the silent one — R2 writes go to dev. |
 | Vercel env mirror (failover origin) | manual | `node scripts/sync-env.mjs diff railway-prod vercel-prod`, then `node scripts/sync-env.mjs sync vercel-prod --apply` | mirror of prod | **CATASTROPHICALLY SILENT** — Vercel stores sensitive vars write-only, so `check` proves a key exists, never that its value matches. `SESSION_SECRET` mismatch logs every user out on failover; `MFA_ENCRYPTION_KEY` locks out every 2FA user; `LLM_ENCRYPTION_KEY` breaks stored-key decryption; `TURNSTILE_SECRET` breaks register + forgot-password. None of it shows until Railway actually fails over. |
@@ -97,36 +97,27 @@ curl -s -X PUT "$BASE_URL/api/installer/upload" \
   -d "{\"uploadId\":\"$UPLOAD_ID\",\"checksum_sha256\":\"$SHA256\"}"
 ```
 
-**GCS bucket + service account for the security-boundary audit export** (prod, currently
-unprovisioned — the `<placeholder>` values in `infra/monitoring/security-boundary-audit-export.yaml:32-45`
-are the evidence). The bucket name below is not canonical: only dev's exists (`:27`), and the prod
-field is still a placeholder. Pick a name that mirrors dev's, then write it back into that file's
-`prod:` block so the placeholders stop being the signal.
+### daily audit archive
 
-```bash
-BUCKET=gs://owlette-prod-security-boundary-audit-exports   # your choice; mirror dev's shape
+The 05:15 UTC `exportAuditDaily` function archives site decisions, chained site events and global platform entries. It excludes sign-in and second-factor events and all rows carrying `deleteAt` or `expiresAt`. The original 400-day sign-in policy still applies. Each project uses its own private `gs://<project-id>-audit-archive` bucket. The function can read Firestore and create and read archive objects. The bucket enforces 2,557 days of retention including leap days. Lifecycle deletion starts at that age. The retention policy stays unlocked.
 
-gcloud storage buckets create $BUCKET \
-  --project=owlette-prod-90a12 --location=us-central1 --uniform-bucket-level-access
-gcloud storage buckets update $BUCKET \
-  --lifecycle-file=infra/monitoring/security-boundary-audit-export-lifecycle.json
-gcloud iam service-accounts create security-boundary-audit-export \
-  --project=owlette-prod-90a12 --display-name='Security boundary audit export'
-gcloud projects add-iam-policy-binding owlette-prod-90a12 \
-  --member=serviceAccount:security-boundary-audit-export@owlette-prod-90a12.iam.gserviceaccount.com \
-  --role=roles/datastore.importExportAdmin
-gcloud storage buckets add-iam-policy-binding $BUCKET \
-  --member=serviceAccount:security-boundary-audit-export@owlette-prod-90a12.iam.gserviceaccount.com \
-  --role=roles/storage.objectAdmin
+For a new environment, run these steps in PowerShell from the repo root. Use the project's existing monitoring email or configure an approved recipient. The alert script uses the Google Cloud CLI beta component for notification channels.
+
+```powershell
+.\infra\monitoring\prepare-audit-archive.ps1 -Environment dev
+firebase deploy --only functions:exportAuditDaily --project owlette-dev-3838a
+gcloud scheduler jobs run firebase-schedule-exportAuditDaily-us-central1 --location=us-central1 --project=owlette-dev-3838a
+# After the first verified manifest
+.\infra\monitoring\enable-audit-archive-alert.ps1 -Environment dev
 ```
 
-Then set `SECURITY_BOUNDARY_AUDIT_EXPORT_BUCKET` and `SECURITY_BOUNDARY_AUDIT_EXPORT_ENV=prod` in
-`functions/.env.owlette-prod-90a12` and redeploy. Setting the env vars alone does **not** enable it:
-the early return in `securityBoundaryAuditExport.ts:132-137` keys off the *project id*, not those
-vars, so enabling prod export also requires removing that guard and attaching a prod service account
-(the conditional `serviceAccount` at `:127-129` is dev-only today).
+Repeat with `prod` and `owlette-prod-90a12` after validating dev. The first run copies available history through the previous UTC day. Later runs resume at the most recent completed day, including missed days. The next scheduled run may take up to 29 hours and 15 minutes to cover a new event. Keep regular database backups enabled.
 
-### the four scheduler jobs that log green while doing nothing
+For recovery, read `audit/v2/manifests/YYYY-MM-DD.json`. Its end date is exclusive. Check the SHA-256 of each compressed part, decompress its newline-delimited JSON and reconcile the record count. Each row contains the original document path, creation time, update time and data. Review in isolation before restoring. No Firestore writes occur during archiving.
+
+Cloud Monitoring checks for a verified manifest over the most recent 24 hours and 40 minutes. Investigate errors in the scheduler and function logs, fix the failed service and run the same job again. The writer never replaces an existing object. A separate historical managed export at 06:30 runs only in dev.
+
+### scheduler jobs with inactive paths
 
 Worth knowing before you read a green Cloud Scheduler dashboard as proof of anything:
 
@@ -134,11 +125,9 @@ Worth knowing before you read a green Cloud Scheduler dashboard as proof of anyt
 |---|---|---|
 | `chunkGcNightly` | dry run unless `CHUNK_GC_MODE=apply` (`chunkGc.ts:129-130`); without the R2 config it aborts before scanning (`chunkGc.ts:365-371`) | logs `[chunkGc:dry-run]` would-delete counts and deletes nothing, or `[chunkGc] aborting run, storage not configured`; exits successfully either way |
 | `reconcileQuota` | `getDefaultStorageMetrics()` throws `R2 storage metrics not wired — blocked on wave 0.5` (`quotaEnforce.ts:363-367`) | completes green with `sites=0` reconciled |
-| `exportAuditDaily` | `getDefaultExporter()` returns no sink (BigQuery is not wired), so the run returns before reading any audit record (`auditLog.ts`) | logs `daily export skipped: no audit sink is wired`, exits successfully |
 | `exportSecurityBoundaryAuditDevDaily` | returns early outside `owlette-dev-3838a` (`securityBoundaryAuditExport.ts:132-137`) | logs `skipping — prod export infra not yet provisioned` |
 
-The in-Firestore audit chain remains authoritative, and 7-year retention holds because nothing prunes
-`audit_log` — not because the export works.
+The daily archive is independent of the optional dev-only managed Firestore export.
 
 ---
 
@@ -319,9 +308,7 @@ someone notices by hand — and `/api/cron/status-ping` is the only detector for
 `process-alerts`, `display-alerts`, `alert-digest` (when a digest is queued) or `talons` job, so
 schedule it first and treat it as load-bearing.
 
-**11. Security-boundary audit export and Cloud Monitoring.** Both are prod-unprovisioned today. See
-the two command blocks above; neither is required for a functioning environment, and both currently
-fail silent rather than loud.
+**11. Verify the archive and Cloud Monitoring.** Follow the daily archive steps above. Check the latest manifest and confirm the missing-archive policy is enabled with a notification channel.
 
 **12. Post-bootstrap verification.**
 

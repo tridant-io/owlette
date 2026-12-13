@@ -89,6 +89,10 @@ it('archives both site shapes and global events across midnight', {
       ['global/audit_log/entries/global', { timestamp: Timestamp.fromMillis(boundary + 1) }],
       ['global/audit_log/entries/next', { timestamp: Timestamp.fromMillis(boundary + 86400000) }],
       ['unrelated/id/entries/other', { timestamp: Timestamp.fromMillis(boundary) }],
+      ['global/audit_log/entries/login', { timestamp: Timestamp.fromMillis(boundary), capability: 'AUTH_SIGN_IN' }],
+      ['global/audit_log/entries/second', { timestamp: Timestamp.fromMillis(boundary), capability: 'AUTH_SECOND_FACTOR' }],
+      ['global/audit_log/entries/limited', { timestamp: Timestamp.fromMillis(boundary), deleteAt: Timestamp.now() }],
+      ['sites/site/audit_log/limited', { timestamp: Timestamp.fromMillis(boundary), expiresAt: Timestamp.now() }],
     ] as const;
     for (const [path, data] of fields) await db.doc(path).set(data);
     const collect = async (from: number | null) => {

@@ -8,7 +8,8 @@ import { info } from 'firebase-functions/logger';
 import { projectID } from 'firebase-functions/params';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 
-const PREFIX = 'audit/v1/';
+// Start a separate history for archives that exclude short-lived records.
+const PREFIX = 'audit/v2/';
 const MANIFESTS = PREFIX + 'manifests/';
 const sha256 = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 type Bucket = ReturnType<ReturnType<typeof getStorage>['bucket']>;
@@ -114,6 +115,10 @@ export async function* readAuditRows(db: Firestore, start: number | null, end: n
       const docs = query.stream() as unknown as AsyncIterable<QueryDocumentSnapshot>;
       for await (const doc of docs) {
         const data = doc.data();
+        // Sign-in and MFA history share the platform collection. Their 400-day
+        // lifetime and any other explicit expiry take priority over the archive.
+        if ('deleteAt' in data || 'expiresAt' in data ||
+            data.capability === 'AUTH_SIGN_IN' || data.capability === 'AUTH_SECOND_FACTOR') continue;
         if (index === 1 && data.timestamp instanceof Timestamp) continue;
         if (start === null) {
           const time = data.timestamp instanceof Timestamp ? data.timestamp.toMillis()
