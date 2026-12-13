@@ -31,6 +31,19 @@ const siteUrl = process.env.RAILWAY_PUBLIC_DOMAIN
   ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}`
   : 'https://owlette.app';
 
+const socialPreview = {
+  title: "owlette — remote machine management",
+  description: "provision, monitor and diagnose your machines from one dashboard. take control with swoop remote desktop.",
+  images: [
+    {
+      url: '/og-image.png?v=2',
+      width: 1200,
+      height: 630,
+      alt: 'owlette — every machine, one dashboard. live CPU metrics alongside a swoop remote desktop session.',
+    },
+  ],
+};
+
 export const metadata: Metadata = {
   title: {
     default: "owlette — keep every machine running",
@@ -50,26 +63,15 @@ export const metadata: Metadata = {
     apple: '/owlette-icon.png',
   },
   openGraph: {
-    title: "owlette — keep every machine running",
-    description: SUMMARY,
+    ...socialPreview,
     url: siteUrl,
     siteName: "owlette",
-    images: [
-      {
-        url: '/og-image.png',
-        width: 1200,
-        height: 630,
-        alt: 'owlette dashboard — fleet monitoring and control',
-      },
-    ],
     locale: 'en_US',
     type: 'website',
   },
   twitter: {
+    ...socialPreview,
     card: 'summary_large_image',
-    title: "owlette — keep every machine running",
-    description: SUMMARY,
-    images: ['/og-image.png'],
   },
   metadataBase: new URL(siteUrl),
   manifest: '/manifest.json',
