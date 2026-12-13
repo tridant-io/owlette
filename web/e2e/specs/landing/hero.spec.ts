@@ -39,9 +39,25 @@ test.describe('landing — hero', () => {
 
     // Static copy, so a plain text match is deterministic.
     await expect(hero.getByText(HERO_SUBHEADLINE)).toBeVisible();
-    await expect(hero.getByRole('link', { name: 'swoop remote desktop' })).toHaveAttribute('href', '#swoop');
+    const video = hero.locator('video');
+    await expect(video).toHaveAccessibleName('Owlette in action');
+    await expect(hero.getByRole('group', { name: 'preview chapters' }).getByRole('button')).toHaveCount(6);
+    await expect(hero.getByRole('button', { name: 'skip to swoop' })).toHaveAttribute('aria-current', 'step');
+  });
 
-    // The animated eye carries `animate-eye-ignite`.
-    await expect(hero.locator('svg.animate-eye-ignite')).toBeVisible();
+  test('the chapter bar seeks by keyboard and follows playback through the metrics cut', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto('/');
+    const metrics = page.getByRole('button', { name: 'skip to live metrics' });
+    await metrics.focus();
+    await page.keyboard.press('Enter');
+    await expect(metrics).toHaveAttribute('aria-current', 'step');
+    const preview = page.locator('video[aria-label="Owlette in action"]');
+    await expect(preview).toHaveJSProperty('duration', 19.5);
+    await expect.poll(() => preview.evaluate(v => (v as HTMLVideoElement).currentTime)).toBeGreaterThan(8.1);
+    await expect(page.getByRole('button', { name: 'skip to app recovery' })).toHaveAttribute('aria-current', 'step');
+    await page.getByRole('button', { name: 'pause preview', exact: true }).click();
+    await expect(preview).toHaveJSProperty('paused', true);
+    await expect(metrics.locator('span')).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
   });
 });

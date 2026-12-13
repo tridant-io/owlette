@@ -9,28 +9,19 @@ test.use({ storageState: { cookies: [], origins: [] } });
 const DISPLAY_HEADLINE = 'displays that stay put.';
 
 test.describe('landing — display section', () => {
-  test('renders headline, three storyboard frames, and api reference link', async ({ page }) => {
+  test('renders the Windows display layout preview and guide', async ({ page }) => {
     await page.goto('/');
 
     await expect(
       page.getByRole('heading', { name: DISPLAY_HEADLINE }),
     ).toBeVisible();
 
-    // One <figure> per storyboard frame.
-    const section = page.locator('section', {
-      has: page.getByRole('heading', { name: DISPLAY_HEADLINE }),
-    });
-    await expect(section.locator('figure')).toHaveCount(3);
-
-    // "mosaic-aware", never "applies mosaic".
-    const body = await section.innerText();
-    expect(body).toContain('mosaic-aware');
-    expect(body).not.toContain('applies mosaic');
-
-    // /docs/api root, not a #display-layout anchor — anchors don't resolve in
-    // the scalar-rendered reference.
-    await expect(
-      section.getByRole('link', { name: 'read the display api reference' }),
-    ).toHaveAttribute('href', '/docs/api');
+    const section = page.locator('#displays');
+    await expect(section.locator('video')).toHaveAccessibleName('display layouts');
+    await expect(section).toContainText('Windows video wall');
+    await expect(section).not.toContainText('applies mosaic');
+    await expect(section.getByRole('link', { name: 'explore display layouts' })).toHaveAttribute(
+      'href', '/docs/dashboard/displays',
+    );
   });
 });
