@@ -3,6 +3,12 @@ $ErrorActionPreference = "Stop"
 $project = if ($Environment -eq "prod") { "owlette-prod-90a12" } else { "owlette-dev-3838a" }
 $bucket = "gs://$project-audit-archive"
 $account = "audit-archive@$project.iam.gserviceaccount.com"
+# Specify seconds because gcloud rounds multi-year day arguments. Match the
+# lifecycle boundary exactly and never shorten a longer existing policy.
+$lifecycle = Get-Content -Raw -LiteralPath "$PSScriptRoot/audit-archive-lifecycle.json" | ConvertFrom-Json
+$days = [int]$lifecycle.rule[0].condition.age
+if ($days -ne 2557) { throw "Unexpected audit retention period" }
+$retentionSeconds = $days * 86400
 
 function Invoke-ArchiveCloud {
     & gcloud.cmd @args --project=$project --quiet
@@ -11,14 +17,14 @@ function Invoke-ArchiveCloud {
 
 $bucketNames = Invoke-ArchiveCloud storage buckets list --format="value(name)"
 if ($bucketNames -notcontains "$project-audit-archive") {
-    Invoke-ArchiveCloud storage buckets create $bucket --location=us-central1 --uniform-bucket-level-access --public-access-prevention --retention-period=2557d
+    Invoke-ArchiveCloud storage buckets create $bucket --location=us-central1 --uniform-bucket-level-access --public-access-prevention --retention-period="${retentionSeconds}s"
 }
 # Seven calendar years including leap days. Never lock a retention policy from this script.
 $settings = Invoke-ArchiveCloud storage buckets describe $bucket --format=json | ConvertFrom-Json
-if ($settings.name -ne "$project-audit-archive" -or $settings.retention_policy.isLocked -or $settings.retention_policy.is_locked -or [int64]$settings.retention_policy.retentionPeriod -gt 220881600) {
-    throw "Unexpected bucket or locked retention"
+if ($settings.name -ne "$project-audit-archive" -or $settings.retention_policy.isLocked -or $settings.retention_policy.is_locked -or [int64]$settings.retention_policy.retentionPeriod -gt $retentionSeconds) {
+    throw "Unexpected bucket, locked retention or longer policy"
 }
-Invoke-ArchiveCloud storage buckets update $bucket --uniform-bucket-level-access --public-access-prevention --retention-period=2557d --lifecycle-file="$PSScriptRoot/audit-archive-lifecycle.json"
+Invoke-ArchiveCloud storage buckets update $bucket --uniform-bucket-level-access --public-access-prevention --retention-period="${retentionSeconds}s" --lifecycle-file="$PSScriptRoot/audit-archive-lifecycle.json"
 
 $accounts = Invoke-ArchiveCloud iam service-accounts list --format="value(email)"
 if ($accounts -notcontains $account) {
@@ -44,4 +50,8 @@ $metrics = Invoke-ArchiveCloud logging metrics list --format="value(name)"
 if ($metrics -notcontains $metric) {
     Invoke-ArchiveCloud logging metrics create $metric --description="Daily audit archive manifests committed" --log-filter="resource.type=cloud_run_revision AND resource.labels.service_name=exportauditdaily AND jsonPayload.event=owlette_audit_archive_complete"
 }
-Invoke-ArchiveCloud storage buckets describe $bucket --format="yaml(name,location,retention_policy,lifecycle_config,public_access_prevention,uniform_bucket_level_access)"
+$verified = Invoke-ArchiveCloud storage buckets describe $bucket --format=json | ConvertFrom-Json
+if ([int64]$verified.retention_policy.retentionPeriod -ne $retentionSeconds) {
+    throw "Archive retention does not match the lifecycle"
+}
+$verified | Select-Object name, location, retention_policy, lifecycle_config, public_access_prevention, uniform_bucket_level_access
