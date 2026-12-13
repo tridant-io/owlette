@@ -12,10 +12,8 @@ collections:
   # This captures sites/{siteId}/audit_log/{entryId}.
   - id: audit_log
     source: "sites/*/audit_log"
-  # This captures global/audit_log/entries/{entryId}. Verify there are no
-  # unrelated high-volume collection groups named `entries` before enabling.
-  - id: entries
-    source: "global/audit_log/entries"
+  # The independent daily archive filters platform rows. A collection-group
+  # snapshot of entries would also include sign-in and second-factor history.
 
 environments:
   dev:
@@ -52,7 +50,6 @@ firestore_export_request:
     outputUriPrefix: "{bucket}/{output_prefix}"
     collectionIds:
       - audit_log
-      - entries
 
 required_iam_roles:
   scheduler_service_account:
@@ -73,7 +70,7 @@ provisioning_commands:
   deploy_scheduler_wrapper: "firebase deploy --only functions:{function} --project {project_id}"
 
 verification:
-  one_time_export: "gcloud firestore export {bucket}/{output_prefix}/manual-{yyyy}{mm}{dd}-{hh}{min} --project={project_id} --collection-ids=audit_log,entries"
+  one_time_export: "gcloud firestore export {bucket}/{output_prefix}/manual-{yyyy}{mm}{dd}-{hh}{min} --project={project_id} --collection-ids=audit_log"
   list_exports: "gcloud storage ls {bucket}/{output_prefix}/"
   restore_drill_target: "disposable Firebase project only; never prod"
 

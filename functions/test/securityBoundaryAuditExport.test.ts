@@ -50,7 +50,7 @@ describe('security boundary audit export wrapper', () => {
     );
   });
 
-  it('starts exportDocuments with audit collection ids', async () => {
+  it('exports only site audit records and excludes the shared entries group', async () => {
     restoreEnv();
     process.env.GCLOUD_PROJECT = 'owlette-dev-3838a';
 
@@ -86,7 +86,7 @@ describe('security boundary audit export wrapper', () => {
     assert.deepEqual(JSON.parse(String(calls[1].init?.body)), {
       outputUriPrefix:
         'gs://bucket/firestore/security-boundary-audit/dev/scheduled/20260429T012358Z',
-      collectionIds: ['audit_log', 'entries'],
+      collectionIds: ['audit_log'],
     });
   });
 });
