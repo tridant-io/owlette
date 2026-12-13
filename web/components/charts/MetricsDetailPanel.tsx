@@ -1235,7 +1235,6 @@ export function MetricsDetailPanel({
   const leftScale = scaleOf(labelAxes[0] ?? 'default');
   const hasRightColumn = shownAxes.length > 1;
   const rightScale = hasRightColumn && labelAxes.length > 1 ? scaleOf(labelAxes[1]) : null;
-  // Starts at percent's width, which also pads the stats grid when nothing is shown.
   const columnWidth = shownAxes.reduce((width, axis) => Math.max(width, AXIS_WIDTHS[axis]), AXIS_WIDTHS.default);
 
   return (
@@ -1428,12 +1427,10 @@ export function MetricsDetailPanel({
           )}
         </div>
 
-        {/* Stats Summary — left padding matches the chart's left axis width so
-            cards align with the chart's plot area (the "0" on the x-axis). */}
+        {/* Center each row of summary cards across the entire chart. */}
         {chartData.length > 0 && hasSelection && (
           <div
-            className="mt-2 flex flex-wrap gap-2"
-            style={{ paddingLeft: columnWidth }}
+            className="mt-3 flex flex-wrap justify-center gap-2.5"
             onMouseLeave={() => setHoveredKey(null)}
           >
             {statsKeys.map(({ key, valueKey, label, color, isNetwork, unit: explicitUnit, format, showThermometer, direction }) => {
@@ -1474,12 +1471,11 @@ export function MetricsDetailPanel({
                   aria-pressed={isPinned}
                   title={isPinned ? 'click to unpin' : 'click to pin'}
                   className={cn(
-                    // wraps the stats under the label when a phone-width row can't hold both
-                    'relative flex max-w-full flex-wrap items-center gap-x-4 gap-y-1.5 px-3 py-2 rounded-lg bg-secondary border border-border/60 transition cursor-pointer',
+                    'relative flex max-w-full items-center gap-3.5 rounded-lg border border-border/60 bg-card py-[9px] pl-4 pr-3.5 transition cursor-pointer',
+                    '@max-[590px]:w-full @max-[590px]:justify-between @max-[590px]:gap-1.5 @max-[590px]:p-2 @max-[590px]:pl-2.5',
                     isPinned ? 'bg-accent ring-1 ring-primary/40' : 'hover:bg-accent/40',
                     activePinnedKey !== null && !isPinned && 'opacity-50 hover:opacity-100 focus-visible:opacity-100',
                   )}
-                  style={{ borderLeftColor: color, borderLeftWidth: '3px' }}
                   onMouseEnter={() => setHoveredKey(key)}
                   onClick={() => togglePin(key)}
                   onKeyDown={(e) => {
@@ -1489,6 +1485,11 @@ export function MetricsDetailPanel({
                     }
                   }}
                 >
+                  <span
+                    aria-hidden
+                    className="pointer-events-none absolute inset-y-1.5 -left-px w-[3px] rounded-full"
+                    style={{ backgroundColor: color }}
+                  />
                   {isPinned && (
                     <span className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full border border-primary/50 bg-card text-primary">
                       <Pin className="h-2.5 w-2.5" aria-hidden />
@@ -1499,28 +1500,31 @@ export function MetricsDetailPanel({
                       for NIC TX/RX. Both disambiguate siblings that share the
                       same base label (CPU usage vs CPU temp, Ethernet TX vs
                       Ethernet RX). */}
-                  <div className="inline-flex items-center gap-1 text-xs font-medium text-foreground">
-                    {label}
+                  <div className="inline-flex min-h-[26px] min-w-0 items-center gap-1 border-r border-border pr-3.5 text-xs font-medium text-foreground @max-[590px]:pr-2">
+                    <span className="wrap-anywhere">{label}</span>
                     {showThermometer && <Thermometer className="h-3 w-3 shrink-0" />}
                     {direction === 'tx' && <ArrowUp className="h-3 w-3 shrink-0" />}
                     {direction === 'rx' && <ArrowDown className="h-3 w-3 shrink-0" />}
                   </div>
-                  {/* Stats — enclosed section floated right, ordered min / avg / max. */}
-                  <div className="flex shrink-0 items-center gap-3 rounded-md border border-border/50 bg-background/40 px-2.5 py-1 text-xs">
-                    <div className="text-center leading-tight">
-                      <div className="text-[10px] text-muted-foreground">min</div>
-                      <div className="font-semibold text-foreground whitespace-nowrap">{fmtMin}</div>
+                  <div className="flex gap-3.5 text-center text-xs leading-tight tabular-nums @max-[360px]:gap-2">
+                    <div>
+                      <div className="mb-0.5 text-[11px] text-muted-foreground">min</div>
+                      <div className="font-semibold text-foreground">{fmtMin}</div>
                     </div>
-                    <div className="text-center leading-tight">
-                      <div className="text-[10px] text-muted-foreground">avg</div>
-                      <div className="font-semibold text-foreground whitespace-nowrap">
+                    <div>
+                      <div className="mb-0.5 text-[11px] text-muted-foreground">avg</div>
+                      <div className="font-semibold text-foreground">
                         {fmtAvg}
-                        {isNetwork && <span className="text-muted-foreground ml-0.5 font-normal">({formatThroughput(avgThroughput)})</span>}
+                        {isNetwork && (
+                          <span className="ml-0.5 inline-block whitespace-nowrap font-normal text-muted-foreground @max-[360px]:ml-0 @max-[360px]:block">
+                            ({formatThroughput(avgThroughput)})
+                          </span>
+                        )}
                       </div>
                     </div>
-                    <div className="text-center leading-tight">
-                      <div className="text-[10px] text-muted-foreground">max</div>
-                      <div className="font-semibold text-foreground whitespace-nowrap">{fmtMax}</div>
+                    <div>
+                      <div className="mb-0.5 text-[11px] text-muted-foreground">max</div>
+                      <div className="font-semibold text-foreground">{fmtMax}</div>
                     </div>
                   </div>
                 </div>
