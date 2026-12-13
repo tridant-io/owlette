@@ -9,7 +9,9 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 
 const DEFAULT_PROJECT_ID = 'owlette-dev-3838a';
 const DEV_BUCKET = 'gs://owlette-dev-security-boundary-audit-exports';
-const COLLECTION_IDS = ['audit_log', 'entries'] as const;
+// Managed exports cannot filter individual documents. The entries group also
+// contains expiring sign-in history. exportAuditDaily handles eligible platform rows.
+const COLLECTION_IDS = ['audit_log'] as const;
 const METADATA_TOKEN_URL =
   'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token';
 

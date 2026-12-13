@@ -7,7 +7,7 @@ export const PRODUCT_NAME = "owlette";
 export const TAGLINE = "keep your installation running";
 
 export const SUMMARY =
-  "owlette keeps your installations running 24/7 — remote monitoring, auto-recovery, and AI-powered fleet management for Windows, macOS and Linux machines.";
+  "monitor Windows, macOS and Linux machines with owlette. recover crashed apps even offline and use swoop remote desktop to control Windows PCs and Macs.";
 
 /** What owlette actually is, one paragraph (from the README). */
 export const WHAT_IT_IS =
@@ -20,11 +20,12 @@ export const MAKER = { name: "Tridant", url: "https://tridant.io" };
 /** Capabilities, in owlette's lowercase voice (acronyms/proper nouns kept). */
 export const FEATURES = [
   "real-time CPU, memory, disk, GPU monitoring",
-  "remote process management and auto-recovery",
+  "remote process management, scheduling and offline crash recovery",
+  "swoop remote desktop for Windows and Apple silicon Macs, in a browser or desktop app",
   "silent software deployment across fleets",
-  "AI-powered fleet management with hoot",
+  "AI-powered fleet management with hoot and scoped access for AI assistants through hoot MCP",
   "multi-site organization with role-based access",
-  "project file distribution",
+  "roost incremental project sync with version rollback",
   "threshold alerts, email notifications, webhooks",
   "public REST API with scoped keys",
   "CLI and TypeScript SDK",

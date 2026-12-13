@@ -6,7 +6,7 @@ This runbook is for maintainers shipping the Owlette agent installers: one versi
 - macOS, Apple silicon on macOS 15+ (`macos_arm64`): `Owlette-Installer-vX.Y.Z.pkg`
 - Linux, Ubuntu 24.04 (`linux_x64`): `Owlette-Installer-vX.Y.Z.deb`
 
-It covers both supported artifact paths: a local maintainer build and a CI build with SLSA L3 provenance.
+Use the signed GitHub Release for all uploads. Local builds are for development and testing.
 
 It also covers the 3-step API upload that rolls a version out to agents, plus operational concerns around `setAsLatest`, demotion, smoke testing, and Windows signing.
 
@@ -40,31 +40,21 @@ Authorization: "Bearer owk_..."
 
 The upload API requires a unique `Idempotency-Key` on both the `POST` and the finalize `PUT`.
 
-## release paths: local vs ci
+## publishing a signed release
 
-| path | use when | output | rollout status |
-| --- | --- | --- | --- |
-| local manual build | ship now, debug build issues, or release before tagging | local `.exe` (the `.pkg` and `.deb` from their own build hosts) | ready for manual API upload |
-| ci build | tagged release, audit trail, SLSA L3 provenance | GitHub Release `.exe`, `.pkg` and `.deb` under one attestation | not rolled out to agents |
-| both | need provenance and a separate manual rollout | CI artifact plus local or downloaded upload artifact | checksums will differ if rebuilt |
+Merge the release changes, push the version tag on the intended commit and wait for the installer workflow to finish. Use Node 22.22.2 or later in the Node 22 line with the locked web dependencies installed. From the repository root, run the verification step first.
 
-Decision guide:
+```bash
+node scripts/upload-installer.mjs --env dev --version X.Y.Z --verify-only
+```
 
-- Use local when you need to ship immediately.
-- Use local when the build itself is being debugged.
-- Use local when the version is not ready for a tag.
-- Use CI when this is a tagged release.
-- Use CI when you want SLSA L3 provenance attached to the GitHub Release.
-- Use CI when you want a durable audit trail.
-- Use both when you want a provenanced GitHub Release and a manual agent rollout.
-- If using the CI artifact for API upload, download it from the GitHub Release.
-- Do not expect a local rebuild to checksum-match the CI artifact.
+Without file arguments the tool downloads the Windows, macOS and Linux installers from the tagged release and removes its temporary copies on exit. The tool and API each verify Sigstore provenance from the pinned SLSA builder, the Owlette workflow, release tag and SHA-256 of each file. The publisher checks all files before the first upload. The API repeats the checks against the stored bytes and verifies the whole version on promotion. To update the pinned builder, update both the release workflow and the verifier, then test a tagged build.
 
-Local and CI installers are bit-for-bit different because of timestamps and possible Inno Setup nondeterminism.
+Local rebuilds normally differ from CI. Leave existing published versions alone. If a version has different bytes, use a fresh version and tag.
 
-## path a: local manual build (canonical)
+## local packaging checks
 
-This is currently the canonical release flow.
+Use these steps to check a build before tagging.
 
 1. Pick `X.Y.Z`.
 
@@ -122,15 +112,12 @@ Tool discovery:
 - No system Python is used: the build downloads the Python 3.11.8 embeddable zip into `agent/downloads/` and verifies its SHA-256 before extracting it.
 - Cargo is found through `%USERPROFILE%\.cargo\bin`, which the build prepends to `PATH`.
 
-6. Upload the release files.
+## upload the verified release
 
-`scripts/upload-installer.mjs` runs the 3-step API upload for every file you hand it — sha256, signed URL, bytes, finalize — so the version lands as one `installer_metadata` doc whose `files` map is keyed by platform, and `latest` carries every entry:
+After the tag workflow succeeds, publish the release to dev and smoke-test it. Use the same version and the production target only when a production rollout is approved.
 
 ```bash
-node scripts/upload-installer.mjs --env dev --version X.Y.Z --set-latest \
-  agent/build/installer_output/Owlette-Installer-vX.Y.Z.exe \
-  agent/build/macos/Owlette-Installer-vX.Y.Z.pkg \
-  agent/build/linux/Owlette-Installer-vX.Y.Z.deb
+node scripts/upload-installer.mjs --env dev --version X.Y.Z --set-latest
 ```
 
 - The platform is the extension: `.exe` → `windows_x64`, `.pkg` → `macos_arm64`, `.deb` → `linux_x64`. One file per platform, one to three files.
@@ -145,15 +132,9 @@ node scripts/upload-installer.mjs --env dev --version X.Y.Z --set-latest \
 
 The manual curl form is under "the 3-step api upload (in detail)" below.
 
-7. Smoke test.
+Run the post-release smoke checks below after promotion.
 
-Upload success is not release success. Run the post-release smoke section before calling the release done.
-
-8. Push.
-
-Only now push the release branch, open and merge its PR into `dev`, then tag `vX.Y.Z` on the merge commit and push the tag. The tag's CI build (path b) makes the GitHub Release; its bytes differ from what dev serves, which is expected.
-
-## path b: ci build (slsa l3 provenance)
+## CI build and provenance
 
 The CI build is `.github/workflows/build-installer.yml`.
 
@@ -176,13 +157,11 @@ Jobs:
 
 CI does not push the installers to storage, write `installer_metadata`, update the app's `latest` installer pointer, or replace the manual 3-step API upload.
 
-To roll out CI-built installers to agents, download the exact files from the GitHub Release and hand them to `scripts/upload-installer.mjs` (path a, step 6).
-
-Do not rebuild locally for the upload unless you intend to roll out different bytes.
+To publish the verified artifacts, use the upload command above with no file arguments. Providing explicit file paths also works when the files exactly match the release.
 
 ## the 3-step api upload (in detail)
 
-`scripts/upload-installer.mjs` runs these three steps for every file it is given (see path a, step 6). Use the manual form below only when the script cannot run. The platform (`windows_x64`, `macos_arm64`, `linux_x64`) is derived from the file's extension (`.exe`, `.pkg`, `.deb`); `platform` may also be sent explicitly on step 1 and must then match the extension. Each platform's file is its own three steps under the same version; finalize merges it into the version's `files` map and, for a `.exe`, refreshes the top-level `download_url` alias.
+`scripts/upload-installer.mjs` runs these three steps for every file it is given. Use the manual form below only when the script cannot run. The platform (`windows_x64`, `macos_arm64`, `linux_x64`) is derived from the file's extension (`.exe`, `.pkg`, `.deb`); `platform` may also be sent explicitly on step 1 and must then match the extension. Each platform's file is its own three steps under the same version; finalize merges it into the version's `files` map and, for a `.exe`, refreshes the top-level `download_url` alias.
 
 Canonical endpoint:
 
@@ -349,7 +328,7 @@ If omitted, the server computes the checksum.
 - [ ] Remote installer metadata includes `sha256_checksum`.
 - [ ] Maintainer understands `9dccd12`: agents now require `sha256_checksum`.
 - [ ] If using CI artifact, it was downloaded from the GitHub Release.
-- [ ] If using local artifact, no checksum match with CI is expected.
+- [ ] The verification-only run passed for the exact tag and each selected file.
 - [ ] A test machine per platform the release ships is ready for smoke testing (Windows; Apple silicon Mac; Ubuntu 24.04).
 - [ ] The hoot CLI pin the shipped agent actually reads exists in the target environment and pins the CLI version the shipped SDK expects (`claude_agent_sdk/_cli_version.py`). A 3.4+ agent reads `installer_metadata/cortex_cli_<osFamily>_<arch>` — `cortex_cli_windows_x64` for a Windows installer — and never the unsuffixed `installer_metadata/cortex_cli`, which every pre-3.4 agent in the field still reads and which must stay current alongside it until the fleet floor is 3.4. Since 3.0.0 the Windows installer no longer bundles `claude.exe`; a missing or stale pin leaves local hoot dead on every fresh install. See `/docs/internal/cortex-cli-provisioning.md`.
 
@@ -372,6 +351,13 @@ If omitted, the server computes the checksum.
 
 ## demote / rollback
 
+Every upload requires the signed GitHub build. **Set as latest** also checks the destination's attestation, with one exception for six files published before that requirement.
+
+- From a newer version, you can roll back to **4.2.15** or **4.2.16**. After rolling back to 4.2.15, you can restore **4.2.16**. The exception cannot initialize an empty release list.
+- For these two versions, the server streams all three original files from this environment's download bucket and checks the SHA-256 hashes and sizes recorded in [setLatestProof.ts](../../web/app/api/installer/[version]/set-latest/setLatestProof.ts). Dev and production served identical files when those hashes were recorded. These files differ from the GitHub builds for the same tags.
+- The transaction checks the current version, all three platform records, their exact filenames and URLs, and the Windows fields older clients use. HTTP 412 with `rollback_unverified` leaves `latest` unchanged. Check the target, bucket availability and file records. Never edit a hash to make a file pass.
+- A successful `set_latest` audit entry records `verification` as `historical` or `github`. For any other local build, publish a signed forward fix.
+
 Demote by pointing `latest` back at the previous good version, which must still be in `installer_metadata` and not soft-deleted. Any one of:
 
 - **set as latest** on that version's row in `/admin/installers`
@@ -384,7 +370,7 @@ curl -s -X POST "$BASE_URL/api/installer/<version>/set-latest" \
   -H "Idempotency-Key: installer-set-latest-<version>-$(date +%s)"
 ```
 
-A key with `installer=*:write` alone is refused here. The call moves the pointer in one transaction. On dev it also registers the version with tridant id, which yanks any registered release above it, and the download host refuses a re-upload of a file it already holds (`409 installer_published`); prod does neither until it is promoted to 4.x. Either way, never re-upload the old version to demote.
+An `installer=*:write` key alone cannot move the pointer. After the transaction, Owlette registers the target with tridant id and yanks newer registered versions. Check the sync result. Never re-upload an old version to demote.
 
 Soft-delete is gated by `min-active-versions >= 2`; the system should not delete the only active version.
 
@@ -433,7 +419,7 @@ Signing shows a verified publisher, not day-one trust: SmartScreen can still war
 - CI does not write `installer_metadata`.
 - CI does not update `latest`.
 - Manual API upload is still required after CI to roll out to agents.
-- Local-built and CI-built installers checksum-differ.
+- A local rebuild cannot replace a signed release whose checksums differ.
 - If using CI artifacts for rollout, download them from the GitHub Release.
 - CI signs and notarizes the pkg only on a tag: the Apple secrets live in the tag-restricted `release` environment, and a run without them stops at `build-macos` with nothing attested. The pkg that rolls out is the one built and notarized on a Mac before the push (step 5).
 - The fleet update sends each machine the file for its own platform; a machine whose platform the version has no file for is skipped and named. A version missing a platform's file leaves that platform's machines on their current version.

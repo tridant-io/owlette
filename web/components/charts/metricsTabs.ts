@@ -51,6 +51,14 @@ export function serializeTabs(sel: TabSelection): string[] {
   ];
 }
 
+/** Older clients saved separate read/write ids for one volume, e.g. diskIO:C::read. */
+export function normalizeTabId(id: string): string {
+  if (!id.startsWith(DISK_IO_PREFIX)) return id;
+  const volume = id.slice(DISK_IO_PREFIX.length);
+  const suffix = volume.lastIndexOf(':');
+  return suffix > 0 && suffix > volume.indexOf(':') ? DISK_IO_PREFIX + volume.slice(0, suffix) : id;
+}
+
 export function deserializeTabs(ids: string[] | undefined): TabSelection {
   const metrics: MetricType[] = [];
   const nics: string[] = [];
@@ -69,11 +77,7 @@ export function deserializeTabs(ids: string[] | undefined): TabSelection {
     } else if (id.startsWith(GPU_PREFIX)) {
       gpus.push(id.slice(GPU_PREFIX.length));
     } else if (id.startsWith(DISK_IO_PREFIX)) {
-      const rest = id.slice(DISK_IO_PREFIX.length);
-      // Strip the legacy per-channel suffix (`diskIO:C::read`) and collapse the
-      // duplicates it produces — only volume ids are stored now.
-      const colonIdx = rest.lastIndexOf(':');
-      const volumeId = colonIdx > 0 && colonIdx > rest.indexOf(':') ? rest.slice(0, colonIdx) : rest;
+      const volumeId = normalizeTabId(id).slice(DISK_IO_PREFIX.length);
       if (volumeId && !diskIO.includes(volumeId)) diskIO.push(volumeId);
     }
   }

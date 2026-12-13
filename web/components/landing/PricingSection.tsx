@@ -27,7 +27,7 @@ const coreFeatures: TierFeature[] = [
   { label: 'process monitoring & auto-recovery' },
   { label: 'process control — start, stop, restart, kill' },
   { label: 'display layouts' },
-  { label: 'swoop — live remote desktop in the browser' },
+  { label: 'swoop — live remote desktop in the browser or desktop app' },
   { label: 'sites with role-based access, each on its own plan' },
   { label: 'unlimited machines & members' },
   { label: 'email alerts' },

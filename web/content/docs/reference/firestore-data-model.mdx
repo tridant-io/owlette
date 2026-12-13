@@ -690,8 +690,8 @@ dashboard layout memory. **access**: the owner reads and writes their own. one d
 
 | field | type | notes |
 | --- | --- | --- |
-| `listView` | map | list view's pinned devices: `{ cpu, disk, gpu, nic }`. |
-| `cardView` | map | per machine ID, each card's pinned devices. |
+| `listView` | map | column defaults for CPU, disk, GPU model and network. |
+| `cardView` | map | device IDs keyed by `siteId/machineId` (older entries use `machineId`). GPU and disk choices apply in both views. `auto` follows activity even when the column has a default. |
 | `cortexSidebarOpen` | boolean | hoot's conversation list is open. default `true`. |
 | `cortexCollapsedGroups` | string[] | collapsed conversation groups, by category (including `Unsorted`). |
 | `cortexSidebarWidth` | number | the conversation list's width, 200 to 560; default 300. |

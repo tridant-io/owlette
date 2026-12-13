@@ -20,15 +20,7 @@ import {
   type AuditRecord,
   type QueuedEvent,
 } from '../src/lib/auditLogLogic';
-import type { ScheduledEvent } from 'firebase-functions/v2/scheduler';
-import {
-  exportAllSites,
-  exportAuditDaily,
-  verifySiteChain,
-  type AuditExporter,
-  type AuditStore,
-  type ExportDeps,
-} from '../src/auditLog';
+import { verifySiteChain, type AuditStore } from '../src/auditLog';
 
 const NOW = new Date('2026-04-20T12:00:00Z');
 
@@ -380,57 +372,6 @@ describe('chainQueued', () => {
     const v = await verifySiteChain('site-a', store);
     assert.equal(v.ok, false);
     assert.equal(v.brokenAt, 1);
-  });
-});
-
-// exportAllSites
-
-describe('exportAllSites', () => {
-  it('exports every record via batched calls', async () => {
-    const store = drained(7);
-    const batches: number[] = [];
-    const exporter: AuditExporter = {
-      async exportBatch(batch) { batches.push(batch.length); },
-    };
-    const deps: ExportDeps = {
-      store,
-      exporter,
-      directory: { async listSiteIds() { return ['site-a']; } },
-      batchSize: 3,
-    };
-    const res = await exportAllSites(deps);
-    assert.deepEqual(res, [{ siteId: 'site-a', exported: 7 }]);
-    assert.deepEqual(batches, [3, 3, 1]);
-  });
-
-  it('logs + continues when one site fails', async () => {
-    const store: AuditStore = {
-      async readChain(siteId) {
-        if (siteId === 'bad') throw new Error('boom');
-        return [];
-      },
-    };
-    const exporter: AuditExporter = { async exportBatch() {} };
-    const res = await exportAllSites({
-      store,
-      exporter,
-      directory: {
-        async listSiteIds() { return ['bad', 'ok']; },
-      },
-    });
-    // only 'ok' makes it into the results; 'bad' logs + is skipped
-    assert.equal(res.length, 1);
-    assert.equal(res[0].siteId, 'ok');
-  });
-});
-
-describe('exportAuditDaily', () => {
-  it('reads no audit record while no sink is wired', async () => {
-    // no firebase app is initialised in this process, so any firestore read throws
-    await assert.doesNotReject(
-      async () => exportAuditDaily.run({ scheduleTime: NOW.toISOString() } as ScheduledEvent),
-      'the nightly export read firestore with nowhere to export to',
-    );
   });
 });
 

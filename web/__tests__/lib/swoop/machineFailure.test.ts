@@ -3,7 +3,7 @@
  * anything else is null, and the page shows the detail as the machine said it.
  */
 
-import { failureCause } from '@/lib/swoop/machineFailure';
+import { failureCause, machineFailureCopy, machineFailureStops } from '@/lib/swoop/machineFailure';
 
 const DRIVER_TOO_OLD =
   'nvenc: driver too old (nvenc api 11.0, needs 12.1: driver 531.61 or newer); mf-hw: no hardware h264 encoder takes 5120x1440 (largest 4096x4096); display \\\\.\\DISPLAY1 5120x1440@60 on NVIDIA RTX A6000, driver 472.12';
@@ -15,6 +15,13 @@ const NO_CAPTURE =
   'capture: could not duplicate \\\\.\\DISPLAY2: 0x887A0004; display \\\\.\\DISPLAY2 3840x2160@30 on Intel(R) UHD Graphics 770, driver 31.0.101.4502';
 
 describe('failureCause', () => {
+  it('keeps a generic capture failure retryable even with the same Windows error code', () => {
+    const detail = String.raw`capture: capture of \\.\DISPLAY1 failed: device unavailable (0x887A0002)`;
+    expect(machineFailureStops('no_capture_source', null, detail)).toBe(false);
+    expect(machineFailureCopy('no_capture_source', detail)).toMatch(/can't capture its screen/);
+    expect(failureCause(detail)).toBeNull();
+  });
+
   it("names the nvidia driver and the version swoop's encoder needs", () => {
     expect(failureCause(DRIVER_TOO_OLD)).toBe(
       "nvidia driver 472.12 is too old for swoop's encoder; it needs 531.61 or newer.",

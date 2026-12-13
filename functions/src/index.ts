@@ -18,12 +18,12 @@ export {
   recordUsageEvent,
 } from './telemetry';
 export {
-  exportAuditDaily,
   onAuditQueued,
   recordAuditEvent,
   sweepAuditQueue,
   verifyAuditChain,
 } from './auditLog';
+export { exportAuditDaily } from './auditArchive';
 export { exportSecurityBoundaryAuditDevDaily } from './securityBoundaryAuditExport';
 export { emitWebhook, processRetryQueue } from './webhookDispatch';
 export { sweepExpiredApiKeysDaily } from './apiKeyExpire';

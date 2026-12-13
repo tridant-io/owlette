@@ -67,6 +67,8 @@ export interface SwoopStageProps {
   upgradeHref?: string | null;
   /** connecting found no media path; the stage says so instead of a bare "connecting". */
   noPath?: SwoopNoPath | null;
+  /** Incoming frames supersede a stale monitor report even before video plays. */
+  displayStatus?: 'missing' | 'streaming';
   /** asks again for the same machine; the notice offers it first, ahead of the way back. */
   onTryAgain?: () => void;
   /** where a lapsed sign-in signs in again and comes back here; offered first, as `onTryAgain` is. */
@@ -134,6 +136,33 @@ const NOTICE = 'pointer-events-none absolute inset-0 flex flex-col items-center 
 /** a notice's second line, one size down from its first; every notice uses it. */
 const NOTICE_DETAIL = 'max-w-sm text-center text-sm';
 
+// The machine may still report a monitor while Windows waits for an output.
+// Give the viewer a check they can make while capture is still starting.
+function WaitingForPicture({ displayStatus }: Pick<SwoopStageProps, 'displayStatus'>) {
+  const [waiting, setWaiting] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setWaiting(true), 5_000);
+    return () => clearTimeout(timer);
+  }, []);
+
+  if (displayStatus === 'missing') {
+    return (
+      <>
+        no monitor reported
+        <span className={NOTICE_DETAIL}>checking for a live picture. make sure a monitor is connected to the remote machine.</span>
+      </>
+    );
+  }
+  if (!waiting) return 'connecting';
+  if (displayStatus === 'streaming') return 'starting video';
+  return (
+    <>
+      waiting for a picture
+      <span className={NOTICE_DETAIL}>check that a monitor is connected and awake on the remote machine.</span>
+    </>
+  );
+}
+
 /**
  * why there is no path, as far as this end can tell: whether a relay was
  * there, and which ends reached it. each sentence names the network to look
@@ -165,6 +194,7 @@ export function SwoopStage({
   settingsHref = null,
   upgradeHref = null,
   noPath,
+  displayStatus,
   onTryAgain,
   signInHref = null,
   stall = 'none',
@@ -316,12 +346,16 @@ export function SwoopStage({
         </p>
       )}
       {!restartNotice && state !== 'connected' && !settled && stall === 'none' && (
-        <p className={NOTICE}>
+        <p role="status" className={`${NOTICE} px-4 text-center`}>
           <Loader2 className="size-6 animate-spin" aria-hidden />
-          {noPath ? "can't reach this machine from your network" : 'connecting'}
-          {noPath && (
-            <span className={NOTICE_DETAIL}>{noPathDetail(noPath)}</span>
-          )}
+          {noPath ? (
+            <>
+              can&apos;t reach this machine from your network
+              <span className={NOTICE_DETAIL}>{noPathDetail(noPath)}</span>
+            </>
+          ) : state === 'connecting' ? (
+            <WaitingForPicture displayStatus={displayStatus} />
+          ) : 'connecting'}
         </p>
       )}
       {!restartNotice && settled && stall === 'none' && (

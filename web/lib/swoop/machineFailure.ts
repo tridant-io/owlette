@@ -42,15 +42,30 @@ const STOPS_ON_REPEAT: ReadonlySet<SwoopMachineFailureReason> = new Set<SwoopMac
   'spawn_failed',
 ]);
 
+// Windows can list a display that disappears when the streamer opens or
+// rebuilds capture. Only an explicit missing output rules out a transient
+// capture error. A named output can be one of several displays.
+function missingDisplay(detail?: string | null): string | null {
+  if (!detail) return null;
+  const capture = detailClauses(detail).find((clause) => clause.rung === 'capture')?.text;
+  if (capture === 'no attached output to duplicate') return 'no active display detected on this machine.';
+  if (capture && /^(?:could not duplicate .+|capture of .+ failed): no attached output named \S+/.test(capture)) {
+    return "swoop can't find the selected display.";
+  }
+  return null;
+}
+
 /** the sentence for a recorded end reason, or null when it is not a machine failure. */
-export function machineFailureCopy(reason: unknown): string | null {
+export function machineFailureCopy(reason: unknown, detail?: string | null): string | null {
+  if (reason === 'no_capture_source') return missingDisplay(detail) ?? MACHINE_FAILURE_COPY.no_capture_source;
   return typeof reason === 'string' && Object.hasOwn(MACHINE_FAILURE_COPY, reason)
     ? MACHINE_FAILURE_COPY[reason as SwoopMachineFailureReason]
     : null;
 }
 
 /** whether `reason` ends the ladder, given the reason the session before it ended with. */
-export function machineFailureStops(reason: string, previous: string | null): boolean {
+export function machineFailureStops(reason: string, previous: string | null, detail?: string | null): boolean {
+  if (reason === 'no_capture_source' && missingDisplay(detail)) return true;
   if (machineFailureCopy(reason) === null) return false;
   return !STOPS_ON_REPEAT.has(reason as SwoopMachineFailureReason) || previous === reason;
 }
@@ -118,6 +133,7 @@ function nvidiaDriver(clauses: readonly DetailClause[]): string | null {
  */
 export function failureCause(detail: unknown): string | null {
   if (typeof detail !== 'string') return null;
+  if (missingDisplay(detail)) return 'connect or wake a monitor, or plug in a display emulator, then try again.';
   const clauses = detailClauses(detail);
   const nvenc = clauses.find((clause) => clause.rung === 'nvenc');
   if (!nvenc) return null;

@@ -31,6 +31,8 @@ the `actions` cell holds `set as latest` and a delete icon, and only on rows tha
 
 ## uploading a version
 
+choose the exact files from the signed GitHub release. owlette checks the published build signature, version and sha-256 digest before publishing an installer. setting a version as latest rechecks all its platform files.
+
 1. click **upload new version**.
 2. drop one file on the dialog, or **choose file**. it takes `.exe`, `.pkg` or `.deb`; the platform comes from the extension and shows as a badge, and the first `X.Y.Z` in the file name fills **version number**:
    - Windows (`windows_x64`): `Owlette-Installer-v4.1.6.exe`
@@ -62,6 +64,8 @@ finalize can refuse:
 
 | code | status | when |
 |---|---|---|
+| `provenance_unavailable` | 412 | check the release tag and signed build record, then retry |
+| `provenance_mismatch` | 412 | use the exact installer from the corresponding GitHub release |
 | `checksum_mismatch` | 412 | the checksum sent does not match the stored file. upload it again |
 | `upload_expired` | 410 | the 15-minute window passed on a Firebase Storage upload. request a new URL. an upload to the download host can still be finalized |
 | `binary_missing` | 404 | nothing was uploaded to the signed URL |
@@ -74,6 +78,8 @@ finalize can refuse:
 ## set as latest
 
 `set as latest` on a row asks **set as latest version**, "Set version X as the latest version for all platforms?", and **OK** calls `POST /api/installer/{version}/set-latest`. that rewrites `installer_metadata/latest` with every file the version has. it is also how you roll back when a newer installer has a problem. a soft-deleted version is refused (`version_deleted`). it then registers the version with tridant id and yanks any newer registered version there; see [tridant id](#tridant-id).
+
+**historical releases.** you can roll back from a newer version to 4.2.15 or 4.2.16, or restore 4.2.16 after rolling back to 4.2.15. owlette checks the original Windows, macOS and Linux files against their recorded sizes and checksums. if you see `rollback_unverified` (412), check the current version and all three original files. latest stays unchanged. this exception applies only to **set as latest**. every upload still requires a signed GitHub build.
 
 the latest version is what everyone gets:
 

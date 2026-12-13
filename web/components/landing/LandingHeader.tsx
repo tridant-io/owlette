@@ -20,6 +20,7 @@ type NavLinkDef = { label: string; href: string; external?: boolean };
 
 // Section anchors, in page order.
 const SECTION_LINKS: NavLinkDef[] = [
+  { label: 'swoop', href: '#swoop' },
   { label: 'capabilities', href: '#capabilities' },
   { label: 'pricing', href: '#pricing' },
   { label: 'faq', href: '#faq' },
@@ -92,15 +93,15 @@ export function LandingHeader({ downloadPlatforms }: { downloadPlatforms: readon
   };
 
   // lit while its menu is open, a trigger takes the hover tone as well as the sweep
-  const ghostClass = 'text-muted-foreground hover:text-foreground aria-expanded:text-foreground px-2';
+  const ghostClass = 'text-muted-foreground hover:text-foreground aria-expanded:text-foreground px-2 pb-0.5';
 
   return (
     <header className="fixed top-0 inset-x-0 z-50 border-b border-border/50 bg-background/80 backdrop-blur-md hero-enter-nav">
       <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
         {/* Logo */}
         <a href="#" onClick={scrollToTop} className="flex items-center gap-1.5 group cursor-pointer">
-          <OwletteEyeIcon size={28} className="group-hover:scale-105 transition-transform translate-y-[1px]" />
-          <span className="text-lg sm:text-xl font-semibold tracking-tight translate-y-[1px]">owlette</span>
+          <OwletteEyeIcon size={28} className="group-hover:scale-105 transition-transform" />
+          <span className="text-lg sm:text-xl font-semibold tracking-tight -translate-y-0.5">owlette</span>
         </a>
 
         {/* Desktop nav */}
@@ -123,7 +124,7 @@ export function LandingHeader({ downloadPlatforms }: { downloadPlatforms: readon
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="sm" className={`${ghostClass} gap-1`}>
                   download
-                  <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+                  <ChevronDown className="size-3.5 translate-y-px" aria-hidden />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
@@ -150,7 +151,7 @@ export function LandingHeader({ downloadPlatforms }: { downloadPlatforms: readon
                 signedIn ? 'opacity-100' : 'pointer-events-none opacity-0'
               }`}
             >
-              <Button asChild size="sm" className="ml-1.5 text-background font-medium">
+              <Button asChild size="sm" className="ml-1.5 text-background font-medium pb-0.5">
                 <Link href="/dashboard" tabIndex={signedIn ? undefined : -1}>go to dashboard</Link>
               </Button>
               <span className="ml-2 flex items-center" title={user?.email ?? undefined}>
@@ -166,7 +167,7 @@ export function LandingHeader({ downloadPlatforms }: { downloadPlatforms: readon
               <Button asChild variant="ghost" size="sm" className={ghostClass}>
                 {linkEl(SIGN_IN_LINK)}
               </Button>
-              <Button asChild size="sm" className="ml-1.5 text-background font-medium">
+              <Button asChild size="sm" className="ml-1.5 text-background font-medium pb-0.5">
                 <Link href="/register" tabIndex={authReady && !signedIn ? undefined : -1}>get started</Link>
               </Button>
             </div>
@@ -182,7 +183,7 @@ export function LandingHeader({ downloadPlatforms }: { downloadPlatforms: readon
             <Button
               asChild
               size="sm"
-              className={`col-start-1 row-start-1 text-background font-medium transition-opacity duration-300 motion-reduce:transition-none ${
+              className={`col-start-1 row-start-1 text-background font-medium pb-0.5 transition-opacity duration-300 motion-reduce:transition-none ${
                 signedIn ? 'opacity-100' : 'pointer-events-none opacity-0'
               }`}
             >
@@ -193,7 +194,7 @@ export function LandingHeader({ downloadPlatforms }: { downloadPlatforms: readon
             <Button
               asChild
               size="sm"
-              className={`col-start-1 row-start-1 text-background font-medium transition-opacity duration-300 motion-reduce:transition-none ${
+              className={`col-start-1 row-start-1 text-background font-medium pb-0.5 transition-opacity duration-300 motion-reduce:transition-none ${
                 authReady && !signedIn ? 'opacity-100' : 'pointer-events-none opacity-0'
               }`}
             >

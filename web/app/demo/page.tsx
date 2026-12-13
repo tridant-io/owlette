@@ -49,7 +49,7 @@ export default function DemoPage() {
   const [processesExpanded, setProcessesExpanded] = useState(false);
   const [displaysExpanded, setDisplaysExpanded] = useState(false);
   const [detailPanel, setDetailPanel] = useState<DetailPanelState | null>(null);
-  const { prefs: devicePrefs, setListPref } = useDevicePrefs();
+  const devicePrefs = useDevicePrefs(DEMO_SITE_ID);
 
   // Same hook the dashboard uses, so demo and prod feel identical when
   // expanding / collapsing a panel.
@@ -168,7 +168,7 @@ export default function DemoPage() {
                   siteId={DEMO_SITE_ID}
                   initialMetric={heldDetailPanel.metric}
                   onClose={() => setDetailPanel(null)}
-                  gpus={machines.find((m) => m.machineId === heldDetailPanel.machineId)?.devices?.gpus}
+                  machine={machines.find((m) => m.machineId === heldDetailPanel.machineId)}
                   machines={machines}
                   onSwitchMachine={handleSwitchMachine}
                 />
@@ -195,6 +195,7 @@ export default function DemoPage() {
           {viewType === 'card' && (
             <div className="animate-in fade-in duration-300">
               <MachineCardView
+                devicePrefs={devicePrefs}
                 machines={machines}
                 statsExpanded={statsExpanded}
                 processesExpanded={processesExpanded}
@@ -222,12 +223,12 @@ export default function DemoPage() {
 
           {/* List View */}
           {viewType === 'list' && (
-            <MachineTable machines={machines} listPref={devicePrefs.listView} setListPref={setListPref}>
+            <MachineTable machines={machines} listPref={devicePrefs.prefs.listView} setListPref={devicePrefs.setListPref}>
               {machines.map((machine) => (
                 <MachineRow
                   key={machine.machineId}
                   machine={machine}
-                  listPref={devicePrefs.listView}
+                  devicePrefs={devicePrefs}
                   isExpanded={expandedMachineIds.has(machine.machineId)}
                   currentSiteId={DEMO_SITE_ID}
                   siteTimezone={DEMO_SITE.timezone}

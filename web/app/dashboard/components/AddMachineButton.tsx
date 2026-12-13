@@ -348,7 +348,7 @@ export function AddMachineButton({
 
                   <CopyField
                     label="windows silent install command"
-                    value={`Owlette-Installer-v${version ?? '...'}.exe /ADD=${generatedPhrase}${serverFlagFor(host)} /SILENT`}
+                    value={`.\\Owlette-Installer-v${version ?? '...'}.exe /ADD=${generatedPhrase}${serverFlagFor(host)} /SILENT`}
                   />
 
                   <CopyField

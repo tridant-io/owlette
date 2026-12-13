@@ -32,7 +32,6 @@ import {
 } from 'firebase-admin/firestore';
 import { requireInternalSecret } from './lib/requireInternalSecret';
 import {
-  AUDIT_RETENTION_DAYS,
   canonicaliseEvent,
   chainQueued,
   GENESIS_HASH,
@@ -56,11 +55,6 @@ const SET_ASIDE_EVENT_CHARS = 10_000;
 export interface AuditStore {
   /** Full chain (or a prefix) in recordedAt-ascending order. */
   readChain(siteId: string, limit?: number): Promise<AuditRecord[]>;
-}
-
-export interface AuditExporter {
-  /** Ship a batch to cold storage (BigQuery in prod); called by the daily job. */
-  exportBatch(records: readonly AuditRecord[]): Promise<void>;
 }
 
 const siteDoc = (db: Firestore, siteId: string) => db.collection('sites').doc(siteId);
@@ -344,40 +338,6 @@ export async function verifySiteChain(
   };
 }
 
-export interface ExportDeps {
-  store: AuditStore;
-  exporter: AuditExporter;
-  directory: { listSiteIds(): Promise<string[]> };
-  batchSize?: number;
-}
-
-export async function exportAllSites(
-  deps: ExportDeps,
-): Promise<{ siteId: string; exported: number }[]> {
-  const batchSize = deps.batchSize ?? 500;
-  const siteIds = await deps.directory.listSiteIds();
-  const out: { siteId: string; exported: number }[] = [];
-
-  for (const siteId of siteIds) {
-    try {
-      const chain = await deps.store.readChain(siteId);
-      // Batched so a giant chain never sits in memory at once.
-      let exported = 0;
-      for (let i = 0; i < chain.length; i += batchSize) {
-        const batch = chain.slice(i, i + batchSize);
-        await deps.exporter.exportBatch(batch);
-        exported += batch.length;
-      }
-      out.push({ siteId, exported });
-    } catch (err) {
-      console.error(
-        `[auditLog] export failed for ${siteId}: ${(err as Error).message}`,
-      );
-    }
-  }
-  return out;
-}
-
 /**
  * web builds from before the queue post here. it enqueues like the web does,
  * so the drainer stays the chain's only writer.
@@ -426,28 +386,6 @@ export const verifyAuditChain = onRequest(
   },
 );
 
-/** Daily at 05:15 UTC — after 04:30 telemetry, last of the night. */
-export const exportAuditDaily = onSchedule(
-  { schedule: '15 5 * * *', timeoutSeconds: 540, memory: '512MiB' },
-  async () => {
-    const exporter = getDefaultExporter();
-    if (!exporter) {
-      // the export reads every site's whole chain, so it must not run with nowhere to send it
-      console.log('[auditLog] daily export skipped: no audit sink is wired');
-      return;
-    }
-    const results = await exportAllSites({
-      store: getDefaultStore(),
-      exporter,
-      directory: getDefaultDirectory(),
-    });
-    const totalExported = results.reduce((n, r) => n + r.exported, 0);
-    console.log(
-      `[auditLog] daily export complete: sites=${results.length} records=${totalExported} retention_days=${AUDIT_RETENTION_DAYS}`,
-    );
-  },
-);
-
 function getDefaultStore(): AuditStore {
   const db = getFirestore();
   return {
@@ -458,21 +396,4 @@ function getDefaultStore(): AuditStore {
       return snap.docs.map((d) => d.data() as AuditRecord);
     },
   };
-}
-
-function getDefaultDirectory() {
-  const db = getFirestore();
-  return {
-    async listSiteIds() {
-      const snap = await db.collection('sites').listDocuments();
-      return snap.map((d) => d.id);
-    },
-  };
-}
-
-function getDefaultExporter(): AuditExporter | null {
-  // TODO(wave 0.6): wire BigQuery. Until then the firestore chain is
-  // authoritative and 7-year retention holds because no delete job runs
-  // (firestore has no auto-TTL on this path).
-  return null;
 }

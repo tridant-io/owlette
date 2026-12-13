@@ -253,7 +253,7 @@ curl -s -X POST "https://owlette.app/api/installer/<good-version>/set-latest" \
   -H "x-api-key: <key with installer=*:admin>" \
   -H "Idempotency-Key: installer-set-latest-<good-version>-$(date +%s)"
 ```
-It refuses a version that is missing or soft-deleted. On dev it also registers the version with tridant id, which yanks the releases above it, and the download host refuses a re-upload of a file it already holds (`409 installer_published`); prod does neither until it is promoted to 4.x. Either way, never re-upload the good version to demote.
+The target must be active and verified. The [installer rollback procedure](agent-installer-release.md#demote--rollback) covers the exact historical files permitted for 4.2.15 and 4.2.16. Registration with tridant id yanks releases above the selected version. Never re-upload the good version to demote.
 Forward-fix:
 ```bash
 git status

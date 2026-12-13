@@ -11,24 +11,19 @@
  * open tab doesn't freeze on a stale bucket.
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { collection, query, where, documentId, onSnapshot, type Firestore } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { useDemoContext } from '@/contexts/DemoContext';
 import { formatHourBucketId, formatDayBucketId } from '@/lib/metricsHistoryBuckets';
+import type { MetricsSample } from './useHistoricalMetrics';
 import type { SparklineDataPoint } from '@/components/charts';
 
 const HOUR_MS = 60 * 60 * 1000;
 const MAX_SAMPLES = 60;
 
 /** Raw sample as stored in a metrics_history bucket (abbreviated keys). */
-interface RawSample {
-  t: number;
-  c?: number;
-  m?: number;
-  d?: number;
-  g?: number;
-}
+type RawSample = Pick<MetricsSample, 't' | 'c' | 'm' | 'd' | 'g' | 'ds' | 'gs'>;
 
 function currentHourEpoch(): number {
   return Math.floor(Date.now() / HOUR_MS);
@@ -117,18 +112,13 @@ interface AllSparklineState {
 /** All four metrics for one machine in a single subscription — cheaper than four hooks. */
 export function useAllSparklineData(
   siteId: string | null,
-  machineId: string | null
+  machineId: string | null,
+  { disk: diskId, gpu: gpuId, gpuName }: { disk?: string; gpu?: string; gpuName?: string } = {},
 ): AllSparklineState {
   const demo = useDemoContext();
   // loadedKey pins the data to the (siteId, machineId) it was loaded for, so
   // loading is derived at render with no sync setState on a key change.
-  const [state, setState] = useState<{
-    cpu: SparklineDataPoint[];
-    memory: SparklineDataPoint[];
-    disk: SparklineDataPoint[];
-    gpu: SparklineDataPoint[];
-    loadedKey: string | null;
-  }>({ cpu: [], memory: [], disk: [], gpu: [], loadedKey: null });
+  const [state, setState] = useState<{ samples: RawSample[]; loadedKey: string } | null>(null);
 
   const currentKey = !demo && db && siteId && machineId ? `${siteId}/${machineId}` : null;
   const hourEpoch = useHourEpoch(currentKey !== null);
@@ -140,36 +130,41 @@ export function useAllSparklineData(
     if (!currentKey || !db || !siteId || !machineId) return;
 
     const unsubscribe = subscribeLastHourSamples(db, siteId, machineId, (samples) => {
-      const cpu: SparklineDataPoint[] = [];
-      const memory: SparklineDataPoint[] = [];
-      const disk: SparklineDataPoint[] = [];
-      const gpu: SparklineDataPoint[] = [];
-
-      for (const s of samples) {
-        cpu.push({ t: s.t, v: s.c ?? 0 });
-        memory.push({ t: s.t, v: s.m ?? 0 });
-        disk.push({ t: s.t, v: s.d ?? 0 });
-        if ((s.g ?? 0) > 0) gpu.push({ t: s.t, v: s.g as number });
-      }
-
-      // Single setState — one re-render instead of five.
-      setState({ cpu, memory, disk, gpu, loadedKey: currentKey });
+      setState({ samples, loadedKey: currentKey });
     });
 
     return () => unsubscribe();
     // hourEpoch re-subscribes the listeners at each hour boundary.
   }, [currentKey, siteId, machineId, demo, hourEpoch]);
 
-  if (demo && machineId) return { ...demo.getSparklineData(machineId) };
+  // Changing a device only reselects points from the same 60 cached samples.
+  const series = useMemo(() => {
+    const cpu: SparklineDataPoint[] = [];
+    const memory: SparklineDataPoint[] = [];
+    const disk: SparklineDataPoint[] = [];
+    const gpu: SparklineDataPoint[] = [];
+    for (const s of state?.samples ?? []) {
+      cpu.push({ t: s.t, v: s.c ?? 0 });
+      memory.push({ t: s.t, v: s.m ?? 0 });
+      const d = diskId ? s.ds?.find(x => x.i === diskId)?.p : s.d;
+      const g = gpuId ? s.gs?.find(x => x.i === gpuId || x.i === gpuName)?.u : s.g;
+      // Never substitute another device's trace when a sample is missing.
+      if (d != null) disk.push({ t: s.t, v: d });
+      if (g != null && (gpuId || g > 0)) gpu.push({ t: s.t, v: g });
+    }
+    return { cpu, memory, disk, gpu };
+  }, [state, diskId, gpuId, gpuName]);
+
+  if (demo && machineId) return demo.getSparklineData(machineId, diskId, gpuId);
   // Surface only data matching the requested key. db unconfigured → nothing to
   // wait for. Ids unresolved (currentKey null) → stay loading so the card doesn't
   // flash "no data" before the subscription attaches.
-  const matched = currentKey !== null && state.loadedKey === currentKey;
+  const matched = currentKey !== null && state?.loadedKey === currentKey;
   return {
-    cpu: matched ? state.cpu : EMPTY_SPARKLINE,
-    memory: matched ? state.memory : EMPTY_SPARKLINE,
-    disk: matched ? state.disk : EMPTY_SPARKLINE,
-    gpu: matched ? state.gpu : EMPTY_SPARKLINE,
+    cpu: matched ? series.cpu : EMPTY_SPARKLINE,
+    memory: matched ? series.memory : EMPTY_SPARKLINE,
+    disk: matched ? series.disk : EMPTY_SPARKLINE,
+    gpu: matched ? series.gpu : EMPTY_SPARKLINE,
     loading: !demo && !!db && !matched,
   };
 }
