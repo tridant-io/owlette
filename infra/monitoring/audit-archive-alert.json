@@ -1,0 +1,19 @@
+{
+  "displayName": "Owlette daily audit archive missing",
+  "combiner": "OR",
+  "documentation": {
+    "content": "Owlette has no verified daily audit manifest in the past 24 hours and 40 minutes. Check the exportAuditDaily scheduler and function logs. Resolve the failure and rerun the scheduled job. The next run resumes at the last complete manifest.",
+    "mimeType": "text/markdown"
+  },
+  "conditions": [
+    {
+      "displayName": "No verified audit archive for 24h 40m",
+      "conditionPrometheusQueryLanguage": {
+        "query": "(sum(sum_over_time({\"logging.googleapis.com/user/owlette_audit_archive_complete\",monitored_resource=\"cloud_run_revision\"}[1480m])) or vector(0)) < 1",
+        "duration": "300s",
+        "evaluationInterval": "300s"
+      }
+    }
+  ],
+  "enabled": false
+}

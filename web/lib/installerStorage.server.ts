@@ -101,6 +101,7 @@ export async function presignInstallerUpload(
 }
 
 export interface StoredInstaller {
+  etag: string;
   size: number;
   sha256: string;
   contentType: string;
@@ -127,7 +128,9 @@ export async function readInstaller(key: string): Promise<StoredInstaller | null
       size += chunk.length;
     }
   }
+  if (!response.ETag) throw new Error('Installer storage returned no ETag');
   return {
+    etag: response.ETag,
     size,
     sha256: hash.digest('hex'),
     contentType: response.ContentType || 'application/octet-stream',
@@ -154,6 +157,7 @@ export async function publishInstaller(
   fileName: string,
   sha256: string,
   contentType: string,
+  etag: string,
 ): Promise<void> {
   const name = bucket();
   await installerClient().send(
@@ -161,6 +165,7 @@ export async function publishInstaller(
       Bucket: name,
       Key: fileName,
       CopySource: `${name}/${stagingKey}`,
+      CopySourceIfMatch: etag,
       MetadataDirective: 'REPLACE',
       ContentType: contentType,
       Metadata: { sha256 },

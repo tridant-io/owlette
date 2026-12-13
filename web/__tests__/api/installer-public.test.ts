@@ -14,6 +14,12 @@ jest.mock('@sentry/nextjs', () => ({
 }));
 
 const mockEmitMutation = jest.fn();
+const mockProof = jest.fn();
+jest.mock('@/lib/installerProof.server', () => ({
+  ...jest.requireActual('@/lib/installerProof.server'),
+  installerProof: (...args: unknown[]) => mockProof(...args),
+}));
+
 jest.mock('@/lib/auditLogClient', () => ({
   emitApiKeyUsed: jest.fn(),
   emitMutation: (...a: unknown[]) => mockEmitMutation(...a),
@@ -315,6 +321,7 @@ function seedUpload(uploadId: string, overrides: Partial<Record<string, unknown>
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockProof.mockResolvedValue(() => true);
   mockR2.configured = false;
   mockSyncInstallerRelease.mockResolvedValue(NOT_CONFIGURED);
   for (const k of Object.keys(docStore)) delete docStore[k];
@@ -610,7 +617,7 @@ describe('POST /api/installer/upload', () => {
     expect(res.status).toBe(200);
     expect(body.platform).toBe('macos_arm64');
     expect(body.storagePath).toBe(
-      'agent-installers/versions/3.0.0/Owlette-Installer-v3.0.0.pkg',
+      `agent-installers/versions/3.0.0/${body.uploadId}/Owlette-Installer-v3.0.0.pkg`,
     );
     expect(docStore[`installer_uploads/${body.uploadId}`]?.data?.platform).toBe('macos_arm64');
     expect(mockEmitMutation).toHaveBeenCalledWith(
@@ -1503,7 +1510,7 @@ describe('installer uploads on R2', () => {
     storagePath: 'uploads/upload-1',
     platform: 'windows_x64',
   };
-  const R2_BYTES = { size: 2048, sha256: 'c'.repeat(64), contentType: 'application/octet-stream' };
+  const R2_BYTES = { etag: 'tag-of-hashed-object', size: 2048, sha256: 'c'.repeat(64), contentType: 'application/octet-stream' };
   const ON_HOST = {
     download_url: `${mockHost}/Owlette-Installer-v3.0.0.exe`,
     checksum_sha256: 'c'.repeat(64),
@@ -1614,12 +1621,21 @@ describe('installer uploads on R2', () => {
     expect(mockPresignInstallerUpload).toHaveBeenCalledTimes(1);
   });
 
-  it('publishes the staged file to its public name only after the record is written', async () => {
+  it('refuses a staged file that does not match the release before publishing anything', async () => {
+    authedAsSuperadminWithKey('write');
+    seedUpload('upload-1', { ...R2_UPLOAD, setAsLatest: false });
+    mockProof.mockResolvedValueOnce(() => false);
+    const res = await finalize('r2-unverified');
+    expect(res.status).toBe(412);
+    expect(mockPublishInstaller).not.toHaveBeenCalled();
+    expect(docStore['installer_metadata/data/versions/3.0.0']).toBeUndefined();
+  });
+
+  it('copies the verified file before updating the record', async () => {
     authedAsSuperadminWithKey('write');
     seedUpload('upload-1', { ...R2_UPLOAD, setAsLatest: false });
     mockPublishInstaller.mockImplementation(async () => {
-      // the copy runs after the transaction, before the upload is marked done
-      expect(docStore['installer_metadata/data/versions/3.0.0']).toBeDefined();
+      expect(docStore['installer_metadata/data/versions/3.0.0']).toBeUndefined();
       expect(docStore['installer_uploads/upload-1']?.data?.status).toBe('pending');
     });
 
@@ -1634,6 +1650,7 @@ describe('installer uploads on R2', () => {
       'Owlette-Installer-v3.0.0.exe',
       R2_BYTES.sha256,
       'application/octet-stream',
+      R2_BYTES.etag,
     );
     expect(mockDiscardInstallerUpload).toHaveBeenCalledWith('uploads/upload-1');
     expect(body.download_url).toBe(`${mockHost}/Owlette-Installer-v3.0.0.exe`);

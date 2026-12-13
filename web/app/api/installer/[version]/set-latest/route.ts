@@ -27,6 +27,7 @@ import {
   type InstallerVersionRecord,
 } from '@/lib/installerVersionResponse.server';
 import { syncInstallerRelease } from '@/lib/tridantRelease.server';
+import { installerProof, proofFailure } from '@/lib/installerProof.server';
 import {
   applyAuthDeprecations,
   readAndParseJsonBody,
@@ -72,6 +73,9 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
           .doc(version);
         const latestRef = db.collection('installer_metadata').doc('latest');
 
+        // Keep network I/O out of transaction retries. Match the transaction's
+        // current record, including every platform and the legacy Windows alias.
+        const matches = await installerProof(version).catch(() => null);
         const result = await db.runTransaction(async (tx) => {
           const versionSnap = await tx.get(versionRef);
           if (!versionSnap.exists) {
@@ -81,6 +85,8 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
           if (typeof data.deletedAt === 'number') {
             return { kind: 'deleted' as const };
           }
+
+          if (!matches?.(data)) return { kind: 'unverified' as const };
 
           const now = Date.now();
           const latestData = installerVersionResponse(version, {
@@ -93,6 +99,10 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
           tx.set(latestRef, latestData);
           return { kind: 'set' as const, latestData };
         });
+
+        if (result.kind === 'unverified') {
+          return proofFailure(`/api/installer/${version}/set-latest`, !matches);
+        }
 
         if (result.kind === 'not_found') {
           return problem({

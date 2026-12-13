@@ -11,6 +11,8 @@ const allowedDevOrigins = (process.env.NEXT_ALLOWED_DEV_ORIGINS ?? '')
 
 const nextConfig: NextConfig = {
   reactStrictMode: false,
+  // Sigstore loads the bundled trust root relative to its installed package.
+  serverExternalPackages: ['sigstore'],
   // `ai` 7.x and the @ai-sdk/* providers are ESM-only (no CommonJS entry).
   // This is also what makes them testable: next/jest builds its own
   // transformIgnorePatterns and, in its words, "custom config can append to

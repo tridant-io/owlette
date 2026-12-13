@@ -31,6 +31,8 @@ the `actions` cell holds `set as latest` and a delete icon, and only on rows tha
 
 ## uploading a version
 
+choose the exact files from the signed GitHub release. owlette checks the published build signature, version and sha-256 digest before publishing an installer. setting a version as latest rechecks all its platform files.
+
 1. click **upload new version**.
 2. drop one file on the dialog, or **choose file**. it takes `.exe`, `.pkg` or `.deb`; the platform comes from the extension and shows as a badge, and the first `X.Y.Z` in the file name fills **version number**:
    - Windows (`windows_x64`): `Owlette-Installer-v4.1.6.exe`
@@ -62,6 +64,8 @@ finalize can refuse:
 
 | code | status | when |
 |---|---|---|
+| `provenance_unavailable` | 412 | check the release tag and signed build record, then retry |
+| `provenance_mismatch` | 412 | use the exact installer from the corresponding GitHub release |
 | `checksum_mismatch` | 412 | the checksum sent does not match the stored file. upload it again |
 | `upload_expired` | 410 | the 15-minute window passed on a Firebase Storage upload. request a new URL. an upload to the download host can still be finalized |
 | `binary_missing` | 404 | nothing was uploaded to the signed URL |
