@@ -135,6 +135,40 @@ test.describe('signed out', () => {
     await expect(card.getByRole('button', { name: 'collapse displays' })).toBeVisible();
   });
 
+  test('graph details follow the last toggle and controls share a row down to phone width', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await openDemo(page);
+    const render = page.getByTestId('machine-row').filter({ hasText: 'render-server-01' });
+    await render.getByRole('button', { name: /open gpu history/ }).click();
+    const metrics = page.getByRole('group', { name: 'metrics', exact: true });
+    const ranges = page.getByRole('group', { name: 'time range' });
+    const gpu = metrics.getByRole('button', { name: /GPU 2 · NVIDIA/ });
+    await expect(gpu).toHaveAttribute('aria-pressed', 'true');
+    const second = 'GPU 2 · NVIDIA RTX PRO 6000 (Blackwell) · 48 GB VRAM';
+    await expect(page.getByTitle(second, { exact: true })).toBeVisible();
+    await metrics.getByRole('button', { name: 'CPU', exact: true }).click();
+    await expect(page.getByTitle(/Threadripper.*32 cores · 64 threads/)).toBeVisible();
+    await page.getByRole('button', { name: '+2 more', exact: true }).click();
+    const list = page.getByRole('dialog', { name: 'selected metrics' });
+    await expect(list.getByText(second)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(list).toBeHidden();
+    await metrics.getByRole('button', { name: 'CPU', exact: true }).click();
+    await expect(page.getByTitle(second, { exact: true })).toBeVisible();
+
+    for (const width of [1440, 1120, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect.poll(async () => {
+        const strip = await metrics.boundingBox();
+        const time = await ranges.boundingBox();
+        return !!strip && !!time && strip.height <= 36 && Math.abs(strip.y - time.y) <= 2 && time.x + time.width <= width;
+      }).toBe(true);
+      await expect(gpu).toBeInViewport({ ratio: 0.99 });
+    }
+    await expect(page.getByRole('button', { name: 'more metrics', exact: true })).toBeVisible();
+    await expect(ranges.getByRole('button')).toHaveCount(1);
+  });
+
   test('the add machine dialog shows a sample code, looks no phrase up and sends nothing', async ({ page }) => {
     const hits = watchBackend(page);
     await openDemo(page);

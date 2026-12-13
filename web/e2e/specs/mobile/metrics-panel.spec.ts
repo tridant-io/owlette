@@ -78,17 +78,17 @@ test.describe('mobile metrics panel — admin on site-A', () => {
     await getAdminDb().collection('sites').doc(SITE_ID).collection('machines').doc(MACHINE_ID).delete();
   });
 
-  test('every time range is on screen and selectable, and the close button stays reachable', async ({ page }) => {
+  test('all six ranges fit the menu and the close button stays reachable', async ({ page }) => {
     await openPanel(page);
 
-    const ranges = page.getByRole('group', { name: 'time range' });
+    const picker = page.getByRole('group', { name: 'time range' }).getByRole('button');
+    await expectFullyWithinViewport(page, picker, 'time range picker');
+    await picker.click();
     for (const label of ['hour', 'day', 'week', 'month', 'year', 'all']) {
-      await expectFullyWithinViewport(page, ranges.getByRole('button', { name: label, exact: true }), `"${label}" range`);
+      await expectFullyWithinViewport(page, page.getByRole('menuitemradio', { name: label, exact: true }), `"${label}" range`);
     }
-
-    const all = ranges.getByRole('button', { name: 'all', exact: true });
-    await all.click();
-    await expect(all).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('menuitemradio', { name: 'all', exact: true }).click();
+    await expect(picker).toHaveAccessibleName('time range, all');
 
     const close = page.getByTestId('metrics-detail-close-button');
     await expect(close).toHaveAccessibleName('close');

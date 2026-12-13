@@ -538,6 +538,7 @@ function buildMachine(def: MachineDef): Machine {
   const memory: MemoryMetric = {
     percent: def.memBase + Math.floor(Math.random() * 5),
     usedGb: +(def.memTotal * (def.memBase / 100)).toFixed(1),
+    totalGb: def.memTotal,
   };
 
   const primary: PrimaryDevices = {

@@ -1053,7 +1053,7 @@ export default function DashboardPage() {
                   siteId={currentSiteId}
                   initialMetric={heldDetailPanel.metric}
                   onClose={handleCloseDetailPanel}
-                  gpus={machines.find((m) => m.machineId === heldDetailPanel.machineId)?.devices?.gpus}
+                  machine={machines.find((m) => m.machineId === heldDetailPanel.machineId)}
                   machines={switcherMachines}
                   onSwitchMachine={handleSwitchMachine}
                 />

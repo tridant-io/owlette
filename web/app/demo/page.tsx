@@ -168,7 +168,7 @@ export default function DemoPage() {
                   siteId={DEMO_SITE_ID}
                   initialMetric={heldDetailPanel.metric}
                   onClose={() => setDetailPanel(null)}
-                  gpus={machines.find((m) => m.machineId === heldDetailPanel.machineId)?.devices?.gpus}
+                  machine={machines.find((m) => m.machineId === heldDetailPanel.machineId)}
                   machines={machines}
                   onSwitchMachine={handleSwitchMachine}
                 />
