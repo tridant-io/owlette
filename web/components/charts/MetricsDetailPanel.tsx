@@ -1080,7 +1080,11 @@ export function MetricsDetailPanel({
   // Stats-grid cards. `format: 'throughput'` renders byte rates; `valueKey` overrides the
   // avg/max/min source, so disk-IO cards hover the visible `_pct` line but report bytes.
   const statsKeys = useMemo(() => {
-    const keys: { key: string; label: string; color: string; isNetwork: boolean; unit?: string; format?: 'throughput'; valueKey?: string; showThermometer?: boolean; direction?: 'tx' | 'rx' }[] = [];
+    const keys: {
+      key: string; label: string; color: string; isNetwork: boolean;
+      unit?: string; format?: 'throughput'; valueKey?: string;
+      showThermometer?: boolean; direction?: 'tx' | 'rx'; gpu?: GraphToggle;
+    }[] = [];
 
     // Order mirrors the toggle-button row: metrics → drives → GPUs → NICs.
 
@@ -1144,9 +1148,10 @@ export function MetricsDetailPanel({
     for (const gpuName of selectedGpus) {
       const gpuIdx = gpuNames.indexOf(gpuName);
       const colors = getGpuColors(gpuIdx >= 0 ? gpuIdx : 0);
-      const label = gpuDisplayLabel(gpuName);
-      keys.push({ key: `${gpuName}_usage`, label, color: colors.usage, isNetwork: false, unit: '%' });
-      keys.push({ key: `${gpuName}_temp`, label, color: colors.temp, isNetwork: false, unit: '°C', showThermometer: true });
+      const gpu = toggles.find(toggle => toggle.id === GPU_PREFIX + gpuName);
+      const label = gpu?.label ?? gpuDisplayLabel(gpuName);
+      keys.push({ key: `${gpuName}_usage`, label, gpu, color: colors.usage, isNetwork: false, unit: '%' });
+      keys.push({ key: `${gpuName}_temp`, label, gpu, color: colors.temp, isNetwork: false, unit: '°C', showThermometer: true });
     }
 
     // NIC cards: TX + RX per NIC, direction shown as an arrow icon rather than a
@@ -1179,7 +1184,7 @@ export function MetricsDetailPanel({
     }
 
     return keys;
-  }, [availableMetrics, effectiveMetrics, selectedNics, nicNames, networkMode, selectedDisks, diskNames, driveOrder, selectedGpus, gpuNames, effectiveDiskIO, diskIOMode, gpuDisplayLabel]);
+  }, [availableMetrics, effectiveMetrics, selectedNics, nicNames, networkMode, selectedDisks, diskNames, driveOrder, selectedGpus, gpuNames, effectiveDiskIO, diskIOMode, gpuDisplayLabel, toggles]);
 
   // Cards that render; a card with no samples in range is skipped.
   const visibleCardKeys = useMemo(
@@ -1191,6 +1196,18 @@ export function MetricsDetailPanel({
       ),
     [statsKeys, chartData],
   );
+  const cardCount = visibleCardKeys.size;
+  const tiled = cardCount > 2;
+  // Split the row after subtracting its 0.625rem gaps. Avoid a lone fourth card,
+  // and keep five or six cards in two balanced rows on wide screens.
+  const cardLayout = tiled
+    ? cn(
+        'min-w-0 basis-full gap-1.5 py-2 pr-2 @max-[20rem]:flex-col',
+        '@min-[41rem]:basis-[calc((100%-0.625rem)/2)]',
+        cardCount !== 4 && '@min-[62rem]:basis-[calc((100%-1.25rem)/3)]',
+        (cardCount === 4 || cardCount > 6) && '@min-[82rem]:basis-[calc((100%-1.875rem)/4)]',
+      )
+    : 'gap-3.5 py-[9px] pr-3.5 @max-[590px]:w-full @max-[590px]:justify-between @max-[590px]:gap-1.5 @max-[590px]:py-2 @max-[590px]:pr-2';
 
   // A pin applies only while its card renders. While the metric is toggled off, a
   // disk/NIC mode flip has swapped its line, or the range holds no samples, the pin sits
@@ -1285,15 +1302,15 @@ export function MetricsDetailPanel({
             <ChartLoadingIndicator />
           </div>
         ) : (
-        <div className="animate-in fade-in duration-100">
+        <div className="isolate animate-in fade-in duration-100">
         <div className="mb-3 flex min-w-0 items-center gap-2 @min-[940px]:gap-3">
           <MetricToggles toggles={toggles} selected={selected} onChange={toggleMetric} />
           <TimeRangeSelector value={timeRange} onChange={setTimeRange} />
         </div>
 
-        {/* Chart Area — leaving it drops the cursor's label focus. */}
+        {/* A tall tooltip can extend over the positioned cards below the plot. */}
         <div
-          className="h-[280px] w-full rounded-lg border border-border/40 bg-card p-2"
+          className="relative z-10 h-[280px] w-full rounded-lg border border-border/40 bg-card p-2"
           onMouseLeave={() => setCursorDevice(null)}
         >
           {error ? (
@@ -1427,13 +1444,13 @@ export function MetricsDetailPanel({
           )}
         </div>
 
-        {/* Center each row of summary cards across the entire chart. */}
+        {/* Equal columns with a centered last row. Keep a single pair compact. */}
         {chartData.length > 0 && hasSelection && (
           <div
             className="mt-3 flex flex-wrap justify-center gap-2.5"
             onMouseLeave={() => setHoveredKey(null)}
           >
-            {statsKeys.map(({ key, valueKey, label, color, isNetwork, unit: explicitUnit, format, showThermometer, direction }) => {
+            {statsKeys.map(({ key, valueKey, label, color, isNetwork, unit: explicitUnit, format, showThermometer, direction, gpu }) => {
               const sourceKey = valueKey ?? key;
               const values = chartData
                 .map((d) => d[sourceKey] as number | undefined)
@@ -1456,13 +1473,17 @@ export function MetricsDetailPanel({
 
               const unit = explicitUnit ?? (isNetwork ? '%' : (metricConfig[key as MetricType]?.unit ?? '%'));
 
-              // Byte-rate series have no percent/°C unit — formatDiskIO for all three stats.
-              const isThroughput = format === 'throughput';
-              const fmtAvg = isThroughput ? formatDiskIO(avg) : `${avg.toFixed(1)}${unit}`;
-              const fmtMax = isThroughput ? formatDiskIO(max) : `${max.toFixed(1)}${unit}`;
-              const fmtMin = isThroughput ? formatDiskIO(min) : `${min.toFixed(1)}${unit}`;
+              const formatValue = (value: number) => {
+                if (format !== 'throughput') return `${value.toFixed(1)}${unit}`;
+                const rate = formatDiskIO(value);
+                if (!tiled) return rate;
+                const [amount, suffix] = rate.split(' ');
+                return <>{amount} <span className="text-[10px] font-medium text-muted-foreground">{suffix}</span></>;
+              };
 
               const isPinned = activePinnedKey === key;
+              const networkRate = isNetwork ? formatThroughput(avgThroughput) : null;
+              const sublabel = networkRate ? `avg ${networkRate}` : gpu?.compact;
               return (
                 <div
                   key={key}
@@ -1471,8 +1492,8 @@ export function MetricsDetailPanel({
                   aria-pressed={isPinned}
                   title={isPinned ? 'click to unpin' : 'click to pin'}
                   className={cn(
-                    'relative flex max-w-full items-center gap-3.5 rounded-lg border border-border/60 bg-card py-[9px] pl-4 pr-3.5 transition cursor-pointer',
-                    '@max-[590px]:w-full @max-[590px]:justify-between @max-[590px]:gap-1.5 @max-[590px]:py-2 @max-[590px]:pr-2',
+                    'relative flex max-w-full items-center rounded-lg border border-border/60 bg-card pl-4 transition cursor-pointer',
+                    cardLayout,
                     isPinned ? 'bg-accent ring-1 ring-primary/40' : 'hover:bg-accent/40',
                     activePinnedKey !== null && !isPinned && 'opacity-50 hover:opacity-100 focus-visible:opacity-100',
                   )}
@@ -1500,31 +1521,42 @@ export function MetricsDetailPanel({
                       for NIC TX/RX. Both disambiguate siblings that share the
                       same base label (CPU usage vs CPU temp, Ethernet TX vs
                       Ethernet RX). */}
-                  <div className="inline-flex min-h-[26px] min-w-0 items-center gap-1 border-r border-border pr-3.5 text-xs font-medium text-foreground @max-[590px]:pr-2">
-                    <span className="wrap-anywhere">{label}</span>
-                    {showThermometer && <Thermometer className="h-3 w-3 shrink-0" />}
-                    {direction === 'tx' && <ArrowUp className="h-3 w-3 shrink-0" />}
-                    {direction === 'rx' && <ArrowDown className="h-3 w-3 shrink-0" />}
+                  <div className={cn(
+                    'min-w-0 border-r border-border text-xs font-medium text-foreground',
+                    tiled ? 'flex h-8 flex-1 flex-col justify-center pr-1.5 @max-[20rem]:w-full @max-[20rem]:flex-row @max-[20rem]:items-center @max-[20rem]:justify-start @max-[20rem]:gap-2 @max-[20rem]:border-0'
+                      : 'flex min-h-[26px] items-center pr-3.5 @max-[590px]:pr-2',
+                  )} title={tiled ? label : undefined}>
+                    <div className="flex min-w-0 items-center gap-1">
+                      <span className={tiled ? 'truncate' : 'wrap-anywhere'}>{tiled && gpu?.number ? gpu.number : label}</span>
+                      {showThermometer && <Thermometer className="h-3 w-3 shrink-0" />}
+                      {direction === 'tx' && <ArrowUp className="h-3 w-3 shrink-0" />}
+                      {direction === 'rx' && <ArrowDown className="h-3 w-3 shrink-0" />}
+                    </div>
+                    {tiled && sublabel && <span className="truncate text-[11px] font-normal text-muted-foreground">{sublabel}</span>}
                   </div>
-                  <div className="flex gap-3.5 text-center text-xs leading-tight tabular-nums @max-[360px]:gap-2">
+                  <div className={cn(
+                    'text-center text-xs leading-tight tabular-nums',
+                    tiled ? 'grid w-[62%] min-w-[12.75rem] shrink-0 grid-cols-3 whitespace-nowrap @max-[20rem]:w-full'
+                      : 'flex gap-3.5 @max-[360px]:gap-2',
+                  )}>
                     <div>
                       <div className="mb-0.5 text-[11px] text-muted-foreground">min</div>
-                      <div className="font-semibold text-foreground">{fmtMin}</div>
+                      <div className="font-semibold text-foreground">{formatValue(min)}</div>
                     </div>
                     <div>
                       <div className="mb-0.5 text-[11px] text-muted-foreground">avg</div>
                       <div className="font-semibold text-foreground">
-                        {fmtAvg}
-                        {isNetwork && (
+                        {formatValue(avg)}
+                        {networkRate && !tiled && (
                           <span className="ml-0.5 inline-block whitespace-nowrap font-normal text-muted-foreground @max-[360px]:ml-0 @max-[360px]:block">
-                            ({formatThroughput(avgThroughput)})
+                            ({networkRate})
                           </span>
                         )}
                       </div>
                     </div>
                     <div>
                       <div className="mb-0.5 text-[11px] text-muted-foreground">max</div>
-                      <div className="font-semibold text-foreground">{fmtMax}</div>
+                      <div className="font-semibold text-foreground">{formatValue(max)}</div>
                     </div>
                   </div>
                 </div>
