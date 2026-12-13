@@ -169,6 +169,45 @@ test.describe('signed out', () => {
     await expect(ranges.getByRole('button')).toHaveCount(1);
   });
 
+  test('graph summaries line up and a tall tooltip paints over them', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await openDemo(page);
+    const render = page.getByTestId('machine-row').filter({ hasText: 'render-server-01' });
+    await render.getByRole('button', { name: /open gpu history/ }).click();
+    await page.getByRole('button', { name: 'show all metrics' }).click();
+    const cards = page.getByTitle('click to pin', { exact: true });
+    await expect(cards.nth(11)).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+
+    for (const [width, columns] of [[390, 1], [840, 2], [1120, 3], [1440, 4]]) {
+      await page.setViewportSize({ width, height: 1000 });
+      await expect.poll(() => cards.evaluateAll(nodes => {
+        const boxes = nodes.map(node => node.getBoundingClientRect());
+        const first = boxes[0];
+        return {
+          columns: boxes.filter(box => box.top === first.top).length,
+          uniform: boxes.every(box => Math.abs(box.width - first.width) < 1 && box.height === first.height),
+        };
+      })).toEqual({ columns, uniform: true });
+    }
+
+    await page.locator('.recharts-wrapper').first().hover({ position: { x: 120, y: 90 } });
+    const tooltip = page.locator('.recharts-tooltip-wrapper:visible').first();
+    await expect(tooltip).toBeVisible();
+    const center = await cards.first().evaluate(card => {
+      const rect = card.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    });
+    // Recharts lets pointer events through. Enable hit testing just for this paint-order check.
+    await expect.poll(() => tooltip.evaluate((element, point) => {
+      const previous = element.style.pointerEvents;
+      element.style.pointerEvents = 'auto';
+      const onTop = element.contains(document.elementFromPoint(point.x, point.y));
+      element.style.pointerEvents = previous;
+      return onTop;
+    }, center)).toBe(true);
+  });
+
   test('the add machine dialog shows a sample code, looks no phrase up and sends nothing', async ({ page }) => {
     const hits = watchBackend(page);
     await openDemo(page);
