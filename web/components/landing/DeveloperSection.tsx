@@ -56,12 +56,11 @@ export function DeveloperSection() {
       <div className="max-w-5xl mx-auto">
         <div className="text-center mb-12 sm:mb-16">
           <h2 className="section-headline text-foreground mb-4 leading-tight">
-            every dashboard action, scriptable.
+            script your fleet with the API and CLI.
           </h2>
           <p className="section-subheadline text-balance max-w-3xl mx-auto">
-            restart a process, push a deploy, or check machine health from
-            wherever your automation already runs — install the CLI on a
-            runner, or just curl it.
+            check machine health, deploy a build or restart an app from your existing scripts.
+            with hoot MCP, you can also choose which machines and actions your AI assistant can access.
           </p>
         </div>
 
@@ -133,6 +132,13 @@ export function DeveloperSection() {
             className="inline-flex items-center gap-1.5 text-base text-muted-foreground hover:text-foreground transition-colors group"
           >
             install the cli
+            <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+          </Link>
+          <Link
+            href="/docs/agent/hoot-mcp"
+            className="inline-flex items-center gap-1.5 text-base text-muted-foreground hover:text-foreground transition-colors group"
+          >
+            set up hoot MCP
             <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
           </Link>
         </div>

@@ -8,47 +8,46 @@ import { ThemedImage } from '@/components/ThemedImage';
 
 // React.ElementType rather than lucide's LucideIcon: the hoot card uses the
 // custom HootIcon (a plain SVG component, not a lucide forwardRef export).
-// each preview's light path is the dark capture until a light one is taken.
 const capabilities: { label: string; detail: string; expanded: string; preview: { dark: string; light: string }; icon: React.ElementType }[] = [
   {
     label: 'monitor',
-    detail: 'real-time metrics and email/webhook notifications',
-    expanded: 'live cpu, memory, gpu, and disk usage for every machine. inline sparkline charts track trends over time. know instantly when something drifts.',
+    detail: 'spot a hot GPU or a full drive before it interrupts the show.',
+    expanded: 'compare live CPU, memory, GPU, and disk usage across machines. pick which GPU and drive to watch on each machine. check trends over time and get alerts by email or webhook.',
     preview: { dark: '/landing-screens/monitor.png', light: '/landing-screens/monitor-light.png' },
     icon: Activity,
   },
   {
     label: 'control',
-    detail: 'start, stop, or restart any process — with a full API',
-    expanded: 'full remote process control across your entire fleet. configure startup sequences, manage dependencies, and auto-restart crashed processes before anyone notices.',
+    detail: 'launch apps on schedule and restart them after a crash, even offline.',
+    expanded: 'start, stop or restart an app from the dashboard. set opening hours on each machine’s local clock. the agent keeps your apps running if the venue loses internet.',
     preview: { dark: '/landing-screens/control.png', light: '/landing-screens/control-light.png' },
     icon: Power,
   },
   {
     label: 'deploy',
-    detail: 'push software updates to all machines at once',
-    expanded: 'deploy software, configurations, and content to any machine, anywhere. fleet-wide rollouts or targeted single-machine updates — your call.',
+    detail: 'send a new build to every machine and roll back with roost.',
+    expanded: 'deploy software to one machine or the whole site. roost syncs only the parts of a project that changed. each machine switches to the complete version in one step, and you can restore a previous version.',
     preview: { dark: '/landing-screens/preview-deploy.png', light: '/landing-screens/preview-deploy-light.png' },
     icon: Rocket,
   },
   {
     label: 'diagnose',
-    detail: 'ask hoot why a process crashed, what driver is installed, or which machine just dropped offline.',
-    expanded: 'hoot turns plain-english questions into real diagnostic actions across your fleet. bring your own openai or anthropic key.',
+    detail: 'ask hoot what crashed overnight and check the logs behind its answer.',
+    expanded: 'ask which machines went offline or compare drivers across a site. hoot can read logs and propose a restart for you to approve. bring your own AI provider key.',
     preview: { dark: '/landing-screens/preview-diagnose.png', light: '/landing-screens/preview-diagnose-light.png' },
     icon: HootIcon,
   },
   {
     label: 'display',
-    detail: 'displays that stay put — drift-detected and auto-restored after restarts, driver updates, or accidental changes.',
+    detail: 'restore a Windows display layout after a reboot or driver update.',
     expanded: 'owlette captures the windows display topology you want and watches for drift. when a restart, a driver update, or an accidental change moves a monitor, owlette restores the known-good layout automatically. mosaic-aware.',
     preview: { dark: '/landing-screens/preview-displays.png', light: '/landing-screens/preview-displays-light.png' },
     icon: Monitor,
   },
   {
     label: 'automate',
-    detail: 'talons fire on a schedule, a threshold, or an event — and can look at the screen before acting.',
-    expanded: 'every talon is a trigger, an optional condition, and outputs. fire on a schedule, a metric threshold, or an event like a crash. gate it on an ai visual check of a fresh screenshot. then email, post a webhook, restart the process, or hand hoot a directive.',
+    detail: 'have talons check what’s on screen before the doors open.',
+    expanded: 'a running app can still show a blank screen. schedule a visual check of a fresh screenshot, then email the team or restart the app if the check fails.',
     preview: { dark: '/landing-screens/preview-automate.png', light: '/landing-screens/preview-automate-light.png' },
     icon: Zap,
   },
@@ -236,6 +235,9 @@ export function UseCaseSection() {
     <section ref={sectionRef} id="capabilities" className="pt-24 sm:pt-32 pb-20 sm:pb-32 px-4 sm:px-6 relative -scroll-mt-16 sm:-scroll-mt-24">
       <div className="max-w-5xl mx-auto relative">
 
+        <h2 className="section-headline mb-8 text-center text-balance leading-tight text-foreground sm:mb-12">
+          one dashboard for every machine.
+        </h2>
         {/* Mobile: single-column accordion — each card owns its expanded content */}
         <div className="flex flex-col gap-2 lg:hidden">
           {capabilities.map((cap, i) => (

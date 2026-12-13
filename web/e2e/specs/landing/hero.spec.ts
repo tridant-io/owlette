@@ -39,6 +39,7 @@ test.describe('landing — hero', () => {
 
     // Static copy, so a plain text match is deterministic.
     await expect(hero.getByText(HERO_SUBHEADLINE)).toBeVisible();
+    await expect(hero.getByRole('link', { name: 'swoop remote desktop' })).toHaveAttribute('href', '#swoop');
 
     // The animated eye carries `animate-eye-ignite`.
     await expect(hero.locator('svg.animate-eye-ignite')).toBeVisible();

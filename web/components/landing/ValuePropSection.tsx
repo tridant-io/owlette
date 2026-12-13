@@ -156,7 +156,7 @@ export function ValuePropSection() {
           />
         </Link>
       </div>
-      <div className="text-center mt-12 mb-16 sm:mb-20">
+      <div className="text-center mt-10 sm:mt-12">
         <Link
           href="/demo"
           target="_blank"
@@ -165,18 +165,6 @@ export function ValuePropSection() {
           explore the live demo
           <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
         </Link>
-      </div>
-
-      {/* Text below */}
-      <div className="max-w-2xl mx-auto text-center">
-        <h2 className="section-headline text-foreground mb-4 leading-tight">
-          one dashboard for every screen, every machine, everywhere.
-        </h2>
-        <p className="section-subheadline text-balance">
-          owlette lets you monitor, control, and update all of your computers
-          remotely &mdash; so you always know they&apos;re running, even when
-          you&apos;re not there.
-        </p>
       </div>
     </section>
   );

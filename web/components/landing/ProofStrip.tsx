@@ -10,17 +10,17 @@ const proofs: Proof[] = [
   {
     icon: Activity,
     headline: '~10s auto-recovery',
-    body: 'crashed processes detected and restarted in under ten seconds.',
+    body: 'the agent detects a crash and restarts the app on the machine.',
   },
   {
     icon: WifiOff,
     headline: 'runs offline, syncs on reconnect',
-    body: 'agents monitor and recover locally without the cloud. resync resumes automatically when the connection returns.',
+    body: 'apps keep running on schedule while the venue is offline. the dashboard catches up when it reconnects.',
   },
   {
     icon: Lock,
-    headline: 'no inbound ports — outbound 443 only',
-    body: 'no vpn. no firewall holes. just https to firebase.',
+    headline: 'choose who can take control',
+    body: 'let the venue team watch a screen while your technicians handle the mouse and keyboard.',
   },
 ];
 

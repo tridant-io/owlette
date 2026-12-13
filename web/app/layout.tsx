@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import "./globals.css";
 import { LazyAuthProvider } from "@/components/LazyAuthProvider";
 import { ThemeProvider } from "@/components/ThemeProvider";
+import { SUMMARY } from "@/lib/product-facts";
 import { FALLBACK_THEME } from "@/lib/theme";
 import { Toaster } from "@/components/ui/sonner";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -42,7 +43,7 @@ export const metadata: Metadata = {
     // is what gives them "owlette - Getting Started" instead of a brandless tab.
     template: "owlette - %s",
   },
-  description: "owlette keeps your installations running 24/7 — remote monitoring, auto-recovery, and AI-powered fleet management for Windows, macOS and Linux machines.",
+  description: SUMMARY,
   icons: {
     icon: '/icon.svg',
     shortcut: '/icon.svg',
@@ -50,7 +51,7 @@ export const metadata: Metadata = {
   },
   openGraph: {
     title: "owlette — keep every machine running",
-    description: "owlette keeps your installations running 24/7 — remote monitoring, auto-recovery, and AI-powered fleet management for Windows, macOS and Linux machines.",
+    description: SUMMARY,
     url: siteUrl,
     siteName: "owlette",
     images: [
@@ -67,7 +68,7 @@ export const metadata: Metadata = {
   twitter: {
     card: 'summary_large_image',
     title: "owlette — keep every machine running",
-    description: "owlette keeps your installations running 24/7 — remote monitoring, auto-recovery, and AI-powered fleet management for Windows, macOS and Linux machines.",
+    description: SUMMARY,
     images: ['/og-image.png'],
   },
   metadataBase: new URL(siteUrl),

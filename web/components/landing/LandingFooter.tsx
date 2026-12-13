@@ -33,8 +33,8 @@ export function LandingFooter() {
           {/* Brand line — the anchor: larger, brighter wordmark */}
           <div className="flex flex-wrap items-center justify-center gap-x-3.5 gap-y-2 text-sm text-muted-foreground">
             <Link href="/" className="flex items-center gap-2 text-base font-semibold text-foreground hover:text-foreground/80 transition-colors">
-              <OwletteEyeIcon size={22} className="translate-y-[1px]" />
-              <span className="translate-y-[1px]">owlette</span>
+              <OwletteEyeIcon size={22} />
+              <span className="-translate-y-px">owlette</span>
             </Link>
             <Dot />
             <TridantSystem />
