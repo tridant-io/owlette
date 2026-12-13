@@ -1,0 +1,37 @@
+param([Parameter(Mandatory)][ValidateSet("dev","prod")][string]$Environment)
+$ErrorActionPreference = "Stop"
+$project = if ($Environment -eq "prod") { "owlette-prod-90a12" } else { "owlette-dev-3838a" }
+$bucket = "gs://$project-audit-archive"
+$account = "audit-archive@$project.iam.gserviceaccount.com"
+
+function Invoke-ArchiveCloud {
+    & gcloud.cmd @args --project=$project --quiet
+    if ($LASTEXITCODE -ne 0) { throw "Cloud setup failed for $project" }
+}
+
+$bucketNames = Invoke-ArchiveCloud storage buckets list --format="value(name)"
+if ($bucketNames -notcontains "$project-audit-archive") {
+    Invoke-ArchiveCloud storage buckets create $bucket --location=us-central1 --uniform-bucket-level-access --public-access-prevention --retention-period=2557d
+}
+# Seven calendar years including leap days. Never lock a retention policy from this script.
+$settings = Invoke-ArchiveCloud storage buckets describe $bucket --format=json | ConvertFrom-Json
+if ($settings.name -ne "$project-audit-archive" -or $settings.retention_policy.isLocked -or $settings.retention_policy.is_locked) {
+    throw "Unexpected bucket or locked retention"
+}
+Invoke-ArchiveCloud storage buckets update $bucket --uniform-bucket-level-access --public-access-prevention --retention-period=2557d --lifecycle-file="$PSScriptRoot/audit-archive-lifecycle.json"
+
+$accounts = Invoke-ArchiveCloud iam service-accounts list --format="value(email)"
+if ($accounts -notcontains $account) {
+    Invoke-ArchiveCloud iam service-accounts create audit-archive --display-name="Owlette audit archive writer"
+}
+# Read Firestore and prior completion manifests. No update, overwrite or delete grant.
+Invoke-ArchiveCloud projects add-iam-policy-binding $project --member="serviceAccount:$account" --role=roles/datastore.viewer --condition=None --format=none
+foreach ($role in @("roles/storage.objectCreator", "roles/storage.objectViewer")) {
+    Invoke-ArchiveCloud storage buckets add-iam-policy-binding $bucket --member="serviceAccount:$account" --role=$role --format=none
+}
+$metric = "owlette_audit_archive_complete"
+$metrics = Invoke-ArchiveCloud logging metrics list --format="value(name)"
+if ($metrics -notcontains $metric) {
+    Invoke-ArchiveCloud logging metrics create $metric --description="Daily audit archive manifests committed" --log-filter="resource.type=cloud_run_revision AND resource.labels.service_name=exportauditdaily AND jsonPayload.event=owlette_audit_archive_complete"
+}
+Invoke-ArchiveCloud storage buckets describe $bucket --format="yaml(name,location,retention_policy,lifecycle_config,public_access_prevention,uniform_bucket_level_access)"

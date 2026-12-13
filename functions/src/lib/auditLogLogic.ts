@@ -269,5 +269,5 @@ export function verifyChain(
   return { ok: true };
 }
 
-/** SOX + HIPAA both want ≥7 years; leap years don't matter at this coarseness. */
-export const AUDIT_RETENTION_DAYS = 7 * 365;
+/** Seven calendar years can include two leap days. */
+export const AUDIT_RETENTION_DAYS = 2557;
