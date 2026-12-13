@@ -10,7 +10,7 @@ const faqs: { q: string; a: ReactNode }[] = [
     a: (
       <>
         yes. every feature is {FREE_PERIOD}, no credit card required. after that, the free plan covers {FREE_SCOPE}.{' '}
-        <a href="#pricing" className="whitespace-nowrap text-accent-cyan underline-offset-4 hover:underline">
+        <a href="#pricing" className="whitespace-nowrap text-accent-cyan transition-colors hover:text-accent-cyan-hover">
           compare plans <span aria-hidden>→</span>
         </a>
       </>
