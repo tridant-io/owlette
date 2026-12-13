@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { InteractiveBackground } from './InteractiveBackground';
+import { ProductTour } from './ProductTour';
 import { EYE_HALO_DAY, EYE_HALO_GRADIENT, OwletteEye } from './OwletteEye';
 import type { HeroHeadline } from '@/lib/heroHeadlines';
 import { PRICE_LINE } from '@/lib/product-facts';
@@ -33,7 +34,7 @@ export function HeroSection({ headline }: HeroSectionProps) {
           />
           <OwletteEye
             size={220}
-            className="sm:w-[320px] sm:h-[320px] drop-shadow-2xl relative z-10"
+            className="sm:size-[clamp(220px,36dvh,320px)] drop-shadow-2xl relative z-10"
             animated
           />
         </div>
@@ -48,19 +49,23 @@ export function HeroSection({ headline }: HeroSectionProps) {
         </h1>
 
         {/* Subheadline */}
-        <p className="hero-subheadline max-w-5xl mx-auto mb-8 sm:mb-10 hero-enter-delay-1">
+        <p className="hero-subheadline max-w-2xl mx-auto mb-8 sm:mb-10 hero-enter-delay-1 text-balance">
           {/* Non-breaking space: "24/7" must never wrap onto its own line. */}
-          owlette keeps your installations running&nbsp;24/7
+          owlette keeps your installations running&nbsp;24/7 with automatic crash recovery and{' '}
+          <a href="#swoop" className="whitespace-nowrap text-foreground underline decoration-accent-cyan/50 underline-offset-4 transition-colors hover:text-accent-cyan">
+            swoop remote desktop
+          </a>
         </p>
 
         {/* CTA */}
-        <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 justify-center hero-enter-delay-2">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 sm:gap-4 justify-center hero-enter-delay-2">
           <Button asChild size="lg" className="text-background font-semibold px-8 h-12 text-base">
             <Link href="/register">get started</Link>
           </Button>
           <Button asChild variant="outline" size="lg" className="border-border/50 h-12 text-base text-muted-foreground">
             <Link href="/demo" target="_blank">see the live demo</Link>
           </Button>
+          <ProductTour />
         </div>
 
         {/* Platform pill row */}
@@ -75,7 +80,7 @@ export function HeroSection({ headline }: HeroSectionProps) {
             FSL-1.1 source on github
           </a>
         </p>
-        <div aria-hidden className="hidden sm:block flex-[1_1_36vh]" />
+        <div aria-hidden className="hidden sm:block min-h-32 flex-[1_1_36vh]" />
       </div>
 
     </section>

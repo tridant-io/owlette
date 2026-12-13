@@ -14,7 +14,7 @@ test.describe('developer section (landing)', () => {
     await expect(section).toBeVisible();
     await expect(section).toBeInViewport();
     await expect(
-      section.getByRole('heading', { name: /every dashboard action, scriptable/i })
+      section.getByRole('heading', { name: /script your fleet with the API and CLI/i })
     ).toBeVisible();
   });
 
@@ -46,7 +46,7 @@ test.describe('developer section (landing)', () => {
     await expect(codeBlock).not.toContainText('@owlette/');
   });
 
-  test('bottom CTAs link to the API reference and CLI repo', async ({ page }) => {
+  test('bottom CTAs link to the API reference, CLI repo and hoot MCP', async ({ page }) => {
     await page.goto('/#developers');
 
     const section = page.locator('section#developers');
@@ -54,6 +54,8 @@ test.describe('developer section (landing)', () => {
     await expect(
       section.getByRole('link', { name: /read the api reference/i })
     ).toHaveAttribute('href', '/docs/api');
+
+    await expect(section.getByRole('link', { name: 'set up hoot MCP' })).toHaveAttribute('href', '/docs/agent/hoot-mcp');
 
     const cliLink = section.getByRole('link', { name: /install the cli/i });
     await expect(cliLink).toHaveAttribute('href', CLI_DIR_URL);

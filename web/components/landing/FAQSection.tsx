@@ -39,7 +39,7 @@ const faqs: { q: string; a: React.ReactNode }[] = [
   },
   {
     q: "do i need to open firewall ports or set up a vpn?",
-    a: "no inbound ports, no vpn. agents connect outbound over https (port 443) to google's firebase infrastructure. if your network allows general internet access, it just works. locked-down environments may need to whitelist *.googleapis.com and *.firebaseio.com.",
+    a: "for monitoring and app recovery, the agent connects out over HTTPS. you don’t need a VPN or port forwarding. swoop streams a live desktop, so a restricted network may also need to allow media traffic or a relay.",
   },
   {
     q: "what's hoot?",

@@ -7,6 +7,7 @@ import {
   PricingSection,
   LandingFooter,
 } from '@/components/landing';
+import { SwoopSection } from '@/components/landing/SwoopSection';
 import { PRODUCT_JSONLD } from '@/lib/product-facts';
 import { landingDownloadPlatforms } from '@/lib/latestInstaller.server';
 import { pickHeroHeadline } from '@/lib/heroHeadlines';
@@ -54,6 +55,7 @@ export default async function LandingPage() {
       <main>
         <HeroSection headline={heroHeadline} />
         <ValuePropSection />
+        <SwoopSection />
         <UseCaseSection />
         <DisplaySection />
         <DeveloperSection />
