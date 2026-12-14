@@ -110,7 +110,7 @@ export const onRoostWritten = onDocumentWritten(
     const existing = await rolloutRef.get();
     if (existing.exists) {
       console.log(
-        `[fanout] rollout already initialised for ${siteId}/${roostId}/${versionId}; skipping.`,
+        `[fanout] rollout already initialized for ${siteId}/${roostId}/${versionId}; skipping.`,
       );
       return;
     }

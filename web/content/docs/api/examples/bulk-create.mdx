@@ -314,6 +314,6 @@ because the roost ID is `rst_<sha256(siteId|roostName)>`, a re-run after fixing 
 - `400 validation_failed` or a route-specific validation code - logged to `failed[]` with field errors when present so the operator knows which column broke (for example, `{"errors":{"body.targets":["must be string[]"]}}`). halts nothing.
 - `403 scope_insufficient` - logged to `failed[]`. doesn't halt the run because different rows may reference different sites; a key missing scope on one site can still succeed on another.
 - `404 not_found` - logged to `failed[]`. same reasoning as above.
-- `429 rate_limited` - honours `Retry-After` and retries. when `RateLimit-*` response headers are present, use them for pacing instead of a hard-coded request budget.
+- `429 rate_limited` - honors `Retry-After` and retries. when `RateLimit-*` response headers are present, use them for pacing instead of a hard-coded request budget.
 - `5xx` - retries up to 4 times with jittered exponential backoff.
 - malformed CSV rows - recorded in `malformed[]` and counted toward the non-zero exit code, but don't halt processing of later rows.

@@ -16,7 +16,7 @@ type ApproveState = 'ask' | 'approving' | 'done' | 'cancelled' | 'gone' | 'used'
 
 const OUTCOME_COPY: Partial<Record<ApproveState, string>> = {
   done: 'done, go back to owlette swoop',
-  cancelled: 'cancelled. owlette swoop was not signed in. you can close this tab.',
+  cancelled: 'canceled. owlette swoop was not signed in. you can close this tab.',
   gone: 'that sign-in request has expired. start again from owlette swoop.',
   used: 'that sign-in request was already answered. start again from owlette swoop if it is still asking.',
 };

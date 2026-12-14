@@ -70,18 +70,18 @@ function CliAuthorizeInner() {
       const data = await res.json();
       if (res.ok && data.success) {
         setDone(true);
-        toast.success('cli authorised — return to your terminal');
+        toast.success('cli authorized — return to your terminal');
       } else {
-        toast.error(data.detail || data.error || 'authorisation failed');
+        toast.error(data.detail || data.error || 'authorization failed');
       }
     } catch {
-      toast.error('authorisation failed');
+      toast.error('authorization failed');
     }
     setSubmitting(false);
   }
 
   if (authLoading || !user) {
-    return <AuthShell brandTitle="authorise cli" brandTitleAs="h1" loading />;
+    return <AuthShell brandTitle="authorize cli" brandTitleAs="h1" loading />;
   }
 
   return (
@@ -89,7 +89,7 @@ function CliAuthorizeInner() {
        used to render was its only way out, so the footer band carries a link to
        the api keys page in its place. */
     <AuthShell
-      brandTitle="authorise cli"
+      brandTitle="authorize cli"
       brandTitleAs="h1"
       brandDescription="issue a scoped api key to the cli that requested this pairing phrase"
       footer={
@@ -107,7 +107,7 @@ function CliAuthorizeInner() {
       {done ? (
         <div className="space-y-3 rounded-lg border border-success-border bg-success-surface p-6 text-center">
           <CheckCircle2 className="mx-auto h-8 w-8 text-success" />
-          <p className="text-sm text-foreground">cli authorised</p>
+          <p className="text-sm text-foreground">cli authorized</p>
           <p className="text-xs text-muted-foreground">
             return to your terminal — the cli is polling and will pick up the key
             within a few seconds.
@@ -179,7 +179,7 @@ function CliAuthorizeInner() {
               </SelectContent>
             </Select>
             <p className="text-xs text-muted-foreground">
-              use the settings → api keys page for fine-grained scope customisation.
+              use the settings → api keys page for fine-grained scope customization.
             </p>
           </div>
 
@@ -192,7 +192,7 @@ function CliAuthorizeInner() {
             {submitting ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
-              'authorise'
+              'authorize'
             )}
           </Button>
         </div>
@@ -203,7 +203,7 @@ function CliAuthorizeInner() {
 
 export default function CliAuthorizePage() {
   return (
-    <Suspense fallback={<AuthShell brandTitle="authorise cli" loading />}>
+    <Suspense fallback={<AuthShell brandTitle="authorize cli" loading />}>
       <CliAuthorizeInner />
     </Suspense>
   );

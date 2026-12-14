@@ -220,7 +220,7 @@ backing: `GET /api/roosts/{roostId}/versions?siteId=&limit=&cursor=`.
 
 rolls a version out to the roost's targets, or to `--machines`: the server splits the machines into a canary wave and the rest of the fleet and queues the pull commands for the canary wave. `--dry-run` returns the plan and writes nothing.
 
-with `--at` more than 60 seconds in the future, the rollout is stored with stage `scheduled`. a sweep that runs every 5 minutes fires it, queueing exactly the commands an immediate deploy would have; a rollout found more than 30 minutes past its time is marked `aborted` instead of firing late — run the deploy again. see [scheduled rollouts](/docs/api/versions#scheduled-rollouts).
+with `--at` more than 60 seconds in the future, the rollout is stored with stage `scheduled`. a sweep that runs every 5 minutes fires it, queuing exactly the commands an immediate deploy would have; a rollout found more than 30 minutes past its time is marked `aborted` instead of firing late — run the deploy again. see [scheduled rollouts](/docs/api/versions#scheduled-rollouts).
 
 ```bash
 owlette roost deploy <roostId> --site <siteId> [--version=<versionId>] [--machines <csv>] [--dry-run] [--at <iso8601>] [--idempotency-key <key>] [--json]

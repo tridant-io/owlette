@@ -119,7 +119,7 @@ describe('a turn that ended without completing', () => {
 
   it.each([
     ['error', 'the turn failed'],
-    ['cancelled', 'the turn was cancelled'],
+    ['cancelled', 'the turn was canceled'],
     ['superseded', 'a newer turn replaced this one'],
     ['something-else', 'the turn failed'],
   ])('fails a %s turn that recorded no error', async (status, error) => {

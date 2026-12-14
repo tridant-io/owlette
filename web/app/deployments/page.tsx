@@ -72,10 +72,14 @@ const statusColors: Record<string, string> = {
   installing: 'bg-chart-4',
 };
 
+function statusLabel(status: string) {
+  return status === 'cancelled' ? 'canceled' : status.replace('_', ' ');
+}
+
 function getStatusBadge(status: string, error?: string) {
   const badge = (
     <Badge className={`select-none ${statusColors[status] || statusColors.pending}`}>
-      {status.replace('_', ' ')}
+      {statusLabel(status)}
     </Badge>
   );
 
@@ -125,7 +129,7 @@ function retryFailure(error: unknown, machineIds?: string[]): string {
 /** the server words its refusal for an API caller; the page names the machine. */
 function cancelFailure(error: unknown, machineId: string): string {
   if (error instanceof ApiRequestError && error.code === 'no_cancellable_targets') {
-    return `${machineId} has already started installing or finished, so it can't be cancelled`;
+    return `${machineId} has already started installing or finished, so it can't be canceled`;
   }
   return errorText(error) || 'failed to cancel deployment';
 }
@@ -196,7 +200,7 @@ const DeploymentRow = React.memo(function DeploymentRow({
             <span className="block truncate text-foreground font-medium select-text">{deployment.name}</span>
             <p className="text-xs text-muted-foreground select-text truncate">{deployment.installer_name}</p>
             {/* below `sm` the badge is hidden and the icon alone carries the status */}
-            <span className="sr-only sm:hidden">{deployment.status.replace('_', ' ')}</span>
+            <span className="sr-only sm:hidden">{statusLabel(deployment.status)}</span>
           </div>
         </div>
         <div className="flex items-center gap-3 flex-shrink-0">

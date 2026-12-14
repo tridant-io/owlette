@@ -572,7 +572,7 @@ function App() {
             title: 'restart process',
             description: managed
               ? `restart ${name}? this will briefly stop the process before the service relaunches it.`
-              : `restart ${name}? this will briefly stop the process before the service starts it again. its launch mode is off, so it will not be watched afterwards.`,
+              : `restart ${name}? this will briefly stop the process before the service starts it again. its launch mode is off, so it will not be watched afterward.`,
             confirmLabel: 'restart',
             onConfirm: () => void stop(process, 'restart'),
           })

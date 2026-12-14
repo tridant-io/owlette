@@ -471,6 +471,18 @@ describe('owlette deploy cancel', () => {
     expect(calls[0]!.init.method).toBe('POST');
     const headers = calls[0]!.init.headers as Record<string, string>;
     expect(headers['Idempotency-Key']).toMatch(/^cli-deploy-cancel-/);
+    expect(process.stdout.write).toHaveBeenCalledWith(expect.stringContaining('"status": "cancelled"'));
+  });
+
+  it('uses the American spelling for a canceled deployment in terminal output', async () => {
+    installFetchStub({ status: 'cancelled', cancelled: 1 });
+    await buildProgram().parseAsync(
+      ['deploy', 'cancel', 'deploy-1', '--site', 'site-1', '--yes'],
+      { from: 'user' },
+    );
+    expect(process.stdout.write).toHaveBeenCalledWith(
+      'owlette: canceled 1 target(s) on deploy-1 — status canceled\n',
+    );
   });
 });
 

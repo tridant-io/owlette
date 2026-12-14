@@ -66,7 +66,7 @@ minutes; later runs are incremental and start in seconds.
 
 The app reads and writes the agent's real data tree, so run it on a machine
 with the agent installed, or set `OWLETTE_DATA_ROOT` to a scratch tree; the
-agent honours the same override.
+agent honors the same override.
 
 To try a Windows build against an installed agent, close the running app, copy
 the new `owlette-desktop.exe` into `C:\ProgramData\Owlette\app\`, and start it
@@ -131,7 +131,7 @@ window. The main window opens at 1120×678 and a swoop window at 1280×768: a
 16:9 machine's picture, 1120×630 or 1280×720, under the 48 px session bar, so
 with the bar on top (its default) it fills the window with no bars. Each new
 swoop window opens 32 px right and down from the newest one still open; it is
-centred when there is none, when that one is minimised, and again after eight
+centered when there is none, when that one is minimized, and again after eight
 steps. There is no tray and no agent coupling: the app writes nothing under the
 owlette data root and reads only the agent's `config.json` there (below), so it
 runs on a workstation without an agent. It has icons of
@@ -203,7 +203,7 @@ main one and each swoop window, is built without a frame (`windows.rs`):
 `decorations(false)` on Windows and Linux; on macOS the overlay title bar with a
 hidden title, so the traffic lights float over the page's top left (as in the
 desktop app, minus its `mac_window.rs` toolbar, which only buys macOS 26's
-corner radius), placed by `traffic_light_position` to centre on the page's
+corner radius), placed by `traffic_light_position` to center on the page's
 48 px bar; that is safe here because no toolbar shares the title-bar container
 tao resizes. owlette.app draws the rest
 (`web/components/swoop/SwoopWindowControls.tsx`): the session bar on top, the
@@ -222,9 +222,9 @@ your browser" button, and the email form behind an "or use your email and
 password" link. The site footer (docs, privacy, terms) shows on no page in the
 app.
 
-On Windows 11 the 1 px edge DWM draws round each frameless window, grey by
+On Windows 11 the 1 px edge DWM draws round each frameless window, gray by
 default, takes the `--border` of the theme its page shows (`edge_windows.rs`,
-`DWMWA_BORDER_COLOR`): the desktop app's two colours, `#143C62` dark and
+`DWMWA_BORDER_COLOR`): the desktop app's two colors, `#143C62` dark and
 `#D0D9E2` light, from the same tokens, which owlette.app's palette shares. A
 window starts on the OS theme and is painted when it is built. Its page
 (`web/components/swoop/ViewerWindowTheme.tsx`, mounted only in the Windows app:
@@ -285,7 +285,7 @@ menu sees it and hands it to the page as `window.__owletteNativeKey(code,
 true)`, with the DOM `code` of the physical key; the page sees Meta go down and
 up as usual, and the key's up arrives as its own DOM `keyup` (a Cmd combo's up
 never passes a local monitor, and WebKit delivers it anyway). The match is on
-the key's character, as the menu's is, so Cmd+Q is the key labelled Q on
+the key's character, as the menu's is, so Cmd+Q is the key labeled Q on
 AZERTY too. The app neither quits, closes, hides nor minimizes. Cmd+Tab switches nothing, but with switching off
 macOS swallows it, so it does not reach the machine either; Cmd+Space,
 Ctrl+arrows, Mission Control and the other system hotkeys never reach an app
@@ -414,7 +414,7 @@ open owlette swoop, the viewer app, on `<dashboard>/swoop` (`src/viewer_launch.r
 the dashboard is the one `config.json`'s `firebase.api_base` names, and the app
 is looked for beside this exe on Windows and Linux and at
 `/Applications/owlette swoop.app` on macOS. When it is not there the tray item
-is greyed out and the window's row is hidden.
+is grayed out and the window's row is hidden.
 
 | Argument | Meaning |
 | --- | --- |
@@ -664,7 +664,7 @@ in `web/`, re-copy it rather than editing this copy. (`.oxlintrc.json` turns
 `react/only-export-components` off for that directory for the same reason: the
 `buttonVariants` co-export is shadcn's shape, not ours to fix.)
 
-Three of the primitives are hand-customised in `web/` and easy to clobber by
+Three of the primitives are hand-customized in `web/` and easy to clobber by
 re-running `npx shadcn add`:
 
 - `button.tsx`: `.btn-sweep` on every variant except `link`, **no** `hover:bg-*`
@@ -693,7 +693,7 @@ unlayered**, so they outrank Tailwind's utilities layer and a stray
 them in a layer and don't reorder them.
 
 Blocks dropped during the port because they belong to web-only surfaces:
-`.hoot-markdown`, `.machines-grid` / `.site-row-cv` (list virtualisation), and
+`.hoot-markdown`, `.machines-grid` / `.site-row-cv` (list virtualization), and
 the `.hero-*` entrance keyframes (plus their now-orphaned
 `prefers-reduced-motion` overrides).
 
@@ -715,7 +715,7 @@ files across, and delete the dependency again.
 ## Tests
 
 `npm test` runs vitest over the components and the seams of the port: the `@`
-alias, `cn()` + `cva()` + `tailwind-merge`, the `button.tsx` customisations, and
+alias, `cn()` + `cva()` + `tailwind-merge`, the `button.tsx` customizations, and
 the integrity of `globals.css` (unlayered rules present, font variables bound,
 stripped blocks still stripped). CI runs `npm run lint`, `npm test` and
 `npm run typecheck` on every change under `desktop/` outside `src-tauri/`
@@ -730,7 +730,7 @@ CSS imports to an empty string by default, which would silently empty the
 ## Window
 
 `src-tauri/tauri.conf.json` sets the window to 1060×640 with a 780×540 minimum,
-centred, and `backgroundColor: "#020B16"`, the sRGB value of the dark
+centered, and `backgroundColor: "#020B16"`, the sRGB value of the dark
 `--background` token (`oklch(0.145 0.03 250)`), so the native window paints the
 app's background instead of white before setup runs. `dragDropEnabled` is on.
 On Windows and Linux the window draws its own title bar (`decorations: false`,
@@ -751,15 +751,15 @@ webview never picks a theme itself.
 - Before the window first shows, `window_state::restore` pins the window theme
   for dark or light (`system` leaves it unpinned) and paints the window and
   webview background to match: `#020B16` dark, `#F4F7FB` light (the light
-  `--background`, `oklch(0.975 0.006 250)`). Under `system` the colour follows
+  `--background`, `oklch(0.975 0.006 250)`). Under `system` the color follows
   the theme the OS reports, and dark when it reports nothing.
-- On Windows 11 the same paint colours the 1 px edge DWM draws round the
-  frameless window, grey by default, with the `--border` token
+- On Windows 11 the same paint colors the 1 px edge DWM draws round the
+  frameless window, gray by default, with the `--border` token
   (`DWMWA_BORDER_COLOR`): `#143C62` dark (`oklch(0.35 0.08 250)`), `#D0D9E2`
-  light (`oklch(0.88 0.016 250)`), so every repaint below recolours it too. The
+  light (`oklch(0.88 0.016 250)`), so every repaint below recolors it too. The
   rounded corners and the shadow stay. Windows 10 refuses the attribute and
   keeps its own edge.
-- The page never reads its own `prefers-color-scheme`: WebView2 keeps the colour
+- The page never reads its own `prefers-color-scheme`: WebView2 keeps the color
   scheme the webview was created with, and tauri changes it only on an OS theme
   change, never when the window is pinned or freed. So the host tells the page.
   `resolved_appearance` returns the theme to draw (the pin, or the OS's answer

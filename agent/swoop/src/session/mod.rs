@@ -3542,7 +3542,7 @@ mod host {
                     data,
                 } => self.on_channel_data(viewer, channel, binary, &data),
                 PeerEvent::ChannelRefused(label) => {
-                    ::log::warn!("swoop: refused a channel labelled {label}")
+                    ::log::warn!("swoop: refused a channel labeled {label}")
                 }
                 PeerEvent::FrameDropped { frame_id, bytes } => {
                     // A delta the pacer refused is a hole in the reference

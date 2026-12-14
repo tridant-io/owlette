@@ -114,13 +114,13 @@ the CLI runs three steps:
 
 1. `POST /api/installer/upload` reserves the version and platform and returns a signed upload URL
 2. `PUT <signed url>` uploads the bytes straight to storage
-3. `PUT /api/installer/upload` finalises: the server recomputes the SHA-256 from storage, compares it with the CLI's, writes the metadata, and moves the latest pointer unless you passed `--no-set-latest`
+3. `PUT /api/installer/upload` finalizes: the server recomputes the SHA-256 from storage, compares it with the CLI's, writes the metadata, and moves the latest pointer unless you passed `--no-set-latest`
 
 both server calls carry the same `Idempotency-Key`, so a retry replays them while the signed URL is still valid.
 
 the CLI always sends `setAsLatest`: `true` by default, `false` with `--no-set-latest`. marking the version latest needs `installer=*:admin` as well as `installer=*:write`, the same permission as [`set-latest`](#set-latest); a key with `write` alone uploads with `--no-set-latest`, and is otherwise refused with `403 scope_insufficient` before anything is uploaded. for a version with several platform files, upload all but the last with `--no-set-latest`, so the latest pointer carries every file.
 
-human mode prints the platform and size before uploading, then the finalised version, SHA-256 and download URL. `--json` prints only the finalise response: `version`, `platform`, `download_url`, `checksum_sha256`, `file_size` and `files`.
+human mode prints the platform and size before uploading, then the finalized version, SHA-256 and download URL. `--json` prints only the finalize response: `version`, `platform`, `download_url`, `checksum_sha256`, `file_size` and `files`.
 
 ### examples
 

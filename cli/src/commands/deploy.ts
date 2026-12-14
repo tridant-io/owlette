@@ -48,6 +48,11 @@ interface DeploymentDetail extends DeploymentListItem {
   siteId: string;
 }
 
+// Keep the original API status in --json output.
+function statusLabel(status = 'unknown') {
+  return status === 'cancelled' ? 'canceled' : status;
+}
+
 export function registerDeployCommands(program: Command): void {
   const deploy = program
     .command('deploy')
@@ -169,7 +174,7 @@ export function registerDeployCommands(program: Command): void {
       }
 
       process.stdout.write(
-        `owlette: deployment ${data.deploymentId} created on ${data.siteId} — status ${data.status}, ${(data.targets ?? []).length} target(s)\n`,
+        `owlette: deployment ${data.deploymentId} created on ${data.siteId} — status ${statusLabel(data.status)}, ${(data.targets ?? []).length} target(s)\n`,
       );
     });
 
@@ -228,7 +233,7 @@ export function registerDeployCommands(program: Command): void {
       const rows = items.map((d) => [
         d.id,
         d.name,
-        d.status,
+        statusLabel(d.status),
         String(d.targets.length),
         d.installer_name,
         d.createdAt ?? '',
@@ -339,7 +344,7 @@ export function registerDeployCommands(program: Command): void {
       }
 
       process.stdout.write(
-        `owlette: retried ${data.retried ?? 0} target(s) on ${deploymentId} — status ${data.status}\n`,
+        `owlette: retried ${data.retried ?? 0} target(s) on ${deploymentId} — status ${statusLabel(data.status)}\n`,
       );
     });
 
@@ -417,7 +422,7 @@ export function registerDeployCommands(program: Command): void {
       }
 
       process.stdout.write(
-        `owlette: cancelled ${data.cancelled ?? 0} target(s) on ${deploymentId} — status ${data.status}\n`,
+        `owlette: canceled ${data.cancelled ?? 0} target(s) on ${deploymentId} — status ${statusLabel(data.status)}\n`,
       );
     });
 
@@ -600,7 +605,7 @@ function formatDeploymentDetail(d: DeploymentDetail): string {
   out.push(`id              ${d.id}`);
   out.push(`siteId          ${d.siteId}`);
   out.push(`name            ${d.name}`);
-  out.push(`status          ${d.status}`);
+  out.push(`status          ${statusLabel(d.status)}`);
   out.push(`installer name  ${d.installer_name}`);
   out.push(`installer url   ${d.installer_url}`);
   out.push(`silent flags    ${d.silent_flags}`);
@@ -614,7 +619,7 @@ function formatDeploymentDetail(d: DeploymentDetail): string {
   if (d.targets.length === 0) {
     out.push('  (none)');
   } else {
-    const rows = d.targets.map((t) => [t.machineId, t.status, t.error ?? '']);
+    const rows = d.targets.map((t) => [t.machineId, statusLabel(t.status), t.error ?? '']);
     out.push(renderTable(['machineId', 'status', 'error'], rows).trimEnd());
   }
   return out.join('\n') + '\n';

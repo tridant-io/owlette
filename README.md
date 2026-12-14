@@ -66,7 +66,7 @@ the local window and tray (menu bar on macOS) icon on each machine: the process 
 
 control and state flow through Cloud Firestore; there is no persistent connection between agents and the dashboard. Firestore acts as the message bus, with Next.js API routes handling authenticated control actions and Cloud Functions handling fan-out and background work.
 
-bulk file bytes do **not** go through Firestore. roost chunks and version bodies live in object storage (Cloudflare R2); browsers and agents read and write them directly through short-lived, single-object signed URLs minted by the API. a swoop session is a direct WebRTC connection between the browser and the machine, introduced by a Cloudflare signalling worker and relayed through TURN only when no direct path exists.
+bulk file bytes do **not** go through Firestore. roost chunks and version bodies live in object storage (Cloudflare R2); browsers and agents read and write them directly through short-lived, single-object signed URLs minted by the API. a swoop session is a direct WebRTC connection between the browser and the machine, introduced by a Cloudflare signaling worker and relayed through TURN only when no direct path exists.
 
 ```
  machines                           cloud                            browser
@@ -77,7 +77,7 @@ bulk file bytes do **not** go through Firestore. roost chunks and version bodies
 +---------------------------+    +---------------------------+    +---------------------+
        |       |                                                      |        |
        |       +------- roost: Cloudflare R2, signed URLs ------------+        |
-       +--------------- swoop: WebRTC, Cloudflare signalling + TURN -----------+
+       +--------------- swoop: WebRTC, Cloudflare signaling + TURN -----------+
 ```
 
 - **agent** (`agent/`): Python 3.11 service. monitors processes every 5s, sends heartbeats and metrics on an adaptive interval (5s with the desktop window open, 30s while processes run, 120s idle), executes commands, works offline from cached config.
@@ -86,7 +86,7 @@ bulk file bytes do **not** go through Firestore. roost chunks and version bodies
 - **dashboard** (`web/`): Next.js 16. real-time Firestore listeners, the REST API, and the docs site at `/docs`.
 - **cloud functions** (`functions/`): deployment status, roost fan-out and chunk verification, quotas, threshold alerts, webhook dispatch, and the audit log.
 - **object storage**: Cloudflare R2. content-addressed roost chunks and version bodies under a per-site prefix, reachable only through signed URLs.
-- **swoop**: the streamer in `agent/swoop` (Rust) and the signalling worker in `infra/swoop-signal`.
+- **swoop**: the streamer in `agent/swoop` (Rust) and the signaling worker in `infra/swoop-signal`.
 - **cli and sdks** (`cli/`, `sdks/`): clients for the public API.
 
 ## quick start
@@ -144,7 +144,7 @@ running your own instance (Firebase project, Cloudflare R2, Cloud Functions, the
 | Firestore rules and indexes, Storage rules | by hand: `firebase deploy --only firestore,storage --project <dev or prod>`, before the web deploy that needs them |
 | Cloud Functions (`functions/`) | by hand: `FUNCTIONS_DISCOVERY_TIMEOUT=120 firebase deploy --only functions --project <dev or prod>`, with `functions/.env.<project-id>` present |
 | scheduled jobs | registered per environment on an external scheduler (cron-job.org); every job is listed in `infra/cron-jobs.json` |
-| swoop signalling worker (`infra/swoop-signal`) | a push to `dev` that touches it deploys the dev worker; production is a manual workflow dispatch |
+| swoop signaling worker (`infra/swoop-signal`) | a push to `dev` that touches it deploys the dev worker; production is a manual workflow dispatch |
 | agent installers | bump with `node scripts/sync-versions.js X.Y.Z` and add the changelog entry, then build: locally (the exe on Windows, the pkg on a Mac, the deb on Linux), or from a `vX.Y.Z` tag, where `build-installer.yml` builds all three with SLSA L3 provenance and attaches them to the GitHub release. agents only see a version once it is uploaded with `scripts/upload-installer.mjs`, which publishes it to `download.tridant.io/owlette/` (dev: `download-staging.tridant.io`; Firebase Storage on a server without the installer R2 keys); a version set as latest is listed in tridant id's release log |
 | CLI and SDKs | tags `cli-vX.Y.Z`, `node-sdk-vX.Y.Z` and `py-sdk-vX.Y.Z` publish to npm and PyPI |
 
@@ -166,7 +166,7 @@ environment variables are registered by name in `scripts/env-manifest.json` and 
 | **dashboard** | Next.js 16, React 19, TypeScript, Tailwind CSS 4, shadcn/ui, Fumadocs |
 | **agent** | Python 3.11, Windows service hosted by `owlette-host` (Rust) / launchd daemon on macOS / systemd unit on Linux, psutil, pywin32 on Windows |
 | **desktop app** | Tauri 2 (Rust), React 19, TypeScript, Tailwind CSS 4 |
-| **swoop** | Rust streamer, WebRTC, Cloudflare Workers + Durable Objects for signalling, Cloudflare TURN |
+| **swoop** | Rust streamer, WebRTC, Cloudflare Workers + Durable Objects for signaling, Cloudflare TURN |
 | **database** | Cloud Firestore (real-time NoSQL), Cloud Functions |
 | **auth** | Firebase Auth, WebAuthn passkeys, TOTP 2FA, device-code pairing, Cloudflare Turnstile |
 | **ai** | Anthropic and OpenAI via the AI SDK, tool-calling; the Claude CLI on the agent for local hoot |

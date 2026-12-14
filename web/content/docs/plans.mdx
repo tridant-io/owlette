@@ -34,7 +34,7 @@ owlette free is for watching one machine and keeping its software running.
 - **the dashboard.** live status, metrics, history and logs.
 - **process configuration.** adding, editing and removing processes, launch modes and schedules, so crash-restart can be set up from the dashboard as well as from the machine.
 - **updates.** `update_owlette` is accepted on every plan.
-- **stopping things.** cancelling a pending reboot, dismissing a restart-pending notice, cancelling a running hoot tool, cancelling a deployment, and ending a swoop session.
+- **stopping things.** canceling a pending reboot, dismissing a restart-pending notice, canceling a running hoot tool, canceling a deployment, and ending a swoop session.
 - **removing things.** deleting a machine, site, deployment, roost, talon, webhook or API key is never refused by a plan.
 
 ### what it leaves out
@@ -99,7 +99,7 @@ a site past your free site is added from the dashboard. `POST /api/sites` takes 
 each site is upgraded, switched and stopped on its own, in **site settings → billing** (`/admin/sites/{siteId}?section=billing`). only the site's owner sees that section, and only the owner can change a site's billing: an admin or a member who meets a feature the site's plan leaves out is told to ask the owner. an API key cannot change a site's billing.
 
 - **upgrade** puts a site on core or pro. the first site you pay for goes through a checkout, where you enter a card, and you come back to the billing section once it is paid. you need a verified email.
-- **later sites** need no checkout. the checkout starts your subscription, which keeps running, at no charge, even once every site on it has stopped, so every later upgrade puts the site on the same card. while one of your sites is billed, the dialog says there is no checkout; once none is, it says either may follow, since a subscription can also have been cancelled after failed payments.
+- **later sites** need no checkout. the checkout starts your subscription, which keeps running, at no charge, even once every site on it has stopped, so every later upgrade puts the site on the same card. while one of your sites is billed, the dialog says there is no checkout; once none is, it says either may follow, since a subscription can also have been canceled after failed payments.
 - **switch plan** moves a billed site between core and pro at once. the whole billing period is billed at the plan the site is on when the period ends. a site tridant bills under a tridant account other than yours can't be switched: "this site is billed under another tridant account. its plan can change once that billing ends."
 - **stop billing** ends the site's billing at the end of the billing period. the site keeps its plan until then, that period is still billed, and after it the site goes to owlette free. until then, **resume billing** undoes the stop.
 
@@ -113,7 +113,7 @@ a billing period is a calendar month, from the 1st at 00:00 UTC. the first month
 
 the site reads **past due** in its billing section and on the plan page. it keeps its plan for a short grace period, then goes to owlette free. update the card in your tridant account. its billing still runs, so it never counts as an unpaid site and never stops you creating one.
 
-if the payments keep failing and the subscription is cancelled, its sites' billing ends with it. each one is then on owlette free like any site that isn't billed, and upgrading it again starts a new checkout.
+if the payments keep failing and the subscription is canceled, its sites' billing ends with it. each one is then on owlette free like any site that isn't billed, and upgrading it again starts a new checkout.
 
 ### transferring or deleting a billed site
 
@@ -142,7 +142,7 @@ when the trial ends, or a site's billing does, the site goes to owlette free. no
 - **every agent keeps running.** it supervises its processes, restarts crashes, reports metrics and heartbeats as before. a plan never touches an agent's credentials, and every machine can still be updated.
 - **one machine stays live:** the one paired first across the free sites the owner owns, with ties going to the lowest machine ID. everyone on the site sees a notice in place of the others' metrics, while they keep running on site: the owner's leads to the site's billing, and anyone else's says to ask the owner.
 - **every site stays.** nothing is removed from an account left with more than one site on owlette free. it cannot pair another machine to a free site, and it cannot create a site until no more than one of them is left without a plan.
-- **paid features refuse new work**, as listed [above](#what-it-leaves-out), and talons stop firing. a roost rollout scheduled before the lapse is cancelled when it comes due, with the reason on the rollout; scheduled rollouts check plans once a day. alerts and webhook events raised meanwhile are not sent later.
+- **paid features refuse new work**, as listed [above](#what-it-leaves-out), and talons stop firing. a roost rollout scheduled before the lapse is canceled when it comes due, with the reason on the rollout; scheduled rollouts check plans once a day. alerts and webhook events raised meanwhile are not sent later.
 - **upgrading the site turns it all back on** as you left it: swoop settings, talons, webhooks and alert rules are kept.
 
 when owlette cannot read a site's plan, nothing on that site is limited.

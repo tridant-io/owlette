@@ -288,7 +288,7 @@ def test_handle_cancel_kills_and_writes_cancelled(monkeypatch):
     set_call.assert_called_once()
     payload = set_call.call_args[0][0]
     assert payload['tgt-1']['status'] == 'cancelled'
-    assert payload['tgt-1']['error'] == 'cancelled by user'
+    assert payload['tgt-1']['error'] == 'canceled by user'
     assert set_call.call_args[1] == {'merge': True}
 
 
@@ -488,7 +488,7 @@ def test_cancelled_command_result_not_clobbered(monkeypatch):
     svc._execute_command('cmd-3', {'type': 'mcp_tool_call'})
 
     svc._mark_command_cancelled.assert_called_once_with(
-        'cmd-3', 'cancelled by user', None, 'mcp_tool_call'
+        'cmd-3', 'canceled by user', None, 'mcp_tool_call'
     )
     svc._mark_command_completed.assert_not_called()
     assert svc._cancelled_commands == set()
@@ -504,7 +504,7 @@ def test_cancelled_command_exception_path_stays_cancelled(monkeypatch):
     svc._execute_command('cmd-4', {'type': 'mcp_tool_call'})
 
     svc._mark_command_cancelled.assert_called_once_with(
-        'cmd-4', 'cancelled by user', None, 'mcp_tool_call'
+        'cmd-4', 'canceled by user', None, 'mcp_tool_call'
     )
     svc._mark_command_failed.assert_not_called()
     assert svc._cancelled_commands == set()

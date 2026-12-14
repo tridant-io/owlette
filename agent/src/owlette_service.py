@@ -6368,8 +6368,8 @@ class OwletteService:
                 # machine without the program at all
                 cancelled, launched = installer_utils.request_cancel(installer_name, deployment_id)
                 if cancelled:
-                    logging.info(f"Installation cancelled: {target}")
-                    return f"Installation cancelled: {target}"
+                    logging.info(f"Installation canceled: {target}")
+                    return f"Installation canceled: {target}"
 
                 if launched:
                     message = f"{target} is already installing and will finish"
@@ -6523,8 +6523,8 @@ class OwletteService:
                 )
 
                 if success:
-                    logging.info(f"Uninstallation cancelled: {software_name}")
-                    return f"Uninstallation cancelled: {software_name}"
+                    logging.info(f"Uninstallation canceled: {software_name}")
+                    return f"Uninstallation canceled: {software_name}"
                 else:
                     logging.warning(f"Cancellation failed: {message}")
                     return f"Cancellation failed: {message}"
@@ -6644,7 +6644,7 @@ class OwletteService:
                         mk = result.get('modeCount', 0)
                         if result.get('uploaded'):
                             return (
-                                f"Uploaded catalogue — {mk} modes "
+                                f"Uploaded catalog — {mk} modes "
                                 f"across {mc} monitors"
                             )
                         reason = result.get('reason') or 'unknown'
@@ -7820,10 +7820,10 @@ class OwletteService:
         label = f'entry {entry_id[:8]}' if entry_id else source
         if entry_id:
             announced_action, failed_action = 'scheduled_reboot_announced', 'scheduled_reboot_failed'
-            notice = 'Owlette scheduled reboot — cancellable from dashboard'
+            notice = 'Owlette scheduled reboot — cancelable from dashboard'
         else:
             announced_action, failed_action = 'deferred_reboot_announced', 'deferred_reboot_failed'
-            notice = 'owlette: restart held until active hours ended — cancellable from dashboard'
+            notice = 'owlette: restart held until active hours ended — cancelable from dashboard'
         now_utc = datetime.datetime.now(datetime.timezone.utc)
         target_reboot_at = now_utc + datetime.timedelta(
             seconds=REBOOT_ANNOUNCE_PREROLL_SECONDS + REBOOT_OS_COUNTDOWN_SECONDS
@@ -8489,7 +8489,7 @@ class OwletteService:
                     try:
                         self.firebase_client.mirror_reboot_state(state)
                     except Exception as e:
-                        logging.debug(f"Failed to mirror cancelled reboot state: {e}")
+                        logging.debug(f"Failed to mirror canceled reboot state: {e}")
             except Exception as e:
                 logging.warning(f"Failed to clear local reboot state on cancel: {e}")
 
@@ -8506,7 +8506,7 @@ class OwletteService:
                     self.firebase_client.log_event(
                         action='command_executed',
                         level='info',
-                        details='Pending reboot/shutdown cancelled from dashboard'
+                        details='Pending reboot/shutdown canceled from dashboard'
                     )
                 except Exception as e:
                     logging.warning(f"Failed to clear reboot flags on cancel: {e}")
@@ -8519,7 +8519,7 @@ class OwletteService:
                     session_state.set_intent(None)
                 except Exception as e:
                     logging.debug(f"session_state.set_intent(None) failed on cancel: {e}")
-                return "Reboot/shutdown cancelled"
+                return "Reboot/shutdown canceled"
             return "No pending OS reboot to cancel (state cleared)"
         except subprocess.TimeoutExpired:
             return "Cancel timed out (the OS cancel hung)"

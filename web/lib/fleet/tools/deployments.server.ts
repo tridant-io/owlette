@@ -150,7 +150,7 @@ const presetsTool: FleetServerTool = {
   target: 'site',
   definition: {
     name: PRESETS_TOOL,
-    description: `List the software presets a deployment can install: each with its id, name, software name, category, installer name and url, silent flags, verify path and the processes to close. Use it to find the installer for create_deployment. The catalogue is the same for every site. Returns at most ${PRESETS_MAX} presets; \`truncated\` says when more matched, so narrow with the filters.`,
+    description: `List the software presets a deployment can install: each with its id, name, software name, category, installer name and url, silent flags, verify path and the processes to close. Use it to find the installer for create_deployment. The catalog is the same for every site. Returns at most ${PRESETS_MAX} presets; \`truncated\` says when more matched, so narrow with the filters.`,
     tier: 1,
     parameters: {
       type: 'object',
@@ -259,7 +259,7 @@ const cancelDeploymentTool: FleetServerTool = {
   target: 'machines',
   definition: {
     name: CANCEL_TOOL,
-    description: 'Cancel a software deployment: every machine whose install has not started yet (still pending, closing processes or downloading) has it removed and is told to stop. A machine already installing or finished is left alone. It is refused unless every machine it would cancel on is a machine you may act on, and at most 50 machines a call. Returns the machines it cancelled.',
+    description: 'Cancel a software deployment: every machine whose install has not started yet (still pending, closing processes or downloading) has it removed and is told to stop. A machine already installing or finished is left alone. It is refused unless every machine it would cancel on is a machine you may act on, and at most 50 machines a call. Returns the machines it canceled.',
     tier: 2,
     parameters: {
       type: 'object',
@@ -310,7 +310,7 @@ const updateOwletteTool: FleetServerTool = {
   target: 'machine',
   definition: {
     name: UPDATE_TOOL,
-    description: "Update the owlette agent on a machine to the latest release, sending it the installer for its own platform (windows, macos or linux) with its checksum, as the dashboard's update does. The machine must be online. Returns once the update is queued; the agent installs and restarts itself, so check its `agentVersion` with list_machines afterwards. The agent's active-hours guard holds back restarts, shutdowns and installs but not this update, and no call from a machine can override that guard.",
+    description: "Update the owlette agent on a machine to the latest release, sending it the installer for its own platform (windows, macos or linux) with its checksum, as the dashboard's update does. The machine must be online. Returns once the update is queued; the agent installs and restarts itself, so check its `agentVersion` with list_machines afterward. The agent's active-hours guard holds back restarts, shutdowns and installs but not this update, and no call from a machine can override that guard.",
     tier: 3,
     parameters: {
       type: 'object',

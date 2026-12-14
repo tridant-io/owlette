@@ -201,7 +201,7 @@ def _handle_sync_pull(cmd_data: dict, cmd_id: str, service: Any) -> str:
         if not cancel_event.is_set():
             return None
         _report_target_state(service, site_id, roost_id, version_id, 'cancelled')
-        return f"sync_pull cancelled before distribution start ({stage})"
+        return f"sync_pull canceled before distribution start ({stage})"
 
     try:
         version_url = _require_str(cmd_data, 'version_url')
@@ -380,7 +380,7 @@ def _handle_sync_pull(cmd_data: dict, cmd_id: str, service: Any) -> str:
             _report_target_state(
                 service, site_id, roost_id, version_id, 'cancelled',
             )
-            return f"sync_pull cancelled before download (distribution {dist_id})"
+            return f"sync_pull canceled before download (distribution {dist_id})"
 
         state.set_distribution_state(dist_id, 'downloading')
         _report_target_state(
@@ -453,7 +453,7 @@ def _handle_sync_pull(cmd_data: dict, cmd_id: str, service: Any) -> str:
             _report_target_state(
                 service, site_id, roost_id, version_id, 'cancelled',
             )
-            return f"sync_pull cancelled during download (distribution {dist_id})"
+            return f"sync_pull canceled during download (distribution {dist_id})"
 
         # assemble files atomically.
         state.set_distribution_state(dist_id, 'assembling')
@@ -491,7 +491,7 @@ def _handle_sync_pull(cmd_data: dict, cmd_id: str, service: Any) -> str:
             _report_target_state(
                 service, site_id, roost_id, version_id, 'cancelled',
             )
-            return f"sync_pull cancelled during assembly (distribution {dist_id})"
+            return f"sync_pull canceled during assembly (distribution {dist_id})"
 
         state.set_distribution_state(dist_id, 'committed')
         _report_target_state(
@@ -532,7 +532,7 @@ def _handle_cancel_sync(cmd_data: dict, cmd_id: str, service: Any) -> str:
         if ev is not None:
             ev.set()
             return (
-                "cancel_sync: cancellation signalled for pending sync "
+                "cancel_sync: cancellation signaled for pending sync "
                 f"({site_id}, {roost_id}, {version_id})"
             )
 
@@ -547,7 +547,7 @@ def _handle_cancel_sync(cmd_data: dict, cmd_id: str, service: Any) -> str:
     if ev is None:
         return f"cancel_sync: distribution {dist_id} is not in-flight (state={row['state']})"
     ev.set()
-    return f"cancel_sync: cancellation signalled for distribution {dist_id}"
+    return f"cancel_sync: cancellation signaled for distribution {dist_id}"
 
 
 def _handle_rollback_to_version(cmd_data: dict, cmd_id: str, service: Any) -> str:

@@ -121,7 +121,7 @@ describe('swoop step-up ceremony', () => {
 
     await userEvent.click(screen.getByRole('button', { name: /use a passkey/i }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('the passkey prompt was cancelled.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('the passkey prompt was canceled.');
     expect(onProof).not.toHaveBeenCalled();
   });
 

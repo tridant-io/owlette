@@ -326,7 +326,7 @@ export function registerProcessCommands(program: Command): void {
           `delete process ${processId} from ${opts.machine}? this cannot be undone. [y/N] `,
         );
         if (!ok) {
-          process.stdout.write('delete cancelled\n');
+          process.stdout.write('delete canceled\n');
           return;
         }
       } else if (!opts.yes && !process.stdin.isTTY) {

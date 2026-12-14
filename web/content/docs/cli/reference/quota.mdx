@@ -102,7 +102,7 @@ backing: `GET /api/sites/{siteId}/quota/history?period=<window>`.
 ## notes
 
 - **scope**: site-scoped, read-only; needs read access to the site
-- **committed vs pending**: `committedBytes` is `usedBytes` plus `pendingBytes`. pending bytes belong to uploads that have not been finalised, and they count against the limit — the bar and `fractionUsed` both use `committedBytes`
+- **committed vs pending**: `committedBytes` is `usedBytes` plus `pendingBytes`. pending bytes belong to uploads that have not been finalized, and they count against the limit — the bar and `fractionUsed` both use `committedBytes`
 - **days**: buckets are UTC calendar days and the window includes today, so the last row is a partial day
 - **JSON**: raw objects with no `{ ok, data }` wrapper
 - **related**: [site](/docs/cli/reference/site) to find site IDs, [roost](/docs/cli/reference/roost) — roost pushes are what fill this storage

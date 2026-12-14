@@ -37,7 +37,7 @@ it is asserted in four places:
 1. **the websocket subprotocol.** a browser dials the room with
    `Sec-WebSocket-Protocol: owlette.swoop.v1, jwt.<token>` and the worker echoes back only `owlette.swoop.v1`.
    the streamer dials with `Authorization: Bearer <token>` and the same subprotocol; the agent's doorbell sends
-   the header and offers no subprotocol, which the worker accepts. a worker that does not recognise the
+   the header and offers no subprotocol, which the worker accepts. a worker that does not recognize the
    subprotocol refuses the upgrade.
 2. **the `hello` frame.** the room's first frame to every socket carries `protocolVersion`. a client whose
    compiled-in version differs MUST send `bye` with `reason: "version_mismatch"`, close, and surface the
@@ -60,7 +60,7 @@ the new integer together, and old agents are refused until they upgrade.
 ten message types travel over the signaling websocket. all are json objects with a `type`. the room stamps
 `serverTimeMs` on everything it forwards and adds `from` and `fromRole` to anything a client sent.
 
-the room is a dumb pipe. every authorisation decision was already made by the api before the token was minted;
+the room is a dumb pipe. every authorization decision was already made by the api before the token was minted;
 the room only enforces who may send what, and to whom.
 
 | type | may be sent by | delivered to |
@@ -80,7 +80,7 @@ refusals, each an `error` frame carrying a code and nothing else:
 
 - a client sending a server-only type → `forbidden_type`. a client cannot forge a ring or a kill.
 - a client sending a type it is not the right role for → `wrong_role`.
-- an unrecognised type → `unknown_type`; non-string frame → `binary_unsupported`; over 64 KiB, as sent
+- an unrecognized type → `unknown_type`; non-string frame → `binary_unsupported`; over 64 KiB, as sent
   or as forwarded (utf-8 bytes, with `from`, `fromRole` and `serverTimeMs` on it) → `message_too_large`;
   unparseable → `malformed_message`.
 
@@ -90,7 +90,7 @@ side only, agent traffic goes to a named viewer or broadcasts to viewers.
 **rooms are addressed from the verified token, never from the path.** the durable object is named
 `${claims.site}:${claims.machine}`; a url that disagrees is refused `room_mismatch` (403).
 
-**a viewer's socket closing is not the viewer leaving.** the socket is only the viewer's signalling path: the
+**a viewer's socket closing is not the viewer leaving.** the socket is only the viewer's signaling path: the
 page re-dials it for a fresh token whenever it must send after its first minute, and a network blip or a
 durable-object restart drops it while the viewer's media peer carries on. so once a viewer's offer has reached
 a host of its sid, the room never tells the host that viewer left because its socket closed, and a viewer that
@@ -193,7 +193,7 @@ the same record prefixes an access unit on the deferred second video path; a tas
 | 18 | 2 | `height` | u16 | encoded luma height |
 | 20 | 4 | `payloadBytes` | u32 | access-unit size; `0` for a header-only record |
 | 24 | 8 | `tCaptureUs` | u64 | capture: the compositor's present time for this desktop content |
-| 32 | 8 | `tEncodeUs` | u64 | encode: the encoder signalled completion and the bitstream was locked |
+| 32 | 8 | `tEncodeUs` | u64 | encode: the encoder signaled completion and the bitstream was locked |
 | 40 | 8 | `tSendUs` | u64 | send: immediately before the frame was handed to the transport |
 | 48 | … | payload | bytes | `payloadBytes` long, annex-b with start codes. empty under the G1 winner |
 
@@ -228,7 +228,7 @@ expected decode and the receiver state the vector is evaluated against.
 
 json objects, one per message, on the channels in section 3. every message has a short `t`. viewer→host
 messages carry `seq` (monotonic per channel, for de-duplication after a reconnect) and `tsUs` (the viewer's
-clock, used only for latency accounting — never for authorisation).
+clock, used only for latency accounting — never for authorization).
 
 **control gating.** the host enforces `ctl` from the **verified jwt**, never from anything the browser says
 about itself, and never from the bundle alone. `ctl` in the bundle is a floor: `"ctl": false` makes the
@@ -252,7 +252,7 @@ those repeats are what an attack in progress looks like in the audit trail.
 | `t` | fields |
 |---|---|
 | `k` | `code` (a `KeyboardEvent.code`), `down` |
-| `m` | `x`, `y` — absolute, normalised `0..1` of the **selected display** |
+| `m` | `x`, `y` — absolute, normalized `0..1` of the **selected display** |
 | `mr` | `dx`, `dy` — relative, from pointer lock with `unadjustedMovement` |
 | `b` | `button` (0 left, 1 middle, 2 right, 3 x1, 4 x2), `down` |
 | `w` | `dx`, `dy`, `mode` (`"pixel"` \| `"line"` \| `"page"`) |
@@ -279,9 +279,9 @@ types, as it does on windows, and it drops `PrintScreen` and `Pause`, which a ma
 
 | `t` | fields |
 |---|---|
-| `cpos` | `x`, `y` normalised, `visible`, `tsUs` |
+| `cpos` | `x`, `y` normalized, `visible`, `tsUs` |
 | `cshape` | `id`, and on first use `hotX`, `hotY`, `w`, `h`, `png` (base64), `dpi`, and `scale` when above 1 |
-| `vpos` | `viewer`, `x`, `y` normalised, `tsUs` — where **another** controller's pointer is |
+| `vpos` | `viewer`, `x`, `y` normalized, `tsUs` — where **another** controller's pointer is |
 
 shapes are cached by `id`; a repeat is `{"t":"cshape","id":n}` alone. css cursors above 128×128 are silently
 ignored by browsers, so a shape larger than 32×32 css px is presented as an overlay instead. `w`, `h`, `hotX`
@@ -401,7 +401,7 @@ a control line:
   passes it on as `sas-result` to the viewer who asked, and to no other; an answer to a question nobody put
   is dropped with a log line. `"ok": false` means the service did not raise the sequence: the
   `SoftwareSASGeneration` policy does not allow a service to, or one was raised in the last 2 s.
-  windows honours `SendSAS` only from session 0, which is why the streamer asks rather than calls it.
+  windows honors `SendSAS` only from session 0, which is why the streamer asks rather than calls it.
 - `{"type":"token","host_token":"…"}` — a fresh host token, which the service mints a minute before the
   running one expires and in answer to `token_needed`. the streamer redials the room with it and every viewer
   keeps its peer. the field is `host_token`, not the bundle's `hostToken`.
@@ -630,7 +630,7 @@ the `mac` field of `signaling/signal-answer.json`.
 ## 10. lease renewal
 
 a live session holds a **5-minute lease** the browser renews silently, and no absolute cap: it lasts as long as
-its viewers keep renewing. the point of the lease is that authorisation is re-checked while the session runs: a member removed from the
+its viewers keep renewing. the point of the lease is that authorization is re-checked while the session runs: a member removed from the
 site, a site that turns swoop off, a capability revoked, a machine excluded or a machine dropped from the
 viewer's machine scope all take effect within one lease rather than at the next reconnect.
 
@@ -649,7 +649,7 @@ carrying the renewal through the browser is deliberate: it needs no server→hos
 no second verification code path. a browser that cannot produce a valid renewal is, by construction, a browser
 the api refused to renew.
 
-**host behaviour on a missed renewal.** the host tracks each viewer's lease expiry against the bundle's time
+**host behavior on a missed renewal.** the host tracks each viewer's lease expiry against the bundle's time
 anchor plus monotonic elapsed — never the wall clock. at `expiry + 30 s` grace it:
 
 - drops that viewer, closes its peer connection and emits
@@ -665,14 +665,14 @@ whose server sent none asks the lease route. the host sends that viewer nothing 
 
 when the last viewer is gone the streamer lingers about 60 s and exits 0 with `reason: "idle"`.
 
-**host behaviour on a lost path.** ice going `disconnected` does not end a viewer. the host asks the viewer for
+**host behavior on a lost path.** ice going `disconnected` does not end a viewer. the host asks the viewer for
 an ice restart after 2 s, pauses that viewer's media while the path is down, and asks for a keyframe once it
 is back. a viewer still disconnected 60 s after ice reports the path down (str0m does that 15–25 s after the
 last packet) is let go with `reason: "timeout"`, and so is one whose ice is still checking with no working pair
 60 s after checking began (a restart offer that carries no candidates leaves it there for good). a dtls or sctp
 close ends a viewer at once. the page matches
 it: its silence watchdog only judges a live path, and a restart offer's answer is timed only while the page's
-own signalling socket is open. a viewer that is itself offline waits, and a host that stays silent while the
+own signaling socket is open. a viewer that is itself offline waits, and a host that stays silent while the
 offer can reach it is given up on 10 s later. the picture comes back with the path; after a long drop the
 data channels can lag it by up to a minute, because sctp backs its retransmit timer off to 60 s, and the
 page's watchdog then starts a new session 8 s after the path is back rather than wait for them.
@@ -732,10 +732,10 @@ selected otherwise. Task 0.5's brief listed signature first; the order above is 
   `<hash-func> <HEX:WITH:COLONS>` — hash function token lowercase (`sha-256`), hex uppercase, colon
   separated, exactly as an SDP `a=fingerprint:` attribute value.
 - A token **without** `fp` MUST be rejected. It MUST NOT degrade to "no binding required": a 60-second
-  bearer token with no binding defeats the entire confused-deputy defence and fails invisibly.
+  bearer token with no binding defeats the entire confused-deputy defense and fails invisibly.
   Negative golden vector: `viewer-jwt-no-fp` → `reject`, reason `fp_missing`.
 - The streamer MUST compare `fp` against the `a=fingerprint:` line of the offer it received, after
-  canonicalising both, in constant time. A mismatch MUST be rejected and reported to
+  canonicalizing both, in constant time. A mismatch MUST be rejected and reported to
   `POST /api/agent/swoop/events` as a denial. Negative golden vector: `viewer-jwt-fp-mismatch` →
   `reject`, reason `fp_mismatch`.
 - The API MUST refuse to **mint** a viewer token without `fp`. The browser obtains it from
@@ -767,7 +767,7 @@ selected otherwise. Task 0.5's brief listed signature first; the order above is 
 - The rotation runbook (order of operations across API, Worker and fleet) lives in
   `infra/swoop-signal/README.md`.
 
-#### Weight of the defences
+#### Weight of the defenses
 
 **The security of a session rests on `fp` + `exp`, not on `jti`.** A stolen viewer token is useless to
 anyone who does not also hold the victim browser's DTLS private key, and it is useless after 60 seconds

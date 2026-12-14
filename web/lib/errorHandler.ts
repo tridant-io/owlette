@@ -43,7 +43,7 @@ const FIREBASE_ERROR_MESSAGES: Record<string, string> = {
   'already-exists': 'this item already exists',
   'resource-exhausted': 'service is temporarily unavailable. please try again later',
   'failed-precondition': 'operation cannot be performed in the current state',
-  'aborted': 'operation was cancelled. please try again',
+  'aborted': 'operation was canceled. please try again',
   'out-of-range': 'invalid value provided',
   'unimplemented': 'this feature is not yet available',
   'internal': 'an internal error occurred. please try again',

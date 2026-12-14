@@ -39,10 +39,10 @@ info:
 
     A superadmin reaches every site without being a member of it. On a site
     where the caller (or the key's owner) is not a member, every request but
-    `GET`, `HEAD` and `OPTIONS` answers `403 members_only`, except queueing
+    `GET`, `HEAD` and `OPTIONS` answers `403 members_only`, except queuing
     a command the commands operation lists for them, starting, stopping,
     restarting or killing a configured process, dismissing a pending reboot,
-    cancelling a deployment, revoking an agent token, and killing or kicking
+    canceling a deployment, revoking an agent token, and killing or kicking
     a swoop session. Pairing a machine onto the site and moving one onto it answer
     the same way. A superadmin adds themselves to the site first
     (`POST /api/users/{uid}/assign-sites`), which the site's audit log records.
@@ -294,7 +294,7 @@ paths:
                         createdAt:
                           type: object
                           nullable: true
-                          description: Raw Firestore timestamp (not normalised on this route; very old keys may hold a number).
+                          description: Raw Firestore timestamp (not normalized on this route; very old keys may hold a number).
                           properties:
                             _seconds: { type: integer }
                             _nanoseconds: { type: integer }
@@ -2021,7 +2021,7 @@ paths:
                     type: integer
                   filters:
                     type: object
-                    description: The filters applied, with `since`/`until` normalised to epoch ms.
+                    description: The filters applied, with `since`/`until` normalized to epoch ms.
                     properties:
                       action: { type: string }
                       actions:
@@ -5025,7 +5025,7 @@ paths:
                     The caller puts the new site on core or pro right after
                     creating it, with `POST /api/sites/{siteId}/billing`. Needed
                     once the account's free site is taken
-                    (`siteCreation.state: choose_plan`). Honoured only from a
+                    (`siteCreation.state: choose_plan`). Honored only from a
                     session or Firebase ID token, since the billing route
                     refuses API keys: from an API key, and as anything but
                     `true`, it counts as not sent. Nothing of it is stored on
@@ -5168,7 +5168,7 @@ paths:
         While a machine is switching into or out of the site (a move whose agent
         has fetched the new site's tokens), the delete is refused with `409`
         `move_switching` and nothing is written; try again once it has arrived.
-        Moves still waiting are cancelled with the site.
+        Moves still waiting are canceled with the site.
 
         ### Authentication and scopes
 
@@ -5423,7 +5423,7 @@ paths:
         Cancels the machine's move while it is `pending`: the move and its
         `site_move` command are deleted. Once the agent has fetched the
         target's credentials the move is `switching` and cannot be
-        cancelled; removing the machine ends it.
+        canceled; removing the machine ends it.
 
         Same callers as the `POST`: MACHINE_REMOVE here. Shares MACHINE_REMOVE's
         5/min per caller.
@@ -5436,7 +5436,7 @@ paths:
         - $ref: '#/components/parameters/RequiredIdempotencyKeyHeader'
       responses:
         '200':
-          description: Move cancelled.
+          description: Move canceled.
           content:
             application/json:
               schema:
@@ -5897,11 +5897,11 @@ paths:
         `downloading` state as `cancelled`, removes this deployment's
         `install_software` command from those machines' pending queue, and
         queues `cancel_installation` on them. With `machines`, only those
-        machines' targets are cancelled and the rest carry on. Targets that
+        machines' targets are canceled and the rest carry on. Targets that
         have started `installing` (or are already terminal) are left alone.
         Once no target is in flight the deployment settles to `cancelled`,
         `completed`, `failed` or `partial`; otherwise it stays `in_progress`.
-        `409 no_cancellable_targets` when nothing is cancellable, or nothing
+        `409 no_cancellable_targets` when nothing is cancelable, or nothing
         named in `machines` is; a malformed `machines` is `400`. The same 409
         comes back when every target started `installing` or finished while
         the call ran, though `cancel_installation` may already have been sent
@@ -5931,7 +5931,7 @@ paths:
                   type: array
                   minItems: 1
                   items: { type: string, minLength: 1 }
-                  description: Cancel only these machines' targets. Omit to cancel every cancellable target.
+                  description: Cancel only these machines' targets. Omit to cancel every cancelable target.
       responses:
         '200':
           description: Cancellation processed.
@@ -7617,7 +7617,7 @@ paths:
         '404': { $ref: '#/components/responses/Problem404' }
         '409':
           description: |
-            `machine_offline` — machine is not currently connected; queueing is refused.
+            `machine_offline` — machine is not currently connected; queuing is refused.
             `held_restart_unsupported` — `reboot_machine` with `when: after_active_hours`
             on a machine without `capabilities.activeHoursGuard: 1` and an `agentVersion`
             of 4.1.21 or later, whose agent would restart at once; nothing is queued.
@@ -7782,7 +7782,7 @@ paths:
         (`screenshots/{siteId}/{machineId}/{timestamp}-{random}.png`, or
         `.jpg` for `image/jpeg`) the agent should write to, then registers
         it with `screenshots/finalize`. Decoupling upload from command
-        queueing keeps multi-megabyte image payloads off the web tier.
+        queuing keeps multi-megabyte image payloads off the web tier.
 
         Nothing deletes a screenshot by age or count: it is kept until a site
         owner or admin deletes it, the machine is removed or moved off the
@@ -8393,7 +8393,7 @@ paths:
         modes `GET .../displays/modes` lists.
 
         A field left out of an entry keeps its current value. On Windows a size
-        change moves the neighbouring displays to stay edge to edge, which needs
+        change moves the neighboring displays to stay edge to edge, which needs
         the displays in one row or one column. Rotation, position and the primary
         display are not set here. Windows and macOS for now, and display restore
         has to be on for the machine (`PUT .../display-layout` with
@@ -8911,7 +8911,7 @@ paths:
       description: |
         Starts a swoop session on the machine and returns everything the
         browser needs to connect: the session id, a viewer JWT, that viewer's
-        own key, the ICE servers to try, and the signalling room URL. The
+        own key, the ICE servers to try, and the signaling room URL. The
         session key is never returned, and no secret is ever placed in a URL —
         the room URL names a room and nothing else.
 
@@ -9037,7 +9037,7 @@ paths:
                               items: { type: string }
                             username: { type: string }
                             credential: { type: string }
-                      signalUrl: { type: string, description: Signalling room URL. Carries no token or key. }
+                      signalUrl: { type: string, description: Signaling room URL. Carries no token or key. }
                       expiresAt:
                         type: integer
                         description: |
@@ -9106,7 +9106,7 @@ paths:
         '500': { $ref: '#/components/responses/Problem500' }
         '503':
           description: |
-            `code: swoop_not_configured` when the deployment has no signalling
+            `code: swoop_not_configured` when the deployment has no signaling
             worker, or `code: audit_unavailable` when the session's audit row
             could not be written — a session that cannot be evidenced is not
             started.
@@ -9224,8 +9224,8 @@ paths:
         names, or every one of the caller's when it names none. While anyone
         else is still in the session it goes on for them (`left: true`), and a
         `viewerId` that is not the caller's answers `404`. The last one out
-        ends the session record and stops the streamer through the signalling
-        broadcast, queueing a polled command only when the broadcast does not
+        ends the session record and stops the streamer through the signaling
+        broadcast, queuing a polled command only when the broadcast does not
         land. Neither failing withholds the `200`: the record is already ended,
         and a streamer that survives both is stopped by its own lease. Ending
         a session for everyone in it is `POST …/swoop/kill`; taking one other
@@ -9306,7 +9306,7 @@ paths:
       summary: renew a swoop viewer lease
       description: |
         Renews one viewer's 5-minute lease and returns a fresh viewer JWT. The
-        point of the lease is that authorisation is re-checked while the
+        point of the lease is that authorization is re-checked while the
         session runs: a removed member, a site that turns swoop off, an
         excluded machine or a revoked capability all take effect within one
         lease. There is no absolute cap: a session lasts as long as its lease
@@ -9512,7 +9512,7 @@ paths:
         naming them: their page stops and tells them a site admin took them
         out, and everyone else's page starts the next session on its own
         within a couple of seconds. The streamer is stopped through the
-        signalling broadcast, with the polled command queued when that does
+        signaling broadcast, with the polled command queued when that does
         not land.
 
         A kick is not a ban: their access is intact and they may rejoin. Their
@@ -11808,7 +11808,7 @@ paths:
         transaction with `403 not_owner`: administering a site and owning it are
         different things, the same line `SITE_DELETE` draws. The ownership check
         is made from the site document read INSIDE the transaction, so a transfer
-        racing another transfer is serialised rather than interleaved — the
+        racing another transfer is serialized rather than interleaved — the
         loser re-reads, finds the owner changed, and is refused.
 
         The successor need not already be a member; they are made one by the same
@@ -12629,7 +12629,7 @@ components:
           type: number
         days:
           type: array
-          items: { type: string, example: "mon", description: "`mon` … `sun`. A full or capitalised English day name is stored as its three-letter name, and a day named twice is stored once; anything else is refused." }
+          items: { type: string, example: "mon", description: "`mon` … `sun`. A full or capitalized English day name is stored as its three-letter name, and a day named twice is stored once; anything else is refused." }
         ranges:
           type: array
           minItems: 1
@@ -13632,7 +13632,7 @@ components:
       description: |
         The installer per platform; only platforms the version has a file for
         are present. A version uploaded before per-platform files carries its
-        windows installer here under `windows_x64`, synthesised from the flat
+        windows installer here under `windows_x64`, synthesized from the flat
         fields.
       additionalProperties: false
       properties:
@@ -13994,7 +13994,7 @@ components:
         enabled:
           type: boolean
           default: false
-          description: Whether any grant is honoured.
+          description: Whether any grant is honored.
         senders:
           type: object
           maxProperties: 64
@@ -14462,7 +14462,7 @@ components:
           description: |
             Epoch milliseconds. Stored inconsistently — a Firestore Timestamp on
             keys created after the switch to `serverTimestamp()`, a number before
-            it — and normalised by the route, so clients always receive a number.
+            it — and normalized by the route, so clients always receive a number.
         revokedAt:
           type: integer
           format: int64
@@ -15283,13 +15283,13 @@ components:
           nullable: true
           example: windows
           description: |
-            `windows`, `macos` or `linux` (an unrecognised platform is reported
+            `windows`, `macos` or `linux` (an unrecognized platform is reported
             verbatim). Null on agents older than 3.4, which are all Windows.
         arch:
           type: string
           nullable: true
           example: x64
-          description: "`x64` or `arm64` (an unrecognised one verbatim). Null on agents older than 3.4."
+          description: "`x64` or `arm64` (an unrecognized one verbatim). Null on agents older than 3.4."
         osVersion:
           type: string
           nullable: true
@@ -15469,7 +15469,7 @@ components:
             status:
               type: string
               enum: [pending, switching]
-              description: '`switching` once the agent has fetched the target site''s credentials; it can no longer be cancelled.'
+              description: '`switching` once the agent has fetched the target site''s credentials; it can no longer be canceled.'
             targetSiteId: { type: string }
             expiresAt:
               type: integer
@@ -15713,7 +15713,7 @@ components:
                 them. Whether a site is billed is the license server's
                 answer, not the site's `billing` record: a billed site whose
                 payment failed is never one, even once it reads owlette free,
-                and a site whose subscription was cancelled is one, whatever
+                and a site whose subscription was canceled is one, whatever
                 its record says.
             sitesLimit:
               type: integer

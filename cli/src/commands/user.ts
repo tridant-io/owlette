@@ -447,7 +447,7 @@ export function registerUserCommands(program: Command): void {
       const cancelled = data.cancelledCommandCount ?? 0;
       process.stdout.write(
         `owlette: ${uid} revoked from ${removed.length} site(s): ${removed.join(', ')}` +
-          (cancelled > 0 ? ` (cancelled ${cancelled} pending command(s))` : '') +
+          (cancelled > 0 ? ` (canceled ${cancelled} pending command(s))` : '') +
           '\n',
       );
     });
@@ -478,7 +478,7 @@ export function registerUserCommands(program: Command): void {
           `soft-delete user ${uid}? this revokes their api keys and cancels pending commands. [y/N] `,
         );
         if (!ok) {
-          process.stdout.write('delete cancelled\n');
+          process.stdout.write('delete canceled\n');
           return;
         }
       }

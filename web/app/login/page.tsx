@@ -431,7 +431,7 @@ function LoginForm() {
       // Nobody was signed in — re-arm the guard. See the email path above.
       authInFlight.current = false;
       if (error instanceof Error && error.name === 'NotAllowedError') {
-        toast.error('passkey authentication was cancelled');
+        toast.error('passkey authentication was canceled');
       } else {
         toast.error(sanitizeError(error));
       }

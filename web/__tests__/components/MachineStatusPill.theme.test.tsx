@@ -74,13 +74,13 @@ describe('MachineStatusPill theme tokens', () => {
     const { rerender } = renderPill({ ...admin, rebooting: true, rebootScheduledAt: nowSec + 120 });
 
     fireEvent.click(screen.getByTestId('machine-status-cancel-pill'));
-    expect(await screen.findByRole('img', { name: 'cancelling' })).toBeInTheDocument();
+    expect(await screen.findByRole('img', { name: 'canceling' })).toBeInTheDocument();
 
     // the agent cleared that countdown, and later a person restarts again
     rerender(<MachineStatusPill {...admin} />);
     rerender(<MachineStatusPill {...admin} rebooting rebootScheduledAt={nowSec + 300} />);
     expect(screen.getByTestId('machine-status-cancel-pill')).toBeInTheDocument();
-    expect(screen.queryByRole('img', { name: 'cancelling' })).toBeNull();
+    expect(screen.queryByRole('img', { name: 'canceling' })).toBeNull();
   });
 });
 
@@ -132,7 +132,7 @@ describe('MachineStatusPill held restart', () => {
 
     fireEvent.click(screen.getByTestId('machine-status-deferred-pill'));
     expect(onCancel).toHaveBeenCalledTimes(1);
-    expect(await screen.findByRole('img', { name: 'cancelling' })).toHaveClass('bg-warning-solid');
+    expect(await screen.findByRole('img', { name: 'canceling' })).toHaveClass('bg-warning-solid');
 
     // the agent dropped the hold; the next one is another day's
     rerender(<MachineStatusPill {...admin} />);

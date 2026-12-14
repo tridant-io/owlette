@@ -3699,7 +3699,7 @@ def _plan_positions(entries, plan) -> dict:
                    'of the desktop.' if any(e['virtual'] for e in entries) else '')
         raise _SetModesRefused(
             DisplayErrorCode.LAYOUT_AMBIGUOUS,
-            f'changing the size of display {named} moves its neighbours, and these displays are '
+            f'changing the size of display {named} moves its neighbors, and these displays are '
             f'not in one row or one column, so where each would go is a guess.{virtual} change '
             "the refresh rate or scale only, or arrange them in the machine's displays panel",
             named)

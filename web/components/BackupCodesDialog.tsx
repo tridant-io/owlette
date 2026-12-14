@@ -73,7 +73,7 @@ export function BackupCodesDialog({
       );
     } catch (err) {
       if (err instanceof Error && err.name === 'NotAllowedError') {
-        toast.error('passkey verification was cancelled');
+        toast.error('passkey verification was canceled');
       } else {
         toast.error(err instanceof Error ? err.message : 'could not create backup codes');
       }

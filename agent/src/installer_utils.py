@@ -660,7 +660,7 @@ def cancel_installation(installer_name: str, active_processes: Dict[str, int]) -
             return False, f"No active installation found for {installer_name}"
 
         pid = active_processes[installer_name]
-        logging.debug(f"Cancelling installation: {installer_name} (PID: {pid})")
+        logging.debug(f"Canceling installation: {installer_name} (PID: {pid})")
 
         _kill_process_tree(pid)
 
@@ -669,11 +669,11 @@ def cancel_installation(installer_name: str, active_processes: Dict[str, int]) -
         installer_path = get_temp_installer_path(installer_name)
         cleanup_installer(installer_path)
 
-        logging.info(f"Installation cancelled successfully: {installer_name}")
-        return True, f"Installation cancelled: {installer_name}"
+        logging.info(f"Installation canceled successfully: {installer_name}")
+        return True, f"Installation canceled: {installer_name}"
 
     except Exception as e:
-        error_msg = f"Error cancelling installation: {str(e)}"
+        error_msg = f"Error canceling installation: {str(e)}"
         logging.error(error_msg)
         return False, error_msg
 
@@ -690,7 +690,7 @@ _held_installs_lock = threading.Lock()
 # how every answer of an install that stopped for a cancel begins. the install
 # arm and the slow worker build their answers on it, and finish_command records
 # `cancelled` only for an answer that starts with it.
-INSTALL_CANCELLED = "Error: Installation cancelled"
+INSTALL_CANCELLED = "Error: Installation canceled"
 
 
 def hold_install(cmd_id: str, installer_name: Optional[str], deployment_id: Optional[str]) -> None:

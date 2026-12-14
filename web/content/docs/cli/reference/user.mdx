@@ -159,7 +159,7 @@ owlette user remove-sites <uid> --sites <csv> [--idempotency-key <key>] [--json]
 | `--sites <csv>` | string | yes | site IDs, comma-separated |
 | `--idempotency-key <key>` | string | no | `Idempotency-Key` header |
 
-prints `owlette: <uid> revoked from <n> site(s): …`, with the number of pending commands cancelled. `--json` prints the raw response, including `uid`, `removedSiteIds` and `cancelledCommandCount`.
+prints `owlette: <uid> revoked from <n> site(s): …`, with the number of pending commands canceled. `--json` prints the raw response, including `uid`, `removedSiteIds` and `cancelledCommandCount`.
 
 ### examples
 
@@ -173,7 +173,7 @@ backing: `POST /api/users/{uid}/remove-sites` with body `{ siteIds }`.
 
 ## delete
 
-soft-deletes an account: its API keys are revoked and its pending commands cancelled. a user who owns sites cannot be deleted until ownership moves — pass `--successor`.
+soft-deletes an account: its API keys are revoked and its pending commands canceled. a user who owns sites cannot be deleted until ownership moves — pass `--successor`.
 
 ```bash
 owlette user delete <uid> [--successor <uid>] [--yes] [--idempotency-key <key>] [--json]

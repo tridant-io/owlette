@@ -39,7 +39,7 @@ keywords: ["error codes", "problem+json", "rfc 7807", "status codes", "requestId
 | `instance` | on some errors, the internal operation name. diagnostic only |
 | `error` | on some routes, a copy of `detail` kept for older dashboard callers. ignore it |
 
-some codes carry extra fields — `required` on `scope_insufficient`, `expiredAt` on `token_expired`, `entitlement` and `upgradeUrl` on `plan_required`, `retryAfter` on `rate_limited`, `sent` and `supported` on `unsupported_version`, `missingChunks` on a publish `precondition_failed`, `quota` on `over_quota`. ignore fields you do not recognise; new ones may appear.
+some codes carry extra fields — `required` on `scope_insufficient`, `expiredAt` on `token_expired`, `entitlement` and `upgradeUrl` on `plan_required`, `retryAfter` on `rate_limited`, `sent` and `supported` on `unsupported_version`, `missingChunks` on a publish `precondition_failed`, `quota` on `over_quota`. ignore fields you do not recognize; new ones may appear.
 
 ### routes with a different body
 
@@ -306,7 +306,7 @@ hoot could not start a reply: `503` when the pinned machine is offline or no mac
 | <span id="move_pending" />`move_pending` | 409 | the machine is already moving to another site: cancel that move first, or wait while it is switching. asking again for the same site answers `200` with the move |
 | <span id="machine_busy" />`machine_busy` | 409 | an install, uninstall, update or roost sync is queued for the machine, or a deployment naming it is running. try again when it finishes |
 | <span id="agent_too_old" />`agent_too_old` | 409 | the machine's agent can't follow a move: it is older than 4.2.3, or doesn't report `capabilities.siteMove`. update it first, or leave the site and join the other one at the machine |
-| <span id="move_switching" />`move_switching` | 409 | cancelling a move the machine is already carrying out: it has fetched the new site's tokens. remove the machine from the old site to end the move. [deleting a site](/docs/dashboard/admin/sites#danger-zone) answers the same, and deletes nothing, while a machine is switching into or out of it: try again once it has arrived. [deleting your account](/docs/dashboard/account-settings#danger-zone) answers it too, naming the site in `siteId`, when you own that site alone |
+| <span id="move_switching" />`move_switching` | 409 | canceling a move the machine is already carrying out: it has fetched the new site's tokens. remove the machine from the old site to end the move. [deleting a site](/docs/dashboard/admin/sites#danger-zone) answers the same, and deletes nothing, while a machine is switching into or out of it: try again once it has arrived. [deleting your account](/docs/dashboard/account-settings#danger-zone) answers it too, naming the site in `siteId`, when you own that site alone |
 
 ---
 
@@ -327,7 +327,7 @@ hoot could not start a reply: `503` when the pinned machine is offline or no mac
 | <span id="display_mirrored" />`display_mirrored` | 409 | the display mirrors another one, or on macOS is in a mirror set |
 | <span id="display_asleep" />`display_asleep` | 409 | macOS. the display is asleep |
 | <span id="hdr_active" />`hdr_active` | 409 | the display has HDR on |
-| <span id="layout_ambiguous" />`layout_ambiguous` | 409 | a size change would move the neighbours, and the displays are neither one row nor one column |
+| <span id="layout_ambiguous" />`layout_ambiguous` | 409 | a size change would move the neighbors, and the displays are neither one row nor one column |
 | <span id="mosaic_active" />`mosaic_active` | 409 | NVIDIA Mosaic is on |
 | <span id="apply_in_progress" />`apply_in_progress` | 409 | another display change is in progress, or a restore is waiting for **keep** |
 | <span id="display_cooldown" />`display_cooldown` | 409 | the displays were changed in the last 10 seconds. the detail says how long to wait |
@@ -355,7 +355,7 @@ hoot could not start a reply: `503` when the pinned machine is offline or no mac
 | <span id="viewer_not_found" />`viewer_not_found` | 404 | a kick named a seat nobody holds any more: they had already left |
 | <span id="session_ended" />`session_ended` | 409 | a kick on a session that had already ended |
 | <span id="session_full" />`session_full` | 409 | four other people are already in the machine's session, and a machine serves four viewers at once; a seat comes back when someone leaves |
-| <span id="swoop_not_configured" />`swoop_not_configured` | 503 | this deployment has no swoop signalling worker |
+| <span id="swoop_not_configured" />`swoop_not_configured` | 503 | this deployment has no swoop signaling worker |
 | <span id="audit_unavailable" />`audit_unavailable` | 503 | the session's audit row could not be written, so the session was not started |
 
 see [swoop](/docs/dashboard/swoop).
@@ -369,7 +369,7 @@ see [swoop](/docs/dashboard/swoop).
 | <span id="over_quota" />`over_quota` | 413 | more target machines than the site's `deployQuota` (default 100); `quota` holds `max_targets` and `requested` |
 | <span id="deployment_in_flight" />`deployment_in_flight` | 409 | deleting a deployment that is not terminal, or has a target still running |
 | <span id="no_failed_targets" />`no_failed_targets` | 409 | a retry found no failed target to retry: a failed uninstall is not retried, and a target that left `failed` while the retry ran is not counted |
-| <span id="no_cancellable_targets" />`no_cancellable_targets` | 409 | a cancel found no target (of the `machines` named, when given) that can still be cancelled, or every one moved on while it ran |
+| <span id="no_cancellable_targets" />`no_cancellable_targets` | 409 | a cancel found no target (of the `machines` named, when given) that can still be canceled, or every one moved on while it ran |
 | <span id="no_targets" />`no_targets` | 409 | an uninstall of a deployment with no targets |
 | <span id="no_uninstallable_targets" />`no_uninstallable_targets` | 409 | a deployment uninstall found no target to queue it on (finished, still on the site, listing the program once); nothing was queued, and `skipped` says why for each |
 | <span id="too_large" />`too_large` | 413 | the installer to checksum is larger than 10 GiB |
@@ -407,7 +407,7 @@ a site's billing is changed from the dashboard, in site settings → billing, by
 |---|---:|---|
 | <span id="email_unverified" />`email_unverified` | 403 | upgrading a site before the owner's email address is verified |
 | <span id="already_billed" />`already_billed` | 409 | upgrading a site that is already billed; switch its plan instead |
-| <span id="not_billed" />`not_billed` | 404 | switching the plan of a site that is not billed, or stopping its billing. when the site was billed and its billing has since ended (a subscription cancelled after failed payments), the detail says so and the site can be upgraded again |
+| <span id="not_billed" />`not_billed` | 404 | switching the plan of a site that is not billed, or stopping its billing. when the site was billed and its billing has since ended (a subscription canceled after failed payments), the detail says so and the site can be upgraded again |
 | <span id="billed_by_previous_owner" />`billed_by_previous_owner` | 409 | upgrading a transferred site, or switching its plan, while it is still billed to its previous owner. it can be changed once that billing period has ended |
 | <span id="link_required" />`link_required` | 409 | the owner's email already has a tridant account, which has to be [linked](/docs/plans#if-your-email-already-has-a-tridant-account) first |
 | <span id="site_billed_elsewhere" />`site_billed_elsewhere` | 409 | the site is already billed under another tridant account |

@@ -665,7 +665,7 @@ export function buildNewNetworkEmail(args: {
       { label: 'when', value: emailTimestamp(args.at) },
       ...(args.machineId ? [{ label: 'machine', value: args.machineId }] : []),
     ])}
-    <p style="margin:20px 0 0;color:${EMAIL_COLORS.muted};font-size:13px;">if this wasn't you, change your password, remove any factor you don't recognise under account settings &#8594; security, and ask a site owner to kill swoop sessions you didn't start.</p>
+    <p style="margin:20px 0 0;color:${EMAIL_COLORS.muted};font-size:13px;">if this wasn't you, change your password, remove any factor you don't recognize under account settings &#8594; security, and ask a site owner to kill swoop sessions you didn't start.</p>
   `;
   return wrapEmailLayout(content, { preheader: 'new network verified for swoop control' });
 }
@@ -698,7 +698,7 @@ export function buildMfaFactorNoticeEmail(args: MfaFactorNotice & { at: Date }):
       { label: 'factor', value: args.factor },
       { label: 'when', value: emailTimestamp(args.at) },
     ])}
-    <p style="margin:20px 0 0;color:${EMAIL_COLORS.muted};font-size:13px;">if this wasn't you, change your password, remove any factor you don't recognise under account settings &#8594; security, and email support@tridant.io if you can't get back in.</p>
+    <p style="margin:20px 0 0;color:${EMAIL_COLORS.muted};font-size:13px;">if this wasn't you, change your password, remove any factor you don't recognize under account settings &#8594; security, and email support@tridant.io if you can't get back in.</p>
   `;
   return { subject, html: wrapEmailLayout(content, { preheader: subject }) };
 }

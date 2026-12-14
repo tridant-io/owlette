@@ -257,6 +257,6 @@ backing: `DELETE /api/sites/{siteId}/deployments/{deploymentId}`.
 
 - **scope**: site-scoped. `list` and `get` need `site=<id>:read`; `create`, `retry`, `cancel` and `delete` need `site=<id>:write`; `uninstall` needs `write` and `admin`
 - **JSON**: raw objects with no `{ ok, data }` wrapper
-- **idempotency**: a retry with the same key replays the cached response instead of queueing the installs twice — see [idempotency](/docs/api/idempotency)
+- **idempotency**: a retry with the same key replays the cached response instead of queuing the installs twice — see [idempotency](/docs/api/idempotency)
 - **active hours**: a Windows agent with the active-hours guard refuses an install while the machine is inside its active hours, so a daytime `create` or `retry` fails on those targets with `Error: active_hours: …`. retry after the window, or pass `--override-active-hours --reason <text>`, which covers every machine in that request. see [deployments](/docs/dashboard/deployments#inside-active-hours)
 - **related**: [`roost deploy`](/docs/cli/reference/roost#deploy) for roost versions, [`installer`](/docs/cli/reference/installer) for owlette's own agent installers, [`machine`](/docs/cli/reference/machine) for the target machine IDs

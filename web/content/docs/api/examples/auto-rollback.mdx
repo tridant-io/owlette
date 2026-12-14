@@ -37,7 +37,7 @@ const ALLOWED_SITES = new Set(AUTO_ROLLBACK_SITE_IDS.split(',').map(s => s.trim(
 
 const app = express();
 // capture the raw body for signature verification. do NOT use express.json() here —
-// reserialising the payload would change the bytes the hmac was computed over.
+// reserializing the payload would change the bytes the hmac was computed over.
 app.use('/webhooks/roost', express.raw({ type: 'application/json', limit: '1mb' }));
 
 function verifySignature(sigHeader, rawBody) {
@@ -190,7 +190,7 @@ if (!process.env.VERCEL) {
 }
 ```
 
-the receiver mounts `express.raw()` (not `express.json()`) on the webhook path because reserialising the payload would change the bytes that `Roost-Signature` was computed over. after verifying the HMAC and the 5-minute replay window, it acknowledges with a fast `200` so roost doesn't retry the delivery while the rollback is still in flight, then asynchronously calls `POST /api/roosts/{roostId}/rollback` with `siteId` in the body and a stable `Idempotency-Key`. the key comes from `Roost-Delivery`, which the dispatcher keeps identical across retries of one event (it is a hash of the event body); a probe sends a fresh `Roost-Delivery` every time, and its envelope also carries an `id`, which the receiver falls back to. see [delivery headers](/docs/api/webhooks#delivery-headers).
+the receiver mounts `express.raw()` (not `express.json()`) on the webhook path because reserializing the payload would change the bytes that `Roost-Signature` was computed over. after verifying the HMAC and the 5-minute replay window, it acknowledges with a fast `200` so roost doesn't retry the delivery while the rollback is still in flight, then asynchronously calls `POST /api/roosts/{roostId}/rollback` with `siteId` in the body and a stable `Idempotency-Key`. the key comes from `Roost-Delivery`, which the dispatcher keeps identical across retries of one event (it is a hash of the event body); a probe sends a fresh `Roost-Delivery` every time, and its envelope also carries an `id`, which the receiver falls back to. see [delivery headers](/docs/api/webhooks#delivery-headers).
 
 the rollback API does not currently expose a caller-supplied compare-and-swap guard. if someone publishes after the failed deploy but before this receiver calls rollback, the default `previous` target can roll back that newer publish. keep a person approving each rollback, or add your own current-version check before calling `rollbackRoost()`.
 
@@ -198,7 +198,7 @@ the rollback API does not currently expose a caller-supplied compare-and-swap gu
 
 1. in Slack: create an app → `incoming webhooks` → activate → add to channel. copy the webhook URL.
 2. set it as `SLACK_WEBHOOK_URL` in your deploy environment.
-3. the receiver posts a single-block message; customise `blocks` to add buttons, actor info, or deploy links as needed.
+3. the receiver posts a single-block message; customize `blocks` to add buttons, actor info, or deploy links as needed.
 
 ## deploy instructions
 

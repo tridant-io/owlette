@@ -183,7 +183,7 @@ describe('cancel', () => {
 
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(
-        "m-pending has already started installing or finished, so it can't be cancelled",
+        "m-pending has already started installing or finished, so it can't be canceled",
       ),
     );
   });

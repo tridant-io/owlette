@@ -70,12 +70,12 @@ export function WindowControls({ className }: { className?: string }) {
 
   return (
     <div className={cn('flex h-full items-stretch', className)}>
-      <button type="button" aria-label="minimise" className={cn(button, 'hover:bg-accent')} onClick={minimize}>
+      <button type="button" aria-label="minimize" className={cn(button, 'hover:bg-accent')} onClick={minimize}>
         <Minus className="size-4" />
       </button>
       <button
         type="button"
-        aria-label={maximized ? 'restore' : 'maximise'}
+        aria-label={maximized ? 'restore' : 'maximize'}
         data-testid="window-maximize"
         data-maximized={maximized || undefined}
         className={cn(button, 'hover:bg-accent')}

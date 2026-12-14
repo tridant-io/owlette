@@ -49,7 +49,7 @@ import {
 const ROLE_DESCRIPTIONS: Record<UserRole, string> = {
   member: 'read-only access to assigned sites — view machines, capture screenshots, and set their own alert preferences. no commands, no config edits.',
   admin: 'site-scoped elevated tier — everything a member can do, plus dispatch commands and restarts, edit machine and process settings, remove machines, author talons, run deployments, and manage presets, webhooks, and members on assigned sites.',
-  superadmin: 'platform-wide — every admin power on the sites they are a member of, and on every other site read access plus updates, restarts, process control, cancelling deployments and killing or kicking swoop sessions. also manage users and roles, revoke agent tokens, upload installers, and configure alerts and global settings. reserve for platform operators.',
+  superadmin: 'platform-wide — every admin power on the sites they are a member of, and on every other site read access plus updates, restarts, process control, canceling deployments and killing or kicking swoop sessions. also manage users and roles, revoke agent tokens, upload installers, and configure alerts and global settings. reserve for platform operators.',
 };
 
 const ROLE_LABELS: Record<UserRole, string> = {

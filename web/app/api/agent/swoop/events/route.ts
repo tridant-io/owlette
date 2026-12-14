@@ -173,7 +173,7 @@ export const POST = withRateLimit(
       const parsed: SwoopEvent[] = [];
       for (const entry of events) {
         const event = parseEvent(entry);
-        if (!event) return problemValidation('events contains an unrecognised entry');
+        if (!event) return problemValidation('events contains an unrecognized entry');
         parsed.push(event);
       }
 

@@ -1,7 +1,7 @@
 ---
 title: "architecture"
-description: "owlette splits into a control plane, a state plane and a data plane. Next.js API routes handle authenticated control actions, Cloud Firestore is the real-time state store and command queue, and object storage carries large binaries plus roost chunks and version bodies. agents on Windows, macOS and Linux coordinate with the dashboard through those three; the one direct path is a swoop session's media, which a signalling worker sets up between the browser and the machine."
-keywords: ["how it works", "system design", "components", "data flow", "windows service", "launchd", "systemd", "tauri", "webrtc", "signalling", "signaling", "turn", "stun", "durable object", "cloud functions", "hoot mcp", "fleet session"]
+description: "owlette splits into a control plane, a state plane and a data plane. Next.js API routes handle authenticated control actions, Cloud Firestore is the real-time state store and command queue, and object storage carries large binaries plus roost chunks and version bodies. agents on Windows, macOS and Linux coordinate with the dashboard through those three; the one direct path is a swoop session's media, which a signaling worker sets up between the browser and the machine."
+keywords: ["how it works", "system design", "components", "data flow", "windows service", "launchd", "systemd", "tauri", "webrtc", "signaling", "signaling", "turn", "stun", "durable object", "cloud functions", "hoot mcp", "fleet session"]
 ---
 
 ---
@@ -19,7 +19,7 @@ flowchart LR
     CF["Cloud Functions\n(event-driven)"]
     Dashboard["web dashboard\n(Next.js)"]
     Auth["Firebase Auth"]
-    Signal["swoop signalling\n(Cloudflare Worker)"]
+    Signal["swoop signaling\n(Cloudflare Worker)"]
 
     Dashboard -- "control actions" --> API
     Agents -- "pairing, refresh,\nsigned URLs" --> API
@@ -107,7 +107,7 @@ the dashboard is a Next.js 16 application on Railway, with a failover origin beh
 - **deploys software**: pushes installers to machines with progress tracking
 - **publishes roost versions**: content-addressed project sync through R2 chunks, immutable version history, resync and rollback
 - **manages access**: per-site roles and capabilities, each membership the whole site or limited to some of its machines; see the [admin panel](/docs/dashboard/admin)
-- **runs swoop sessions**: the viewer, and the routes that authorise and lease each session
+- **runs swoop sessions**: the viewer, and the routes that authorize and lease each session
 - **provides hoot**: an AI chat for machine interaction, plus autonomous crash investigation, and the `/api/agent/fleet/*` routes through which an AI agent on a sender machine uses hoot's tools on other machines ([hoot mcp](/docs/agent/hoot-mcp))
 
 ### Firebase backend
@@ -165,14 +165,14 @@ firebase use
 
 ## swoop (remote desktop)
 
-[swoop](/docs/dashboard/swoop) streams a machine's screen to a browser, or to [owlette swoop](/docs/dashboard/swoop#owlette-swoop), the desktop viewer app that shows the same viewer page, and carries keyboard, mouse, clipboard and audio. the web app authorises each session; it never carries the media.
+[swoop](/docs/dashboard/swoop) streams a machine's screen to a browser, or to [owlette swoop](/docs/dashboard/swoop#owlette-swoop), the desktop viewer app that shows the same viewer page, and carries keyboard, mouse, clipboard and audio. the web app authorizes each session; it never carries the media.
 
 ### its parts
 
 | part | where | what it does |
 |---|---|---|
 | **streamer** | `agent/swoop`, the Rust binary `owlette-swoop` | captures the screen, encodes it, speaks WebRTC (str0m) to each browser, plays back input and syncs the clipboard. its version must equal the agent's, or the agent will not start it |
-| **signalling worker** | `infra/swoop-signal`, a Cloudflare Worker with one Durable Object room per machine | relays the WebRTC offer, answer and ICE candidates between a browser and the streamer, holds each agent's idle doorbell socket, and broadcasts kills. it verifies tokens with the public key only, and never sees media |
+| **signaling worker** | `infra/swoop-signal`, a Cloudflare Worker with one Durable Object room per machine | relays the WebRTC offer, answer and ICE candidates between a browser and the streamer, holds each agent's idle doorbell socket, and broadcasts kills. it verifies tokens with the public key only, and never sees media |
 | **session routes** | `/api/sites/{siteId}/machines/{machineId}/swoop/*` | start a session, renew its lease, end it and kill it. they apply the site's policy, the step-up, and the audit trail |
 | **agent routes** | `/api/agent/swoop/bundle`, `/doorbell-token`, `/events` | hand the agent a session's bundle and its doorbell token, and take the streamer's audit events |
 | **STUN / TURN** | Cloudflare | STUN (`stun.cloudflare.com:3478`) lets each end learn its public address; Cloudflare Realtime TURN relays when no direct path exists. the API mints TURN credentials per session, for each end |
@@ -191,7 +191,7 @@ capture and encoding differ by platform:
 sequenceDiagram
     participant B as browser
     participant API as session routes
-    participant W as signalling worker
+    participant W as signaling worker
     participant A as agent
     participant S as streamer
 
@@ -290,7 +290,7 @@ each volume's `maxBps` is set at first call by querying `MSFT_PhysicalDisk` for 
 two operational quirks shape the implementation:
 
 1. **WMI watchdog (10 s).** the perflib `LogicalDisk` provider stalls for several seconds when the BITS service changes state during Windows Update / Delivery Optimization polling. a 2 s or 5 s budget reproducibly skipped these stalls (about 3.6 timeouts an hour); 10 s captures them with zero observed timeouts. the disk IO collector runs on its own thread, so the worst-case wait never blocks the main metrics loop. (a persistent-WMI-worker variant was tried first but triggered `RPC_E_WRONG_THREAD` on every call after the first: the Python `wmi` package binds proxies to the apartment that created them, which rules out reusing a cached proxy from a long-lived thread. the per-call pattern stays.)
-2. **volume filter.** raw `HarddiskVolumeN` partitions with no drive letter are dropped at the agent before they reach Firestore, so the dashboard lists only drive letters people recognise.
+2. **volume filter.** raw `HarddiskVolumeN` partitions with no drive letter are dropped at the agent before they reach Firestore, so the dashboard lists only drive letters people recognize.
 
 `onMetricsWrite` flattens per-volume readings into history samples under `sample.dios = [{i, rb, wb, mb}]`: volume ID, read bytes/s, write bytes/s and the `maxBps` in effect at that moment, kept per sample so historical scaling stays correct after the ratchet has moved.
 
@@ -411,7 +411,7 @@ owlette tracks each machine's monitor topology end to end: the agent enumerates 
 | Firestore path | owner | purpose |
 |---|---|---|
 | `sites/{siteId}/machines/{machineId}/hardware/display` | agent | live topology snapshot, refreshed every 5 minutes and on topology-change events |
-| `sites/{siteId}/machines/{machineId}/hardware/displayModes` | agent | per-`edidHash` catalogue of supported modes. on demand: the dashboard fires `enumerate_display_modes` when the editor opens, and the agent skips the upload if `signatureHash` is unchanged |
+| `sites/{siteId}/machines/{machineId}/hardware/displayModes` | agent | per-`edidHash` catalog of supported modes. on demand: the dashboard fires `enumerate_display_modes` when the editor opens, and the agent skips the upload if `signatureHash` is unchanged |
 | `config/{siteId}/machines/{machineId}` (`displays.assigned`) | operator, and the agent after a `set_display_modes` that took | the stored layout: `{monitors: MonitorInfo[], capturedAt, capturedBy}` |
 | `config/{siteId}/machines/{machineId}` (`displays.autoRestore`) | mixed | `{enabled, enabledBy, enabledAt}` set by the operator; `circuitBreaker.{tripped, failures, lastError, lastSuccessAt, lastFailureAt, trippedAt}` set by the agent (an operator can reset `tripped: false` + `failures: 0`) |
 | `sites/{siteId}/logs` (`action.startsWith('display_')`) | agent | event audit log; each entry has `{action, level, machineId, details (json)}` |
@@ -438,7 +438,7 @@ the routing table at `web/lib/alerts/displayEventRouting.ts` is the single sourc
 
 ### post-apply suppression window
 
-the agent stamps `_last_apply_finished_at = time.time()` at the end of every successful apply, manual or auto-restore. when `_emit_display_change_events` runs within 90 seconds of that timestamp, every event payload gets `suppressAlert: true` + `correlatedApplyId: <the apply's uuid>`. the `/api/agent/alert` route honours the flag: it skips the email digest queue and still fires the webhook (receivers handle their own dedup). this stops the recall-then-N-drift-emails avalanche, where a successful 8-monitor recall would otherwise emit 8 separate `display_drift` events as the OS settled.
+the agent stamps `_last_apply_finished_at = time.time()` at the end of every successful apply, manual or auto-restore. when `_emit_display_change_events` runs within 90 seconds of that timestamp, every event payload gets `suppressAlert: true` + `correlatedApplyId: <the apply's uuid>`. the `/api/agent/alert` route honors the flag: it skips the email digest queue and still fires the webhook (receivers handle their own dedup). this stops the recall-then-N-drift-emails avalanche, where a successful 8-monitor recall would otherwise emit 8 separate `display_drift` events as the OS settled.
 
 ### auto-restore: gate chain
 
@@ -501,7 +501,7 @@ stateDiagram-v2
 
 ### in-process / Firestore boundaries
 
-module state held by `display_manager.py`: `_apply_in_flight`, `_apply_lock`, `_current_apply_id`, `_last_apply_time`, `_last_apply_finished_at`, `_ack_event`. these coordinate the apply path and the suppression window across threads but never touch Firestore directly; Firestore writes go through `firebase_client` helpers (`_ensure_display_profile`, `_ensure_display_modes_catalogue`, `update_display_autorestore_state`, `log_event`). service-class state held by `OwletteService`: `_drift_pending_tick_count`, the per-tick counter for the persistence gate. `OwletteService._init_state()` is the one place instance attributes are initialised, so a startup under owlette-host, which builds the service through that method, cannot crash on a missing field.
+module state held by `display_manager.py`: `_apply_in_flight`, `_apply_lock`, `_current_apply_id`, `_last_apply_time`, `_last_apply_finished_at`, `_ack_event`. these coordinate the apply path and the suppression window across threads but never touch Firestore directly; Firestore writes go through `firebase_client` helpers (`_ensure_display_profile`, `_ensure_display_modes_catalogue`, `update_display_autorestore_state`, `log_event`). service-class state held by `OwletteService`: `_drift_pending_tick_count`, the per-tick counter for the persistence gate. `OwletteService._init_state()` is the one place instance attributes are initialized, so a startup under owlette-host, which builds the service through that method, cannot crash on a missing field.
 
 ---
 
@@ -558,7 +558,7 @@ flowchart LR
 - chunking and hashing run off the main thread (`web/lib/chunking.ts`, worker at `web/lib/workers/versionBuilder.worker.ts`)
 - the upload queue persists to IndexedDB (`web/lib/uploadQueue.ts`): close the tab at 50%, drop the same folder again, and it resumes from 50%
 - the `admit` endpoint reserves `pendingBytes` atomically, so two concurrent uploads cannot both fit when their sum would exceed quota
-- finalize is a Firestore transaction; compare-and-swap on `currentVersionId` serialises concurrent finalizes safely
+- finalize is a Firestore transaction; compare-and-swap on `currentVersionId` serializes concurrent finalizes safely
 
 ### agent sync pipeline
 
@@ -612,7 +612,7 @@ every agent from 3.0.0 on registers the roost v2 handlers `sync_pull`, `cancel_s
 | **service hosting** | owlette-host (Rust) on Windows, launchd on macOS, systemd on Linux |
 | **desktop app** | Tauri 2 (Rust, with WebView2, WKWebView or WebKitGTK), React 19, TypeScript |
 | **swoop streamer** | Rust, str0m (WebRTC), NVENC then Media Foundation on Windows, VideoToolbox on macOS, Opus |
-| **swoop signalling** | Cloudflare Workers with Durable Objects; Cloudflare STUN and Realtime TURN |
+| **swoop signaling** | Cloudflare Workers with Durable Objects; Cloudflare STUN and Realtime TURN |
 | **web** | Next.js 16, React 19, TypeScript 5, Tailwind CSS 4 |
 | **UI components** | shadcn/ui (Radix UI), Recharts, Lucide React |
 | **database** | Cloud Firestore (real-time NoSQL) |
@@ -621,5 +621,5 @@ every agent from 3.0.0 on registers the roost v2 handlers `sync_pull`, `cancel_s
 | **email** | Resend API |
 | **Cloud Functions** | Firebase Functions (2nd gen, Node.js 22) |
 | **hosting** | Railway (web), with a failover origin behind a Cloudflare load balancer |
-| **build** | Inno Setup (Windows `.exe`), productbuild (macOS `.pkg`), dpkg-deb (Linux `.deb`), Nixpacks (web), Wrangler (signalling worker) |
+| **build** | Inno Setup (Windows `.exe`), productbuild (macOS `.pkg`), dpkg-deb (Linux `.deb`), Nixpacks (web), Wrangler (signaling worker) |
 | **AI** | Vercel AI SDK, Anthropic Claude / OpenAI |

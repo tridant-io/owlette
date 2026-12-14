@@ -1141,7 +1141,7 @@ export function useSwoopSession(
         // operator typed, so a url the constructor refuses is a server fault
         // they cannot retry their way out of — say so, and never echo the url
         // or the protocol back at them.
-        fail('swoop is misconfigured on this deployment: the signalling address is not a secure websocket address. an administrator has to fix it.', false);
+        fail('swoop is misconfigured on this deployment: the signaling address is not a secure websocket address. an administrator has to fix it.', false);
         return;
       }
 

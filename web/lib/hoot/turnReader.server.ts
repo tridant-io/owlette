@@ -16,7 +16,7 @@ export type TurnReading =
   | { status: 'failed'; error: string };
 
 const ENDED_WITHOUT_REPLY: Readonly<Record<string, string>> = {
-  cancelled: 'the turn was cancelled',
+  cancelled: 'the turn was canceled',
   superseded: 'a newer turn replaced this one',
 };
 

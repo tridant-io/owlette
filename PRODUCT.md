@@ -19,11 +19,11 @@ the job they share is keeping software running on machines nobody sits in front 
 
 owlette is a cloud-connected system for monitoring, managing and deploying software across fleets of unattended Windows, macOS and Linux machines. a lightweight agent runs on each machine as a system service. it watches processes every 5 seconds, restarts crashes, reports metrics and runs commands. the web dashboard gives real-time visibility and control over the whole fleet.
 
-success means the installation stays up, and when it doesn't, the operator finds out first and fixes it without travelling to the machine.
+success means the installation stays up, and when it doesn't, the operator finds out first and fixes it without traveling to the machine.
 
 ## Positioning
 
-**one agent closes the whole loop.** a single outbound-only agent covers monitoring, auto-recovery, deployment (roost), remote desktop (swoop) and automation (talons). each neighbouring product covers only a slice of that. the claim is the combination.
+**one agent closes the whole loop.** a single outbound-only agent covers monitoring, auto-recovery, deployment (roost), remote desktop (swoop) and automation (talons). each neighboring product covers only a slice of that. the claim is the combination.
 
 **AI that acts.** hoot investigates and operates machines through tool-calling, in three tiers from read-only diagnostics to privileged operations. it is not a chat window over metrics.
 
@@ -50,6 +50,7 @@ success means the installation stays up, and when it doesn't, the operator finds
 
 - the name is **owlette**, always lowercase. the maker is Tridant ("a tridant system", tridant.io).
 - all user-facing copy is lowercase. the exceptions are acronyms, proper nouns, code identifiers and user-entered strings.
+- use American English spelling in the app, CLI, emails and docs. keep API values and code identifiers verbatim. display the status `cancelled` as "canceled".
 - the owl-themed feature names (roost, hoot, swoop, talons) stay lowercase everywhere.
 - voice: watchful, terse, a little wry, never cute at the expense of clarity. the reference is the rotating hero headlines in `web/lib/heroHeadlines.ts` ("awake at 3am", "the night shift", "no blind spots"). each one reads as a promise above "owlette keeps your installations running 24/7".
 - mark: the owlette eye (`web/public/owlette-eye.svg`, `.github/images/icon.svg`, `desktop/public/owlette-eye.svg`).
@@ -67,4 +68,4 @@ success means the installation stays up, and when it doesn't, the operator finds
 2. **the loop is the product.** monitor, recover, deploy, control and automate should hand off to each other: from a crash to a swoop session on that machine, from a metric to a hoot investigation, from a version to a rollback. no feature should be a dead end.
 3. **AI acts in the open.** hoot operates real machines. what it can do is tiered, what it did is visible, and privileged actions are gated.
 4. **nobody is at the machine.** design for the operator who is somewhere else, often at night, often on a phone. everything must be doable remotely, and nothing on the machine may wait for a person.
-5. **honest claims.** beta is labelled beta, prices come from one source, platform claims match what prod serves, and proof is only what we actually have.
+5. **honest claims.** beta is labeled beta, prices come from one source, platform claims match what prod serves, and proof is only what we actually have.

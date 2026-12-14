@@ -334,7 +334,7 @@ export function registerInstallerCommands(program: Command): void {
       }
 
       // step 3: finalize
-      if (!json) process.stdout.write('owlette: finalising…\n');
+      if (!json) process.stdout.write('owlette: finalizing…\n');
       let finalizeRes: Response;
       try {
         finalizeRes = await fetchWithTimeout(`${apiUrl}/api/installer/upload`, {

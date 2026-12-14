@@ -509,13 +509,13 @@ describe('executeToolOnAgent', () => {
       const cmdId = getCommandId(pendingDoc);
       return {
         exists: true,
-        data: () => ({ [cmdId]: { status: 'cancelled', error: 'cancelled by user' } }),
+        data: () => ({ [cmdId]: { status: 'cancelled', error: 'canceled by user' } }),
       };
     });
 
     const result = await executeToolOnAgent(db, 's1', 'm1', 'execute_script', { script: 'x' }, 'c1');
 
-    expect(result).toEqual({ error: 'cancelled by user' });
+    expect(result).toEqual({ error: 'canceled by user' });
     // The terminal cancelled entry is consumed like any other terminal write.
     expect(completedDoc.update).toHaveBeenCalledTimes(1);
   }, 15000);
@@ -533,7 +533,7 @@ describe('executeToolOnAgent', () => {
       { abortSignal: controller.signal },
     );
 
-    expect(result).toEqual({ error: 'cancelled by user' });
+    expect(result).toEqual({ error: 'canceled by user' });
     // The pending command is dropped best-effort so the agent can skip it.
     expect(pendingDoc.update).toHaveBeenCalledWith({ [getCommandId(pendingDoc)]: '__FIELD_DELETE__' });
   }, 15000);
@@ -2809,7 +2809,7 @@ describe('follow-up tools', () => {
     expect(result).toEqual({
       ok: true,
       followup_id: 'fu_1',
-      message: 'cancelled follow-up fu_1.',
+      message: 'canceled follow-up fu_1.',
     });
   });
 
