@@ -2,7 +2,9 @@ version: 2
 
 # Version updates target `dev`, where all work lands before promotion to `main`.
 # `target-branch` does not apply to security updates: GitHub always raises those
-# against the default branch (`main`), so a security PR lands on `dev` by hand.
+# against the default branch (`main`). The `security fixes to dev` workflow carries
+# each minor or patch one onto `dev` (scripts/port-security-fixes.mjs); a major, a
+# conflict or a lockfile no suite covers still lands on `dev` by hand.
 
 updates:
   # GitHub Actions across all workflows (.github/workflows/*), grouped into one

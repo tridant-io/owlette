@@ -5,7 +5,8 @@ name: swoop signal deploy
 # merged worker change sits in git and nothing runs it.
 #
 #   push to dev          -> wrangler deploy -e dev  -> swoop-signal-dev
-#   workflow_dispatch    -> wrangler deploy -e <environment input> (default dev)
+#   workflow_dispatch    -> wrangler deploy -e <environment input> (default dev);
+#                           `none` runs the suite and deploys nothing
 #   pull request         -> the suite, and nothing else
 #
 # a push to main deploys nothing: the prod worker is created and updated only by
@@ -36,9 +37,11 @@ on:
   workflow_dispatch:
     inputs:
       environment:
-        description: 'environment to deploy (prod is a deliberate act, never a push)'
+        # `none` is how the security port tests a fix on its own branch before it is
+        # merged: a branch pushed with the workflow token starts no pull-request run.
+        description: 'environment to deploy (prod is a deliberate act, never a push; none runs the suite only)'
         type: choice
-        options: [dev, prod]
+        options: [dev, prod, none]
         default: dev
 
 # deploys queue, they do not cancel: a cancelled `wrangler deploy` leaves whatever
@@ -86,7 +89,7 @@ jobs:
   deploy:
     name: deploy
     needs: test
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.environment != 'none')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
