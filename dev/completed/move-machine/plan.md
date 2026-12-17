@@ -1,5 +1,5 @@
 # Move a machine between sites — Plan
-**Created**: 2026-11-17 | **Status**: Active | **Branch**: `feat/move-machine` (worktree `Owlette-activity-wt`, cut from origin/dev bce9342b) | **Release**: 4.2.3 on dev
+**Created**: 2026-11-17 | **Status**: Shipped in 4.2.3 (#535, 2026-11-17); owed at release: a real move of a machine between two sites and back | **Branch**: `feat/move-machine` (worktree `Owlette-activity-wt`, cut from origin/dev bce9342b) | **Release**: 4.2.3 on dev
 
 ## Summary
 

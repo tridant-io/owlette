@@ -1,5 +1,5 @@
 # hoot mcp setup — Plan
-**Created**: 2026-11-14 | **Status**: Active
+**Created**: 2026-11-14 | **Status**: Shipped in 4.2.2 (2026-11-14, #524); the "always listed" follow-up and uninstall cleanup in 4.2.5 (#568). Owed as of 2026-11-14 and not re-checked since: a fresh install with the AI tools box ticked and a hand test of the Mac switch.
 **Branch**: `feat/hoot-mcp-setup` in worktree `Owlette-hoot-setup-wt` (cut from origin/dev 8ebed729, after 4.2.1)
 **Agreed design**: https://claude.ai/artifact/SxcJK2qtqtm6aw1iwvdCrL (owner: "looks good, proceed", 2026-11-14)
 
