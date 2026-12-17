@@ -3,20 +3,13 @@ name: playwright e2e
 # past web/ and functions/: the files outside web/ that its jest suite reads
 # (the swoop vectors and keymap, the cron registry, the env manifest). a change
 # to scripts/ alone runs the script tests in claude-hooks.yml, not this.
+#
+# no `paths` on pull_request: `main` requires this workflow's three suites, and
+# a workflow that a path filter skips never reports, so a pr outside these paths
+# (a desktop/ or infra/ dependency fix) stayed blocked for good. the `scope` job
+# applies the same list to a pr instead; a job skipped by `if` reports as passed.
 on:
   pull_request:
-    paths:
-      - 'web/**'
-      - 'functions/**'
-      - 'firestore.rules'
-      - 'firestore.indexes.json'
-      - 'storage.rules'
-      - 'firebase.json'
-      - 'agent/swoop/testdata/protocol/**'
-      - 'agent/swoop/testdata/keymap.json'
-      - 'infra/cron-jobs.json'
-      - 'scripts/env-manifest.json'
-      - '.github/workflows/e2e.yml'
   push:
     branches: [main, dev]
     paths:
@@ -41,8 +34,41 @@ permissions:
   contents: read
 
 jobs:
+  scope:
+    name: e2e scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.diff.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # a pr run checks out the merge commit; its first parent is the base
+          fetch-depth: 2
+
+      - name: does this change touch what the suites read
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+        # keep the list in sync with `on.push.paths`, which already filters a
+        # push. a git error counts as a change, so a broken check runs the suites.
+        run: |
+          run=true
+          if [ "$EVENT" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
+            web functions firestore.rules firestore.indexes.json storage.rules \
+            firebase.json agent/swoop/testdata/protocol \
+            agent/swoop/testdata/keymap.json infra/cron-jobs.json \
+            scripts/env-manifest.json .github/workflows/e2e.yml; then
+            run=false
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   playwright:
     name: run suite against firebase emulators
+    needs: scope
+    # `!= 'false'`, not `== 'true'`: if the scope job fails, the suites still run
+    if: ${{ !cancelled() && needs.scope.outputs.run != 'false' }}
     runs-on: ubuntu-latest
     # the suite alone takes 31 to 44 minutes on a hosted runner (measured
     # 2026-11-22), before the functions suite that follows it; at 45 the
@@ -174,6 +200,8 @@ jobs:
   # two firestore emulators never contend for :8080.
   rules:
     name: firestore rules tests
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.run != 'false' }}
     runs-on: ubuntu-latest
     # No browser download and no next build — npm ci, then a ~25s jest run
     # inside one emulator boot. 15 minutes is cold-cache headroom, not a target.
@@ -224,6 +252,8 @@ jobs:
   # waiting behind a full e2e run.
   checks:
     name: lint, types and unit tests
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.run != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
