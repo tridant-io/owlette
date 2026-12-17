@@ -1,0 +1,87 @@
+name: security fixes to dev
+
+# dependabot raises security pull requests against `main` only, and all work here
+# lands on `dev` first. four times a day this carries each fix onto `dev`, one at a
+# time: tests it on its own branch, merges it, waits for the dev deploy, then opens
+# an issue assigned to the owner saying dev is ready to promote. the how and why are in
+# scripts/port-security-fixes.mjs. it never writes to `main`: promotion stays a
+# person's act.
+#
+# a schedule runs the workflow file on the default branch (`main`), and the job
+# checks out `dev`, so the script that runs is always dev's.
+
+on:
+  schedule:
+    # an hour and a half after the daily preflight (13:10), then every six hours
+    - cron: '40 2,8,14,20 * * *'
+  # by hand: also retries a fix whose suites failed on this same `dev`
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'scripts/port-security-fixes.mjs'
+      - '.github/workflows/security-port.yml'
+
+# one port at a time, and never cancelled: a run stopped between its merge and
+# its notice would land a fix and tell nobody.
+concurrency:
+  group: security-port-${{ github.event_name == 'pull_request' && github.ref || 'dev' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # a pull request that changes the port runs its self-test and nothing else.
+  self-test:
+    name: the port's own checks
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+
+      - name: self-test the port
+        run: node scripts/port-security-fixes.mjs --test
+
+  port:
+    name: carry, test, land, tell
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    # the script bounds itself: no fix starts later than 80 min in, a fix's suites
+    # get 70, and the two dev deploys 20 each. this is the backstop past that.
+    timeout-minutes: 200
+    permissions:
+      contents: write       # push the port branches and merge them into dev
+      pull-requests: write  # open, comment on and merge the port pull requests
+      actions: write        # start the suites and the swoop dev deploy
+      issues: write         # the ready-to-promote notice
+      statuses: read        # railway's report of the dev deploy
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: dev
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+
+      # same discipline as the preflight: a gate that cannot fail is worth nothing,
+      # so its refusals are proven before it is trusted with a merge.
+      - name: self-test the port
+        run: node scripts/port-security-fixes.mjs --test
+
+      - name: carry the fixes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # who the ready-to-promote issue is assigned to; github emails them
+          NOTIFY: dylanroscover
+        run: |
+          gh auth setup-git
+          node scripts/port-security-fixes.mjs

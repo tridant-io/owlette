@@ -13,6 +13,9 @@ on:
     paths:
       - 'functions/**'
       - '.github/workflows/functions.yml'
+  # the security port starts this suite on its own branches: a branch pushed with
+  # the workflow token starts nothing by itself (scripts/port-security-fixes.mjs).
+  workflow_dispatch:
 
 concurrency:
   group: functions-${{ github.ref }}

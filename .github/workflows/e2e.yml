@@ -24,6 +24,9 @@ on:
       - 'infra/cron-jobs.json'
       - 'scripts/env-manifest.json'
       - '.github/workflows/e2e.yml'
+  # the security port starts this suite on its own branches: a branch pushed with
+  # the workflow token starts nothing by itself (scripts/port-security-fixes.mjs).
+  workflow_dispatch:
 
 concurrency:
   group: e2e-${{ github.ref }}
