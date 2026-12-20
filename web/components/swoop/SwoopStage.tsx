@@ -91,6 +91,8 @@ const HINT_MS = 4000;
 /** the fullscreen hint's fade; matches its `motion-safe:duration-300`. */
 const HINT_FADE_MS = 300;
 const mouseFree = (): boolean => false;
+/** what holds the keyboard on purpose: a field being typed in, or an open menu or dialog. */
+const HOLDS_KEYBOARD = 'input, textarea, select, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
 
 /** four seconds, once per entry, then gone. */
 function Hint({ children, onDone }: { children: React.ReactNode; onDone: () => void }) {
@@ -226,9 +228,13 @@ export function SwoopStage({
   // fullscreen leaves the mouse free unless the session bar's toggle says otherwise
   const mouseCapture = useSyncExternalStore(subscribeMouseCapture, readMouseCapture, mouseFree);
 
+  // escape twice hands the keyboard to the page, which keeps it until focus is back in the stage
+  const leftByKeyboard = useRef(false);
+
   useEffect(() => {
     if (!capture) return;
     return capture.onEscapeTwice(() => {
+      leftByKeyboard.current = true;
       if (onLeave) onLeave();
       else stageRef.current?.blur();
     });
@@ -275,6 +281,18 @@ export function SwoopStage({
     [fullscreen, locked, mouseCapture, session, stageRef],
   );
 
+  // a click on the bar, a menu closing or the window dragged by its bar leaves
+  // the keyboard with the page: no key reaches the machine, and tab walks the
+  // bar. the mouse back over the picture brings the keyboard with it, unless
+  // something holds it on purpose.
+  const onPointerMove = useCallback(() => {
+    const stage = stageRef.current;
+    if (!capture || !stage || leftByKeyboard.current) return;
+    const held = document.activeElement;
+    if (stage.contains(held) || held?.closest(HOLDS_KEYBOARD)) return;
+    stage.focus({ preventScroll: true });
+  }, [capture, stageRef]);
+
   const windowedCapture = capture !== null && !fullscreen;
   const captureHint = state === 'connected' && fullscreen && !locked && mouseCapture;
   // a stall recovery speaks for the stage until the page is connecting again.
@@ -308,6 +326,10 @@ export function SwoopStage({
       aria-label={capture ? 'remote screen' : undefined}
       aria-describedby={windowedCapture ? leaveHintId : undefined}
       onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onFocus={() => {
+        leftByKeyboard.current = false;
+      }}
       className="dark relative h-full w-full overflow-hidden bg-swoop-stage outline-none touch-none overscroll-none select-none [-webkit-touch-callout:none] [&:fullscreen]:bg-black"
     >
       {/* the area is in flow, so the phone keyboard's padding on the stage shrinks it. the

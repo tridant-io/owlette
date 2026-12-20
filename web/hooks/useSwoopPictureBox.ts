@@ -12,6 +12,7 @@
 import { useEffect, useState } from 'react';
 import type { SwoopSession } from '@/lib/swoop/features';
 import { swoopTouch } from '@/lib/swoop/touch';
+import { PICTURE_LAID_OUT } from '@/lib/swoop/view';
 
 /** the picture's box, in the stage's own coordinates. */
 export interface PictureBox {
@@ -54,13 +55,13 @@ export const toPixel = (normalised: number, offset: number, size: number): numbe
   offset + normalised * Math.max(size - 1, 0);
 
 /**
- * re-measured on a window resize, on entering or leaving fullscreen, on a
- * change of the local zoom (`lib/swoop/zoom.ts`), on the `<video>` element's
- * own `resize` — which is the first frame, before which there is no box, and
- * the display switch, which lays the picture out again — and when the video or
- * the area it is laid out in changes size. re-measuring per cursor message
- * instead would be a layout read sixty times a second for a box that changes
- * when the window does.
+ * re-measured each time the stage lays the picture out (`PICTURE_LAID_OUT`),
+ * which is every change of its box: the window's, fullscreen's and the display
+ * switch's included. also on the `<video>` element's own `resize`, whose frame
+ * this reads itself — the first one, before which there is no box, and its
+ * width, which sets the scale — and on a change of the local zoom
+ * (`lib/swoop/zoom.ts`). re-measuring per cursor message instead would be a
+ * layout read sixty times a second for a box that changes when the window does.
  */
 export function useSwoopPictureBox(session: SwoopSession | null): PictureBox | null {
   const [box, setBox] = useState<PictureBox | null>(null);
@@ -74,19 +75,18 @@ export function useSwoopPictureBox(session: SwoopSession | null): PictureBox | n
       setBox((held) => (sameBox(held, next) ? held : next));
     };
     sync();
-    window.addEventListener('resize', sync);
-    document.addEventListener('fullscreenchange', sync);
     session.video.addEventListener('resize', sync);
+    // the stage's own word that it laid the picture out, not a resize observer
+    // or the window's resize here: this hook's listeners are made before the
+    // stage's and so heard first, measuring the box the layout was about to
+    // replace, and a picture that only moved (the key row shrinks the area
+    // around it) reported nothing after
+    session.video.addEventListener(PICTURE_LAID_OUT, sync);
     // a pinch moves the picture without moving the element, so nothing above fires for it
     const offZoom = swoopTouch(session)?.zoom.subscribe(sync);
-    // nor for the phone keyboard's padding, which resizes the area alone, or,
-    // when the visible area pans, moves it at one size; the padding lands in
-    // the render that event starts, so the move is measured a frame on. the
-    // area can also resize around a picture that only moves within it
-    const resizes = typeof ResizeObserver === 'function' ? new ResizeObserver(sync) : null;
-    resizes?.observe(session.video);
-    const area = session.video.parentElement;
-    if (area) resizes?.observe(area);
+    // nor for the visible area panning under the phone's keyboard, which moves
+    // the area at one size; the padding lands in the render that event starts,
+    // so the move is measured a frame on
     let frame = 0;
     const afterPadding = () => {
       cancelAnimationFrame(frame);
@@ -96,13 +96,11 @@ export function useSwoopPictureBox(session: SwoopSession | null): PictureBox | n
     window.visualViewport?.addEventListener('scroll', afterPadding);
     return () => {
       offZoom?.();
-      resizes?.disconnect();
       cancelAnimationFrame(frame);
       window.visualViewport?.removeEventListener('resize', afterPadding);
       window.visualViewport?.removeEventListener('scroll', afterPadding);
-      window.removeEventListener('resize', sync);
-      document.removeEventListener('fullscreenchange', sync);
       session.video.removeEventListener('resize', sync);
+      session.video.removeEventListener(PICTURE_LAID_OUT, sync);
     };
   }, [session]);
 

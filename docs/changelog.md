@@ -26,6 +26,9 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 - swoop opens sooner on a click that used to wait on a slow plan lookup.
 - plan locks stay on the dashboard after you add a passkey or authenticator.
+- alt-tab and other keys reach the machine again in swoop once the mouse is back over the picture, after a click on the session bar.
+- tab from swoop's session bar no longer opens the phone keyboard's key row on a desktop.
+- swoop's pointer stays under the mouse after the phone keyboard's key row opens or closes.
 
 ## [4.2.16] - 2026-12-08
 
