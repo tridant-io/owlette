@@ -16,13 +16,5 @@
     "`verify:*` keys can never be waived: a check that could not RUN must be",
     "fixed, not accepted."
   ],
-  "acks": {
-    "alert:dependabot:376": {
-      "reason": "ASSESSED. katex 0.16.47 (GHSA-238p-pmpm-9mq7) arrives only through mermaid 11.17.2, which pins ^0.16.47; the fix, 0.18.2, needs mermaid 12.2.0, the first release on katex ^0.18.The advisory needs an already-polluted Object.prototype plus attacker-controlled math. Mermaid renders only the ```mermaid fences in owlette's own committed docs (web/components/mdx/mermaid.tsx via remarkMdxMermaid in source.config.ts); hoot replies go through react-markdown, not mermaid, so no user or model text reaches katex.",
-      "accepted_by": "dylan@roscover.com",
-      "accepted_on": "2026-10-25",
-      "expires": "2027-01-25",
-      "revisit": "When mermaid moves to 12.2.0 or later (katex ^0.18), drop this entry and let the bump land."
-    }
-  }
+  "acks": {}
 }
