@@ -97,6 +97,14 @@ PY="${RUNTIME}/python/bin/python3"
 say "installing agent dependencies into the runtime"
 "${PY}" -m pip install --quiet --no-warn-script-location --upgrade pip
 "${PY}" -m pip install --quiet --no-warn-script-location -r "${REPO}/agent/requirements.txt"
+# the sdk vendors the claude cli (~400 MB), which hoot never runs here: it runs
+# the pinned universal build it fetches itself (cortex_cli_fetch), and this thin
+# copy, re-signed below, can never match that pin. dropped, as the windows build
+# drops claude.exe.
+for cli in "${RUNTIME}"/python/lib/python3.*/site-packages/claude_agent_sdk/_bundled/claude(N); do
+  say "dropping the sdk's bundled claude cli: ${cli}"
+  rm -f "${cli}"
+done
 say "staging agent/src"
 mkdir -p "${RUNTIME}/agent"
 rsync -a --exclude '__pycache__' --exclude '*.pyc' --exclude '.venv' \
