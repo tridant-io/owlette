@@ -11,6 +11,7 @@ mod launch;
 #[cfg(target_os = "macos")]
 mod mac;
 mod origin;
+mod page_state;
 #[cfg(windows)]
 mod permissions_windows;
 mod windows;
@@ -25,6 +26,8 @@ use tauri::utils::acl::capability::{Capability, CapabilityRemote};
 use tauri::{AppHandle, Manager, Runtime, Window, WindowEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
+
+use page_state::{CloseStep, PageStates};
 
 const LOG_FILE_NAME: &str = "owlette-swoop-viewer";
 
@@ -44,10 +47,11 @@ const CLOSE_GRACE: Duration = Duration::from_millis(300);
 // waits this long before opening the picker
 const DEEP_LINK_GRACE: Duration = Duration::from_millis(500);
 
-// owlette.app may minimize, maximize, close, drag and theme this app's windows, nothing else
-// (capabilities/owlette-pages.json). a capability file applies to every build,
-// so the local web dev server gets the same grant at run time, in a debug build
-// only, as `origin::allowed_origin` lets only a debug build load it
+// owlette.app may minimize, maximize, close, drag and theme this app's windows
+// and tell the app how its own window's sessions stand (`swoop_page_state`),
+// nothing else (capabilities/owlette-pages.json). a capability file applies to
+// every build, so the local web dev server gets the same grant at run time, in
+// a debug build only, as `origin::allowed_origin` lets only a debug build load it
 #[cfg(debug_assertions)]
 const OWLETTE_PAGES_CAPABILITY: &str = include_str!("../capabilities/owlette-pages.json");
 #[cfg(debug_assertions)]
@@ -67,7 +71,9 @@ pub fn run() {
     .plugin(logger())
     .plugin(tauri_plugin_deep_link::init())
     .manage(Ending::default())
+    .manage(PageStates::default())
     .manage(windows::Cascade::default())
+    .invoke_handler(tauri::generate_handler![page_state::swoop_page_state])
     .setup(|app| {
       #[cfg(debug_assertions)]
       app.add_capability(dev_server_capability()?)?;
@@ -169,14 +175,25 @@ fn on_window_event(window: &Window, event: &WindowEvent) {
   let ending = window.state::<Ending>();
   match event {
     WindowEvent::CloseRequested { api, .. } => {
-      let first = ending
+      if ending
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains(window.label())
+      {
+        return;
+      }
+      if window.state::<PageStates>().close_requested(window.label()) == CloseStep::Ask
+        && page_asks(window)
+      {
+        api.prevent_close();
+        return;
+      }
+      ending
         .0
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .insert(window.label().to_owned());
-      if !first {
-        return;
-      }
       api.prevent_close();
       log::info!(
         "closing {}: its page ends the session first",
@@ -203,6 +220,7 @@ fn on_window_event(window: &Window, event: &WindowEvent) {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .remove(window.label());
+      window.state::<PageStates>().forget(window.label());
     }
     // the os's theme, or the one the page set for its window
     #[cfg(windows)]
@@ -213,15 +231,35 @@ fn on_window_event(window: &Window, event: &WindowEvent) {
   }
 }
 
+// a page holding live sessions asks the person before a close from the os; it
+// draws the question, the app shows none of its own. a page that cannot be
+// asked closes as before
+fn page_asks(window: &Window) -> bool {
+  let Some(webview) = window.get_webview_window(window.label()) else {
+    return false;
+  };
+  match webview.eval(page_state::CLOSE_REQUEST_EVENT_SCRIPT) {
+    Ok(()) => {
+      log::info!("closing {}: its page asks first", window.label());
+      true
+    }
+    Err(error) => {
+      log::warn!("could not ask {} before closing: {error}", window.label());
+      false
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use tauri::utils::acl::capability::Capability;
 
   const OWLETTE_PAGES: &str = include_str!("../capabilities/owlette-pages.json");
 
-  // the title bar's calls and the page's theme for the window's edge, nothing
-  // more: no fs, no shell, no dialog
-  const PAGE_PERMISSIONS: [&str; 9] = [
+  // the title bar's calls, the page's theme for the window's edge and its
+  // sessions for the window's close and links, nothing more: no fs, no shell,
+  // no dialog
+  const PAGE_PERMISSIONS: [&str; 10] = [
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-internal-toggle-maximize",
@@ -231,6 +269,7 @@ mod tests {
     "core:window:allow-set-theme",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
+    "allow-swoop-page-state",
   ];
 
   fn permissions(capability: &Capability) -> Vec<&str> {

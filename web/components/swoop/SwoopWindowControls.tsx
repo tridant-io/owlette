@@ -13,7 +13,7 @@
  * app and nothing here renders; with the app but no bridge the buttons are inert.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { Copy, Minus, Square, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -26,6 +26,7 @@ import {
 } from '@/components/ui/dialog';
 import { useViewerAppPlatform } from '@/hooks/useViewerAppPlatform';
 import { cn } from '@/lib/utils';
+import { leaveCopy } from '@/lib/swoop/tabs';
 import { closeViewerWindow, currentViewerWindow } from '@/lib/swoop/viewerWindow';
 
 /**
@@ -55,6 +56,55 @@ const BUTTON =
   'inline-flex w-[46px] cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-none';
 
 /**
+ * what the close button does instead of closing, when a page holds the whole
+ * window's sessions (the tabs host): it asks for every one of them at once, so
+ * the button shows no question of its own. null closes as below.
+ */
+export const SwoopWindowCloseContext = createContext<(() => void) | null>(null);
+
+/**
+ * the question before a window with live sessions closes, open while `machines`
+ * names any: one machine by name, several by their count. cancel and escape
+ * keep everything.
+ */
+export function SwoopLeaveDialog({
+  machines,
+  onCancel,
+  onLeave,
+}: {
+  machines: readonly string[];
+  onCancel: () => void;
+  onLeave: () => void;
+}) {
+  const copy = leaveCopy(machines);
+  return (
+    <Dialog
+      open={copy !== null}
+      onOpenChange={(open) => {
+        if (!open) onCancel();
+      }}
+    >
+      {copy && (
+        <DialogContent showCloseButton={false}>
+          <DialogHeader>
+            <DialogTitle>{copy.title}</DialogTitle>
+            <DialogDescription>{copy.description}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={onCancel}>
+              cancel
+            </Button>
+            <Button variant="destructive" data-testid="window-close-confirm" onClick={onLeave}>
+              close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      )}
+    </Dialog>
+  );
+}
+
+/**
  * minimize, maximize or restore, and close, on windows and linux; nothing on
  * macos or in a browser. they fill their row's height, or with `half` take
  * 24 px at its top: the session page's side-bar strip, which floats over the
@@ -74,6 +124,7 @@ export function SwoopWindowControls({
 }) {
   const platform = useViewerAppPlatform();
   const drawn = platform === 'windows' || platform === 'linux';
+  const closeWindow = useContext(SwoopWindowCloseContext);
   const [maximized, setMaximized] = useState(false);
   // the name as it was when close was pressed: the dialog keeps it if the session ends meanwhile
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -144,40 +195,18 @@ export function SwoopWindowControls({
           button,
           'hover:bg-danger-solid hover:text-danger-solid-foreground focus-visible:bg-danger-solid focus-visible:text-danger-solid-foreground',
         )}
-        onClick={leaving ? () => setConfirming(leaving) : close}
+        onClick={closeWindow ?? (leaving ? () => setConfirming(leaving) : close)}
       >
         <X aria-hidden className={glyph} />
       </button>
-      <Dialog
-        open={confirming !== null}
-        onOpenChange={(open) => {
-          if (!open) setConfirming(null);
+      <SwoopLeaveDialog
+        machines={confirming === null ? [] : [confirming]}
+        onCancel={() => setConfirming(null)}
+        onLeave={() => {
+          setConfirming(null);
+          close();
         }}
-      >
-        {confirming !== null && (
-          <DialogContent showCloseButton={false}>
-            <DialogHeader>
-              <DialogTitle>leave {confirming} and close the window?</DialogTitle>
-              <DialogDescription>you leave the session. anyone else in it stays connected.</DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setConfirming(null)}>
-                cancel
-              </Button>
-              <Button
-                variant="destructive"
-                data-testid="window-close-confirm"
-                onClick={() => {
-                  setConfirming(null);
-                  close();
-                }}
-              >
-                close
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        )}
-      </Dialog>
+      />
     </div>
   );
 }

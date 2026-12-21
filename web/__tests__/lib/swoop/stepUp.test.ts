@@ -54,6 +54,8 @@ function renderDialog(overrides: Partial<SwoopStepUpProps> = {}) {
   render(
     createElement(SwoopStepUpDialog, {
       open: true,
+      siteId: 'site-1',
+      machineId: 'machine-1',
       factors: { totp: true, passkeys: 1 },
       onProof,
       onCancel,

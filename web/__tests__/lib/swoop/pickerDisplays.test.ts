@@ -5,6 +5,7 @@ import {
   firstDisplayIndex,
   parseFirstDisplay,
   pickerDisplays,
+  sessionAsk,
   type ProfileMonitor,
 } from '@/lib/swoop/pickerDisplays';
 import { pickerColumns } from '@/lib/swoop/pickerLayout';
@@ -109,6 +110,22 @@ describe('the display a card asks a session to open on', () => {
     expect(firstDisplayIndex({ width: 3840, height: 2160, primary: false }, roster)).toBeNull();
     expect(firstDisplayIndex({ width: 1920, height: 1080, primary: false }, roster)).toBeNull();
     expect(firstDisplayIndex({ width: 3840, height: 2160, primary: true }, [])).toBeNull();
+  });
+});
+
+describe('sessionAsk', () => {
+  const ask = (query: string) => sessionAsk((name) => new URLSearchParams(query).getAll(name));
+
+  it('asks for control unless view=1, and for the display a card named', () => {
+    expect(ask('')).toEqual({ control: true, firstDisplay: null });
+    expect(ask('view=0')).toEqual({ control: true, firstDisplay: null });
+    expect(ask('view=1&display=3840x2160p')).toEqual({ control: false, firstDisplay: { width: 3840, height: 2160, primary: true } });
+    expect(ask('display=big')).toEqual({ control: true, firstDisplay: null });
+  });
+
+  it('reads a parameter given twice as not given, whatever its values', () => {
+    expect(ask('view=1&view=1')).toEqual({ control: true, firstDisplay: null });
+    expect(ask('display=3840x2160p&display=2160x3840')).toEqual({ control: true, firstDisplay: null });
   });
 });
 

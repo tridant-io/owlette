@@ -3,9 +3,11 @@ import {
   BAR_POSITION_SCRIPT,
   applyBarPosition,
   autoPosition,
+  clearPictureAspect,
   currentBarPosition,
   readBarChoice,
   setBarChoice,
+  setBarHeld,
   setPictureAspect,
   subscribeBarPosition,
 } from '@/lib/swoop/barPosition';
@@ -152,6 +154,57 @@ describe('auto', () => {
 
     setPictureAspect(1024, 768);
     expect(mark()).toBe('left');
+  });
+
+  it('goes back to the common shape when there is no picture to go by', () => {
+    windowSize(1500, 1000);
+    setBarChoice('auto');
+    setPictureAspect(1024, 768);
+    expect(mark()).toBe('left');
+
+    clearPictureAspect();
+    expect(mark()).toBeUndefined();
+  });
+});
+
+describe('a bar held on top, while the main menu is in front of the session tabs', () => {
+  afterEach(() => {
+    setBarHeld(false);
+    localStorage.clear();
+    delete document.documentElement.dataset.swoopBar;
+    windowSize(1024, 768);
+  });
+
+  it('sits on top whatever the choice, says so when it moves, and goes back when let go', () => {
+    setBarChoice('left');
+    const onChange = jest.fn();
+    const unsubscribe = subscribeBarPosition(onChange);
+
+    setBarHeld(true);
+    expect(mark()).toBeUndefined();
+    expect(currentBarPosition()).toBe('top');
+    expect(onChange).toHaveBeenCalledTimes(1);
+
+    // the window and the choice move nothing while held, though the choice is kept
+    windowSize(1600, 900);
+    applyBarPosition();
+    setBarChoice('right');
+    expect(mark()).toBeUndefined();
+    expect(readBarChoice()).toBe('right');
+
+    setBarHeld(false);
+    expect(mark()).toBe('right');
+    unsubscribe();
+  });
+
+  it('says nothing when holding moves nothing', () => {
+    setBarChoice('top');
+    const onChange = jest.fn();
+    const unsubscribe = subscribeBarPosition(onChange);
+    setBarHeld(true);
+    setBarHeld(false);
+    expect(onChange).not.toHaveBeenCalled();
+    unsubscribe();
   });
 });
 

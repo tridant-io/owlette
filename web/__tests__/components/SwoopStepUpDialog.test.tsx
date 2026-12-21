@@ -21,10 +21,6 @@ import userEvent from '@testing-library/user-event';
 import { SwoopStepUpDialog } from '@/components/swoop/SwoopStepUpDialog';
 import { STEP_UP_WINDOW_OPEN } from '@/lib/swoop/stepUp';
 
-jest.mock('next/navigation', () => ({
-  useParams: () => ({ siteId: 'site-1', machineId: 'machine-1' }),
-}));
-
 // jsdom has no WebAuthn; a browser that has it is the usual case.
 jest.mock('@simplewebauthn/browser', () => ({
   browserSupportsWebAuthn: () => true,
@@ -65,6 +61,8 @@ function renderDialog(
   render(
     <SwoopStepUpDialog
       open
+      siteId="site-1"
+      machineId="machine-1"
       factors={over.factors ?? BOTH}
       onProof={onProof}
       onCancel={onCancel}

@@ -113,21 +113,37 @@ Every window loads owlette.app top-level, so the sign-in cookie, the step-up
 window and each day's web deploy carry over; `viewer/dist/index.html` is only
 the placeholder Tauri requires, and it is never shown.
 
-**One window by default; a new one on request.** The main window holds the
-picker (`/swoop`), and a session opens in it by default: a session page
-(`/swoop/<site>/<machine>`) arriving as an argument, an `owlette-swoop://` link
-or a second launch navigates the main window there and raises it (built on the
-session if there is no main window). A session gets a swoop window of its own
-instead when the main window is busy with another session (a live session is
-never cut off silently; a link to the session main is already on only raises
-it), when that session's swoop window is already open (it is raised), or when
+**One window by default, sessions as tabs; a new one on request.** The main
+window holds the picker (`/swoop`), and a window holds several sessions as
+session tabs. The tabs are owlette.app's (`web/components/swoop/SwoopTabsHost.tsx`):
+one page per window, a session view per tab, the address rewritten with
+`history.replaceState` to name the tab in front and never navigated, so the app
+sees only a page that says how its sessions stand (`swoop_page_state`, below). A
+session page (`/swoop/<site>/<machine>`) arriving as an argument, an
+`owlette-swoop://` link or a second launch goes to the main window. When main's
+page said it takes tabs, the app hands it the session's path
+(`owlette:open-session` on `window`) and raises it, and the page opens the tab or
+brings it to front; otherwise, from a page that never said so (an older
+owlette.app), it navigates main there and raises it (built on the session if
+there is no main window). An app older than the command hands nothing over and
+routes as it always did; a reload of a page with tabs brings them back from its
+`sessionStorage`, so only the hand-over and the question before a close (below)
+need this build. A link carrying a query of its own (`?view=1`) or on
+another origin is never handed over. A session gets a swoop window of its own
+instead when that session's swoop window is already open (it is raised, or
+handed the session as a tab if its page has wandered off it), when a main that
+does not take tabs is busy with another session (a live session is never cut
+off silently; a link to the session main is already on only raises it), or when
 the page asks for one with `window.open` (the picker's right-click "open in new
-window"), which always opens or raises the session's swoop window. Any other
-page goes to the main window as before. An app-link,
+window"), which always opens or raises the session's swoop window. A swoop
+window's page holds tabs as main's does. Any other page goes to the main window
+as before, which reloads it; its tabs come back from the page's
+`sessionStorage`. An app-link,
 `/app-link?code=<code>&next=/swoop/<site>/<machine>` (the page signs the app
-in, then replaces itself with `next`), counts as its session in all of this; one
-whose `next` is not a relative session path is no session and opens in the main
-window. The main window opens at 1120×678 and a swoop window at 1280×768: a
+in, then replaces itself with `next`), counts as its session in all of this,
+and only its `next` is handed to a page that takes tabs; one whose `next` is
+not a relative session path is no session and opens in the main window. The
+main window opens at 1120×678 and a swoop window at 1280×768: a
 16:9 machine's picture, 1120×630 or 1280×720, under the 48 px session bar, so
 with the bar on top (its default) it fills the window with no bars. Each new
 swoop window opens 32 px right and down from the newest one still open; it is
@@ -192,8 +208,8 @@ session (`/swoop/<site>/<machine>`) on an allowed origin opens a swoop window,
 whatever the main window holds; any other target opens in the system browser, http(s) only (the desktop app's
 guard in `shell_open.rs`), through `ShellExecuteW` on Windows as the desktop
 app does: `explorer.exe` opens File Explorer for any URL with a query. The
-pages get one narrow grant of Tauri IPC, the title bar's window commands and its theme (below);
-the host-to-page channel is still `eval` only. Every
+pages get one narrow grant of Tauri IPC, the title bar's window commands, its theme and
+`swoop_page_state` (below); the host-to-page channel is still `eval` only. Every
 webview's user agent ends in `owlette-swoop-viewer/<version>`, which is how
 owlette.app knows it is inside the app, followed by ` (keys)` where the app
 hands OS shortcuts to the page itself (macOS, below).
@@ -243,8 +259,14 @@ grants exactly that: windows `main` and `swoop-*`, remote URLs
 `https://owlette.app/*` and `https://dev.owlette.app/*` only (`local: false`),
 and permissions for minimize, toggle-maximize, close, start-dragging,
 is-maximized, `internal-toggle-maximize` (what Tauri's drag script calls on a
-double press), set-theme (the edge, above) and event listen/unlisten (the
-resize event that swaps the maximize and restore icons). Nothing else: no fs, shell, dialog, webview or
+double press), set-theme (the edge, above), event listen/unlisten (the
+resize event that swaps the maximize and restore icons) and
+`allow-swoop-page-state`, the app's one command (`src/page_state.rs`): the page
+says whether its window takes sessions as tabs and how many live ones a close
+would end, and the app keeps that flag and number for the window until its page
+loads another document (`on_page_load`'s `Started`, which `replaceState` never
+raises) or the window goes. `build.rs` generates the permission, since a remote
+page reaches an app command only through a capability. Nothing else: no fs, shell, dialog, webview or
 deep-link command, no other window command (measured from the page: `setTitle`,
 `unminimize`, `plugin:deep-link|get_current` and
 `plugin:webview|create_webview_window` come back "not allowed"; fs and shell
@@ -256,11 +278,22 @@ in a debug build only (`dev_server_capability` in `lib.rs`, built from the same
 file), matching `origin::allowed_origin`, which loads localhost in a debug
 build only. A unit test holds `owlette-pages.json` to that list.
 
-**Close = end.** The first close of any window, the main one included, is
-held: the app dispatches `owlette:close` on the page, which ends the session in
-app mode (the picker and other pages ignore it), and closes the window 300 ms
-later. The page's close button asks for the same close, so it goes through the
-same handshake. Closing the last window quits the app.
+**Close = end, after a question.** A close of a window whose page reported live
+sessions is held first: the app dispatches `owlette:close-request` on the page,
+which asks the person (`leave <machine> and close the window?`, or
+`leave N sessions and close the window?`). Leave reports `live: 0` and closes
+the window again; cancel reports the real count, which re-arms the question. A
+second close while the question is out goes through, so a page that cannot
+answer never traps the window, and there is no timer. Every other close, and
+the one after the question, is held as before: the app dispatches
+`owlette:close` on the page, which ends its sessions in app mode (the picker
+and other pages ignore it), and closes the window 300 ms later. The page's
+close button on Windows and Linux asks in the page and then closes, so it asks
+with an app older than the command too; a close from the OS (the red button,
+Cmd+W, Alt+F4, the taskbar) asks only with this build. Cmd+Q sends `terminate:`,
+which raises no `CloseRequested`, so it asks nothing and no page hears
+`owlette:close`: those sessions end at the server's timeout. Closing the last
+window quits the app.
 
 **The clipboard without a prompt (Windows).** WebView2 asks before a page
 reads the clipboard ("<origin> wants to see text and images copied to the
@@ -306,7 +339,9 @@ app's rotation. Each open is a line `opening <origin><path>`, a launch with no
 argument `opening <origin>/swoop (home)`, a `window.open`
 `opening <origin><path> (new window)`, the main window taking a page
 `navigating main to <origin><path>`, a new swoop window
-`new swoop window <label>`, a held close
+`new swoop window <label>`, a session handed to a page
+`handing <path> to <label> as a tab`, a close the page asks about
+`closing <label>: its page asks first`, a held close
 `closing <label>: its page ends the session first`, and on macOS a session
 going fullscreen `capturing keys in fullscreen on <origin><path>` and the last
 one leaving `released keys`; no log line carries a URL's query.

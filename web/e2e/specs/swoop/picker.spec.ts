@@ -4,9 +4,10 @@
  * one offline: the online card opens the viewer in a window of its own, the
  * offline one says why it can't. the online card's menu hands the machine to
  * owlette swoop with a sign-in code. inside the app (its ua token) the page
- * has no way back to the dashboard and no such item; a card opens
- * the session in the same window, which comes back to the picker when the
- * session ends, and the card's menu or shift+enter opens it in a new one. signed
+ * is the main menu: no way back to the dashboard and no such item; a card
+ * opens the session as a session tab in the same window, the bar's `+` comes
+ * back to the main menu, and the card's menu or shift+enter opens it in a new
+ * window. signed
  * out, it goes through the login and the second factor and comes back. the
  * cards are one size, grouped in the middle of the page, one to a row on a
  * phone. the online card names who is in its machine's session, and the
@@ -23,6 +24,8 @@ import { authenticator } from 'otplib';
 import { getAdminDb } from '../../helpers/emulator';
 import { dedicatedUser, seedDedicatedUser } from '../../helpers/coverageSeed';
 import { grantMembership, seedMachine, seedSite, type TestUser } from '../../helpers/seed';
+import { unspentTotp } from '../../helpers/totp';
+import { FakeSwoopHost } from '../../helpers/swoopHost';
 
 authenticator.options = { step: 30, window: 1 };
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -39,6 +42,9 @@ const APP_LINK_CODE = 'testcodetestcode_1234';
 let viewer: TestUser;
 let mfaViewer: TestUser;
 let mfaSecret = '';
+// a second factor of its own, so its sign-in never spends the code another test's just did
+let displayViewer: TestUser;
+let displaySecret = '';
 
 test.beforeAll(async () => {
   const db = getAdminDb();
@@ -74,6 +80,14 @@ test.beforeAll(async () => {
     { merge: true },
   );
   await grantMembership(SITE_ID, mfaViewer.uid, 'admin');
+
+  displayViewer = await seedDedicatedUser({ ...dedicatedUser('member', `swoop-picker-display-${SUFFIX}`), sites: [] });
+  displaySecret = authenticator.generateSecret();
+  await db.collection('users').doc(displayViewer.uid).set(
+    { mfaEnrolled: true, requiresMfaSetup: false, mfaSecret: displaySecret, mfaFactors: { totp: true, passkeys: 0 } },
+    { merge: true },
+  );
+  await grantMembership(SITE_ID, displayViewer.uid, 'admin');
 });
 
 async function fillLogin(page: Page, user: TestUser, { inApp = false } = {}): Promise<void> {
@@ -205,7 +219,10 @@ test("a card names who is in its machine's session, and an offline card nobody",
 test.describe('inside owlette swoop', () => {
   test.use({ userAgent: `${devices['Desktop Chrome'].userAgent} owlette-swoop-viewer/0.0.0` });
 
-  test('the picker is home: no way back to the dashboard, no way into the app it already is, and its mark names the release', async ({
+  /** the bar's own `end session`: a tab's ✕ is named after its machine. */
+  const endSession = (page: Page) => page.getByTestId('session-bar').getByRole('button', { name: 'end session', exact: true });
+
+  test('the main menu is home: no way back to the dashboard, no way into the app it already is, and its new session chip names the release', async ({
     page,
   }) => {
     await page.goto('/login?redirect=%2Fswoop');
@@ -220,7 +237,7 @@ test.describe('inside owlette swoop', () => {
     await page.keyboard.press('Escape');
 
     // nor in the server's html, so none flashes before hydration: the served
-    // picker is already the app's title bar
+    // main menu is already the app's title bar
     const res = await page.reload();
     expect(res && new URL(res.url()).pathname).toBe('/swoop');
     const html = (await res?.text()) ?? '';
@@ -228,12 +245,14 @@ test.describe('inside owlette swoop', () => {
     expect(html).toContain('data-tauri-drag-region');
     expect(html).not.toContain('swoop-picker-dashboard-link');
 
-    // the release the app's ua token names, on the mark in the title bar
-    await page.getByTestId('swoop-picker-mark').hover();
+    // the session tabs lead the bar where the mark was, and the release the app's ua token
+    // names is on the main menu's own chip
+    await expect(page.getByTestId('swoop-picker-mark')).toHaveCount(0);
+    await page.getByTestId('new-session-chip').hover();
     await expect(page.getByRole('tooltip')).toHaveText('owlette swoop v0.0.0');
   });
 
-  test('a card opens the session in this window; a refusal stays put, and the bar leads back to the picker', async ({
+  test('a card opens the session as a tab in this window; a refusal stays put, and the bar\'s + leads back to the main menu', async ({
     page,
     context,
   }) => {
@@ -248,35 +267,70 @@ test.describe('inside owlette swoop', () => {
     await expect(page.getByTestId('session-bar')).toBeVisible();
 
     // the viewer has no second factor, so control stops at the step-up; its
-    // cancel ends a session that never showed a picture, and that notice stays
-    // up (only a session that ran returns to the picker by itself). the bar's
-    // arrow is the way back, and it leads to the picker in the app.
+    // cancel ends a session that never showed a picture, and the notice stays
+    // up in its tab. the bar's + is the way back to the main menu, and the
+    // ended tab stays in the bar.
     const dialog = page.getByRole('dialog');
     await expect(dialog).toContainText(/confirm it.s you/i, { timeout: 20_000 });
     await dialog.getByRole('button', { name: /^cancel$/i }).click();
     await expect(page.getByRole('alert').filter({ hasText: 'session ended' })).toBeVisible();
     await page.waitForTimeout(1_500);
     await expect(page).toHaveURL(new RegExp(`/swoop/${SITE_ID}/${ONLINE_ID}$`));
-    // two ways back are on screen, the bar's arrow and the notice's button; take the bar's
-    await page.getByTestId('session-bar').getByRole('link', { name: 'back to machines' }).click();
+    await page.getByTestId('session-bar').getByRole('button', { name: 'new session', exact: true }).click();
     await expect(page).toHaveURL(/\/swoop$/, { timeout: 10_000 });
     await expect(page.getByTestId(`swoop-picker-machine-${ONLINE_ID}`)).toBeEnabled();
+    await expect(page.getByTestId('main-menu').getByTestId('session-tab')).toHaveAttribute('data-phase', 'ended');
     expect(popups).toHaveLength(0);
   });
 
-  test("a display picked from a card's menu opens the machine on it, in this window", async ({ page }) => {
-    await page.goto('/login?redirect=%2Fswoop');
-    await fillLogin(page, viewer, { inApp: true });
-    await expect(page).toHaveURL(/\/swoop$/, { timeout: 20_000 });
+  test("a display picked from a card's menu opens the machine on it, as a tab", async ({ page, browser }) => {
+    // the roster the host names, as the card's two displays: the second turned on its side
+    const host = await FakeSwoopHost.start({
+      browser,
+      viewer: page,
+      siteId: SITE_ID,
+      machineId: ONLINE_ID,
+      displays: [
+        { index: 0, width: 1920, height: 1080, primary: true },
+        { index: 1, width: 1080, height: 1920, primary: false },
+      ],
+    });
+    try {
+      // a second factor just passed is the step-up, so control comes with no dialog
+      await page.goto('/login?redirect=%2Fswoop');
+      await fillLogin(page, displayViewer, { inApp: true });
+      await expect(page).toHaveURL(/\/verify-2fa/, { timeout: 20_000 });
+      await page.getByPlaceholder('000000').fill(await unspentTotp(page, displaySecret));
+      await page.getByRole('button', { name: /^verify$/i }).click();
+      await expect(page).toHaveURL(/\/swoop$/, { timeout: 20_000 });
 
-    await page.getByTestId(`swoop-picker-more-${ONLINE_ID}`).click();
-    await page.getByTestId(`swoop-picker-menu-${ONLINE_ID}`).getByRole('menuitem', { name: /display 2/ }).click();
-    // the session page carries the ask until its host's roster lands (lib/swoop/displays.ts)
-    await expect(page).toHaveURL(new RegExp(`/swoop/${SITE_ID}/${ONLINE_ID}\\?display=1080x1920$`));
-    await expect(page.getByTestId('session-bar')).toBeVisible();
+      await page.getByTestId(`swoop-picker-more-${ONLINE_ID}`).click();
+      await page.getByTestId(`swoop-picker-menu-${ONLINE_ID}`).getByRole('menuitem', { name: /display 2/ }).click();
+      // the tab carries the ask, not the address (lib/swoop/displays.ts), and its session asks
+      // its host for that display the moment the roster lands
+      await expect(page).toHaveURL(new RegExp(`/swoop/${SITE_ID}/${ONLINE_ID}$`));
+      await expect(page.getByTestId('session-bar')).toBeVisible();
+      await expect
+        .poll(() => host.controls.filter((message) => message.t === 'display'), { timeout: 30_000 })
+        .toEqual([{ t: 'display', index: 1 }]);
+      expect(host.problems).toEqual([]);
+
+      // the seat is given back, so the next test's cards name nobody
+      await expect.poll(() => host.leases.length).toBe(1);
+      const grant = host.leases[0];
+      const ended = page.waitForResponse(
+        (r) => r.url().includes(`/swoop/sessions/${grant.sid}`) && r.request().method() === 'DELETE',
+      );
+      await endSession(page).click();
+      expect((await ended).status()).toBe(200);
+    } finally {
+      await host.stop();
+    }
   });
 
-  test("view in a card's menu opens the machine to watch: no control asked, so no confirmation", async ({ page }) => {
+  test("view in a card's menu opens the machine to watch: no control asked, so no confirmation, and end session closes its tab", async ({
+    page,
+  }) => {
     await page.goto('/login?redirect=%2Fswoop');
     await fillLogin(page, viewer, { inApp: true });
     await expect(page).toHaveURL(/\/swoop$/, { timeout: 20_000 });
@@ -300,12 +354,14 @@ test.describe('inside owlette swoop', () => {
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page.getByText(/view only/i)).toBeVisible();
 
-    // the seat is given back, so the next test's cards name nobody
+    // the seat is given back, so the next test's cards name nobody, and the tab goes with it
     const ended = page.waitForResponse(
       (r) => r.url().includes(`/swoop/sessions/${grant.sid}`) && r.request().method() === 'DELETE',
     );
-    await page.getByRole('button', { name: /end session/i }).click();
+    await endSession(page).click();
     expect((await ended).status()).toBe(200);
+    await expect(page).toHaveURL(/\/swoop$/);
+    await expect(page.getByTestId('main-menu').getByTestId('session-tab')).toHaveCount(0);
   });
 
   test('a right-click or shift+enter opens the session in a new window', async ({ page, context }) => {

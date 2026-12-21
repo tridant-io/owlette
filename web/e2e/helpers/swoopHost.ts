@@ -30,7 +30,9 @@
  * `swoop-meta` records, and its pointer is whatever a spec has it send on
  * `swoop-cursor` (`cursor`), its roster only what a spec has it publish
  * (`roster`). input it keeps rather than injects: every
- * `swoop-input` message a viewer sends lands in `inputs`. the picture is h.264 because the real
+ * `swoop-input` message a viewer sends lands in `inputs`, and every other
+ * `swoop-control` message than its lease in `controls`. it names its displays
+ * (`hello-host`) only when a spec passes `start` some. the picture is h.264 because the real
  * host's is, and because playwright's bundled chrome encodes and decodes it
  * headless (spike 2.12 section 8b); never hevc, which headless cannot decode.
  */
@@ -38,7 +40,7 @@
 import crypto from 'crypto';
 import dgram from 'dgram';
 import os from 'os';
-import { expect, type Browser, type BrowserContext, type Page, type WebSocketRoute } from '@playwright/test';
+import { expect, type Browser, type BrowserContext, type Locator, type Page, type WebSocketRoute } from '@playwright/test';
 import { getAdminDb } from './emulator';
 
 /** the e2e server's `SWOOP_SIGNAL_URL`: nothing answers there, so every room is this file's. */
@@ -224,6 +226,9 @@ function onlyCandidate(sdp: string, address: string, port: number): string {
   return lines.join('\r\n');
 }
 
+/** the site and the machine a room's path names: `/v1/room/<site>/<machine>`. */
+const roomOf = (url: URL): string[] => url.pathname.split('/').slice(3).map(decodeURIComponent);
+
 /** one viewer socket in the room, as its verified token names it. */
 interface RoomSocket {
   ws: WebSocketRoute;
@@ -243,7 +248,16 @@ export interface VerifiedLease {
 type HostOut =
   | { kind: 'lease'; viewer: string; token: string }
   | { kind: 'input'; viewer: string; message: string }
-  | { kind: 'refused'; viewer: string; reason: string };
+  | { kind: 'refused'; viewer: string; reason: string }
+  | { kind: 'control'; viewer: string; message: string };
+
+/** one output in `hello-host`'s `displays[]`. */
+export interface HostDisplay {
+  index: number;
+  width: number;
+  height: number;
+  primary: boolean;
+}
 
 /** one `swoop-input` message as the host received it (PROTOCOL.md section 5). */
 export type ReceivedInput = { t: string; seq: number } & Record<string, unknown>;
@@ -268,7 +282,13 @@ interface HostWindow {
  * per viewer. the answer goes out with its candidates in it once gathering
  * ends, as the real host's does, so nothing trickles behind it.
  */
-function installHostPage([colour, out, { width, height }, detail]: [readonly number[], string, FrameSize, boolean]): void {
+function installHostPage([colour, out, { width, height }, detail, hello]: [
+  readonly number[],
+  string,
+  FrameSize,
+  boolean,
+  string | null,
+]): void {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -329,9 +349,13 @@ function installHostPage([colour, out, { width, height }, detail]: [readonly num
         }
         if (channel.label !== 'swoop-control') return;
         controls.set(viewer, channel);
+        // as the streamer does, the moment the channel opens
+        if (hello && channel.readyState === 'open') channel.send(hello);
+        else if (hello) channel.addEventListener('open', () => channel.send(hello), { once: true });
         channel.onmessage = ({ data }) => {
           const message = JSON.parse(String(data)) as { t?: string; token?: string };
           if (message.t === 'lease' && message.token) send({ kind: 'lease', viewer, token: message.token });
+          else send({ kind: 'control', viewer, message: String(data) });
         };
       };
       await pc.setRemoteDescription({ type: 'offer', sdp });
@@ -406,6 +430,8 @@ export class FakeSwoopHost {
   readonly leases: VerifiedLease[] = [];
   /** every `swoop-input` message, in arrival order, which on an ordered channel is the order it was sent. */
   readonly inputs: ReceivedInput[] = [];
+  /** every `swoop-control` message a viewer sent but its lease, in arrival order. */
+  readonly controls: Record<string, unknown>[] = [];
   /** the viewer candidates the room dropped because no host was in it. */
   readonly droppedCandidates: string[] = [];
   /** the viewer candidates that reached the host. */
@@ -421,6 +447,8 @@ export class FakeSwoopHost {
   /** with `late`, the session its command asked for, held until a viewer's offer went into the empty room. */
   private heldSid: string | null = null;
   private offerDropped = false;
+  /** since `roomDown`. */
+  private roomClosed = false;
   /** the held session's start, a second after the offer went into the empty room. */
   private releaseTimer: ReturnType<typeof setTimeout> | null = null;
   /** host work in arrival order: an offer's answer before the candidates behind it. */
@@ -443,6 +471,7 @@ export class FakeSwoopHost {
    * page's socket. `lossy` puts one viewer behind a `LossyLink`. `late` holds the
    * streamer back until the page has offered into the empty room, the order a
    * real first join takes: the ring spawns the streamer, and the page is faster.
+   * `displays` is the roster its `hello-host` names, sent as each viewer's control channel opens.
    */
   static async start(args: {
     browser: Browser;
@@ -453,13 +482,25 @@ export class FakeSwoopHost {
     detail?: boolean;
     lossy?: boolean;
     late?: boolean;
+    displays?: readonly HostDisplay[];
   }): Promise<FakeSwoopHost> {
     const context = await args.browser.newContext();
     const hostPage = await context.newPage();
     const link = args.lossy ? await LossyLink.open() : null;
     const host = new FakeSwoopHost(args.siteId, args.machineId, context, hostPage, link, !!args.late);
     await hostPage.exposeFunction('swoopHostOut', (message: HostOut) => host.fromHostPage(message));
-    const setup: Parameters<typeof installHostPage>[0] = [HOST_COLOUR, 'swoopHostOut', args.size ?? DEFAULT_SIZE, !!args.detail];
+    const size = args.size ?? DEFAULT_SIZE;
+    const hello = args.displays
+      ? JSON.stringify({
+          t: 'hello-host',
+          codec: 'h264',
+          ...size,
+          displays: args.displays,
+          streamerEpoch: 1,
+          protocolVersion: PROTOCOL_VERSION,
+        })
+      : null;
+    const setup: Parameters<typeof installHostPage>[0] = [HOST_COLOUR, 'swoopHostOut', size, !!args.detail, hello];
     await hostPage.evaluate(installHostPage, setup);
 
     await host.addViewer(args.viewer);
@@ -472,10 +513,36 @@ export class FakeSwoopHost {
     return host;
   }
 
-  /** another viewer page into the same room: every viewer of the machine shares its one host. */
+  /**
+   * another viewer page into the same room: every viewer of the machine shares its one host.
+   * only this machine's room, segment by segment, so one page can hold a host per machine
+   * (session tabs) and `TEC-B4` never takes `TEC-B4A`'s.
+   */
   async addViewer(viewer: Page): Promise<void> {
     const room = `${E2E_SWOOP_SIGNAL_URL.replace(/^https/, 'wss')}/v1/room/`;
-    await viewer.routeWebSocket((url) => url.href.startsWith(room), (ws) => this.join(ws));
+    await viewer.routeWebSocket(
+      (url) => {
+        if (!url.href.startsWith(room)) return false;
+        const [site, machine] = roomOf(url);
+        return site === this.siteId && machine === this.machineId;
+      },
+      (ws) => this.join(ws),
+    );
+  }
+
+  /** the viewer sockets in the room now: a viewer that leaves takes its own. */
+  get roomSize(): number {
+    return this.sockets.size;
+  }
+
+  /**
+   * the room goes away under its viewers and turns them away from then on: their signal keeps
+   * reconnecting while the picture, peer to peer, runs on. a poor connection, as the page
+   * tells one.
+   */
+  roomDown(): void {
+    this.roomClosed = true;
+    for (const socket of this.sockets) void socket.ws.close({ code: 1011, reason: 'down' });
   }
 
   /**
@@ -523,10 +590,14 @@ export class FakeSwoopHost {
   // ---------------------------------------------------------------- room ---
 
   private join(ws: WebSocketRoute): void {
+    if (this.roomClosed) {
+      void ws.close({ code: 1011, reason: 'down' });
+      return;
+    }
     const prefix = 'jwt.';
     const protocols = ws.protocols();
     const token = protocols.find((p) => p.startsWith(prefix))?.slice(prefix.length);
-    const [site, machine] = new URL(ws.url()).pathname.split('/').slice(3).map(decodeURIComponent);
+    const [site, machine] = roomOf(new URL(ws.url()));
     const verdict =
       protocols.includes(SUBPROTOCOL) && token
         ? verifyViewerToken(token, { site, machine })
@@ -696,6 +767,10 @@ export class FakeSwoopHost {
       this.inputs.push(JSON.parse(message.message) as ReceivedInput);
       return;
     }
+    if (message.kind === 'control') {
+      this.controls.push(JSON.parse(message.message) as Record<string, unknown>);
+      return;
+    }
     const verdict = verifyViewerToken(message.token, {
       site: this.siteId,
       machine: this.machineId,
@@ -771,8 +846,11 @@ export function installFrameRecordPlayer(): void {
   };
 }
 
-/** what the viewer page's `<video>` is presenting: its state, size, frame count and a pixel off the moving block. */
-export async function presentedPicture(page: Page): Promise<{
+/**
+ * what the viewer page's `<video>` is presenting: its state, size, frame count and a pixel off
+ * the moving block. a page with several session tabs passes the tab's view as `page`.
+ */
+export async function presentedPicture(page: Page | Locator): Promise<{
   playing: boolean;
   width: number;
   height: number;

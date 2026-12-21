@@ -284,6 +284,39 @@ describe('SwoopStage — leaving with the keyboard', () => {
   });
 });
 
+/** a session tab behind another takes no keyboard; brought to front, it does. */
+describe('SwoopStage — the tab in front', () => {
+  function renderTab(props: Partial<React.ComponentProps<typeof SwoopStage>>) {
+    const stageRef = React.createRef<HTMLDivElement>();
+    const videoRef = React.createRef<HTMLVideoElement>();
+    const canvasRef = React.createRef<HTMLCanvasElement>();
+    const stage = (next: Partial<React.ComponentProps<typeof SwoopStage>>) => (
+      <SwoopStage session={null} state="connected" stageRef={stageRef} videoRef={videoRef} canvasRef={canvasRef} {...next} />
+    );
+    const view = render(stage(props));
+    return { stageRef, rerender: (next: Partial<React.ComponentProps<typeof SwoopStage>>) => view.rerender(stage(next)) };
+  }
+
+  it('takes no focus on connecting while behind another tab', () => {
+    const { stageRef, rerender } = renderTab({ active: false, state: 'connecting' });
+    rerender({ active: false, state: 'connected' });
+    expect(stageRef.current).not.toHaveFocus();
+  });
+
+  it('takes focus when it comes to front connected', () => {
+    const { stageRef, rerender } = renderTab({ active: false });
+    expect(stageRef.current).not.toHaveFocus();
+    rerender({ active: true });
+    expect(stageRef.current).toHaveFocus();
+  });
+
+  it('takes no focus when it comes to front before it is connected', () => {
+    const { stageRef, rerender } = renderTab({ active: false, state: 'connecting' });
+    rerender({ active: true, state: 'connecting' });
+    expect(stageRef.current).not.toHaveFocus();
+  });
+});
+
 /**
  * a click on the bar, a menu closing or the window dragged by its bar leaves
  * the keyboard with the page: no key reaches the machine, and tab walks the
@@ -518,13 +551,14 @@ describe('SwoopStage — a session that failed or ended', () => {
     expect(screen.getByRole('link', { name: 'back to dashboard' })).toHaveAttribute('href', '/dashboard');
   });
 
-  it('leads back to the picker inside the owlette swoop desktop app', () => {
+  it('leads nowhere inside the owlette swoop desktop app, where the ended session stays as a tab', () => {
     const ua = jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 owlette-swoop-viewer/4.1.8',
     );
     try {
       renderStage({ state: 'ended', error: 'this session was ended from elsewhere.' });
-      expect(screen.getByRole('link', { name: 'back to machines' })).toHaveAttribute('href', '/swoop');
+      expect(screen.getByRole('alert')).toHaveTextContent('session ended');
+      expect(screen.queryByRole('link', { name: 'back to machines' })).toBeNull();
       expect(screen.queryByRole('link', { name: 'back to dashboard' })).toBeNull();
     } finally {
       ua.mockRestore();

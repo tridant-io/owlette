@@ -678,6 +678,25 @@ describe('keys owlette swoop captures itself', () => {
     nativeKeyHost().__owletteNativeKey?.('KeyQ', true);
     expect(edges(newer)).toEqual(['KeyQ:down']);
   });
+
+  it('belongs to the session tab in front, and moves when two swap, in either order', () => {
+    const first = appHarness();
+    const second = appHarness({ active: false });
+    expect(nativeKeyHost().__owletteNativeKey).toBe(first.capture.nativeKey);
+
+    first.capture.setActive(false);
+    expect(nativeKeyHost().__owletteNativeKey).toBeUndefined();
+    second.capture.setActive(true);
+    expect(nativeKeyHost().__owletteNativeKey).toBe(second.capture.nativeKey);
+
+    first.capture.setActive(true);
+    second.capture.setActive(false);
+    expect(nativeKeyHost().__owletteNativeKey).toBe(first.capture.nativeKey);
+
+    // one behind detaching leaves the one in front its slot
+    second.capture.detach();
+    expect(nativeKeyHost().__owletteNativeKey).toBe(first.capture.nativeKey);
+  });
 });
 
 describe('a held modifier', () => {
@@ -1086,5 +1105,54 @@ describe('pointer lock exit', () => {
     h.capture.exitPointerLock();
     setPointerLock(null);
     expect(h.sent()).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// session tabs
+// ---------------------------------------------------------------------------
+
+describe('a session tab going behind another', () => {
+  afterEach(() => {
+    delete (document as unknown as { exitPointerLock?: unknown }).exitPointerLock;
+  });
+
+  it('releases every key and button it holds', () => {
+    const h = harness();
+    h.target.dispatchEvent(keyEvent('keydown', 'ShiftLeft'));
+    h.target.dispatchEvent(keyEvent('keydown', 'KeyA'));
+    h.target.dispatchEvent(pointerEvent('pointerdown', { clientX: 50, clientY: 50 }));
+    h.clear();
+
+    h.capture.setActive(false);
+    expect(edges(h)).toEqual(['ShiftLeft:up', 'KeyA:up', 'b0:up']);
+
+    // and coming back to front sends nothing of its own
+    h.clear();
+    h.capture.setActive(true);
+    expect(h.sent()).toHaveLength(0);
+  });
+
+  it('leaves pointer lock it holds, with no escape sent to the machine', () => {
+    const h = harness();
+    setPointerLock(h.target);
+    const exit = jest.fn(() => setPointerLock(null));
+    Object.defineProperty(document, 'exitPointerLock', { value: exit, configurable: true });
+    h.clear();
+
+    h.capture.setActive(false);
+    expect(exit).toHaveBeenCalledTimes(1);
+    expect(h.capture.pointerLocked).toBe(false);
+    expect(h.sent()).toHaveLength(0);
+  });
+
+  it('leaves a lock another stage holds alone', () => {
+    const h = harness();
+    setPointerLock(document.createElement('div'));
+    const exit = jest.fn();
+    Object.defineProperty(document, 'exitPointerLock', { value: exit, configurable: true });
+
+    h.capture.setActive(false);
+    expect(exit).not.toHaveBeenCalled();
   });
 });

@@ -12,6 +12,8 @@ import React from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
+  SwoopLeaveDialog,
+  SwoopWindowCloseContext,
   SwoopWindowControls,
   SwoopWindowStrip,
   TRAFFIC_LIGHTS_INSET_PX,
@@ -134,6 +136,22 @@ describe('SwoopWindowControls', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('hands the close to the page that holds the window’s sessions, and asks nothing itself', async () => {
+    as(WINDOWS_APP);
+    const { appWindow } = fakeBridge();
+    const user = userEvent.setup();
+    const closeWindow = jest.fn();
+    render(
+      <SwoopWindowCloseContext.Provider value={closeWindow}>
+        <SwoopWindowControls leaving="TEC-B4A" />
+      </SwoopWindowCloseContext.Provider>,
+    );
+    await user.click(screen.getByRole('button', { name: 'close' }));
+    expect(closeWindow).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(appWindow.close).not.toHaveBeenCalled();
+  });
+
   it('swaps maximize for restore as the window reports its size, and stops listening when gone', async () => {
     as(WINDOWS_APP);
     const bridge = fakeBridge();
@@ -201,6 +219,38 @@ describe('SwoopWindowControls', () => {
     expect(strip).toHaveClass('pointer-events-none', 'h-8');
     expect(strip).not.toHaveClass('h-6');
     expect(strip.children).toHaveLength(1);
+  });
+});
+
+describe('SwoopLeaveDialog', () => {
+  const renderDialog = (machines: readonly string[]) => {
+    const onCancel = jest.fn();
+    const onLeave = jest.fn();
+    render(<SwoopLeaveDialog machines={machines} onCancel={onCancel} onLeave={onLeave} />);
+    return { onCancel, onLeave };
+  };
+
+  it('is shut while no machine is named', () => {
+    renderDialog([]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('names the one machine it leaves', async () => {
+    const { onLeave } = renderDialog(['TEC-B4A']);
+    const dialog = screen.getByRole('dialog', { name: 'leave TEC-B4A and close the window?' });
+    expect(dialog).toHaveTextContent('you leave the session. anyone else in it stays connected.');
+    await userEvent.click(screen.getByTestId('window-close-confirm'));
+    expect(onLeave).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts several sessions, and cancel or escape keeps them', async () => {
+    const { onCancel, onLeave } = renderDialog(['TEC-A4D', 'TEC-B4A', 'KIOSK-1']);
+    const dialog = screen.getByRole('dialog', { name: 'leave 3 sessions and close the window?' });
+    expect(dialog).toHaveTextContent('you leave every session. anyone else in them stays connected.');
+    await userEvent.click(screen.getByRole('button', { name: 'cancel' }));
+    await userEvent.keyboard('{Escape}');
+    expect(onCancel).toHaveBeenCalledTimes(2);
+    expect(onLeave).not.toHaveBeenCalled();
   });
 });
 
