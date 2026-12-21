@@ -100,11 +100,15 @@ say "installing agent dependencies into the runtime"
 # the sdk vendors the claude cli (~400 MB), which hoot never runs here: it runs
 # the pinned universal build it fetches itself (cortex_cli_fetch), and this thin
 # copy, re-signed below, can never match that pin. dropped, as the windows build
-# drops claude.exe.
-for cli in "${RUNTIME}"/python/lib/python3.*/site-packages/claude_agent_sdk/_bundled/claude(N); do
-  say "dropping the sdk's bundled claude cli: ${cli}"
-  rm -f "${cli}"
-done
+# drops claude.exe. not finding it exactly once fails the build: an sdk that moved
+# it would otherwise ship it again unseen.
+clis=("${RUNTIME}"/python/lib/python3.*/site-packages/claude_agent_sdk/_bundled/claude(N))
+if [ ${#clis} != 1 ]; then
+  echo "build.sh: found ${#clis} bundled claude cli(s) where the sdk keeps one: point this drop at its new place, or remove it if the sdk bundles none" >&2
+  exit 1
+fi
+say "dropping the sdk's bundled claude cli: ${clis[1]}"
+rm -f "${clis[1]}"
 say "staging agent/src"
 mkdir -p "${RUNTIME}/agent"
 rsync -a --exclude '__pycache__' --exclude '*.pyc' --exclude '.venv' \
