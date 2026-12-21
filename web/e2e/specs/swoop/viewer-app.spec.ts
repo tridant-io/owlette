@@ -24,6 +24,9 @@
  * a second factor the browser passed under five minutes ago is itself the
  * step-up, so the app takes control of the first machine with no dialog; the
  * dialog spec dates the browser's second factor back on the app-link record.
+ *
+ * a session that drops is found again where it is. that one runs through the
+ * fake host (`e2e/helpers/swoopHost.ts`), since only a session that ran can drop.
  */
 
 import crypto from 'crypto';
@@ -33,6 +36,7 @@ import { E2E_BASE_URL, getAdminDb } from '../../helpers/emulator';
 import { dedicatedUser, seedDedicatedUser } from '../../helpers/coverageSeed';
 import { roleState } from '../../helpers/roles';
 import { grantMembership, heartbeatOnlineMachines, seedMachine, seedSite } from '../../helpers/seed';
+import { FakeSwoopHost, presentedPicture } from '../../helpers/swoopHost';
 import { expectSignedInFooterOnOneLine } from '../../helpers/signedInFooter';
 
 const SITE_ID = 'site-A';
@@ -926,6 +930,92 @@ test.describe('inside owlette swoop — the step-up passed in the browser', () =
       await expect(dialog.getByRole('button', { name: 'use a backup code instead' })).toBeVisible();
     } finally {
       await app.close();
+    }
+  });
+});
+
+test.describe('inside owlette swoop — a session that drops', () => {
+  test.use({ storageState: { cookies: [], origins: [] }, userAgent: APP_UA });
+
+  const SUFFIX = crypto.randomBytes(4).toString('hex');
+  const DROP_SITE = `site-drop-${SUFFIX}`;
+  const DROP_MACHINE = `mach-drop-${SUFFIX}`;
+  const DROP_SESSION = `/swoop/${DROP_SITE}/${DROP_MACHINE}`;
+
+  test.beforeEach(() => heartbeatOnlineMachines(DROP_SITE));
+
+  test.beforeAll(async () => {
+    await seedSite({ id: DROP_SITE, name: `drop ${SUFFIX}`, owner: 'someone-else', timezone: 'UTC' });
+    await seedMachine(DROP_SITE, DROP_MACHINE, { monitorCount: 0 });
+    await getAdminDb().doc(`sites/${DROP_SITE}/settings/swoop`).set({ enabled: true, membersMayWatch: true }, { merge: true });
+  });
+
+  /** the host's picture is on the page and moving: its frame count differs between two looks. */
+  async function expectMovingPicture(page: Page): Promise<void> {
+    let seen = -1;
+    await expect
+      .poll(
+        async () => {
+          const { playing, frames } = await presentedPicture(page);
+          const moving = playing && seen >= 0 && frames !== seen;
+          seen = frames;
+          return moving;
+        },
+        { timeout: 30_000 },
+      )
+      .toBe(true);
+  }
+
+  // the app goes back to its picker 800 ms after a session is over. a retry that fell due read
+  // as over while it read the session record, a round trip of 0.65 to 0.9 s on dev, so a drop
+  // ended the session there and the retry never dialled (tec-a4d, 2026-12-20).
+  test('the app stays on the machine while a due retry reads the session record, and the picture comes back', async ({
+    page,
+    browser,
+  }) => {
+    // a member with no second factor: watching is all a reconnect needs
+    const user = await seedDedicatedUser(dedicatedUser('member', `drop-${SUFFIX}`));
+    await grantMembership(DROP_SITE, user.uid, 'member');
+    await fakeBridge(page);
+    const host = await FakeSwoopHost.start({ browser, viewer: page, siteId: DROP_SITE, machineId: DROP_MACHINE });
+    try {
+      await page.goto('/login?redirect=%2Fswoop');
+      await page.getByRole('button', { name: 'or use your email and password' }).click();
+      await page.getByLabel(/email/i).fill(user.email);
+      await page.getByLabel(/password/i).first().fill(user.password);
+      await page.getByRole('button', { name: /sign in with email/i }).click();
+      await expect(page).toHaveURL((url) => url.pathname === '/swoop', { timeout: 20_000 });
+      await page.goto(DROP_SESSION);
+      await expectMovingPicture(page);
+
+      // from here a read of the session record takes 1.5 s, past the app's 800 ms. the first
+      // tells a restart from a machine that left its site; the second is the due retry's.
+      let reads = 0;
+      let held = () => {};
+      const retryHeld = new Promise<void>((resolve) => {
+        held = resolve;
+      });
+      await page.route(new RegExp(`/machines/${DROP_MACHINE}/swoop/sessions/[^/]+$`), async (route) => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+        reads += 1;
+        if (reads === 2) held();
+        await route.fallback();
+      });
+
+      await host.restart();
+      await retryHeld;
+      expect(new URL(page.url()).pathname).toBe(DROP_SESSION);
+      // the read is answered only after this, so the session the retry asks for is still to come
+      await page.waitForResponse(
+        (r) => r.url().endsWith(`/machines/${DROP_MACHINE}/swoop/sessions`) && r.request().method() === 'POST' && r.status() === 201,
+        { timeout: 45_000 },
+      );
+      await expectMovingPicture(page);
+      expect(new URL(page.url()).pathname).toBe(DROP_SESSION);
+      expect(host.problems).toEqual([]);
+    } finally {
+      await host.stop();
     }
   });
 });
