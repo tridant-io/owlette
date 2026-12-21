@@ -29,7 +29,7 @@ tzdata==2026.6
 
 # Screenshot capture: the Windows grab (osadapter/win.py). macOS and Linux
 # capture through the desktop app, so neither installs it.
-mss==9.0.2 ; sys_platform == "win32"
+mss==10.2.0 ; sys_platform == "win32"
 
 # Temperature monitoring
 # HardwareMonitor wraps LibreHardwareMonitorLib 0.9.6, which uses the signed
