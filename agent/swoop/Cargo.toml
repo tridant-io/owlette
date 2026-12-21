@@ -292,14 +292,16 @@ windows = { version = "=0.62.2", features = [
 ] }
 
 # NVENC bindings, behind `encode-nvenc`. The only crate on crates.io that
-# vendors pre-generated nvEncodeAPI bindings AND dlopens the entry points, so
-# there is no Video Codec SDK zip and no libclang in the build, and the binary
-# still links on a builder with no NVIDIA driver (spikes 0.9 and 0.2).
-# Pinned at 0.0.5 — a 0.0.x crate has no compatible-update guarantee at all, so
-# the pin is the only thing keeping the vendored NVENCAPI header stable. It also
-# sets this crate's MSRV. Exit condition: read its changelog at the
-# dependency-currency review; a bump re-runs spike 0.9's validation.
-moq-nvenc = { version = "=0.0.5", optional = true }
+# vendors pre-generated nvEncodeAPI bindings, so there is no Video Codec SDK
+# zip and no libclang in the build, and the binary still links on a builder
+# with no NVIDIA driver (spikes 0.9 and 0.2). Only its bindings are used: since
+# 0.0.6 its function table is private and its safe API opens CUDA sessions
+# only, so `encode::nvenc` fills the table itself from the driver it loads.
+# Pinned at 0.1.2 exactly, because the pin is what keeps the vendored NVENCAPI
+# header stable (12.1, byte for byte 0.0.5's). It also sets this crate's MSRV.
+# Exit condition: read its changelog at the dependency-currency review; a bump
+# re-runs spike 0.9's validation.
+moq-nvenc = { version = "=0.1.2", optional = true }
 
 [target.'cfg(not(windows))'.dependencies]
 # str0m off Windows: the version, the default-features reasoning and the pacer

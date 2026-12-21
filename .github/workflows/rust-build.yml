@@ -78,7 +78,7 @@ jobs:
       # toolchain through the input instead.
       #
       # 1.98.1 is the toolchain all three crates were validated against. The
-      # floor is 1.91.0, set by moq-nvenc 0.0.5 in agent/swoop (verified both
+      # floor is 1.91.0, set by moq-nvenc 0.1.2 in agent/swoop (verified both
       # directions in spike 0.2 §11.1); host and desktop declare 1.77.2. Exact
       # rather than `stable` so a new clippy lint lands as a deliberate bump
       # and not as a surprise red on an unrelated PR. Exit condition: the
