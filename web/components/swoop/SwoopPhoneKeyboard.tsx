@@ -226,6 +226,10 @@ export function SwoopPhoneKeyboard({ session, osFamily }: { session: SwoopSessio
         ref={fieldRef}
         data-swoop-keyboard
         aria-label="type on the machine"
+        // only the bar's button brings it up. in the tab order, tab from the bar
+        // on a desktop landed here: the key row took the bottom of the window,
+        // and the keys went through this field and not to the machine
+        tabIndex={-1}
         rows={1}
         autoCapitalize="none"
         autoCorrect="off"

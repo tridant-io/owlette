@@ -168,6 +168,20 @@ rustls = { version = "=0.23.46", default-features = false, features = [
 # dependency-currency review.
 rustls-native-certs = "=0.8.5"
 
+# The SCTP under str0m's data channels. Pinned explicitly although it arrives
+# through str0m, because how it gives up on a timed message decides whether a
+# viewer's session survives a lossy path, and that changed inside 0.10.x.
+# 0.10.4, str0m 0.23.1's floor, never expires a frame record it has not sent,
+# so under loss the pongs queue behind stale records until the viewer ends the
+# session. 0.10.7 fixed that, but it abandons a record still in flight once
+# its lifetime runs out, delivered or not, which jams any path whose round
+# trip outlasts the lifetime; the browser asks for 1000 ms for that reason
+# (web/lib/swoop/protocol.ts), and that has to be live before an agent on this
+# pin ships. tests/sctp_lossy_path.rs measures both. 0.10.9 is the last 0.10,
+# the line str0m 0.23.1 takes. Exit condition: the standing dependency-currency
+# review, and a move passes that test file, sweeps included, first.
+sctp-proto = "=0.10.9"
+
 # Opus, behind the non-default `audio-opus` feature. 0.3.0-rc.0 rather than
 # 0.2.0 (the "max stable") because 0.2.0 is a 2019 release against audiopus_sys
 # 0.1, and the rc is both newer and the last thing this author published — an rc

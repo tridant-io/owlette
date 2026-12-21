@@ -9489,6 +9489,89 @@ paths:
         '429': { $ref: '#/components/responses/Problem429' }
         '500': { $ref: '#/components/responses/Problem500' }
         '503': { $ref: '#/components/responses/Problem503' }
+  /api/sites/{siteId}/machines/{machineId}/swoop/sessions/{sessionId}/end-report:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - $ref: '#/components/parameters/MachineIdSitePath'
+      - name: sessionId
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{1,64}$'
+        description: The session id (`sid`) the page ended.
+    post:
+      operationId: reportSwoopEnd
+      tags: [Machines]
+      summary: report why a swoop page ended its session
+      description: |
+        The viewer page posts this when it ends its session on its own and
+        reconnects. The machine sees only its viewer leaving, so this
+        records one log line naming why the page ended it. Nothing reaches
+        the machine and nothing is stored.
+
+        The body is an allow-list and any other field is refused. Any member
+        who may watch the machine may report, about a session of that
+        machine in any state: the machine can take the viewer's seat off
+        the record before the report lands. At most ten reports a minute on
+        a session from one caller.
+
+        **API keys cannot call this operation** — `403`, `code:
+        api_key_not_permitted`.
+      security:
+        - firebaseIdToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [viewerId, reason, hidden]
+              properties:
+                viewerId:
+                  type: string
+                  description: The viewer id the session was created with.
+                reason:
+                  type: string
+                  enum: [lease_expired, host_gone, signal_lost, peer_failed, start_failed, picture_stalled]
+                  description: |
+                    Why the page ended it: its lease lapsed, the machine let
+                    it go, signalling or the start failed, its feedback from
+                    the machine stopped (`peer_failed`), or its picture froze.
+                hidden:
+                  type: boolean
+                  description: The page was not on screen when it ended.
+            example:
+              viewerId: viewer0000000000000000000000001
+              reason: peer_failed
+              hidden: false
+      responses:
+        '204':
+          description: Recorded.
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '402': { $ref: '#/components/responses/PlanRequired' }
+        '403':
+          description: |
+            `code`: `scope_insufficient` or `capability_missing` (the
+            capability gate: your site role or swoop mode does not include
+            what was asked) and `api_key_not_permitted` (an api key called
+            this route) before the body is read; then, once the body has
+            passed the `400` checks, swoop policy — `swoop_disabled`,
+            `machine_excluded`, `members_may_not_watch` (only for a member
+            with no swoop mode of their own).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetails' }
+        '404':
+          description: No session of that id on this machine.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetails' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /api/sites/{siteId}/machines/{machineId}/swoop/sessions/{sessionId}/kick:
     parameters:
       - $ref: '#/components/parameters/SiteIdPath'

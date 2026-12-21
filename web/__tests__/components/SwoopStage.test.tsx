@@ -317,6 +317,96 @@ describe('SwoopStage — the tab in front', () => {
   });
 });
 
+/**
+ * a click on the bar, a menu closing or the window dragged by its bar leaves
+ * the keyboard with the page: no key reaches the machine, and tab walks the
+ * bar instead. the mouse coming back over the picture brings the keyboard back
+ * with it, unless something holds it on purpose.
+ */
+describe('SwoopStage — the keyboard comes back with the mouse', () => {
+  let outside: HTMLDivElement;
+  beforeEach(() => {
+    outside = document.body.appendChild(document.createElement('div'));
+  });
+  afterEach(() => outside.remove());
+
+  /** what took the keyboard from the stage: the element marked `data-holds`. */
+  function focusOutside(markup: string): HTMLElement {
+    outside.innerHTML = markup;
+    const holder = outside.querySelector<HTMLElement>('[data-holds]')!;
+    act(() => holder.focus());
+    return holder;
+  }
+
+  const mouseOver = (stage: HTMLElement | null) =>
+    act(() => {
+      stage!.dispatchEvent(new Event('pointermove', { bubbles: true }));
+    });
+
+  it('takes the keyboard back from a bar button the mouse clicked', () => {
+    captureControl();
+    const stageRef = renderStage();
+    focusOutside('<button data-holds>latency stats</button>');
+    expect(stageRef.current).not.toHaveFocus();
+
+    mouseOver(stageRef.current);
+
+    expect(stageRef.current).toHaveFocus();
+  });
+
+  it('takes it back when nothing holds it, as after a click on the bar in webkit', () => {
+    captureControl();
+    const stageRef = renderStage();
+    act(() => stageRef.current!.blur());
+    expect(document.body).toHaveFocus();
+
+    mouseOver(stageRef.current);
+
+    expect(stageRef.current).toHaveFocus();
+  });
+
+  it.each([
+    ['a field being typed in', '<input data-holds />'],
+    ['an open menu', '<div role="menu"><button data-holds>ctrl+alt+del</button></div>'],
+    ['an open dialog', '<div role="dialog"><button data-holds>verify</button></div>'],
+  ])('leaves the keyboard with %s', (_what, markup) => {
+    captureControl();
+    const stageRef = renderStage();
+    const holder = focusOutside(markup);
+
+    mouseOver(stageRef.current);
+
+    expect(holder).toHaveFocus();
+  });
+
+  it('leaves it with the page after escape twice, until a click on the picture', () => {
+    captureControl();
+    const stageRef = renderStage();
+    act(() => escapeTwice?.());
+
+    mouseOver(stageRef.current);
+    expect(stageRef.current).not.toHaveFocus();
+
+    // the click takes the keyboard, and from then on the mouse brings it back as before
+    act(() => {
+      stageRef.current!.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    });
+    expect(stageRef.current).toHaveFocus();
+    act(() => stageRef.current!.blur());
+    mouseOver(stageRef.current);
+    expect(stageRef.current).toHaveFocus();
+  });
+
+  it('takes nothing for a view-only session, which has no keys to send', () => {
+    const stageRef = renderStage();
+    const holder = focusOutside('<button data-holds>latency stats</button>');
+
+    mouseOver(stageRef.current);
+
+    expect(holder).toHaveFocus();
+  });
+});
+
 describe('SwoopStage layout', () => {
   it('names the stage, and lays the video out in an area inside it', () => {
     const stageRef = renderStage();

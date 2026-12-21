@@ -211,6 +211,7 @@ const BODIES: Readonly<Record<string, unknown>> = {
   'POST uninstall': { software_name: 'show', uninstall_command: 'msiexec /x {0}' },
   'DELETE uninstall': { software_name: 'show' },
   'POST swoop/sessions': { fp: FINGERPRINT },
+  'POST swoop/sessions/[sessionId]/end-report': { viewerId: 'viewer-0001', reason: 'peer_failed', hidden: false },
   'POST swoop/sessions/[sessionId]/kick': { viewerId: 'viewer-0001' },
   'POST swoop/sessions/[sessionId]/lease': { viewerId: 'viewer-0001', fp: FINGERPRINT },
   'POST swoop/sessions/[sessionId]/stall': {

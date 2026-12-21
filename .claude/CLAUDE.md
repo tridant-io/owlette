@@ -182,6 +182,7 @@ that stops being true.
 | `mcp` to 2.x | `pywin32>=311` (mcp 1.11.0+ already needs `>=310`) |
 | `ai` / `@ai-sdk/*` | re-check the hoot test fixtures — `ai>=6.0.280` runs tools only on `finishReason.unified`, and string mock chunks silently skip tool calls |
 | `pywin32` | full agent suite **and** a real machine test — it is how the agent does services and COM, not an incidental dep |
+| `sctp-proto` (swoop, under str0m) | run `agent/swoop/tests/sctp_lossy_path.rs` with its sweeps (`-- --include-ignored`) on the new version before it ships, and keep `maxPacketLifeTime` on `swoop-feedback` and `swoop-meta` (`web/lib/swoop/protocol.ts`) longer than the slowest round trip — from 0.10.7 a shorter one jams the data channels. The host takes the lifetime the page asks for, so a lifetime change goes live on the web before the agent that needs it |
 
 ### The check that makes it visible
 
