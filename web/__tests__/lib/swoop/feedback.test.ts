@@ -21,6 +21,8 @@ interface Harness {
   advance: (ms: number) => void;
   /** the injected clock, which a frame presented now is stamped with. */
   now: () => number;
+  /** move the clock with no timer firing: a page whose timers are held back. */
+  hold: (ms: number) => void;
   /**
    * answer the newest outstanding ping as a host `ONE_WAY_MS` away would, with
    * the return leg optionally queued so the two halves are not symmetric.
@@ -52,6 +54,9 @@ function harness(
     feedback,
     sent,
     now: () => clock,
+    hold: (ms) => {
+      clock += ms;
+    },
     advance: (ms) => {
       // in whole ticks, so the injected clock reads the tick's own time.
       for (let left = ms; left > 0; left -= TICK_MS) {
@@ -273,6 +278,38 @@ describe('swoop feedback reports', () => {
     h.answerPings();
     h.advance(PONG_SILENCE_MS - TICK_MS);
     expect(silences).not.toHaveBeenCalled();
+    h.advance(TICK_MS);
+    expect(silences).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not call a host silent that answered every ping while the timers of the page were held back', () => {
+    const silences = jest.fn();
+    const h = harness(silences);
+    h.feedback.start();
+    h.answerPings();
+    // a webview that is not on screen: one tick every ten seconds, and the
+    // host answers each ping those ticks send.
+    for (let i = 0; i < 6; i += 1) {
+      h.hold(PONG_SILENCE_MS + 2_000);
+      h.advance(TICK_MS);
+      h.answerPings();
+    }
+    expect(silences).not.toHaveBeenCalled();
+  });
+
+  it('still calls a host silent that answers nothing through held-back ticks, each counted as two', () => {
+    const silences = jest.fn();
+    const h = harness(silences);
+    h.feedback.start();
+    h.answerPings();
+    // a second of silence a tick, so the mark falls in the ninth: the pong
+    // came 16 ms into the first.
+    for (let i = 0; i < 8; i += 1) {
+      h.hold(PONG_SILENCE_MS + 2_000);
+      h.advance(TICK_MS);
+    }
+    expect(silences).not.toHaveBeenCalled();
+    h.hold(PONG_SILENCE_MS + 2_000);
     h.advance(TICK_MS);
     expect(silences).toHaveBeenCalledTimes(1);
   });

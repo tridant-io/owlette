@@ -84,7 +84,8 @@ const PENDING_PINGS = 4;
  * own). that is what this notices; the session then reconnects with fresh
  * channels. B4A, 2026-09-24: the picture froze and the cursor vanished for
  * good behind exactly that. it is a dead channel on a live path, so silence
- * counts only while the path is up (`linkUp`).
+ * counts only while the path is up (`linkUp`), and only over time this loop
+ * was ticking (`watchSilence`).
  */
 export const PONG_SILENCE_MS = 8_000;
 
@@ -210,6 +211,8 @@ export class SwoopFeedback {
   private offsetUs: number | null = null;
   private rttUs: number | null = null;
   private lastPongMs: number | null = null;
+  /** when this loop last ticked, or was started. */
+  private lastTickMs = 0;
   /** the path was down at the last look, so the next look that finds it up restarts the clock. */
   private linkWasDown = false;
 
@@ -259,6 +262,7 @@ export class SwoopFeedback {
    * second later already has a measured round trip to carry. */
   start(): void {
     if (this.timer !== null) return;
+    this.lastTickMs = this.now();
     this.sendPing();
     this.timer = setInterval(() => this.tick(), this.reportIntervalMs);
   }
@@ -462,6 +466,14 @@ export class SwoopFeedback {
   }
 
   private watchSilence(): void {
+    const now = this.now();
+    // a tick this late was held back with every other timer of the page: a
+    // webview that is not on screen has them spaced out, to seconds and then
+    // to more. the host was asked nothing in that time, so none of it is
+    // silence. counted, the first tick after eight such seconds ended a
+    // session whose host had answered every ping.
+    const heldMs = Math.max(0, now - this.lastTickMs - 2 * this.reportIntervalMs);
+    this.lastTickMs = now;
     if (this.lastPongMs === null || this.options.onSilence === undefined) return;
     // pongs lost to a path that is down are the restart ladder's to recover,
     // and the silence that counts starts when the path is back.
@@ -471,15 +483,15 @@ export class SwoopFeedback {
     }
     if (this.linkWasDown) {
       this.linkWasDown = false;
-      this.lastPongMs = this.now();
+      this.lastPongMs = now;
       return;
     }
-    const silentMs = this.now() - this.lastPongMs;
-    if (silentMs < this.silenceMs) return;
+    this.lastPongMs = Math.min(now, this.lastPongMs + heldMs);
+    if (now - this.lastPongMs < this.silenceMs) return;
     this.stats.silences += 1;
     // re-armed from now, so one silence is reported once and a session the
     // caller chose to keep is watched again from here.
-    this.lastPongMs = this.now();
+    this.lastPongMs = now;
     this.options.onSilence();
   }
 
