@@ -7,13 +7,15 @@
 //!
 //! Task 4.1 left `SignalClient::set_viewer_dtls_fingerprint` uncalled because
 //! nothing exposed the negotiated remote fingerprint, and flagged that §10
-//! would have to be amended if str0m could not reach it. It can: str0m 0.23.1
+//! would have to be amended if str0m could not reach it. It can: str0m
 //! computes the fingerprint from the peer's DER certificate as the handshake
 //! completes (`src/lib.rs`, `DtlsOutput::PeerCert`) and publishes it as
-//! `DirectApi::remote_dtls_fingerprint`. This test is the proof, so nobody has
-//! to take the crate's word for it again — and so an upgrade that drops the
-//! accessor, or starts reporting the offer's value instead, fails here rather
-//! than silently weakening every renewal.
+//! `DirectApi::remote_dtls_fingerprint` — since 0.25 hashed with the function
+//! the remote `a=fingerprint:` line names (RFC 8122 §5), sha-256 when there is
+//! none. This test is the proof, so nobody has to take the crate's word for it
+//! again — and so an upgrade that drops the accessor, or starts reporting the
+//! offer's value instead, fails here rather than silently weakening every
+//! renewal.
 //!
 //! Two bare `Rtc`s over loopback: no `RtcPeer`, because what is under test is
 //! str0m's own surface.
