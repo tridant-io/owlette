@@ -92,6 +92,7 @@ import {
 // type-only: mfaFactors.server.ts is Admin-SDK code that must never reach the client bundle
 import type { MfaFactorInventory } from '@/lib/mfaFactors.server';
 import { isViewerApp } from '@/lib/swoop/viewerApp';
+import type { FirstDisplay } from '@/lib/swoop/pickerDisplays';
 import { smoothActive } from '@/hooks/useSwoopView';
 
 /**
@@ -394,9 +395,26 @@ const STATS_INTERVAL_MS = 1000;
 export function useSwoopSession(
   siteId: string,
   machineId: string,
-  options?: { control?: boolean },
+  options?: {
+    control?: boolean;
+    /** whether this session is the session tab in front (`SwoopSession.isActive`). */
+    active?: boolean;
+    /** the display this mount's first session starts on (`SwoopSession.firstDisplay`). */
+    firstDisplay?: FirstDisplay | null;
+  },
 ): UseSwoopSession {
   const control = options?.control ?? true;
+  const active = options?.active ?? true;
+  // the runs' closures read it here, and each change is told to the listeners once
+  const activeRef = useRef(active);
+  const activeListenersRef = useRef(new Set<(active: boolean) => void>());
+  useEffect(() => {
+    if (activeRef.current === active) return;
+    activeRef.current = active;
+    for (const listener of [...activeListenersRef.current]) listener(active);
+  }, [active]);
+  // read once: a reconnect starts where the picture is, not where the page first asked
+  const firstDisplayRef = useRef(options?.firstDisplay);
   const { mfaFactors, user } = useAuth();
   // a run's callbacks outlive the render they were made in, so they read whose page this is here
   const uid = user?.uid ?? null;
@@ -1276,6 +1294,9 @@ export function useSwoopSession(
       await peer.start();
       if (disposed) return;
 
+      const firstDisplay = firstDisplayRef.current;
+      if (firstDisplay !== undefined) firstDisplayRef.current = null;
+
       const live: SwoopSession = {
         siteId,
         machineId,
@@ -1317,13 +1338,23 @@ export function useSwoopSession(
           teardown('restart');
           startNext();
         },
+        firstDisplay,
+        isActive: () => activeRef.current,
+        onActive: (listener) => {
+          const listeners = activeListenersRef.current;
+          listeners.add(listener);
+          return () => {
+            listeners.delete(listener);
+          };
+        },
       };
 
       for (const feature of SWOOP_FEATURES) detachers.push(feature.attach(live));
       setSession(live);
 
-      // whether a picture could reach the screen: its link up, the tab in front.
-      const visibleLink = (): boolean => peer?.linkUp() === true && document.visibilityState === 'visible';
+      // whether a picture could reach the screen: its link up, the browser tab and the session tab in front.
+      const visibleLink = (): boolean =>
+        peer?.linkUp() === true && document.visibilityState === 'visible' && activeRef.current;
       // whether anything could be seen at all: a picture up, and a picture could reach the screen.
       const watchable = (): boolean => connected && visibleLink();
 
@@ -1443,6 +1474,35 @@ export function useSwoopSession(
         void receiver?.reattach().catch(() => undefined);
         checkReattach(mark);
       };
+
+      // a session tab is judged only in front, so a change either way starts the
+      // judgment again. a browser may stop decoding a video it is not showing,
+      // so one brought to front whose picture has not moved a grace later,
+      // while the machine kept sending, is reloaded once, quietly: a tab switch
+      // is no stall to report, and spends nothing of the cap. a picture still
+      // dead after it is the watchdog's.
+      let frontCheck: ReturnType<typeof setTimeout> | null = null;
+      const offActive = live.onActive((nowActive) => {
+        rebaseline();
+        if (frontCheck !== null) clearTimeout(frontCheck);
+        frontCheck = null;
+        if (!nowActive || !connected) return;
+        const mark = presentedMark();
+        const sent = receiver?.diagnostics().metaRecords ?? 0;
+        frontCheck = setTimeout(() => {
+          frontCheck = null;
+          if (disposed || stallEpisode || frozen || !watchable() || recoveredSince(mark)) return;
+          // nothing sent since is capture paused (a uac prompt, a display
+          // switch): the frame on screen is all there is, and a reload blanks it
+          if ((receiver?.diagnostics().metaRecords ?? 0) <= sent) return;
+          detector.reset();
+          void receiver?.reattach().catch(() => undefined);
+        }, REATTACH_GRACE_MS);
+      });
+      detachers.push(() => {
+        offActive();
+        if (frontCheck !== null) clearTimeout(frontCheck);
+      });
 
       const declareStall = async (
         evidence: NonNullable<StallTick['evidence']>,

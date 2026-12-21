@@ -13,12 +13,13 @@ use ::windows::core::{w, HSTRING, PCWSTR};
 use ::windows::Win32::UI::Shell::ShellExecuteW;
 #[cfg(windows)]
 use ::windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-use tauri::webview::NewWindowResponse;
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{
   AppHandle, LogicalPosition, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 
 use crate::origin;
+use crate::page_state::{self, PageStates};
 
 // capabilities/*.json name these labels
 const MAIN_LABEL: &str = "main";
@@ -82,6 +83,8 @@ enum Route {
   NavigateMain,
   // main is on that very session already: raised, never reloaded
   RaiseMain,
+  // main's page holds sessions as tabs: it opens this one as a tab
+  TabInMain { page: String },
   SessionWindow { label: String, page: String },
 }
 
@@ -89,12 +92,14 @@ pub fn open(app: &AppHandle, url: Url) -> tauri::Result<()> {
   log::info!("opening {}", origin::redacted(&url));
   let main = app.get_webview_window(MAIN_LABEL);
   let main_page = main.as_ref().map(|window| window.url()).transpose()?;
-  let route = route(&url, main_page.as_ref(), |label| {
+  let main_tabs = app.state::<PageStates>().takes_tabs(MAIN_LABEL);
+  let route = route(&url, main_page.as_ref(), main_tabs, |label| {
     app.get_webview_window(label).is_some()
   });
   match (route, main) {
     (Route::SessionWindow { label, page }, _) => open_session(app, &label, &page, url),
     (Route::RaiseMain, Some(main)) => raise(&main),
+    (Route::TabInMain { page }, Some(main)) => hand_to_page(&main, &page),
     (Route::NavigateMain, Some(main)) => {
       log::info!("navigating main to {}", origin::redacted(&url));
       main.navigate(url)?;
@@ -107,8 +112,15 @@ pub fn open(app: &AppHandle, url: Url) -> tauri::Result<()> {
 
 // a session takes the main window unless main is busy with another one, which
 // must not be cut off silently: then it gets a swoop window, as it does when
-// its own swoop window is already open. any other page goes to main as it is
-fn route(requested: &Url, main_page: Option<&Url>, has_window: impl Fn(&str) -> bool) -> Route {
+// its own swoop window is already open. a main whose page holds sessions as
+// tabs (`main_tabs`) takes it as a tab instead of either. any other page goes
+// to main as it is
+fn route(
+  requested: &Url,
+  main_page: Option<&Url>,
+  main_tabs: bool,
+  has_window: impl Fn(&str) -> bool,
+) -> Route {
   let Some((label, page)) = session_of(requested) else {
     return match main_page {
       Some(_) => Route::NavigateMain,
@@ -118,12 +130,33 @@ fn route(requested: &Url, main_page: Option<&Url>, has_window: impl Fn(&str) -> 
   if has_window(&label) {
     return Route::SessionWindow { label, page };
   }
-  match main_page.map(session_of) {
-    None => Route::BuildMain,
-    Some(None) => Route::NavigateMain,
-    Some(Some((busy, _))) if busy == label => Route::RaiseMain,
-    Some(Some(_)) => Route::SessionWindow { label, page },
+  let Some(main_page) = main_page else {
+    return Route::BuildMain;
+  };
+  match session_of(main_page) {
+    Some((busy, _)) if busy == label => Route::RaiseMain,
+    _ if takes_as_tab(main_tabs, main_page, requested) => Route::TabInMain { page },
+    None => Route::NavigateMain,
+    Some(_) => Route::SessionWindow { label, page },
   }
+}
+
+// a page that said it holds tabs, and has loaded no other document since,
+// takes a session link on its own origin; a navigation would reload it and end
+// every session it holds. the page is handed the session's path alone, so a
+// link that carries a query of its own (`?view=1` asks to watch only) routes
+// as before, where the page it loads reads it
+fn takes_as_tab(tabs: bool, current: &Url, requested: &Url) -> bool {
+  tabs
+    && current.origin() == requested.origin()
+    && (requested.path() == APP_LINK_PATH || requested.query().is_none())
+}
+
+// the page opens the session as a tab, or brings its tab to front
+fn hand_to_page(window: &WebviewWindow, page: &str) -> tauri::Result<()> {
+  log::info!("handing {page} to {} as a tab", window.label());
+  window.eval(page_state::open_session_script(page))?;
+  raise(window)
 }
 
 // a second launch with no argument raises the main window as it is, so it
@@ -149,9 +182,14 @@ fn open_session(app: &AppHandle, label: &str, page: &str, url: Url) -> tauri::Re
       .push((label.to_owned(), step));
     return Ok(());
   };
-  // a swoop window that has wandered off its session goes back to it; one
-  // still on it is only raised, so a live session is never reloaded
-  if window.url()?.path() != page {
+  // a swoop window that has wandered off its session goes back to it, as a tab
+  // when its page holds them; one still on it is only raised, so a live
+  // session is never reloaded
+  let current = window.url()?;
+  if current.path() != page {
+    if takes_as_tab(app.state::<PageStates>().takes_tabs(label), &current, &url) {
+      return hand_to_page(&window, page);
+    }
     window.navigate(url)?;
   }
   raise(&window)
@@ -264,6 +302,14 @@ fn build(
   let builder = builder
     .user_agent(&user_agent())
     .on_navigation(navigation_allowed)
+    // what the last document said goes with it. `Started` is a new document
+    // only: webview2's ContentLoading and webkit's navigation commit, neither
+    // raised by the `history.replaceState` the page uses to switch tabs
+    .on_page_load(|window, payload| {
+      if payload.event() == PageLoadEvent::Started {
+        window.state::<PageStates>().forget(window.label());
+      }
+    })
     .on_new_window(move |url, _features| {
       new_window_requested(&opener, url);
       NewWindowResponse::Deny
@@ -433,11 +479,27 @@ mod tests {
     session_of(url).map(|(label, _)| label)
   }
 
+  // a main window whose page never reported, as every page did before tabs
   fn route_with(requested: &str, main_page: Option<&str>, open: &[&str]) -> Route {
+    route_with_tabs(requested, main_page, false, open)
+  }
+
+  fn route_with_tabs(
+    requested: &str,
+    main_page: Option<&str>,
+    main_tabs: bool,
+    open: &[&str],
+  ) -> Route {
     let main_page = main_page.map(url);
-    route(&url(requested), main_page.as_ref(), |label| {
+    route(&url(requested), main_page.as_ref(), main_tabs, |label| {
       open.contains(&label)
     })
+  }
+
+  fn tab_in_main(page: &str) -> Route {
+    Route::TabInMain {
+      page: page.to_owned(),
+    }
   }
 
   fn session_window(label: &str, page: &str) -> Route {
@@ -518,6 +580,101 @@ mod tests {
         "{main_page:?}"
       );
     }
+  }
+
+  #[test]
+  fn a_main_window_that_takes_tabs_opens_a_session_as_a_tab() {
+    for main_page in [
+      PICKER,
+      "http://localhost:3001/swoop/another-site/another.machine",
+    ] {
+      assert_eq!(
+        route_with_tabs(SESSION, Some(main_page), true, &[]),
+        tab_in_main("/swoop/test-site/test.machine"),
+        "{main_page}"
+      );
+      assert_eq!(
+        route_with_tabs(
+          "http://localhost:3001/app-link?code=x&next=%2Fswoop%2Ftest-site%2Ftest.machine",
+          Some(main_page),
+          true,
+          &[]
+        ),
+        tab_in_main("/swoop/test-site/test.machine"),
+        "{main_page}"
+      );
+    }
+  }
+
+  #[test]
+  fn a_main_window_that_takes_tabs_on_that_very_session_is_only_raised() {
+    assert_eq!(
+      route_with_tabs(SESSION, Some(SESSION), true, &[]),
+      Route::RaiseMain
+    );
+  }
+
+  #[test]
+  fn a_link_on_another_origin_routes_as_before() {
+    let requested = "https://owlette.app/swoop/test-site/test.machine";
+    assert_eq!(
+      route_with_tabs(requested, Some(PICKER), true, &[]),
+      Route::NavigateMain
+    );
+    for main_page in [
+      "http://localhost:3001/swoop/another-site/another.machine",
+      "https://dev.owlette.app/swoop/a/b",
+    ] {
+      assert_eq!(
+        route_with_tabs(requested, Some(main_page), true, &[]),
+        session_window(
+          "swoop-test-site/test:machine",
+          "/swoop/test-site/test.machine"
+        ),
+        "{main_page}"
+      );
+    }
+  }
+
+  #[test]
+  fn a_session_whose_window_is_open_goes_back_to_it_whatever_main_takes() {
+    let open = ["swoop-test-site/test:machine"];
+    for main_page in [None, Some(PICKER), Some(SESSION)] {
+      assert_eq!(
+        route_with_tabs(SESSION, main_page, true, &open),
+        session_window(
+          "swoop-test-site/test:machine",
+          "/swoop/test-site/test.machine"
+        ),
+        "{main_page:?}"
+      );
+    }
+    assert_eq!(route_with_tabs(SESSION, None, true, &[]), Route::BuildMain);
+  }
+
+  #[test]
+  fn only_a_page_that_said_tabs_takes_a_link_on_its_own_origin() {
+    let current = url("https://owlette.app/swoop/a/b");
+    for (tabs, requested, takes) in [
+      (true, "https://owlette.app/swoop/c/d", true),
+      (true, "https://owlette.app/app-link?code=x&next=/swoop/c/d", true),
+      (false, "https://owlette.app/swoop/c/d", false),
+      // asks to watch only, which the path handed to the page cannot say
+      (true, "https://owlette.app/swoop/c/d?view=1", false),
+      (true, "https://dev.owlette.app/swoop/c/d", false),
+      (true, "http://owlette.app/swoop/c/d", false),
+    ] {
+      assert_eq!(
+        takes_as_tab(tabs, &current, &url(requested)),
+        takes,
+        "{tabs} {requested}"
+      );
+    }
+    assert!(!takes_as_tab(
+      true,
+      &url("http://localhost:3001/swoop"),
+      &url("http://localhost:3000/swoop/c/d")
+    ));
   }
 
   #[test]

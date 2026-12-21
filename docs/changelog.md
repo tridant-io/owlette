@@ -15,12 +15,14 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 - swoop's machine picker shows each machine's system and displays.
 - a menu on each machine's card in the picker, on its **…** or a right-click: control, view only, or open on one of its displays.
+- owlette swoop holds several sessions in one window as tabs that stay connected; **+** opens the machine picker. [more](https://owlette.app/docs/dashboard/swoop#session-tabs)
 
 ### changed
 
 - swoop's machine picker has the site in the middle of its top bar and same-size cards grouped in the middle of the window.
 - the machine picker tells an asleep machine from an offline one.
 - site lists show their filter past five sites, down from ten.
+- closing an owlette swoop window with a live session asks first on a Mac too.
 
 ### fixed
 

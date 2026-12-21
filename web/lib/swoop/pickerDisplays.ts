@@ -97,6 +97,22 @@ export function parseFirstDisplay(value: string | null | undefined): FirstDispla
 }
 
 /**
+ * what a session's address asks of it: control unless `view=1` (the picker's
+ * "view", for someone who could control), and the display a card asked for. a
+ * parameter given twice asks for nothing. `all` reads every value of one
+ * parameter, so the session page and the tabs host read an address alike.
+ */
+export function sessionAsk(
+  all: (name: string) => readonly string[],
+): { control: boolean; firstDisplay: FirstDisplay | null } {
+  const once = (name: string): string | null => {
+    const values = all(name);
+    return values.length === 1 ? values[0] : null;
+  };
+  return { control: once(VIEW_PARAM) !== '1', firstDisplay: parseFirstDisplay(once(FIRST_DISPLAY_PARAM)) };
+}
+
+/**
  * the roster index a `FirstDisplay` names, or null when none or several of the
  * session's displays match it: a guess between two would open the wrong screen.
  */

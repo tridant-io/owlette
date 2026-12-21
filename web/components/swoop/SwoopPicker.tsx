@@ -16,18 +16,19 @@
  * owlette swoop signed in as this browser is.
  *
  * in a browser a card opens exactly what the dashboard's swoop entry opens: the
- * viewer in a tab of its own. inside the app it opens the session in this
- * window, and the menu's new window or shift+enter opens it in one of its own.
+ * viewer in a tab of its own. inside the app it is the main menu under the
+ * session tabs: a card hands its machine to the tabs host (`onOpen`), and the
+ * menu's new window or shift+enter opens it in a swoop window of its own.
  */
 
 import { useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { AppWindow, ArrowLeft, Ellipsis, Eye, Loader2, Monitor, MousePointer2 } from 'lucide-react';
 import OsLabel from '@/components/OsLabel';
 import { SitePicker } from '@/components/SitePicker';
 import { MENU_SURFACE } from '@/components/SiteSwitcherList';
 import { SwoopLockup, SwoopLogo } from '@/components/swoop/SwoopLockup';
+import { BAR_BOX } from '@/components/swoop/SwoopToolbar';
 import { SwoopVersionTooltip } from '@/components/swoop/SwoopVersionTooltip';
 import { useAuth } from '@/contexts/AuthContext';
 import { useMachines, useSites, type Machine } from '@/hooks/useFirestore';
@@ -57,6 +58,7 @@ import {
   type FirstDisplay,
 } from '@/lib/swoop/pickerDisplays';
 import { pickerColumns } from '@/lib/swoop/pickerLayout';
+import { tabKey } from '@/lib/swoop/tabs';
 import { isThisMachine, subscribeThisMachine } from '@/lib/swoop/thisMachine';
 import { viewerLabel } from '@/lib/swoop/viewerName';
 import type { SwoopMode } from '@/lib/swoopMode';
@@ -72,6 +74,9 @@ const SHOWN_PEOPLE = 2;
 const BAR = 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center';
 // the site's trigger in a bar: never so wide that an end loses its room
 const BAR_SITE = 'max-w-[min(20rem,36vw)]';
+// under the session tabs the bar is the session bar's box, so it holds still and keeps its tone
+// when a tab and the main menu swap
+const SESSION_BAR = cn(BAR_BOX, 'h-12 shrink-0');
 
 // a card is 20rem by 7rem and the gap between two 1rem; the page pads 1rem a side.
 // `--fit-n` is the cards to a row where n fit side by side (`pickerColumns`), and each
@@ -89,7 +94,29 @@ interface OpenAsk {
 
 type CardState = 'ready' | 'offline' | 'asleep' | 'incapable' | 'site-off' | 'excluded' | 'no-swoop' | 'this-machine';
 
-export function SwoopPicker() {
+/** what a card asks the tabs host to open */
+export interface SwoopOpenAsk {
+  siteId: string;
+  machineId: string;
+  control: boolean;
+  firstDisplay?: FirstDisplay;
+}
+
+export function SwoopPicker({
+  lead,
+  openKeys,
+  menuInBar = true,
+  onOpen,
+}: {
+  /** the session tabs, at the start of the top bar; the app only */
+  lead?: React.ReactNode;
+  /** `tabKey`s of the machines that have a session tab */
+  openKeys?: ReadonlySet<string>;
+  /** with `lead`: false moves the site picker and the filter into the page, under the bar */
+  menuInBar?: boolean;
+  /** the tabs host's open; without it a card opens a window of its own */
+  onOpen?: (ask: SwoopOpenAsk) => void;
+} = {}) {
   const { user, loading, isSuperadmin, isSiteAdmin, machineScope, swoopMode, userSites, lastSiteId, updateLastSite } = useAuth();
   const { sites, loading: sitesLoading } = useSites(user?.uid, userSites, isSuperadmin);
   // the dashboard's restore, so both open on the same site: the saved site from
@@ -108,7 +135,8 @@ export function SwoopPicker() {
   // the app's home has no dashboard to go back to, and its top bar is the window's title bar.
   const platform = useViewerAppPlatform();
   const inApp = platform !== null;
-  const router = useRouter();
+  // without the tabs the site picker and the filter are always the bar's
+  const inBar = !lead || menuInBar;
 
   const handleSiteChange = (next: string) => {
     setChosenSiteId(next);
@@ -142,9 +170,9 @@ export function SwoopPicker() {
     window.open(sessionPath(machineId, ask), '_blank', 'noopener');
   };
 
-  // the app's window is the session's until it ends, then the picker's again.
-  const openSwoopHere = (machineId: string, ask?: OpenAsk) => {
-    router.push(sessionPath(machineId, ask));
+  const openCard = (machineId: string, ask: OpenAsk = {}) => {
+    if (onOpen) onOpen({ siteId, machineId, control: !ask.view, firstDisplay: ask.display });
+    else openSwoopWindow(machineId, ask);
   };
 
   const openInApp = (machineId: string) => openInViewerApp(siteId, machineId);
@@ -185,7 +213,8 @@ export function SwoopPicker() {
             excluded={swoop.excludedMachineIds.includes(machine.machineId)}
             mode={mode}
             canEnable={canEnable}
-            onOpen={inApp ? openSwoopHere : openSwoopWindow}
+            inTab={openKeys?.has(tabKey(siteId, machine.machineId)) ?? false}
+            onOpen={openCard}
             onOpenInApp={inApp ? undefined : openInApp}
             onOpenNewWindow={inApp ? openSwoopWindow : undefined}
           />
@@ -215,10 +244,35 @@ export function SwoopPicker() {
         className={cn('h-9 min-w-0', className)}
       />
     );
+  const menu = (
+    <>
+      {site}
+      {filterField('w-44')}
+    </>
+  );
+  // the tabs take the room that is left, so they shrink before the site picker does
+  const leadParts = (
+    <>
+      <div className="flex min-w-0 flex-1 items-center">{lead}</div>
+      {inBar && <div className="flex shrink-0 items-center gap-2">{menu}</div>}
+    </>
+  );
 
   return (
     <div data-testid="swoop-picker" className="flex min-h-screen flex-col bg-background">
-      {platform === 'mac' ? (
+      {lead && platform === 'mac' ? (
+        <div {...dragRegion} data-testid="swoop-picker-top" className={cn(SESSION_BAR, 'sticky top-0 z-30')}>
+          <span aria-hidden className="-ml-3 shrink-0 self-stretch" style={{ width: TRAFFIC_LIGHTS_INSET_PX }} />
+          {leadParts}
+        </div>
+      ) : lead ? (
+        <header {...dragRegion} className="sticky top-0 z-30">
+          <div data-testid="swoop-picker-header-row" className={SESSION_BAR}>
+            {leadParts}
+            <SwoopWindowControls className="-my-2 -mr-3 self-stretch" />
+          </div>
+        </header>
+      ) : platform === 'mac' ? (
         // the menu bar already names the app, so a mac window has no header: the site's bar is
         // its top bar, under the traffic lights, and the surface that drags the window. it
         // wears the page's tone, not the session bar's: a bar of card colour would be a header
@@ -285,6 +339,7 @@ export function SwoopPicker() {
           inApp && 'motion-safe:animate-in fade-in-0 duration-300',
         )}
       >
+        {!inBar && <div className="mb-4 flex shrink-0 justify-center gap-2">{menu}</div>}
         {body}
       </main>
     </div>
@@ -359,6 +414,7 @@ function PickerCard({
   excluded,
   mode,
   canEnable,
+  inTab,
   onOpen,
   onOpenInApp,
   onOpenNewWindow,
@@ -374,6 +430,8 @@ function PickerCard({
   mode: SwoopMode;
   /** an owner or admin of the site, who can turn swoop on for it */
   canEnable: boolean;
+  /** the machine has a session tab in this window */
+  inTab: boolean;
   onOpen: (machineId: string, ask?: OpenAsk) => void;
   /** a browser's way into owlette swoop; inside the app the card itself opens the session */
   onOpenInApp?: (machineId: string) => void;
@@ -412,7 +470,9 @@ function PickerCard({
     : displays ? 'no monitor reported' : null;
   const listed = displays && displays.length > 1 ? displays : [];
   const unpickable = control && listed.some((display) => !canPickDisplay(display, listed));
-  const hasLine = !ready || !control || shown !== null;
+  // a ready machine with a tab says so in place of its displays: a click brings the tab to front
+  const tabbed = ready && inTab;
+  const hasLine = !ready || tabbed || !control || shown !== null;
 
   return (
     // the card is a frame, not the button: the button fills it, and its last line and the
@@ -508,9 +568,14 @@ function PickerCard({
         <p
           id={lineId}
           data-testid={`swoop-picker-${ready ? 'displays' : 'reason'}-${machineId}`}
-          className="pointer-events-none absolute inset-x-4 top-[3.875rem] line-clamp-2 pl-4 text-xs text-muted-foreground tabular-nums [&_a]:pointer-events-auto"
+          className={cn(
+            'pointer-events-none absolute inset-x-4 top-[3.875rem] line-clamp-2 pl-4 text-xs tabular-nums [&_a]:pointer-events-auto',
+            tabbed ? 'text-primary' : 'text-muted-foreground',
+          )}
         >
-          {ready ? (
+          {tabbed ? (
+            'open in a tab'
+          ) : ready ? (
             <span className="flex items-center gap-1.5">
               {!control && (
                 <>

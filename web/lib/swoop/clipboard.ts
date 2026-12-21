@@ -442,6 +442,9 @@ export function attach(session: SwoopSession): SwoopDetach {
     }
     const received: ClipPayload = { fmt: transfer.fmt, bytes: whole };
     lastReceived = received;
+    // a session behind another tab drops it: held for later, it would land
+    // long stale on a tab switch.
+    if (!session.isActive()) return;
     applyOrHold(received);
   };
 

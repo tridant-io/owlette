@@ -11,7 +11,8 @@
 import React from 'react';
 import { act, render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { BADGE_EXIT_MS, SwoopToolbar } from '@/components/swoop/SwoopToolbar';
+import { BADGE_EXIT_MS, SwoopToolbar, connectionIsPoor } from '@/components/swoop/SwoopToolbar';
+import type { SwoopBarFold } from '@/hooks/useSwoopBarFold';
 import { tintOf } from '@/components/swoop/SwoopPresence';
 import { ACTIVITY_CLICK_MS, ACTIVITY_MOVE_MS, attach as attachActivity } from '@/lib/swoop/activity';
 import type { SwoopBarPosition } from '@/lib/swoop/barPosition';
@@ -395,6 +396,143 @@ describe('SwoopToolbar', () => {
   });
 });
 
+describe('connectionIsPoor', () => {
+  const stats = (over: { rttUs?: number; delayRiseUs?: number; linkUp?: boolean; signal?: string }) =>
+    ({
+      signal: over.signal ?? 'open',
+      feedback: { rttUs: over.rttUs ?? 0, delayRiseUs: over.delayRiseUs ?? 0 },
+      linkUp: over.linkUp ?? true,
+      stall: { recovery: 'none', episodes: 0, kind: null },
+    }) as unknown as SwoopStats;
+
+  it('is poor past 150 ms of round trip or 100 ms of delay rise, and not at them', () => {
+    expect(connectionIsPoor(stats({ rttUs: 150_000 }))).toBe(false);
+    expect(connectionIsPoor(stats({ rttUs: 150_001 }))).toBe(true);
+    expect(connectionIsPoor(stats({ delayRiseUs: 100_000 }))).toBe(false);
+    expect(connectionIsPoor(stats({ delayRiseUs: 100_001 }))).toBe(true);
+  });
+
+  it('is poor while the signal reconnects or the link is down, whatever the round trip', () => {
+    expect(connectionIsPoor(stats({ signal: 'reconnecting' }))).toBe(true);
+    expect(connectionIsPoor(stats({ linkUp: false }))).toBe(true);
+  });
+
+  it('is fine with nothing measured yet', () => {
+    expect(connectionIsPoor(null)).toBe(false);
+    expect(connectionIsPoor(undefined)).toBe(false);
+    expect(connectionIsPoor({ signal: 'open', linkUp: true, feedback: null } as unknown as SwoopStats)).toBe(false);
+  });
+});
+
+/**
+ * with session tabs the bar leads with them in place of the way back and the
+ * machine's name, and folds to make room: its controls into the "…" menu at
+ * fold 1, the people pills into their count too at fold 2.
+ */
+describe('SwoopToolbar with a lead and a fold', () => {
+  const fetchMock = jest.fn();
+  beforeEach(() => {
+    (globalThis as unknown as { fetch: unknown }).fetch = fetchMock;
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        ok: true,
+        data: { viewers: [{ viewerId: 'viewer-me', uid: 'uid_me', displayName: 'Bob Watcher', kickable: false }] },
+      }),
+    });
+  });
+  afterEach(() => {
+    delete (globalThis as unknown as { fetch?: unknown }).fetch;
+    fetchMock.mockReset();
+  });
+
+  /** a live session alone with this tab, so the pills have one to show, its name read. */
+  async function renderFolded({ lead, fold }: { lead?: React.ReactNode; fold?: SwoopBarFold }) {
+    const handlers = new Map<string, (data: unknown) => void>();
+    const session = {
+      siteId: 'site-a',
+      machineId: 'TEC-B4A',
+      sid: 'sid-1',
+      viewerId: 'viewer-me',
+      ctl: true,
+      stage: document.createElement('div'),
+      onChannelMessage: (label: string, incoming: (data: unknown) => void) => {
+        handlers.set(label, incoming);
+        return () => handlers.delete(label);
+      },
+    } as unknown as SwoopSession;
+    attachPresence(session);
+    render(
+      <TooltipProvider>
+        <SwoopToolbar
+          session={session}
+          machineId="TEC-B4A"
+          state="connected"
+          error={null}
+          onEnd={() => {}}
+          onReconnect={() => {}}
+          statsOpen={false}
+          onToggleStats={() => {}}
+          lead={lead}
+          fold={fold}
+        />
+      </TooltipProvider>,
+    );
+    act(() =>
+      handlers.get('swoop-control')?.(
+        JSON.stringify({ t: 'roster', viewers: [{ id: 'viewer-me', name: 'uid_me', ctl: true }], tsUs: 1 }),
+      ),
+    );
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  }
+
+  it('leads with what it is given, in place of the way back and the name', async () => {
+    await renderFolded({ lead: <nav aria-label="sessions">tabs</nav> });
+    const lead = screen.getByRole('navigation', { name: 'sessions' });
+    expect(screen.getByTestId('session-bar')).toContainElement(lead);
+    expect(lead.parentElement).toHaveClass('min-w-0');
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.queryByText('TEC-B4A')).toBeNull();
+    // the controls stay in the bar at fold 0
+    expect(screen.getByRole('button', { name: 'latency stats' })).toBeInTheDocument();
+  });
+
+  it('holds still in the app when it leads with tabs: nothing on it fades in, and nothing wraps', async () => {
+    const ua = jest
+      .spyOn(navigator, 'userAgent', 'get')
+      .mockReturnValue('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 owlette-swoop-viewer/4.1.8');
+    try {
+      await renderFolded({ lead: <nav aria-label="sessions">tabs</nav> });
+      const bar = screen.getByTestId('session-bar');
+      expect(bar).not.toHaveClass('[&>*]:fade-in-0');
+      expect(bar).toHaveClass('flex-nowrap');
+      expect(bar).not.toHaveClass('flex-wrap');
+    } finally {
+      ua.mockRestore();
+    }
+  });
+
+  it('at fold 1 puts the controls in the session controls menu and keeps the pills out', async () => {
+    await renderFolded({ lead: <nav aria-label="sessions">tabs</nav>, fold: 1 });
+    expect(screen.queryByRole('button', { name: 'latency stats' })).toBeNull();
+    expect(await screen.findByRole('list', { name: 'in this session' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /in this session$/ })).toBeNull();
+
+    await userEvent.click(screen.getByRole('button', { name: 'session controls' }));
+    const menu = screen.getByRole('dialog');
+    expect(menu).toContainElement(screen.getByRole('button', { name: 'latency stats' }));
+    expect(menu).toContainElement(screen.getByRole('button', { name: 'end session' }));
+  });
+
+  it('at fold 2 folds the pills into their count too', async () => {
+    await renderFolded({ lead: <nav aria-label="sessions">tabs</nav>, fold: 2 });
+    expect(await screen.findByRole('button', { name: '1 in this session' })).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'in this session' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'session controls' })).toBeInTheDocument();
+  });
+});
+
 /**
  * the badge fades up and in when it comes and back out when it goes, quick
  * but never a pop (owner, 2026-11-10): it stays on the bar through its fade
@@ -738,13 +876,6 @@ describe('SwoopToolbar inside owlette swoop', () => {
   };
   afterEach(() => ua?.mockRestore());
 
-  it('leads back to the picker, not the dashboard', () => {
-    as(app('Windows NT 10.0; Win64; x64'));
-    renderBar('connected');
-    expect(screen.getByRole('link', { name: 'back to machines' })).toHaveAttribute('href', '/swoop');
-    expect(screen.queryByRole('link', { name: 'back to dashboard' })).toBeNull();
-  });
-
   it('is only the session bar in a browser', () => {
     renderBar('connected');
     expect(screen.getByTestId('session-bar')).not.toHaveAttribute('data-tauri-drag-region');
@@ -757,10 +888,6 @@ describe('SwoopToolbar inside owlette swoop', () => {
     renderBar('connected');
     const bar = screen.getByTestId('session-bar');
     expect(bar).toHaveAttribute('data-tauri-drag-region', 'deep');
-    // what is on the bar fades in; the bar's own background, the picker header's tone, stays put
-    expect(bar).toHaveClass('[&>*]:motion-safe:animate-in', '[&>*]:fade-in-0');
-    expect(bar).not.toHaveClass('fade-in-0');
-    expect(bar).not.toHaveClass('motion-safe:animate-in');
 
     const strip = screen.getByTestId('swoop-window-strip');
     const [onTop, onSide] = screen.getAllByTestId('window-controls');

@@ -54,7 +54,8 @@ interface Harness {
   session: SwoopSession;
 }
 
-function harness(options: { ctl?: boolean; buffering?: boolean } = {}): Harness {
+/** `front`: the session tab in front while its value is true; without it, a session with no tabs. */
+function harness(options: { ctl?: boolean; buffering?: boolean; front?: { value: boolean } } = {}): Harness {
   const stage = document.createElement('div');
   stage.tabIndex = 0;
   document.body.appendChild(stage);
@@ -74,9 +75,11 @@ function harness(options: { ctl?: boolean; buffering?: boolean } = {}): Harness 
   stage.addEventListener('keydown', record);
   stage.addEventListener('keyup', record);
 
+  const front = options.front;
   const session = {
     ctl: options.ctl ?? true,
     stage,
+    isActive: () => front?.value ?? true,
     peer: { channel: (label: string) => (label === 'swoop-control' ? channel : null) },
     send: (label: string, data: string) => {
       if (label === 'swoop-control') {
@@ -548,5 +551,39 @@ describe('a copy the browser refuses', () => {
     h.deliver(toHost('copied on the machine'));
     await flush();
     expect(swoopClipboard(h.session)?.held()).toBe(false);
+  });
+});
+
+describe('a session tab behind another', () => {
+  it('drops what the machine copies: nothing written, and nothing held for when it comes to front', async () => {
+    const writes: string[] = [];
+    withClipboard({
+      writeText: (text: string) => {
+        writes.push(text);
+        return Promise.resolve();
+      },
+    });
+    const front = { value: false };
+    const h = harness({ front });
+    detaches.push(h);
+    const store = swoopClipboard(h.session);
+    const changed = jest.fn();
+    store?.subscribe(changed);
+
+    h.deliver(toHost('copied while behind'));
+    await flush();
+    expect(writes).toHaveLength(0);
+    expect(store?.held()).toBe(false);
+    expect(changed).not.toHaveBeenCalled();
+
+    front.value = true;
+    h.stage.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    await flush();
+    expect(writes).toHaveLength(0);
+
+    // in front, the next copy is written as ever
+    h.deliver(toHost('copied in front'));
+    await flush();
+    expect(writes).toEqual(['copied in front']);
   });
 });

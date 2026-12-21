@@ -96,6 +96,7 @@ import { readMouseCapture, setMouseCapture, subscribeMouseCapture } from '@/lib/
 import type { SwoopSessionState, SwoopStats } from '@/hooks/useSwoopSession';
 import { useViewerAppNativeKeys, useViewerAppPlatform } from '@/hooks/useViewerAppPlatform';
 import { useSwoopCompactBar } from '@/hooks/useSwoopCompactBar';
+import type { SwoopBarFold } from '@/hooks/useSwoopBarFold';
 import { useSwoopViewerNames, type SwoopNamedViewer } from '@/hooks/useSwoopViewerNames';
 import { useSwoopViewerActivity } from '@/hooks/useSwoopViewerActivity';
 const subscribeNever = (): (() => void) => () => {};
@@ -108,6 +109,17 @@ const fullscreenOnServer = (): boolean => true;
 /** an app-level round trip above this, or a delay rise above it, is a poor connection. */
 const POOR_RTT_US = 150_000;
 const POOR_DELAY_RISE_US = 100_000;
+
+/**
+ * whether a connected session's link is lost or poor: the badge's test, and a
+ * session tab's warning.
+ */
+export function connectionIsPoor(stats: SwoopStats | null | undefined): boolean {
+  if (!stats) return false;
+  if (!stats.linkUp || stats.signal === 'reconnecting') return true;
+  const feedback = stats.feedback;
+  return !!feedback && ((feedback.rttUs ?? 0) > POOR_RTT_US || (feedback.delayRiseUs ?? 0) > POOR_DELAY_RISE_US);
+}
 
 /**
  * what is worth a badge: nothing while things are fine. "connected" is a
@@ -125,14 +137,9 @@ function badgeFor(
       : { label: `reconnecting in ${retryIn} s`, tone: 'secondary' };
   }
   if (state !== 'connected' || !stats) return null;
-  // the round trip below is the last one measured, so this comes first.
+  // the round trip is the last one measured, so a lost link says so first.
   if (!stats.linkUp) return { label: 'connection lost', tone: 'destructive' };
-  if (stats.signal === 'reconnecting') return { label: 'poor connection', tone: 'secondary' };
-  const feedback = stats.feedback;
-  if (feedback && ((feedback.rttUs ?? 0) > POOR_RTT_US || (feedback.delayRiseUs ?? 0) > POOR_DELAY_RISE_US)) {
-    return { label: 'poor connection', tone: 'secondary' };
-  }
-  return null;
+  return connectionIsPoor(stats) ? { label: 'poor connection', tone: 'secondary' } : null;
 }
 
 /** before attach, and on the server: nothing to say. */
@@ -140,7 +147,15 @@ const hostReadsUnknown = (): boolean => true;
 const nothingHeld = (): boolean => false;
 
 /** vertical text on a side bar, turned so it reads toward the picture. */
-const VERTICAL = 'md:bar-side:[writing-mode:vertical-rl] md:bar-left:rotate-180';
+export const VERTICAL = 'md:bar-side:[writing-mode:vertical-rl] md:bar-left:rotate-180';
+
+/**
+ * the session bar's box on top: its tone, its padding and its bottom rule. the
+ * rule is an inset shadow, not a border: the box stays exactly 48 px, so every
+ * icon's center is the bar's center (a border would add its own pixel below).
+ * the main menu's bar under the session tabs takes the same box.
+ */
+export const BAR_BOX = 'flex items-center gap-2 bg-card px-3 py-2 shadow-[inset_0_-1px_0_0_var(--border)]';
 
 /**
  * a pill's icon on a side bar: the pill's text is turned to read toward the
@@ -465,6 +480,10 @@ export interface SwoopToolbarProps {
   position?: SwoopBarPosition;
   /** the bar itself, where the page sends keyboard focus off the stage. */
   ref?: React.Ref<HTMLDivElement>;
+  /** what heads the bar in place of the way back and the machine's name: the session tabs. */
+  lead?: React.ReactNode;
+  /** how far the bar folds to make room for the lead (`useSwoopBarFold`). */
+  fold?: SwoopBarFold;
   children?: React.ReactNode;
 }
 
@@ -480,6 +499,8 @@ export function SwoopToolbar({
   statsOpen,
   onToggleStats,
   position = 'top',
+  lead,
+  fold = 0,
   children,
 }: SwoopToolbarProps) {
   const [fullscreen, setFullscreen] = useState(false);
@@ -504,6 +525,7 @@ export function SwoopToolbar({
   const platform = useViewerAppPlatform();
   const mouseCapture = useSyncExternalStore(subscribeMouseCapture, readMouseCapture, mouseFree);
   const compact = useSwoopCompactBar();
+  const controlsFolded = compact || fold >= 1;
   // the menu closes when stats opens, which sits where the menu was
   const [menuOpen, setMenuOpen] = useState(false);
   const fullscreenAvailable = useSyncExternalStore(subscribeNever, canFullscreen, fullscreenOnServer);
@@ -673,14 +695,11 @@ export function SwoopToolbar({
         data-testid="session-bar"
         {...(platform ? dragRegion : {})}
         className={cn(
+          BAR_BOX,
           // the same 48 px as the picker's header, so the two bars line up window to window
-          // the bottom rule is an inset shadow, not a border: the box stays exactly 48 px, so
-          // every icon's centre is the bar's centre (a border would add its own pixel below)
-          'flex min-h-12 flex-wrap items-center gap-2 max-md:flex-nowrap bg-card px-3 py-2 shadow-[inset_0_-1px_0_0_var(--border)] md:bar-side:min-h-0 md:bar-side:shadow-none',
-          // in the app a session opens in the picker's window, whose header (on windows and
-          // linux; a mac's picker has none) has the bar's height and tone: the bar stays put
-          // and only what is on it fades in
-          platform && '[&>*]:motion-safe:animate-in [&>*]:fade-in-0 [&>*]:animation-duration-300',
+          'min-h-12 flex-wrap max-md:flex-nowrap md:bar-side:min-h-0 md:bar-side:shadow-none',
+          // the lead shrinks and scrolls rather than wrap onto a line of its own
+          lead && 'flex-nowrap',
           'md:bar-side:w-11 md:bar-side:shrink-0 md:bar-side:flex-col md:bar-side:flex-nowrap md:bar-side:border-b-0',
           'md:bar-side:px-0 md:bar-side:py-3 md:bar-left:border-r md:bar-right:border-l',
           // a side bar starts below the strip's controls on the edge they share
@@ -696,29 +715,32 @@ export function SwoopToolbar({
             style={{ width: TRAFFIC_LIGHTS_INSET_PX }}
           />
         )}
-        {/* the way out in every state, a refused or failed session included.
-            leaving unmounts the page, which ends a live session properly.
-            inside the owlette swoop desktop app the way back is its picker. */}
-        <BarTooltip label={platform ? 'back to machines' : 'back to dashboard'}>
-          <Button asChild variant="ghost" size="icon-sm">
-            <Link
-              href={platform ? '/swoop' : '/dashboard'}
-              aria-label={platform ? 'back to machines' : 'back to dashboard'}
-            >
-              <ArrowLeft aria-hidden />
-            </Link>
-          </Button>
-        </BarTooltip>
+        {lead ? (
+          <div className="flex min-w-0 items-center md:bar-side:min-h-0 md:bar-side:flex-col">{lead}</div>
+        ) : (
+          <>
+            {/* the way out in every state, a refused or failed session included.
+                leaving unmounts the page, which ends a live session properly.
+                owlette swoop leads with its session tabs instead. */}
+            <BarTooltip label="back to dashboard">
+              <Button asChild variant="ghost" size="icon-sm">
+                <Link href="/dashboard" aria-label="back to dashboard">
+                  <ArrowLeft aria-hidden />
+                </Link>
+              </Button>
+            </BarTooltip>
 
-        <span
-          className={cn('min-w-0 truncate text-sm font-medium text-foreground md:bar-side:min-h-0', VERTICAL)}
-          title={machineId}
-        >
-          {machineId}
-        </span>
+            <span
+              className={cn('min-w-0 truncate text-sm font-medium text-foreground md:bar-side:min-h-0', VERTICAL)}
+              title={machineId}
+            >
+              {machineId}
+            </span>
+          </>
+        )}
 
         {/* keyed to this tab's seat: a kick asked about one session's viewer is not carried into the next */}
-        <ViewerPills key={session?.viewerId} session={session} compact={compact} />
+        <ViewerPills key={session?.viewerId} session={session} compact={compact || fold >= 2} />
 
         <SessionBadge badge={badge} />
 
@@ -743,7 +765,7 @@ export function SwoopToolbar({
           />
         )}
 
-        {!compact ? (
+        {!controlsFolded ? (
           <div className="ml-auto flex items-center gap-1 md:bar-side:ml-0 md:bar-side:mt-auto md:bar-side:flex-col">
             {controls}
           </div>

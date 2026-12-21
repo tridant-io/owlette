@@ -34,6 +34,8 @@ const MD_PX = 768;
 const DEFAULT_ASPECT = 16 / 9;
 
 let aspect = DEFAULT_ASPECT;
+// the session tabs host holds the bar on top while the main menu is in front: it has no side layout
+let barHeld = false;
 
 /**
  * where `auto` puts the bar in a window this size: the side that leaves the
@@ -82,7 +84,7 @@ export function currentBarPosition(): SwoopBarPosition {
 /** mark <html> with where the bar is; true when that moved it. */
 function mark(): boolean {
   const choice = readBarChoice();
-  const position = choice === 'auto' ? autoPosition(innerWidth, innerHeight, aspect) : choice;
+  const position = barHeld ? 'top' : choice === 'auto' ? autoPosition(innerWidth, innerHeight, aspect) : choice;
   if (position === currentBarPosition()) return false;
   if (position === 'top') delete document.documentElement.dataset.swoopBar;
   else document.documentElement.dataset.swoopBar = position;
@@ -110,10 +112,22 @@ export function setBarChoice(choice: SwoopBarChoice): void {
   notify();
 }
 
+/** while held, the bar is on top whatever the choice; let go, it goes back to the choice. */
+export function setBarHeld(held: boolean): void {
+  barHeld = held;
+  applyBarPosition();
+}
+
 /** the picture's real shape, once the video knows it: auto sums with it from then on. */
 export function setPictureAspect(width: number, height: number): void {
   if (width <= 0 || height <= 0) return;
   aspect = width / height;
+  applyBarPosition();
+}
+
+/** no picture to go by, as on a session tab brought to front before its first: the common shape again. */
+export function clearPictureAspect(): void {
+  aspect = DEFAULT_ASPECT;
   applyBarPosition();
 }
 

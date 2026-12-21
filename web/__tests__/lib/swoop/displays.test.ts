@@ -4,6 +4,7 @@
 
 import { attach, swoopDisplays } from '@/lib/swoop/displays';
 import type { SwoopSession } from '@/lib/swoop/features';
+import type { FirstDisplay } from '@/lib/swoop/pickerDisplays';
 import { encodeControlMessage, type ControlChannelMessage } from '@/lib/swoop/protocol';
 
 // ---------------------------------------------------------------------------
@@ -38,13 +39,15 @@ interface Harness {
   detach(): void;
 }
 
-function harness(options: { ctl?: boolean } = {}): Harness {
+/** `firstDisplay`: what a page of session tabs hands the session; left out, the session has none. */
+function harness(options: { ctl?: boolean; firstDisplay?: FirstDisplay | null } = {}): Harness {
   const sent: string[] = [];
   const open = { value: true };
   let handler: ((data: unknown) => void) | null = null;
 
   const session = {
     ctl: options.ctl ?? true,
+    firstDisplay: options.firstDisplay,
     send: (label: string, data: string) => {
       if (!open.value) return false;
       if (label === 'swoop-control') sent.push(data);
@@ -207,6 +210,46 @@ describe("the display a swoop picker card asked for (`?display=`)", () => {
     h.deliver(helloHost(ROSTER));
     expect(h.sent).toEqual([]);
     expect(swoopDisplays(h.session)?.get().selected).toBe(0);
+    h.detach();
+  });
+});
+
+describe('the display a page of session tabs hands the session', () => {
+  const SESSION = '/swoop/site-1/m1';
+  const FOUR_K: FirstDisplay = { width: 3840, height: 2160, primary: false };
+  const switches = (h: Harness) => h.sent.map((frame) => JSON.parse(frame));
+
+  afterEach(() => window.history.replaceState(null, '', SESSION));
+
+  it('is the first switch, and the address is left alone', () => {
+    window.history.replaceState(null, '', `${SESSION}?display=1920x1080p&x=1`);
+    const h = harness({ firstDisplay: FOUR_K });
+    h.deliver(helloHost(ROSTER));
+    expect(switches(h)).toEqual([{ t: 'display', index: 1 }]);
+    expect(window.location.pathname + window.location.search).toBe(`${SESSION}?display=1920x1080p&x=1`);
+
+    // spent on the first roster, as the address's ask is
+    h.sent.length = 0;
+    h.deliver(helloHost(ROSTER));
+    expect(h.sent).toEqual([]);
+    h.detach();
+  });
+
+  it('is none at all when null, whatever the address asks', () => {
+    window.history.replaceState(null, '', `${SESSION}?display=3840x2160`);
+    const h = harness({ firstDisplay: null });
+    h.deliver(helloHost(ROSTER));
+    expect(h.sent).toEqual([]);
+    expect(window.location.search).toBe('?display=3840x2160');
+    h.detach();
+  });
+
+  it('leaves the address to be read as before when the session has none', () => {
+    window.history.replaceState(null, '', `${SESSION}?display=3840x2160`);
+    const h = harness();
+    h.deliver(helloHost(ROSTER));
+    expect(switches(h)).toEqual([{ t: 'display', index: 1 }]);
+    expect(window.location.search).toBe('');
     h.detach();
   });
 });

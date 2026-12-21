@@ -254,25 +254,25 @@ test.describe('inside owlette swoop — admin on site-A', () => {
     await expect(hint).toHaveCount(0, { timeout: 8000 });
   });
 
-  test("the picker's header is the title bar", async ({ page }) => {
+  test("the main menu's header is the title bar: the session tabs lead it, and the site sits at its end, before the window's buttons", async ({
+    page,
+  }) => {
     await page.goto('/swoop');
     const header = page.getByTestId('swoop-picker').getByRole('banner');
     await expect(header).toHaveAttribute('data-tauri-drag-region', 'deep');
     await header.getByRole('button', { name: 'maximize' }).click();
     expect(await bridgeCalls(page)).toEqual(['toggleMaximize']);
-    // owlette swoop's own small eye and one plain name, nothing between the words
-    const mark = header.getByTestId('swoop-picker-mark');
-    await expect(mark).toHaveText('owlette swoop');
-    await expect(mark.locator('img')).toHaveAttribute('src', /owlette-swoop-icon\.png/);
-    await expect(mark.locator('svg')).toHaveCount(0);
-    // the site is in the middle of the title bar, both ways, between the mark and the window's buttons
+    // the tabs took the mark's place, and with none open the main menu's own chip leads
+    await expect(header.getByTestId('swoop-picker-mark')).toHaveCount(0);
+    const chip = (await header.getByTestId('new-session-chip').boundingBox())!;
     const bar = (await header.boundingBox())!;
+    expect(chip.x).toBeLessThanOrEqual(bar.x + 16);
+    // the site in the bar's far half, past the tabs and short of the window's buttons, centered on the bar's height
     const site = (await header.getByTestId('swoop-picker-site').boundingBox())!;
-    expect(Math.abs(site.x + site.width / 2 - (bar.x + bar.width / 2))).toBeLessThanOrEqual(1);
-    expect(Math.abs(site.y + site.height / 2 - (bar.y + bar.height / 2))).toBeLessThanOrEqual(1);
-    expect(site.x).toBeGreaterThan((await mark.boundingBox())!.x + (await mark.boundingBox())!.width);
+    expect(site.x).toBeGreaterThan(Math.max(chip.x + chip.width, bar.x + bar.width / 2));
     expect(site.x + site.width).toBeLessThan((await header.getByTestId('window-controls').boundingBox())!.x);
-    await test.info().attach('picker header', { body: await header.screenshot(), contentType: 'image/png' });
+    expect(Math.abs(site.y + site.height / 2 - (bar.y + bar.height / 2))).toBeLessThanOrEqual(1);
+    await test.info().attach('main menu header', { body: await header.screenshot(), contentType: 'image/png' });
   });
 
   test("the page hands its window the theme it shows, for the window's edge", async ({ page }) => {
@@ -293,7 +293,9 @@ test.describe('inside owlette swoop — admin on site-A', () => {
 test.describe('inside owlette swoop on a mac — admin on site-A', () => {
   test.use({ ...roleState('admin'), userAgent: MAC_APP_UA });
 
-  test('the picker has no header: the site row is the top bar, beside the traffic lights', async ({ page }) => {
+  test("the main menu has no header: its top bar holds the session tabs after the traffic lights, and the site at its end", async ({
+    page,
+  }) => {
     await fakeBridge(page);
     await page.goto('/swoop');
     const picker = page.getByTestId('swoop-picker');
@@ -303,16 +305,17 @@ test.describe('inside owlette swoop on a mac — admin on site-A', () => {
     const top = picker.getByTestId('swoop-picker-top');
     await expect(top).toHaveAttribute('data-tauri-drag-region', 'deep');
     await expect(top).toHaveCSS('height', '48px');
-    // the traffic lights keep their room at the bar's start, and the site is in the middle of
-    // the window, not of what they leave
+    // the traffic lights keep their room at the bar's start, and the tabs start after it
     const bar = (await top.boundingBox())!;
+    const chip = (await top.getByTestId('new-session-chip').boundingBox())!;
+    expect(chip.x).toBeGreaterThanOrEqual(86);
     const site = (await top.getByTestId('swoop-picker-site').boundingBox())!;
-    expect(site.x).toBeGreaterThan(86);
-    expect(Math.abs(site.x + site.width / 2 - bar.width / 2)).toBeLessThanOrEqual(1);
+    expect(site.x).toBeGreaterThan(Math.max(chip.x + chip.width, bar.width / 2));
+    expect(site.x + site.width).toBeLessThanOrEqual(bar.width);
     expect(Math.abs(site.y + site.height / 2 - bar.height / 2)).toBeLessThanOrEqual(1);
     // a mac window has no such edge, and its theme is app-wide
     expect(await bridgeThemes(page)).toEqual([]);
-    await test.info().attach('mac picker top', { body: await page.screenshot({ clip: { x: 0, y: 0, width: 640, height: 160 } }), contentType: 'image/png' });
+    await test.info().attach('mac main menu top', { body: await page.screenshot({ clip: { x: 0, y: 0, width: 640, height: 160 } }), contentType: 'image/png' });
   });
 });
 

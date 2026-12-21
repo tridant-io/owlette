@@ -31,11 +31,6 @@ jest.mock('@/hooks/useFirestore', () => ({
   useMachines: () => ({ machines: [], loading: false, error: null }),
 }));
 
-jest.mock('next/navigation', () => ({
-  useRouter: () => ({ push: jest.fn(), replace: jest.fn(), prefetch: jest.fn() }),
-  useParams: () => ({ siteId: 'site-1', machineId: 'machine-1' }),
-}));
-
 jest.mock('@/lib/swoop/clientCaps', () => ({
   probeClientCaps: async () => ({ codecs: ['h264'], hardware: [], playoutDelay: true, webCodecsHevc: false }),
 }));

@@ -212,19 +212,23 @@ The older screenshot slideshow, removed for swoop. The server refuses `start_liv
 _Avoid_: using it as a synonym for swoop
 
 **Session**:
-One streamer's time on one machine, shared by everyone viewing that machine: a browser tab or owlette swoop window that opens swoop on a machine already in a session joins it, with a viewer ID, lease and audit rows of its own, rather than starting another. It lasts while anyone is in it. A viewer's end, closed tab or refused lease takes only that viewer out; a kill ends it for everyone, and so does removing someone in it from the site, taking their control or kicking them, after which everyone in it reconnects on their own as what they may now do.
+One streamer's time on one machine, shared by everyone viewing that machine: a browser tab or session tab that opens swoop on a machine already in a session joins it, with a viewer ID, lease and audit rows of its own, rather than starting another. It lasts while anyone is in it. A viewer's end, closed tab or refused lease takes only that viewer out; a kill ends it for everyone, and so does removing someone in it from the site, taking their control or kicking them, after which everyone in it reconnects on their own as what they may now do.
 _Avoid_: stream, connection, call
 
 **Viewer**:
-The side of a session that watches or is in control, in a browser tab or an owlette swoop window. Which one is the person's swoop mode, or by default their site role (members watch, owners and admins control), on a machine their access covers; control also needs a step-up.
+The side of a session that watches or is in control, in a browser tab or a session tab. Which one is the person's swoop mode, or by default their site role (members watch, owners and admins control), on a machine their access covers; control also needs a step-up.
 _Avoid_: client, guest
 
 **owlette swoop**:
 The desktop viewer app (`desktop/viewer`, binary `owlette-swoop-viewer`, macOS bundle `owlette swoop.app`): owlette.app's own swoop viewer in native windows, with fullscreen, OS-shortcut capture and `owlette-swoop://` links on top. Every agent installer carries it, and it needs no agent, so an operator workstation can run it alone.
 _Avoid_: viewer client, native viewer, sidecar (that is the bundled macOS streamer)
 
+**Session tab**:
+One session's tab in an owlette swoop window, named after its machine; a window holds several. The one in front takes the keyboard, the clipboard and sound, and the ones behind stay connected. Closing a tab takes only that viewer out of its session.
+_Avoid_: tab on its own where a browser tab could be meant (in owlette swoop and its docs it is clear), window (one may hold several sessions)
+
 **Lease**:
-The 5-minute grant a viewer renews while its tab or window is open. Authorization is re-checked at every renewal.
+The 5-minute grant a viewer renews while its browser tab or session tab is open. Authorization is re-checked at every renewal.
 _Avoid_: token, timeout
 
 **Kill**:
@@ -330,4 +334,5 @@ _Avoid_: org or organization for anything inside owlette, customer, tenant
 - **admin.** The global `admin` role grants nothing since roles moved onto sites. "admin" means site admin unless it says superadmin.
 - **provisioning.** It means two different things: publishing hoot CLI pins (`scripts/upload-cortex-cli.mjs`) and pushing a user's LLM key to a machine's local hoot (`/api/hoot/provision-key`). Name which.
 - **digest.** Four things: the alert digest (a person's hourly, daily or weekly email of their alerts); the superadmin activity digest (a finding of `digest` severity, mailed once a day); the 3-minute process and display drains, whose code calls their batched email a digest (`buildDisplayDigestEmail`) though it goes out as it happens; and roost's chunk digest, a SHA-256 (`/api/chunks/[digest]`). Say which; "digest" alone means the alert digest.
+- **tab.** A browser tab holds one swoop viewer; a session tab is one of several sessions in an owlette swoop window. Say which.
 - **scope.** An API key's scopes (`site=<id>:read`), a talon's `scope.machineIds`, and a member's machine scope (`machineIds` on the member row) are three different things. Say which.
