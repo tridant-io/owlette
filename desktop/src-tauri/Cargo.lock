@@ -2382,7 +2382,7 @@ dependencies = [
 
 [[package]]
 name = "owlette-desktop"
-version = "4.2.16"
+version = "4.2.17"
 dependencies = [
  "libc",
  "log",

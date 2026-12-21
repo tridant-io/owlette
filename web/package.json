@@ -1,6 +1,6 @@
 {
   "name": "web",
-  "version": "4.2.16",
+  "version": "4.2.17",
   "private": true,
   "packageManager": "npm@10.9.0",
   "engines": {

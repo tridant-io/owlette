@@ -1216,7 +1216,7 @@ checksum = "7c87def4c32ab89d880effc9e097653c8da5d6ef28e6b539d313baaacfbafcbe"
 
 [[package]]
 name = "owlette-swoop"
-version = "4.2.16"
+version = "4.2.17"
 dependencies = [
  "anyhow",
  "audiopus",
