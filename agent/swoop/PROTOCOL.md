@@ -158,8 +158,14 @@ all five are opened by the **browser** (it is the offerer), negotiated in-band, 
 | `swoop-input` | true | reliable | viewer → host | section 5 input |
 | `swoop-cursor` | false | `maxRetransmits: 0` | host → viewer | section 5 cursor |
 | `swoop-control` | true | reliable | both | section 5 control **and** clipboard |
-| `swoop-feedback` | false | `maxPacketLifeTime: 250` | viewer → host | section 5 feedback |
-| `swoop-meta` | false | `maxPacketLifeTime: 250` | host → viewer | section 4 records, binary |
+| `swoop-feedback` | false | `maxPacketLifeTime: 1000` | viewer → host | section 5 feedback |
+| `swoop-meta` | false | `maxPacketLifeTime: 1000` | host → viewer | section 4 records, binary |
+
+the two timed channels give a message a full second, not less. the host's sctp abandons a timed message still
+in flight once its lifetime runs out, delivered or not, so on a path whose round trip outlasts the lifetime
+every SACK draws a FORWARD-TSN and the association jams: a clipboard paste never arrives and the pongs stop.
+1000 ms is three times the slowest round trip seen in the field (a vpn at 340 ms); `tests/sctp_lossy_path.rs`
+measures it.
 
 clipboard shares `swoop-control` rather than taking a sixth channel because both are reliable, ordered and
 rare, and because the transport caps buffering at 128 KiB **across all channels** — fewer channels is one
