@@ -86,6 +86,9 @@ pub mod sw;
 /// `nal_unit_type` of an IDR slice.
 const NAL_IDR: u8 = 5;
 
+/// `nal_unit_type` of filler data, which a vendor MFT may pad CBR output with.
+const NAL_FILLER: u8 = 12;
+
 /// Media Foundation's clock: 100 ns units.
 const HNS_PER_SECOND: i64 = 10_000_000;
 
@@ -665,8 +668,11 @@ fn restricted(sps: &[u8]) -> Cow<'_, [u8]> {
 }
 
 /// One access unit as it goes on the wire, and whether it is an IDR: 4-byte
-/// start codes, every SPS carrying the restriction, and an IDR without its own
-/// parameter sets given the output type's.
+/// start codes, every SPS carrying the restriction, an IDR without its own
+/// parameter sets given the output type's, and no filler data. str0m's
+/// packetizer dropped filler before 0.25 and sends it since (#1079), and
+/// padding a still desktop up to the CBR target is bandwidth the viewer never
+/// decodes.
 fn assemble(data: &[u8], sequence_header: &[u8]) -> (Vec<u8>, bool) {
     let nals = h264_sps::nal_units(data);
     let is_irap = nals.iter().any(|(ty, _)| *ty == NAL_IDR);
@@ -686,7 +692,9 @@ fn assemble(data: &[u8], sequence_header: &[u8]) -> (Vec<u8>, bool) {
         }
     }
     for (ty, range) in nals {
-        push(ty, &data[range]);
+        if ty != NAL_FILLER {
+            push(ty, &data[range]);
+        }
     }
     (out, is_irap)
 }
@@ -1025,6 +1033,13 @@ mod tests {
         assert!(!is_irap);
         let types: Vec<u8> = nal_units(&wire).into_iter().map(|(ty, _)| ty).collect();
         assert_eq!(types, vec![1]);
+    }
+
+    #[test]
+    fn filler_data_never_reaches_the_wire() {
+        let padded = [0, 0, 1, 0x41, 0x9a, 0x02, 0, 0, 1, 0x0c, 0xff, 0xff, 0x80];
+        let (wire, _) = assemble(&padded, &[]);
+        assert_eq!(wire, [0, 0, 0, 1, 0x41, 0x9a, 0x02]);
     }
 
     #[test]
