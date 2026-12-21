@@ -133,7 +133,7 @@ def test_initialize_answers_in_the_version_asked_for_when_it_is_a_handshake_vers
 
     assert answer == {'jsonrpc': '2.0', 'id': 'init-1', 'result': {
         'protocolVersion': given,
-        'capabilities': {'experimental': {}, 'tools': {'listChanged': True}},
+        'capabilities': {'tools': {'listChanged': True}},
         'serverInfo': {'name': 'owlette', 'version': '1.2.3'},
         'instructions': INSTRUCTIONS,
     }}
