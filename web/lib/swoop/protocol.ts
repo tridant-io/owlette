@@ -83,13 +83,20 @@ export interface SwoopChannelConfig {
  * packets never types at all, and one that overtakes the key before it types
  * the two the wrong way round. the reliability is the browser's to choose, so
  * every host takes it as it is.
+ *
+ * `swoop-feedback` and `swoop-meta` let a late message go, but not before a
+ * second has passed. the host's sctp abandons a timed message still in flight
+ * once its lifetime runs out, delivered or not, so on a path whose round trip
+ * outlasts the lifetime every SACK draws a FORWARD-TSN and the association
+ * jams. 1000 ms is three times the slowest round trip seen in the field (a
+ * vpn at 340 ms); agent/swoop/tests/sctp_lossy_path.rs measures it.
  */
 export const SWOOP_CHANNELS: readonly SwoopChannelConfig[] = [
   { label: 'swoop-input', ordered: true, binary: false },
   { label: 'swoop-cursor', ordered: false, maxRetransmits: 0, binary: false },
   { label: 'swoop-control', ordered: true, binary: false },
-  { label: 'swoop-feedback', ordered: false, maxPacketLifeTime: 250, binary: false },
-  { label: 'swoop-meta', ordered: false, maxPacketLifeTime: 250, binary: true },
+  { label: 'swoop-feedback', ordered: false, maxPacketLifeTime: 1000, binary: false },
+  { label: 'swoop-meta', ordered: false, maxPacketLifeTime: 1000, binary: true },
 ];
 
 export type SwoopCodec = 'h264' | 'hevc' | 'av1';

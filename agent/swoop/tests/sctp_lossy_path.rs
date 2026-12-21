@@ -5,8 +5,8 @@
 //! ended six sessions to TEC-A4D in under three hours while the picture kept
 //! flowing, on a path with a 200 to 340 ms round trip, about 5 % loss and
 //! bursts to 59 % toward the viewer. Pongs and frame records ride unordered
-//! channels with a 250 ms lifetime (PROTOCOL §3), so a lost one is simply
-//! gone, and eight seconds without one is the association not delivering.
+//! channels with a lifetime (PROTOCOL §3), so a lost one is soon gone, and
+//! eight seconds without one is the association not delivering.
 //!
 //! sctp-proto 0.10.4 stops delivering in two ways, and the tests marked red
 //! below catch both. Under heavy loss its T3-rtx timer keeps the congestion
@@ -16,8 +16,10 @@
 //! cut, abandoned chunks still fill the window, so nothing new goes out until
 //! the timer, backed off past the cut, fires. 0.10.7 expires unsent timed
 //! messages and frees the window of abandoned ones, but it also abandons timed
-//! messages still in flight, delivered or not, which past a 250 ms round trip
-//! jams the association another way; the clipboard test below catches that.
+//! messages still in flight, delivered or not, which on a round trip longer
+//! than the lifetime jams the association another way. That is why the
+//! lifetime is 1000 ms rather than the 250 it was; the clipboard test below
+//! catches the jam.
 //!
 //! Two bare `Rtc`s in one process on simulated time, joined by a link that
 //! drops a seeded share of datagrams each way after a fixed one-way delay, and
@@ -56,8 +58,8 @@ const META: &str = "swoop-meta";
 const CONTROL: &str = "swoop-control";
 
 /// PROTOCOL §3: `swoop-feedback` and `swoop-meta` are both unordered with
-/// `maxPacketLifeTime: 250`.
-const LIFETIME_MS: u16 = 250;
+/// `maxPacketLifeTime: 1000`.
+const LIFETIME_MS: u16 = 1000;
 
 /// One §4 frame record a frame, at 60 fps.
 const FRAME_INTERVAL: Duration = Duration::from_nanos(16_666_667);
@@ -647,8 +649,9 @@ fn run(path: Path, seed: u64, length: Duration) -> Outcome {
                 let id = outcome.pongs.len();
                 next_pong += path.ping_every;
                 // the ping left the viewer one one-way delay ago, as a single
-                // datagram: a browser's SCTP drops it at 250 ms, before its
-                // retransmission timer could resend it
+                // datagram, and a lost one counts as gone. a browser's SCTP may
+                // resend it inside the 1000 ms lifetime, so this errs toward
+                // silence
                 if path.lossy_pings && link.loses(now - path.one_way, true) {
                     outcome.pongs.push((now - start, Fate::PingLost));
                 } else {
@@ -1039,11 +1042,11 @@ fn a_three_second_cut_never_silences_the_pongs() {
 /// PROTOCOL §5: a clipboard image rides `swoop-control`, reliable and ordered,
 /// in 16 KiB chunks beside the frame records. On a clean path with a 300 ms
 /// round trip it gets through, and the streamer's T3-rtx timer never fires.
-/// sctp-proto 0.10.7 to 0.10.9 fail both while the lifetime is 250 ms: past a
-/// 250 ms round trip they abandon every frame record still in flight,
-/// delivered or not, so each SACK draws a FORWARD-TSN the viewer already has
-/// and each of those a SACK. With no loss to end them the exchanges multiply
-/// and the image never gets through. A 1000 ms lifetime clears it.
+/// sctp-proto 0.10.7 to 0.10.9 fail both when the lifetime is shorter than the
+/// round trip, as the 250 ms it was: they abandon every frame record still in
+/// flight, delivered or not, so each SACK draws a FORWARD-TSN the viewer
+/// already has and each of those a SACK. With no loss to end them the
+/// exchanges multiply and the image never gets through.
 #[test]
 fn a_clipboard_image_gets_through_beside_the_records_over_300_ms() {
     let image = 4 * 1024 * 1024;
