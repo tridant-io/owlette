@@ -288,14 +288,14 @@ export function SwoopStage({
   // a click on the bar, a menu closing or the window dragged by its bar leaves
   // the keyboard with the page: no key reaches the machine, and tab walks the
   // bar. the mouse back over the picture brings the keyboard with it, unless
-  // something holds it on purpose.
+  // something holds it on purpose or this session's tab is behind another.
   const onPointerMove = useCallback(() => {
     const stage = stageRef.current;
-    if (!capture || !stage || leftByKeyboard.current) return;
+    if (!active || !capture || !stage || leftByKeyboard.current) return;
     const held = document.activeElement;
     if (stage.contains(held) || held?.closest(HOLDS_KEYBOARD)) return;
     stage.focus({ preventScroll: true });
-  }, [capture, stageRef]);
+  }, [active, capture, stageRef]);
 
   const windowedCapture = capture !== null && !fullscreen;
   const captureHint = state === 'connected' && fullscreen && !locked && mouseCapture;

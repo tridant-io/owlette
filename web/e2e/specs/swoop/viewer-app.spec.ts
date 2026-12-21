@@ -969,10 +969,11 @@ test.describe('inside owlette swoop — a session that drops', () => {
       .toBe(true);
   }
 
-  // the app goes back to its picker 800 ms after a session is over. a retry that fell due read
-  // as over while it read the session record, a round trip of 0.65 to 0.9 s on dev, so a drop
-  // ended the session there and the retry never dialled (tec-a4d, 2026-12-20).
-  test('the app stays on the machine while a due retry reads the session record, and the picture comes back', async ({
+  // a retry that fell due read as over while it read the session record, a round trip of 0.65 to
+  // 0.9 s on dev, and the app left for its picker in that time, so the retry never dialed
+  // (tec-a4d, 2026-12-20). a session's tab now stays, but one read as over is dimmed, gives up
+  // fullscreen and closes without a question, so through the read the tab is still connecting.
+  test('the tab stays connecting while a due retry reads the session record, and the picture comes back', async ({
     page,
     browser,
   }) => {
@@ -991,8 +992,8 @@ test.describe('inside owlette swoop — a session that drops', () => {
       await page.goto(DROP_SESSION);
       await expectMovingPicture(page);
 
-      // from here a read of the session record takes 1.5 s, past the app's 800 ms. the first
-      // tells a restart from a machine that left its site; the second is the due retry's.
+      // from here a read of the session record takes 1.5 s. the first tells a restart from a
+      // machine that left its site; the second is the due retry's.
       let reads = 0;
       let held = () => {};
       const retryHeld = new Promise<void>((resolve) => {
@@ -1012,6 +1013,8 @@ test.describe('inside owlette swoop — a session that drops', () => {
       });
       await host.restart();
       await retryHeld;
+      // read once: a check that waits would pass anyway once the read is answered and the retry dials
+      expect(await page.getByTestId('session-tab').getAttribute('data-phase')).toBe('connecting');
       expect(new URL(page.url()).pathname).toBe(DROP_SESSION);
       // the read is answered only after this, so the session the retry asks for is still to come
       await page.waitForResponse(
