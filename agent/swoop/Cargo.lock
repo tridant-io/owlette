@@ -1345,6 +1345,7 @@ dependencies = [
  "rand 0.10.3",
  "rustls",
  "rustls-native-certs",
+ "sctp-proto",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -1663,9 +1664,9 @@ dependencies = [
 
 [[package]]
 name = "sctp-proto"
-version = "0.10.4"
+version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a22cbe1d867f74fc377b9e63ac74457ea7dcfda23a0deaba6af083ad7e060019"
+checksum = "6f052184dccaad4d50eaf4f748a9c732da07a9adbdce584128747fe588009622"
 dependencies = [
  "bytes",
  "crc",

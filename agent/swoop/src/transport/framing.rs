@@ -221,8 +221,9 @@ pub enum Continuity {
     /// `previousFrameId + 1`, or the first record on this track.
     Continuous,
     /// A frame in between never went out — the transport refused it, or the
-    /// peer was not writable. Honest on the wire and recoverable: the receiver
-    /// drops to the next recovery point and asks for an idr.
+    /// peer was not writable. Honest on the wire and recoverable: the peer's
+    /// gate holds its deltas until the next recovery point. A receiver of
+    /// header-only records does not act on the gap (PROTOCOL.md §4).
     Gap,
 }
 

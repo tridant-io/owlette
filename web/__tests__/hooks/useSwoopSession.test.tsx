@@ -186,9 +186,12 @@ let record: Reply;
 
 /** while set, a lease ask waits on it. */
 let leaseHeld: Promise<void> | null = null;
+/** while set, a read of the session record waits on it. */
+let recordHeld: Promise<void> | null = null;
 
 const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
   if (leaseHeld && url.endsWith('/lease')) await leaseHeld;
+  if (recordHeld && url === `${SESSIONS}/${GRANT.sid}` && !init?.method) await recordHeld;
   const reply =
     init?.method === 'DELETE'
       ? { status: 200 }
@@ -203,6 +206,11 @@ const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
 const deletes = () => fetchMock.mock.calls.filter(([, init]) => init?.method === 'DELETE');
 const mints = () => fetchMock.mock.calls.filter(([url]) => url === SESSIONS);
 const recordReads = () => fetchMock.mock.calls.filter(([url, init]) => url === `${SESSIONS}/${GRANT.sid}` && !init?.method);
+/** what the page said about each end it reconnects from. */
+const endReports = () =>
+  fetchMock.mock.calls
+    .filter(([url]) => url === `${SESSIONS}/${GRANT.sid}/end-report`)
+    .map(([, init]) => ({ method: init?.method, keepalive: init?.keepalive, body: JSON.parse(String(init?.body)) as unknown }));
 
 /** the record as the GET answers it once the session ended, for `endReason` and, on a revocation, `endedFor`. */
 function ended(endReason: string, endedFor?: string): Reply {
@@ -277,6 +285,7 @@ beforeEach(() => {
   record = { status: 404 };
   identities.fingerprints = [];
   leaseHeld = null;
+  recordHeld = null;
   wired.peer = null;
   wired.signaling = null;
   wired.session = null;
@@ -289,19 +298,62 @@ afterEach(() => jest.useRealTimers());
 
 describe('useSwoopSession — how a session ends', () => {
   it.each([
-    ['the feedback watchdog', () => wired.session!.end('peer_failed')],
-    ['a host that let this viewer go', () => wired.peer!.onClosed!('timeout')],
-  ])('%s ends it without a DELETE, and the next session starts on the ladder', async (_what, endIt) => {
+    ['the feedback watchdog', () => wired.session!.end('peer_failed'), 'peer_failed'],
+    ['a host that let this viewer go', () => wired.peer!.onClosed!('timeout'), 'host_gone'],
+  ])('%s ends it without a DELETE, says why, and the next session starts on the ladder', async (_what, endIt, reason) => {
     await open();
     expect(wired.session).not.toBeNull();
 
     act(() => endIt());
     expect(swoop.state).toBe('ended');
     expect(swoop.retryIn).not.toBeNull();
+    expect(endReports()).toEqual([
+      { method: 'POST', keepalive: true, body: { viewerId: GRANT.viewerId, reason, hidden: false } },
+    ]);
 
     await advance(30_000);
     expect(mints()).toHaveLength(2);
     expect(deletes()).toHaveLength(0);
+    expect(endReports()).toHaveLength(1);
+  });
+
+  it('says when the page was not on screen as it ended', async () => {
+    await open();
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    try {
+      act(() => wired.session!.end('peer_failed'));
+    } finally {
+      delete (document as unknown as Record<string, unknown>).visibilityState;
+    }
+
+    expect(endReports().map(({ body }) => body)).toEqual([{ viewerId: GRANT.viewerId, reason: 'peer_failed', hidden: true }]);
+  });
+
+  /**
+   * the read takes a round trip, 0.65 to 0.9 s on dev. a page that read as
+   * over meanwhile was taken at its word: owlette swoop went back to its
+   * picker 800 ms in, and the session the retry then asked for was never
+   * dialled (tec-a4d, 2026-12-20, six drops in an afternoon).
+   */
+  it('still counts down while the record is read when a retry falls due', async () => {
+    await open();
+    act(() => wired.session!.end('peer_failed'));
+
+    let answer = () => {};
+    recordHeld = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await advance(2_000);
+    expect(recordReads()).toHaveLength(1);
+    expect(mints()).toHaveLength(1);
+    expect(swoop.state).toBe('ended');
+    expect(swoop.retryIn).toBe(0);
+
+    answer();
+    await flush();
+    expect(mints()).toHaveLength(2);
+    expect(swoop.state).toBe('connecting');
+    expect(swoop.retryIn).toBeNull();
   });
 
   /**
@@ -744,6 +796,8 @@ describe('useSwoopSession — how a session ends', () => {
       viewerId: GRANT.viewerId,
     });
     expect(mints()).toHaveLength(1);
+    // a decision is not reported as an end to come back from.
+    expect(endReports()).toHaveLength(0);
   });
 
   it.each([

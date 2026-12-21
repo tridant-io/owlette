@@ -158,8 +158,14 @@ all five are opened by the **browser** (it is the offerer), negotiated in-band, 
 | `swoop-input` | true | reliable | viewer → host | section 5 input |
 | `swoop-cursor` | false | `maxRetransmits: 0` | host → viewer | section 5 cursor |
 | `swoop-control` | true | reliable | both | section 5 control **and** clipboard |
-| `swoop-feedback` | false | `maxPacketLifeTime: 250` | viewer → host | section 5 feedback |
-| `swoop-meta` | false | `maxPacketLifeTime: 250` | host → viewer | section 4 records, binary |
+| `swoop-feedback` | false | `maxPacketLifeTime: 1000` | viewer → host | section 5 feedback |
+| `swoop-meta` | false | `maxPacketLifeTime: 1000` | host → viewer | section 4 records, binary |
+
+the two timed channels give a message a full second, not less. the host's sctp abandons a timed message still
+in flight once its lifetime runs out, delivered or not, so on a path whose round trip outlasts the lifetime
+every SACK draws a FORWARD-TSN and the association jams: a clipboard paste never arrives and the pongs stop.
+1000 ms is three times the slowest round trip seen in the field (a vpn at 340 ms); `tests/sctp_lossy_path.rs`
+measures it.
 
 clipboard shares `swoop-control` rather than taking a sixth channel because both are reliable, ordered and
 rare, and because the transport caps buffering at 128 KiB **across all channels** — fewer channels is one
@@ -214,6 +220,20 @@ missing prior slice, and the failure is a black stream, not a dropped frame.
 - a resolution change is always a new idr **plus** a decoder reconfigure; chromium rejects a non-irap h.265
   config change outright.
 - `PARAMETER_SETS_IN_BAND` is set on every irap, because vps/sps/pps go in-band with every irap.
+
+**a header-only record is outside the receiver's half of this rule.** under the G1 winner nothing is handed
+to a decoder from a record: it is a stamp, joined to its own picture by `rtpTimestamp90k`, so one that never
+arrives leaves that one frame without stamps and no other. `swoop-meta` is unordered and gives a record up
+after 250 ms, so a lossy path loses records as a matter of course. a receiver of header-only records MUST
+join each one that arrives, MUST hand frames on in the order they were presented (a record that comes after a
+later frame joined is dropped), and MUST NOT request an idr for a `frameId` gap or a `RESOLUTION_CHANGED`
+among them. a hole in the picture has its own roads: the browser's nack and pli on the track, and the host,
+which holds a viewer's deltas for an irap after any frame it did not send that viewer.
+
+the viewer page applied the rule above to these records until 2026-12-20. on a lossy path that asked for a
+keyframe at every lost stamp (tec-a4d, in bursts that lost up to three packets in four: 1052 of 1094
+keyframes in 2.4 h), each ask holding that viewer's picture until the keyframe was written, and an ask whose
+keyframe's own stamp was lost in turn left the join stopped until some other keyframe came.
 
 idr requests are rate-limited by the host with a 250–500 ms cooldown; a receiver may ask as often as it likes
 and the host coalesces.
