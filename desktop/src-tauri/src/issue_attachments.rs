@@ -1,5 +1,5 @@
 //! Screenshots and videos staged for a submitted issue
-//! (dev/active/issue-screenshots, dev/active/issue-video).
+//! (dev/completed/issue-screenshots, dev/completed/issue-video).
 //!
 //! The app copies each file the operator adds into
 //! [`crate::paths::ISSUE_ATTACHMENTS_REL`] under a fresh random name, and the
