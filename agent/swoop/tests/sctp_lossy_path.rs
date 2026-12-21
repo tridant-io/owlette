@@ -8,18 +8,18 @@
 //! channels with a lifetime (PROTOCOL §3), so a lost one is soon gone, and
 //! eight seconds without one is the association not delivering.
 //!
-//! sctp-proto 0.10.4 stops delivering in two ways, and the tests marked red
-//! below catch both. Under heavy loss its T3-rtx timer keeps the congestion
-//! window at one packet, the frame records outrun it, and 0.10.4 never expires
-//! a message it has not sent yet: the pongs queue behind seconds of stale
-//! records and arrive after the viewer has given up on their pings. After a
-//! cut, abandoned chunks still fill the window, so nothing new goes out until
-//! the timer, backed off past the cut, fires. 0.10.7 expires unsent timed
-//! messages and frees the window of abandoned ones, but it also abandons timed
-//! messages still in flight, delivered or not, which on a round trip longer
-//! than the lifetime jams the association another way. That is why the
-//! lifetime is 1000 ms rather than the 250 it was; the clipboard test below
-//! catches the jam.
+//! sctp-proto 0.10.4, the version str0m 0.23.1 starts from, stops delivering in
+//! two ways, and the tests below catch both. Under heavy loss its T3-rtx timer
+//! keeps the congestion window at one packet, the frame records outrun it, and
+//! 0.10.4 never expires a message it has not sent yet: the pongs queue behind
+//! seconds of stale records and arrive after the viewer has given up on their
+//! pings. After a cut, abandoned chunks still fill the window, so nothing new
+//! goes out until the timer, backed off past the cut, fires. 0.10.7 expires
+//! unsent timed messages and frees the window of abandoned ones, but it also
+//! abandons timed messages still in flight, delivered or not, which on a round
+//! trip longer than the lifetime jams the association another way. That is why
+//! the streamer pins 0.10.9 and the lifetime is 1000 ms rather than the 250 it
+//! was; the clipboard test below catches the jam.
 //!
 //! Two bare `Rtc`s in one process on simulated time, joined by a link that
 //! drops a seeded share of datagrams each way after a fixed one-way delay, and
@@ -36,8 +36,7 @@
 //! ```text
 //! cd agent/swoop
 //! cargo test --test sctp_lossy_path -- --nocapture
-//! cargo test --test sctp_lossy_path -- --ignored --nocapture never_silences  # red on 0.10.4
-//! cargo test --test sctp_lossy_path -- --ignored --nocapture sweep           # the sweeps
+//! cargo test --test sctp_lossy_path -- --ignored --nocapture sweep  # the sweeps
 //! ```
 
 use std::cell::RefCell;
@@ -1001,7 +1000,6 @@ fn ten_percent_loss_each_way_never_silences_the_pongs() {
 /// 20 % each way, the most the streamer's own warnings reported on TEC-A4D
 /// that day.
 #[test]
-#[ignore = "red on sctp-proto 0.10.4, the module doc says why; cargo test --test sctp_lossy_path -- --ignored never_silences"]
 fn twenty_percent_loss_each_way_never_silences_the_pongs() {
     assert_never_silenced(Path::a4d(Loss::Steady(200)), Duration::from_secs(600));
 }
@@ -1010,7 +1008,6 @@ fn twenty_percent_loss_each_way_never_silences_the_pongs() {
 /// minute, on 2 % each way: the viewer's RTCP on TEC-A4D reported bursts of
 /// loss to 59 % on a path that averaged about 5 %.
 #[test]
-#[ignore = "red on sctp-proto 0.10.4, the module doc says why; cargo test --test sctp_lossy_path -- --ignored never_silences"]
 fn a_burst_of_loss_toward_the_viewer_never_silences_the_pongs() {
     assert_never_silenced(
         Path::a4d(Loss::Bursts {
@@ -1027,7 +1024,6 @@ fn a_burst_of_loss_toward_the_viewer_never_silences_the_pongs() {
 /// short enough that the browser's ICE stays up, so the watchdog keeps
 /// counting while the streamer's T3-rtx timer backs off.
 #[test]
-#[ignore = "red on sctp-proto 0.10.4, the module doc says why; cargo test --test sctp_lossy_path -- --ignored never_silences"]
 fn a_three_second_cut_never_silences_the_pongs() {
     assert_never_silenced(
         Path::a4d(Loss::Outages {
@@ -1186,12 +1182,16 @@ fn sweep(paths: impl IntoIterator<Item = Path>, length: Duration) {
     }
 }
 
-/// Steady loss from 5 % to 50 % each way.
+/// Steady loss from 5 % to 20 % each way, the most TEC-A4D reported. Past
+/// that the harness's own viewer, sctp-proto under str0m like the streamer,
+/// builds SACKs over the 2000 bytes str0m can send, and the run stops there; a
+/// browser's SCTP is expected to keep a SACK within its MTU, so those rows
+/// would measure the harness rather than swoop.
 #[test]
 #[ignore = "a sweep that prints; cargo test --test sctp_lossy_path -- --ignored --nocapture sweep"]
 fn sweep_steady_loss() {
     sweep(
-        [50, 100, 200, 300, 400, 500].map(|p| Path::a4d(Loss::Steady(p))),
+        [50, 100, 200].map(|p| Path::a4d(Loss::Steady(p))),
         Duration::from_secs(600),
     );
 }
@@ -1233,14 +1233,14 @@ fn sweep_bursts() {
 }
 
 /// Steady loss with the viewer's pings crossing the path too, the whole round
-/// trip the watchdog times, half an hour a seed: on a page in view, and on a
-/// hidden one.
+/// trip the watchdog times, half an hour a seed, up to 20 % for the reason on
+/// `sweep_steady_loss`: on a page in view, and on a hidden one.
 #[test]
 #[ignore = "a sweep that prints; cargo test --test sctp_lossy_path -- --ignored --nocapture sweep"]
 fn sweep_round_trips() {
     let mut paths = Vec::new();
     for ping_every in [1, 2] {
-        for p in [100, 200, 300] {
+        for p in [100, 200] {
             paths.push(Path {
                 lossy_pings: true,
                 ping_every: Duration::from_secs(ping_every),
