@@ -15,7 +15,9 @@
 //! records and arrive after the viewer has given up on their pings. After a
 //! cut, abandoned chunks still fill the window, so nothing new goes out until
 //! the timer, backed off past the cut, fires. 0.10.7 expires unsent timed
-//! messages and frees the window of abandoned ones.
+//! messages and frees the window of abandoned ones, but it also abandons timed
+//! messages still in flight, delivered or not, which past a 250 ms round trip
+//! jams the association another way; the clipboard test below catches that.
 //!
 //! Two bare `Rtc`s in one process on simulated time, joined by a link that
 //! drops a seeded share of datagrams each way after a fixed one-way delay, and
@@ -51,6 +53,7 @@ const VIEWER: &str = "10.0.0.2:6000";
 
 const FEEDBACK: &str = "swoop-feedback";
 const META: &str = "swoop-meta";
+const CONTROL: &str = "swoop-control";
 
 /// PROTOCOL §3: `swoop-feedback` and `swoop-meta` are both unordered with
 /// `maxPacketLifeTime: 250`.
@@ -1031,6 +1034,128 @@ fn a_three_second_cut_never_silences_the_pongs() {
         }),
         Duration::from_secs(600),
     );
+}
+
+/// PROTOCOL §5: a clipboard image rides `swoop-control`, reliable and ordered,
+/// in 16 KiB chunks beside the frame records. On a clean path with a 300 ms
+/// round trip it gets through, and the streamer's T3-rtx timer never fires.
+/// sctp-proto 0.10.7 to 0.10.9 fail both while the lifetime is 250 ms: past a
+/// 250 ms round trip they abandon every frame record still in flight,
+/// delivered or not, so each SACK draws a FORWARD-TSN the viewer already has
+/// and each of those a SACK. With no loss to end them the exchanges multiply
+/// and the image never gets through. A 1000 ms lifetime clears it.
+#[test]
+fn a_clipboard_image_gets_through_beside_the_records_over_300_ms() {
+    let image = 4 * 1024 * 1024;
+    let (took, t3) = clipboard_image(Path::a4d(Loss::Steady(0)), image);
+    println!(
+        "4 MiB on swoop-control, clean 300 ms path: {}; t3 expiries {t3}",
+        took.map_or("not through in 30 s".into(), |t| format!("{} s", secs(t)))
+    );
+    assert_eq!(t3, 0, "the T3-rtx timer fired on a clean path");
+    assert!(took.is_some(), "the image did not get through in 30 s");
+}
+
+/// How long `bytes` written to `swoop-control` in 16 KiB chunks, as fast as
+/// it takes them, took to arrive while the frame records ran beside them, and
+/// how many times the streamer's T3-rtx timer fired. Gives up 30 s after the
+/// first chunk.
+fn clipboard_image(path: Path, bytes: usize) -> (Option<Duration>, usize) {
+    catch_t3_expiries();
+    let host_addr: SocketAddr = HOST.parse().expect("an address");
+    let viewer_addr: SocketAddr = VIEWER.parse().expect("an address");
+    let mut now = Instant::now();
+    let mut link = Link::new(path, 1, host_addr);
+    let mut host = End::new(host_addr, now);
+    let mut viewer = End::new(viewer_addr, now);
+    let mut api = viewer.rtc.sdp_api();
+    api.add_channel_with_config(shaped(FEEDBACK));
+    api.add_channel_with_config(shaped(META));
+    api.add_channel_with_config(ChannelConfig {
+        label: CONTROL.to_string(),
+        ordered: true,
+        reliability: Reliability::Reliable,
+        negotiated: None,
+        protocol: "owlette.swoop.v1".to_string(),
+    });
+    let (offer, pending) = api.apply().expect("the offer has changes");
+    let answer = host
+        .rtc
+        .sdp_api()
+        .accept_offer(offer)
+        .expect("the host answers");
+    viewer
+        .rtc
+        .sdp_api()
+        .accept_answer(pending, answer)
+        .expect("the viewer applies the answer");
+    host.drain(now, &mut link);
+    viewer.drain(now, &mut link);
+    let connect_by = now + CONNECT_WITHIN;
+    let open = |end: &End| {
+        [FEEDBACK, META, CONTROL]
+            .iter()
+            .all(|label| end.channel(label).is_some())
+    };
+    while !(open(&host) && open(&viewer) && viewer.ice_up) {
+        now = step(now, connect_by, &mut host, &mut viewer, &mut link);
+        assert!(now < connect_by, "never connected");
+    }
+    let host_meta = host.channel(META).expect("open");
+    let host_control = host.channel(CONTROL).expect("open");
+    let viewer_control = viewer.channel(CONTROL).expect("open");
+
+    let start = now;
+    link.lossy_since = Some(start);
+    T3_EXPIRIES.with(|expiries| expiries.borrow_mut().clear());
+    let t3 = || T3_EXPIRIES.with(|expiries| expiries.borrow().len());
+    // the records run alone for a while first, as they do in a session
+    let image_from = start + Duration::from_secs(10);
+    let give_up = image_from + Duration::from_secs(30);
+    let mut next_record = start;
+    let chunk = [0u8; 16 * 1024];
+    let (mut written, mut arrived) = (0, 0);
+    while now < give_up {
+        now = step(
+            now,
+            next_record.min(give_up),
+            &mut host,
+            &mut viewer,
+            &mut link,
+        );
+        if now >= next_record {
+            host.feed(Input::Timeout(now), now, &mut link);
+            host.rtc
+                .channel(host_meta)
+                .expect("meta is open")
+                .write(true, &[0u8; RECORD_BYTES])
+                .expect("write a record");
+            host.drain(now, &mut link);
+            next_record += FRAME_INTERVAL;
+            while now >= image_from && written < bytes {
+                let took = host
+                    .rtc
+                    .channel(host_control)
+                    .expect("control is open")
+                    .write(true, &chunk)
+                    .expect("write a chunk");
+                host.drain(now, &mut link);
+                if !took {
+                    break;
+                }
+                written += chunk.len();
+            }
+        }
+        for (at, id, data) in viewer.inbox.drain(..) {
+            if id == viewer_control {
+                arrived += data.len();
+                if arrived >= bytes {
+                    return (Some(at - image_from), t3());
+                }
+            }
+        }
+    }
+    (None, t3())
 }
 
 /// Each path at three seeds; prints a line a run, and up to three silences a
