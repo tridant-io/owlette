@@ -55,7 +55,6 @@ import { readContinuity, writeContinuity } from '@/lib/swoop/continuityStore';
 import { readCodecChoice, writeCodecChoice } from '@/lib/swoop/codecStore';
 import {
   base64UrlDecode,
-  encodeControlMessage,
   type SignalingMessage,
   type SwoopChannel,
 } from '@/lib/swoop/protocol';
@@ -365,8 +364,6 @@ const EMPTY_STATS: SwoopStats = {
     framesObserved: 0,
     metaRecords: 0,
     metaDropped: {},
-    idrRequests: 0,
-    awaitingIrap: false,
     unjoinableFrames: 0,
     unmatchedHostRecordsDropped: 0,
     unmatchedClientFramesDropped: 0,
@@ -1113,9 +1110,6 @@ export function useSwoopSession(
           }
         },
         onPresent: (metadata) => presenter?.present(metadata),
-        onIdrRequest: () => {
-          sendOnChannel('swoop-control', encodeControlMessage({ t: 'idr' }));
-        },
       });
       presenter = createPresenter(video, { canvas, smooth: smoothActive });
 
