@@ -602,11 +602,14 @@ export function useSwoopSession(
     setRetryAt(Date.now() + delay);
     retryTimerRef.current = setTimeout(() => {
       retryTimerRef.current = null;
-      setRetryAt(null);
       const gen = retryGenRef.current;
       void recordedEnd(lastSidRef.current).then((ended) => {
         // the operator reconnected or ended while the record was being read
-        if (gen !== retryGenRef.current || stoppedRef.current) return;
+        if (gen !== retryGenRef.current) return;
+        // the countdown stands through the read: with none, the page reads as
+        // over, and owlette swoop left for its picker before the retry began.
+        setRetryAt(null);
+        if (stoppedRef.current) return;
         const recorded = ended === null || ended === 'refused' ? null : ended;
         const reason = recorded?.reason ?? null;
         const previous = lastMachineFailureRef.current;

@@ -186,9 +186,12 @@ let record: Reply;
 
 /** while set, a lease ask waits on it. */
 let leaseHeld: Promise<void> | null = null;
+/** while set, a read of the session record waits on it. */
+let recordHeld: Promise<void> | null = null;
 
 const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
   if (leaseHeld && url.endsWith('/lease')) await leaseHeld;
+  if (recordHeld && url === `${SESSIONS}/${GRANT.sid}` && !init?.method) await recordHeld;
   const reply =
     init?.method === 'DELETE'
       ? { status: 200 }
@@ -277,6 +280,7 @@ beforeEach(() => {
   record = { status: 404 };
   identities.fingerprints = [];
   leaseHeld = null;
+  recordHeld = null;
   wired.peer = null;
   wired.signaling = null;
   wired.session = null;
@@ -302,6 +306,33 @@ describe('useSwoopSession — how a session ends', () => {
     await advance(30_000);
     expect(mints()).toHaveLength(2);
     expect(deletes()).toHaveLength(0);
+  });
+
+  /**
+   * the read takes a round trip, 0.65 to 0.9 s on dev. a page that read as
+   * over meanwhile was taken at its word: owlette swoop went back to its
+   * picker 800 ms in, and the session the retry then asked for was never
+   * dialled (tec-a4d, 2026-12-20, six drops in an afternoon).
+   */
+  it('still counts down while the record is read when a retry falls due', async () => {
+    await open();
+    act(() => wired.session!.end('peer_failed'));
+
+    let answer = () => {};
+    recordHeld = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await advance(2_000);
+    expect(recordReads()).toHaveLength(1);
+    expect(mints()).toHaveLength(1);
+    expect(swoop.state).toBe('ended');
+    expect(swoop.retryIn).toBe(0);
+
+    answer();
+    await flush();
+    expect(mints()).toHaveLength(2);
+    expect(swoop.state).toBe('connecting');
+    expect(swoop.retryIn).toBeNull();
   });
 
   /**
