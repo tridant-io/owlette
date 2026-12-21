@@ -130,6 +130,10 @@ function MermaidContent({ chart }: { chart: string }) {
         startOnLoad: false,
         securityLevel: "loose",
         theme: "base",
+        // mermaid 12 lays out with elk and draws its "neo" look by default; the spacing
+        // and theme variables here are tuned for dagre and the classic look.
+        layout: "dagre",
+        look: "classic",
         fontFamily: t.fontFamily,
         themeCSS: "margin: 1.25rem auto 0;",
         // Extra rank spacing stops antiparallel edge labels (RUNNING<->KILLED)

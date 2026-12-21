@@ -901,12 +901,13 @@ describe('startTurn — heartbeat abort decision', () => {
    * blocks on its abortSignal and records whether it saw an abort — the observable for
    * whether the heartbeat fired `abortController.abort()`.
    */
-  function blockingToolSetup(observe: { aborted: boolean }) {
+  function blockingToolSetup(observe: { aborted: boolean; started?: boolean }) {
     (hootUtils.buildExecutableTools as jest.Mock).mockImplementation(() => ({
       get_metrics: tool({
         description: 'blocking metric read',
         inputSchema: jsonSchema<Record<string, never>>({ type: 'object', properties: {} }),
         execute: async (_input, { abortSignal }: { abortSignal?: AbortSignal }) => {
+          observe.started = true;
           await new Promise<void>((resolve) => {
             if (abortSignal?.aborted) return resolve();
             const to = setTimeout(resolve, 300);
@@ -947,8 +948,10 @@ describe('startTurn — heartbeat abort decision', () => {
 
   it("aborts the in-flight turn when the heartbeat reports genuine loss ('lost')", async () => {
     _setTurnTimingForTests({ heartbeatMs: 10 });
-    (turnStore.touch as jest.Mock).mockResolvedValue('lost');
-    const observe = { aborted: false };
+    const observe = { aborted: false, started: false };
+    // the chat is lost once the tool is in flight: a beat that lands before the tool starts
+    // stops the turn before the sdk dispatches it, and leaves nothing in flight to abort
+    (turnStore.touch as jest.Mock).mockImplementation(async () => (observe.started ? 'lost' : 'owned'));
     blockingToolSetup(observe);
 
     await collectChunks(startTurn(fakeDb, baseParams()));
