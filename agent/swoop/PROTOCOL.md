@@ -215,6 +215,20 @@ missing prior slice, and the failure is a black stream, not a dropped frame.
   config change outright.
 - `PARAMETER_SETS_IN_BAND` is set on every irap, because vps/sps/pps go in-band with every irap.
 
+**a header-only record is outside the receiver's half of this rule.** under the G1 winner nothing is handed
+to a decoder from a record: it is a stamp, joined to its own picture by `rtpTimestamp90k`, so one that never
+arrives leaves that one frame without stamps and no other. `swoop-meta` is unordered and gives a record up
+after 250 ms, so a lossy path loses records as a matter of course. a receiver of header-only records MUST
+join each one that arrives, MUST hand frames on in the order they were presented (a record that comes after a
+later frame joined is dropped), and MUST NOT request an idr for a `frameId` gap or a `RESOLUTION_CHANGED`
+among them. a hole in the picture has its own roads: the browser's nack and pli on the track, and the host,
+which holds a viewer's deltas for an irap after any frame it did not send that viewer.
+
+the viewer page applied the rule above to these records until 2026-12-20. on a lossy path that asked for a
+keyframe at every lost stamp (tec-a4d, in bursts that lost up to three packets in four: 1052 of 1094
+keyframes in 2.4 h), each ask holding that viewer's picture until the keyframe was written, and an ask whose
+keyframe's own stamp was lost in turn left the join stopped until some other keyframe came.
+
 idr requests are rate-limited by the host with a 250–500 ms cooldown; a receiver may ask as often as it likes
 and the host coalesces.
 

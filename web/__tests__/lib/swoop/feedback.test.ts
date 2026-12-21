@@ -19,6 +19,10 @@ interface Harness {
   sent: FeedbackMessage[];
   /** advance the injected clock and the timers together. */
   advance: (ms: number) => void;
+  /** the injected clock, which a frame presented now is stamped with. */
+  now: () => number;
+  /** move the clock with no timer firing: a page whose timers are held back. */
+  hold: (ms: number) => void;
   /**
    * answer the newest outstanding ping as a host `ONE_WAY_MS` away would, with
    * the return leg optionally queued so the two halves are not symmetric.
@@ -49,6 +53,10 @@ function harness(
   return {
     feedback,
     sent,
+    now: () => clock,
+    hold: (ms) => {
+      clock += ms;
+    },
     advance: (ms) => {
       // in whole ticks, so the injected clock reads the tick's own time.
       for (let left = ms; left > 0; left -= TICK_MS) {
@@ -274,6 +282,38 @@ describe('swoop feedback reports', () => {
     expect(silences).toHaveBeenCalledTimes(1);
   });
 
+  it('does not call a host silent that answered every ping while the timers of the page were held back', () => {
+    const silences = jest.fn();
+    const h = harness(silences);
+    h.feedback.start();
+    h.answerPings();
+    // a webview that is not on screen: one tick every ten seconds, and the
+    // host answers each ping those ticks send.
+    for (let i = 0; i < 6; i += 1) {
+      h.hold(PONG_SILENCE_MS + 2_000);
+      h.advance(TICK_MS);
+      h.answerPings();
+    }
+    expect(silences).not.toHaveBeenCalled();
+  });
+
+  it('still calls a host silent that answers nothing through held-back ticks, each counted as two', () => {
+    const silences = jest.fn();
+    const h = harness(silences);
+    h.feedback.start();
+    h.answerPings();
+    // a second of silence a tick, so the mark falls in the ninth: the pong
+    // came 16 ms into the first.
+    for (let i = 0; i < 8; i += 1) {
+      h.hold(PONG_SILENCE_MS + 2_000);
+      h.advance(TICK_MS);
+    }
+    expect(silences).not.toHaveBeenCalled();
+    h.hold(PONG_SILENCE_MS + 2_000);
+    h.advance(TICK_MS);
+    expect(silences).toHaveBeenCalledTimes(1);
+  });
+
   it('counts a pong it never asked for instead of applying it', () => {
     const h = harness();
     h.feedback.start();
@@ -317,10 +357,11 @@ describe('swoop feedback reports', () => {
   // decoded and never painted, the viewer reported each one dropped, and the
   // host cut 20% every two seconds on a wired lan with nothing lost.
   describe('with the decoder count', () => {
-    /** paint `ids` in order, then let one stats read land. */
+    /** paint `ids` in order just ahead of a stats read, as a running picture does, then let the read land. */
     async function paint(h: Harness, ids: number[]): Promise<void> {
-      for (const frameId of ids) h.feedback.observeFrame(h.frame({ frameId }));
-      h.advance(TICK_MS * 2);
+      h.advance(TICK_MS * 2 - 10);
+      for (const frameId of ids) h.feedback.observeFrame(h.frame({ frameId, presentedMs: h.now() }));
+      h.advance(10);
       await flush();
     }
 
@@ -424,6 +465,44 @@ describe('swoop feedback reports', () => {
       decoded += 1;
       await paint(h, [17]);
       expect(h.feedback.diagnostics().framesDropped).toBe(6 - 3);
+    });
+
+    // tec-a4d, 2026-12-20: the stamps stopped joining for 5 to 634 s at a time while the
+    // picture ran on. the count based anew every second of a spell and took the first
+    // join back for the whole spell dropped: one cut of the bitrate each, 22 that day.
+    it('does not count a spell with no joined frame as dropped once the joins are back', async () => {
+      let decoded = 100;
+      const h = harness(undefined, undefined, async () => decoded);
+      h.feedback.start();
+      h.answerPings();
+      await paint(h, [10]);
+      // five seconds of picture at 50 frames each, and no stamp for any of them
+      for (let second = 0; second < 5; second++) {
+        decoded += 50;
+        h.advance(TICK_MS * 2);
+        await flush();
+      }
+      decoded += 50;
+      await paint(h, [310]);
+      expect(h.feedback.diagnostics().framesDropped).toBe(0);
+    });
+
+    it('does not base on a join older than the decoder lead, with frames decoded since', async () => {
+      let decoded = 100;
+      const h = harness(undefined, undefined, async () => decoded);
+      h.feedback.start();
+      h.answerPings();
+      await paint(h, [10]);
+      // 11 to 56 decoded, and the stamps of 51 to 56 never came: 50 is the last join, 100 ms old at the read
+      h.advance(TICK_MS * 2 - 100);
+      h.feedback.observeFrame(h.frame({ frameId: 50, presentedMs: h.now() }));
+      decoded += 46;
+      h.advance(100);
+      await flush();
+      // 57 to 106, every one decoded and joined
+      decoded += 50;
+      await paint(h, [106]);
+      expect(h.feedback.diagnostics().framesDropped).toBe(0);
     });
 
     it('keeps what it counted when the decoder count starts over', async () => {

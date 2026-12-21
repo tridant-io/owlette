@@ -31,16 +31,18 @@
  *
  * `swoop-meta` carries `PROTOCOL.md` §4 records header-only
  * (`payloadBytes = 0`) and they are joined to the track by `rtpTimestamp90k`.
- * the §4 recovery rule still applies to that stream: a `frameId` gap means the
- * stamps for the frames in between are gone, so we stop joining and ask the
- * host for an idr rather than attributing one frame's timings to another.
+ * §4's recovery rule guards a decoder, and these records feed none: each one
+ * that arrives is joined, and a `frameId` gap is not acted on. a stamp that
+ * never came leaves its own frame unjoined and no other, since the key is the
+ * frame's own. the channel is unordered and gives a record up after 250 ms,
+ * so a lossy path loses them all the time, and asking the host for an idr each
+ * time held this viewer's picture for a keyframe it had no need of (tec-a4d,
+ * 2026-12-20: 1052 of 1094 keyframes in 2.4 h). a hole in the picture itself
+ * is the track's to recover (nack, pli) and the host's, which gates its own.
  */
 
 import {
-  advanceFrameSequence,
   decodeFrameHeader,
-  initialFrameSequenceState,
-  type FrameSequenceState,
   type RejectReason,
   type SwoopCodec,
   type SwoopFrameHeader,
@@ -92,20 +94,13 @@ export interface SwoopReceiverOptions {
    * `onFrame` cannot drive a draw.
    */
   onPresent?: (metadata: VideoFrameCallbackMetadata) => void;
-  /**
-   * send `{"t":"idr"}` on `swoop-control`. called once per lost-sync episode —
-   * the host coalesces requests behind a 250–500 ms cooldown anyway.
-   */
-  onIdrRequest?: () => void;
 }
 
 export interface SwoopReceiverDiagnostics {
   framesObserved: number;
   metaRecords: number;
-  /** decode and sequence refusals, counted by `PROTOCOL.md` reason code. */
+  /** records that would not decode, counted by `PROTOCOL.md` reason code. */
   metaDropped: Readonly<Partial<Record<RejectReason, number>>>;
-  idrRequests: number;
-  awaitingIrap: boolean;
   /** presented frames the ua gave no `rtpTimestamp` for, so nothing to join to. */
   unjoinableFrames: number;
   unmatchedHostRecordsDropped: number;
@@ -169,23 +164,21 @@ export class SwoopReceiver {
   private readonly video: HTMLVideoElement;
   private readonly onFrame?: (observation: FrameObservation) => void;
   private readonly onPresent?: (metadata: VideoFrameCallbackMetadata) => void;
-  private readonly onIdrRequest?: () => void;
 
   private stream: MediaStream | null = null;
   private rtpReceiver: RTCRtpReceiver | null = null;
   private trackAttached: Promise<void>;
   private resolveTrack!: () => void;
 
-  private sequence: FrameSequenceState = initialFrameSequenceState();
-  private awaitingIrap = false;
   private readonly hostRecords = new Map<number, HostRecord>();
   private readonly clientRecords = new Map<number, ClientObservation>();
+  /** the rtp timestamp of the last frame handed on; null before the first. */
+  private lastJoinedRtp: number | null = null;
 
   private running = false;
   private framesObserved = 0;
   private metaRecords = 0;
   private readonly metaDropped: Partial<Record<RejectReason, number>> = {};
-  private idrRequests = 0;
   private unjoinableFrames = 0;
   private unmatchedHost = 0;
   private unmatchedClient = 0;
@@ -200,7 +193,6 @@ export class SwoopReceiver {
     this.video = options.video;
     this.onFrame = options.onFrame;
     this.onPresent = options.onPresent;
-    this.onIdrRequest = options.onIdrRequest;
     this.rvfcSupported =
       typeof HTMLVideoElement !== 'undefined' &&
       'requestVideoFrameCallback' in HTMLVideoElement.prototype;
@@ -232,25 +224,8 @@ export class SwoopReceiver {
 
     const header = decoded.value;
     this.codec = header.codec;
-    const next = advanceFrameSequence(this.sequence, header);
-    if (!next.ok) {
-      this.drop(next.reason);
-      // the stamps between here and the last good record are gone. drop back
-      // to "no recovery point" so every later delta is refused too, and ask
-      // once — repeated asks while waiting would only be coalesced anyway.
-      this.sequence = initialFrameSequenceState();
-      if (!this.awaitingIrap) {
-        this.awaitingIrap = true;
-        this.idrRequests += 1;
-        this.onIdrRequest?.();
-      }
-      return;
-    }
-    this.sequence = next.value;
-    this.awaitingIrap = false;
     // arm B writes `fragmentIndex = 0, fragmentCount = 1` on every record
-    // (PROTOCOL.md §4), so the sequence advances exactly once per frame and
-    // one rtp timestamp maps to one record.
+    // (PROTOCOL.md §4), so one rtp timestamp maps to one record.
     this.addHost(toHostRecord(header));
   }
 
@@ -328,8 +303,6 @@ export class SwoopReceiver {
       framesObserved: this.framesObserved,
       metaRecords: this.metaRecords,
       metaDropped: { ...this.metaDropped },
-      idrRequests: this.idrRequests,
-      awaitingIrap: this.awaitingIrap,
       unjoinableFrames: this.unjoinableFrames,
       unmatchedHostRecordsDropped: this.unmatchedHost,
       unmatchedClientFramesDropped: this.unmatchedClient,
@@ -401,6 +374,14 @@ export class SwoopReceiver {
   // the stamps travel on sctp while the picture travels over rtp, so neither
   // side may assume the other arrived first.
   private emit(host: HostRecord, client: ClientObservation): void {
+    // a record that turns up after a later frame joined would take subscribers
+    // back a frame, and they read frames in the order shown. the difference is
+    // taken in 32 bits, where the timestamp wraps.
+    if (this.lastJoinedRtp !== null && ((host.rtpTimestamp90k - this.lastJoinedRtp) | 0) <= 0) {
+      this.unmatchedHost += 1;
+      return;
+    }
+    this.lastJoinedRtp = host.rtpTimestamp90k;
     this.framesObserved += 1;
     this.onFrame?.({ ...host, ...client });
   }

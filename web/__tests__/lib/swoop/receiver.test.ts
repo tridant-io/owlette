@@ -105,7 +105,6 @@ function fakeTrackEvent(stream: MediaStream, receiver: { jitterBufferTarget: num
 interface Harness {
   receiver: SwoopReceiver;
   frames: FrameObservation[];
-  idrRequests: number;
 }
 
 async function started(): Promise<Harness & ReturnType<typeof fakeVideo> & {
@@ -116,13 +115,9 @@ async function started(): Promise<Harness & ReturnType<typeof fakeVideo> & {
   const stream = fakeStream();
   const rtpReceiver = { jitterBufferTarget: null as number | null };
   const frames: FrameObservation[] = [];
-  const state = { idrRequests: 0 };
   const receiver = new SwoopReceiver({
     video: v.video,
     onFrame: (o) => frames.push(o),
-    onIdrRequest: () => {
-      state.idrRequests += 1;
-    },
   });
   receiver.attachTrack(fakeTrackEvent(stream, rtpReceiver));
   await receiver.start();
@@ -132,9 +127,6 @@ async function started(): Promise<Harness & ReturnType<typeof fakeVideo> & {
     frames,
     stream,
     rtpReceiver,
-    get idrRequests() {
-      return state.idrRequests;
-    },
   };
 }
 
@@ -221,7 +213,6 @@ describe('swoop receiver — metadata join', () => {
     const h = await started();
     h.receiver.handleMeta('{"t":"meta"}');
     expect(h.receiver.diagnostics().metaDropped).toEqual({ binary_unsupported: 1 });
-    expect(h.idrRequests).toBe(0);
   });
 
   it('bounds both sides of the join', async () => {
@@ -237,57 +228,68 @@ describe('swoop receiver — metadata join', () => {
   });
 });
 
-describe('swoop receiver — recovery points', () => {
-  it('emits nothing across a frameId gap and asks for exactly one idr', async () => {
+// tec-a4d, 2026-12-20, on a path losing up to three packets in four. the stamps ride
+// `swoop-meta`, unordered and gone after 250 ms, and each one lost was taken for a hole in
+// the picture: 1052 of that day's 1094 keyframes were asked for one, and an ask whose
+// keyframe's own stamp was lost stopped the join until some other keyframe came.
+describe('swoop receiver — stamps lost or late on the way', () => {
+  it('joins the frames either side of a lost record', async () => {
     const h = await started();
-    h.receiver.handleMeta(readVector(KEY_VECTOR)); // 41, irap
+    h.receiver.handleMeta(readVector(KEY_VECTOR)); // 41
     h.receiver.handleMeta(readVector(DELTA_VECTOR)); // 42
-    h.receiver.handleMeta(readVector(GAP_VECTOR)); // 45, irap clear
+    h.receiver.handleMeta(readVector(GAP_VECTOR)); // 45: the stamps of 43 and 44 never came
     h.receiver.handleMeta(record({ frameId: 46, rtpTimestamp90k: 123465289 }));
 
-    h.present({ rtpTimestamp: 123463789 });
-    h.present({ rtpTimestamp: 123465289 });
+    for (const rtpTimestamp of [123456789, 123458289, 123459789, 123461289, 123463789, 123465289]) {
+      h.present({ rtpTimestamp });
+    }
 
-    expect(h.frames.map((f) => f.frameId)).toEqual([]);
-    expect(h.idrRequests).toBe(1);
-    const d = h.receiver.diagnostics();
-    expect(d.metaDropped).toEqual({ dangling_reference: 2 });
-    expect(d.awaitingIrap).toBe(true);
+    expect(h.frames.map((f) => f.frameId)).toEqual([41, 42, 45, 46]);
+    expect(h.receiver.diagnostics().metaDropped).toEqual({});
   });
 
-  it('resumes only on the next irap', async () => {
+  it('joins a delta whose keyframe stamp never came', async () => {
     const h = await started();
-    h.receiver.handleMeta(readVector(KEY_VECTOR));
-    h.receiver.handleMeta(readVector(GAP_VECTOR));
-    h.receiver.handleMeta(record({ irap: true, frameId: 60, rtpTimestamp90k: 900 }));
-    h.present({ rtpTimestamp: 900 });
-
-    expect(h.frames.map((f) => f.frameId)).toEqual([60]);
-    expect(h.receiver.diagnostics().awaitingIrap).toBe(false);
-    expect(h.idrRequests).toBe(1);
+    h.receiver.handleMeta(readVector(DELTA_VECTOR));
+    h.present({ rtpTimestamp: 123458289 });
+    expect(h.frames.map((f) => f.frameId)).toEqual([42]);
   });
 
-  it('treats a resolution change without an irap as a break, and an irap as the reconfigure', async () => {
+  it('joins a record that carries a new size, keyframe or not', async () => {
     const h = await started();
     h.receiver.handleMeta(record({ irap: true, frameId: 10, rtpTimestamp90k: 100 }));
     h.receiver.handleMeta(
       record({ frameId: 11, rtpTimestamp90k: 200, resolutionChanged: true, width: 1280, height: 720 }),
     );
-    expect(h.idrRequests).toBe(1);
+    h.present({ rtpTimestamp: 100 });
+    h.present({ rtpTimestamp: 200 });
+    expect(h.frames.map((f) => [f.frameId, f.width, f.height])).toEqual([
+      [10, 1920, 1080],
+      [11, 1280, 720],
+    ]);
+  });
 
-    h.receiver.handleMeta(
-      record({
-        irap: true,
-        parameterSets: true,
-        frameId: 12,
-        rtpTimestamp90k: 300,
-        resolutionChanged: true,
-        width: 1280,
-        height: 720,
-      }),
-    );
-    h.present({ rtpTimestamp: 300 });
-    expect(h.frames.map((f) => [f.frameId, f.width, f.height])).toEqual([[12, 1280, 720]]);
+  it('passes over a record that comes after a later frame joined, so frames are told in the order shown', async () => {
+    const h = await started();
+    h.receiver.handleMeta(readVector(KEY_VECTOR)); // 41
+    h.present({ rtpTimestamp: 123456789 });
+    // 42 is shown before its record is here, then 45 with its record waiting
+    h.present({ rtpTimestamp: 123458289 });
+    h.receiver.handleMeta(readVector(GAP_VECTOR)); // 45
+    h.present({ rtpTimestamp: 123463789 });
+    h.receiver.handleMeta(readVector(DELTA_VECTOR)); // 42, late
+
+    expect(h.frames.map((f) => f.frameId)).toEqual([41, 45]);
+    expect(h.receiver.diagnostics().unmatchedHostRecordsDropped).toBe(1);
+  });
+
+  it('keeps that order where the rtp timestamp wraps', async () => {
+    const h = await started();
+    h.receiver.handleMeta(record({ irap: true, frameId: 7, rtpTimestamp90k: 0xffffff00 }));
+    h.receiver.handleMeta(record({ frameId: 8, rtpTimestamp90k: 0x00000100 }));
+    h.present({ rtpTimestamp: 0xffffff00 });
+    h.present({ rtpTimestamp: 0x00000100 });
+    expect(h.frames.map((f) => f.frameId)).toEqual([7, 8]);
   });
 });
 
