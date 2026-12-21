@@ -277,6 +277,13 @@ export const webIssueUploadRateLimit = rateLimiter('web-issue-upload', 'fixedWin
 export const swoopStallReportRateLimit = rateLimiter('swoop-stall', 'fixedWindow', 1, '30 s');
 
 /**
+ * Swoop end reports: 10 a minute per session and caller. A report is one log
+ * line about an end the page reconnects from, and its reconnect ladder waits 1
+ * to 2 s before the first retry and doubles from there.
+ */
+export const swoopEndReportRateLimit = rateLimiter('swoop-end-report', 'fixedWindow', 10, '1 m');
+
+/**
  * Webhook probes: 60/hr per user. A probe posts to a url the caller picks, so
  * this bounds what one account can send while it iterates on a verifier.
  */

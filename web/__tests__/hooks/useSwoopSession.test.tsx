@@ -206,6 +206,11 @@ const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
 const deletes = () => fetchMock.mock.calls.filter(([, init]) => init?.method === 'DELETE');
 const mints = () => fetchMock.mock.calls.filter(([url]) => url === SESSIONS);
 const recordReads = () => fetchMock.mock.calls.filter(([url, init]) => url === `${SESSIONS}/${GRANT.sid}` && !init?.method);
+/** what the page said about each end it reconnects from. */
+const endReports = () =>
+  fetchMock.mock.calls
+    .filter(([url]) => url === `${SESSIONS}/${GRANT.sid}/end-report`)
+    .map(([, init]) => ({ method: init?.method, keepalive: init?.keepalive, body: JSON.parse(String(init?.body)) as unknown }));
 
 /** the record as the GET answers it once the session ended, for `endReason` and, on a revocation, `endedFor`. */
 function ended(endReason: string, endedFor?: string): Reply {
@@ -293,19 +298,35 @@ afterEach(() => jest.useRealTimers());
 
 describe('useSwoopSession — how a session ends', () => {
   it.each([
-    ['the feedback watchdog', () => wired.session!.end('peer_failed')],
-    ['a host that let this viewer go', () => wired.peer!.onClosed!('timeout')],
-  ])('%s ends it without a DELETE, and the next session starts on the ladder', async (_what, endIt) => {
+    ['the feedback watchdog', () => wired.session!.end('peer_failed'), 'peer_failed'],
+    ['a host that let this viewer go', () => wired.peer!.onClosed!('timeout'), 'host_gone'],
+  ])('%s ends it without a DELETE, says why, and the next session starts on the ladder', async (_what, endIt, reason) => {
     await open();
     expect(wired.session).not.toBeNull();
 
     act(() => endIt());
     expect(swoop.state).toBe('ended');
     expect(swoop.retryIn).not.toBeNull();
+    expect(endReports()).toEqual([
+      { method: 'POST', keepalive: true, body: { viewerId: GRANT.viewerId, reason, hidden: false } },
+    ]);
 
     await advance(30_000);
     expect(mints()).toHaveLength(2);
     expect(deletes()).toHaveLength(0);
+    expect(endReports()).toHaveLength(1);
+  });
+
+  it('says when the page was not on screen as it ended', async () => {
+    await open();
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    try {
+      act(() => wired.session!.end('peer_failed'));
+    } finally {
+      delete (document as unknown as Record<string, unknown>).visibilityState;
+    }
+
+    expect(endReports().map(({ body }) => body)).toEqual([{ viewerId: GRANT.viewerId, reason: 'peer_failed', hidden: true }]);
   });
 
   /**
@@ -775,6 +796,8 @@ describe('useSwoopSession — how a session ends', () => {
       viewerId: GRANT.viewerId,
     });
     expect(mints()).toHaveLength(1);
+    // a decision is not reported as an end to come back from.
+    expect(endReports()).toHaveLength(0);
   });
 
   it.each([

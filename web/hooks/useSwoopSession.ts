@@ -747,10 +747,10 @@ export function useSwoopSession(
       receiver?.stop();
       peer?.close();
       signaling?.close(1000, reason);
-      // only a deliberate end tells the server. a DELETE fans out into kills
-      // that can land on the next session, and spends this tab's continuity,
-      // so a path that may come back sends none, and nor does a run settling
-      // a bye: the machine ended it.
+      // only a deliberate end takes this viewer's seat out on the server. a
+      // DELETE fans out into kills that can land on the next session, and
+      // spends this tab's continuity, so a path that may come back sends
+      // none, and nor does a run settling a bye: the machine ended it.
       if (grant && !settling && (reason === 'closed' || reason === 'unmounted')) {
         // best effort: this viewer's seat goes server-side, and the last one out
         // ends the record and stops the streamer over two independent paths, so
@@ -764,6 +764,25 @@ export function useSwoopSession(
             keepalive: true,
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ endReason: 'closed', viewerReason: reason, viewerId: grant.viewerId }),
+          },
+        ).catch(() => undefined);
+      }
+      // a path that may come back says why instead, which writes one log line
+      // and nothing more. the machine sees only its viewer's peer close, so
+      // this is the one record of what ended it (tec-a4d, 2026-12-20: six
+      // drops, none of them named).
+      if (grant && isTransientEnd(reason)) {
+        void fetch(
+          `/api/sites/${encodeURIComponent(siteId)}/machines/${encodeURIComponent(machineId)}/swoop/sessions/${encodeURIComponent(grant.sid)}/end-report`,
+          {
+            method: 'POST',
+            keepalive: true,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              viewerId: grant.viewerId,
+              reason,
+              hidden: document.visibilityState === 'hidden',
+            }),
           },
         ).catch(() => undefined);
       }

@@ -1003,6 +1003,10 @@ test.describe('inside owlette swoop — a session that drops', () => {
         await route.fallback();
       });
 
+      // the end the page reconnects from is reported to the server: the machine never hears why
+      const reported = page.waitForRequest((r) => r.url().endsWith('/end-report') && r.method() === 'POST', {
+        timeout: 45_000,
+      });
       await host.restart();
       await retryHeld;
       expect(new URL(page.url()).pathname).toBe(DROP_SESSION);
@@ -1013,6 +1017,9 @@ test.describe('inside owlette swoop — a session that drops', () => {
       );
       await expectMovingPicture(page);
       expect(new URL(page.url()).pathname).toBe(DROP_SESSION);
+      const report = await reported;
+      expect(report.postDataJSON()).toEqual({ viewerId: expect.any(String), reason: 'host_gone', hidden: false });
+      expect((await report.response())?.status()).toBe(204);
       expect(host.problems).toEqual([]);
     } finally {
       await host.stop();
