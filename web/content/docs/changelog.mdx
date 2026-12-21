@@ -13,6 +13,8 @@ tocDepth: 2
 - swoop's machine picker shows each machine's system and displays.
 - a menu on each machine's card in the picker, on its **…** or a right-click: control, view only, or open on one of its displays.
 - owlette swoop holds several sessions in one window as tabs that stay connected; **+** opens the machine picker. [more](https://owlette.app/docs/dashboard/swoop#session-tabs)
+- every site has a **Low Disk** alert, `disk_percent > 90` once a day per machine, until it saves its own rules. [more](https://owlette.app/docs/dashboard/admin/email-alerts#the-default-low-disk-rule)
+- self-hosting: run `scripts/migrations/seed-default-low-disk-rule.mjs` once, dry run first, before you deploy.
 
 ### changed
 
@@ -33,6 +35,7 @@ tocDepth: 2
 - swoop no longer ends a session because the page itself was held up, as if the machine had gone silent.
 - swoop no longer asks the machine for a full new picture each time one frame's timing record is lost.
 - swoop no longer counts a spell without frame timing records as dropped frames.
+- **Low Disk** rules saved from the old preset, which watched for a nearly empty disk, are repaired. [more](https://owlette.app/docs/dashboard/admin/email-alerts#threshold-alert-rules)
 
 ## [4.2.16] - 2026-12-08
 
