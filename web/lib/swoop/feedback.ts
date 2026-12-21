@@ -64,6 +64,14 @@ const CLOCK_SAMPLES = 8;
  */
 const DECODE_LEAD_FRAMES = 3;
 
+/**
+ * how long ago the last joined frame may have been presented for the drop
+ * count to be read: the decoder's lead at 60 fps. the count sets the frames
+ * sent as of that frame against the frames decoded as of now, so every frame
+ * decoded since reads as one the host never sent.
+ */
+const PAIRED_WITHIN_MS = (DECODE_LEAD_FRAMES * 1000) / 60;
+
 /** unanswered pings held before the oldest is abandoned and counted. */
 const PENDING_PINGS = 4;
 
@@ -409,10 +417,18 @@ export class SwoopFeedback {
    * counter did (a new receiver), and when more frames were decoded than sent
    * — a new encoder whose first painted id happened to land above the last
    * one, behind a paint that had stalled — so a wrong base never hides loss.
+   *
+   * nothing is read while the last joined frame is older than
+   * `PAIRED_WITHIN_MS`. stamps that stop joining (records lost on the path, a
+   * stalled `swoop-meta`) leave the frames sent standing while the decoder
+   * runs on: read then, the count based anew every second, and the first join
+   * back counted the whole spell as dropped.
    */
   private readDecoded(): void {
     const read = this.options.framesDecoded;
-    if (read === undefined || this.lastFrameId === null || this.decodeRead) return;
+    const latest = this.latest;
+    if (read === undefined || latest === null || this.decodeRead) return;
+    if (this.now() - latest.presentedMs > PAIRED_WITHIN_MS) return;
     const sent = this.framesSent;
     this.decodeRead = true;
     Promise.resolve()
