@@ -110,7 +110,7 @@ export function attach(session: SwoopSession): SwoopDetach {
       // past the grace the host has already dropped us, so a retry would only
       // renew a lease for a session that no longer exists.
       if (Date.now() + RETRY_DELAY_MS >= session.leaseExpiresAt() + GRACE_MS) {
-        stop('this session lost its lease and ended.', 'lease_expired');
+        stop('the connection was lost.', 'lease_expired');
         return;
       }
       arm(RETRY_DELAY_MS);

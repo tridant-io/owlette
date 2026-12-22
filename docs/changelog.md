@@ -11,6 +11,10 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+### changed
+
+- swoop says "the connection was lost" when a session runs out, not that it lost its lease.
+
 ## [4.2.17] - 2026-12-21
 
 ### added
