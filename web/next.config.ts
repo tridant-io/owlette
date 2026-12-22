@@ -11,8 +11,6 @@ const allowedDevOrigins = (process.env.NEXT_ALLOWED_DEV_ORIGINS ?? '')
 
 const nextConfig: NextConfig = {
   reactStrictMode: false,
-  // Sigstore loads the bundled trust root relative to its installed package.
-  serverExternalPackages: ['sigstore'],
   // `ai` 7.x and the @ai-sdk/* providers are ESM-only (no CommonJS entry).
   // So are zod's `v4/locales/*` files, which its exports map gives `require`
   // too: @ai-sdk/provider-utils imports `zod/v4/locales/en.js`.

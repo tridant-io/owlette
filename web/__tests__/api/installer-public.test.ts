@@ -14,12 +14,6 @@ jest.mock('@sentry/nextjs', () => ({
 }));
 
 const mockEmitMutation = jest.fn();
-const mockProof = jest.fn();
-jest.mock('@/lib/installerProof.server', () => ({
-  ...jest.requireActual('@/lib/installerProof.server'),
-  installerProof: (...args: unknown[]) => mockProof(...args),
-}));
-
 jest.mock('@/lib/auditLogClient', () => ({
   emitApiKeyUsed: jest.fn(),
   emitMutation: (...a: unknown[]) => mockEmitMutation(...a),
@@ -321,7 +315,6 @@ function seedUpload(uploadId: string, overrides: Partial<Record<string, unknown>
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockProof.mockResolvedValue(() => true);
   mockR2.configured = false;
   mockSyncInstallerRelease.mockResolvedValue(NOT_CONFIGURED);
   for (const k of Object.keys(docStore)) delete docStore[k];
@@ -1621,17 +1614,23 @@ describe('installer uploads on R2', () => {
     expect(mockPresignInstallerUpload).toHaveBeenCalledTimes(1);
   });
 
-  it('refuses a staged file that does not match the release before publishing anything', async () => {
-    authedAsSuperadminWithKey('write');
-    seedUpload('upload-1', { ...R2_UPLOAD, setAsLatest: false });
-    mockProof.mockResolvedValueOnce(() => false);
-    const res = await finalize('r2-unverified');
-    expect(res.status).toBe(412);
-    expect(mockPublishInstaller).not.toHaveBeenCalled();
-    expect(docStore['installer_metadata/data/versions/3.0.0']).toBeUndefined();
+  it('publishes a locally built installer without asking GitHub for a release', async () => {
+    authedAsSuperadminWithKey(['write', 'admin']);
+    seedUpload('upload-1', { ...R2_UPLOAD, setAsLatest: true });
+    const realFetch = global.fetch;
+    const fetchSpy = jest.fn().mockRejectedValue(new Error('no network'));
+    global.fetch = fetchSpy;
+    try {
+      const res = await finalize('r2-local-build');
+      expect(res.status).toBe(200);
+    } finally {
+      global.fetch = realFetch;
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(docStore['installer_metadata/latest']?.data?.version).toBe('3.0.0');
   });
 
-  it('copies the verified file before updating the record', async () => {
+  it('copies the hashed file before updating the record', async () => {
     authedAsSuperadminWithKey('write');
     seedUpload('upload-1', { ...R2_UPLOAD, setAsLatest: false });
     mockPublishInstaller.mockImplementation(async () => {

@@ -53,7 +53,6 @@ import {
   readInstaller,
 } from '@/lib/installerStorage.server';
 import { syncInstallerRelease } from '@/lib/tridantRelease.server';
-import { installerProof, proofFailure } from '@/lib/installerProof.server';
 import {
   applyAuthDeprecations,
   readAndParseJsonBody,
@@ -378,12 +377,6 @@ export async function PUT(request: NextRequest) {
           });
         }
 
-        const matches = await installerProof(version).catch(() => null);
-        if (!matches) return proofFailure('/api/installer/upload', true);
-        if (!matches({ files: { [platform]: { download_url: downloadUrl, checksum_sha256: finalChecksum } } })) {
-          return proofFailure('/api/installer/upload');
-        }
-
         // the public name may hold bytes no record mentions any more, e.g. a
         // deleted version's file, so the object itself is asked
         const publishedSha = onR2 ? await publishedInstallerSha256(objectName) : null;
@@ -462,7 +455,6 @@ export async function PUT(request: NextRequest) {
             ...alias,
             files: { ...(fresh ? {} : existing.files), [platform]: fileEntry },
           };
-          if (uploadData.setAsLatest && !matches(merged)) return { kind: 'unverified' as const };
           tx.set(versionRef, merged);
           if (uploadData.setAsLatest) {
             // the registration state belongs to the version, not the pointer
@@ -478,7 +470,6 @@ export async function PUT(request: NextRequest) {
           return { kind: 'merged' as const, merged };
         });
 
-        if (finalized.kind === 'unverified') return proofFailure('/api/installer/upload');
         if (finalized.kind === 'differs') return differs();
 
         await db
