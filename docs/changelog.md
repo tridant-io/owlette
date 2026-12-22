@@ -11,9 +11,17 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+### added
+
+- owlette swoop's session tabs can be dragged into another order. [more](https://owlette.app/docs/dashboard/swoop#session-tabs)
+
 ### changed
 
 - swoop says "the connection was lost" when a session runs out, not that it lost its lease.
+
+### fixed
+
+- the close button on a swoop session tab stands out when you point at it.
 
 ## [4.2.17] - 2026-12-21
 

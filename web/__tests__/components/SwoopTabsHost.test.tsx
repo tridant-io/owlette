@@ -561,6 +561,30 @@ describe('closing the window', () => {
   });
 });
 
+describe('putting the tabs in another order', () => {
+  it('moves the tab and keeps the order for a reload, without moving a view, its picture or the focus', () => {
+    atMenu();
+    openFromMenu('a');
+    openFromMenu('b');
+    openFromMenu('c');
+    select('a');
+    // a video taken out of the page and put back stops, so no view may move
+    const moves = new MutationObserver(() => undefined);
+    moves.observe(box('a').parentElement!, { childList: true });
+    const button = () => within(tab('a')).getAllByRole('button')[0];
+    button().focus();
+    fireEvent.keyDown(button(), { key: 'ArrowRight', shiftKey: true });
+    fireEvent.keyDown(button(), { key: 'ArrowRight', shiftKey: true });
+
+    expect(tabKeys()).toEqual(['s/b', 's/c', 's/a']);
+    expect(stored().map((entry: { machineId: string }) => entry.machineId)).toEqual(['b', 'c', 'a']);
+    expect(moves.takeRecords()).toEqual([]);
+    expect(frontMachine()).toBe('s/a');
+    expect(button()).toHaveFocus();
+    expect(mockLog).toEqual([]);
+  });
+});
+
 describe('in a browser', () => {
   it('renders its children and nothing else, and reports nothing', () => {
     mockPathname = '/swoop';

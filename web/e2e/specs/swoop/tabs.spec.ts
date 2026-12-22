@@ -499,6 +499,91 @@ test.describe('session tabs inside owlette swoop', () => {
     }
   });
 
+  test('a tab drags to another place while both pictures keep playing, nothing reconnects, and a reload keeps the order', async ({
+    page,
+    browser,
+  }) => {
+    const hosts = await startHosts(page, browser, [A, B]);
+    try {
+      await signIn(page, await seedOperator('drag'));
+      const grants = recordGrants(page);
+      await openFromMenu(page, A);
+      await expectPicture(viewOf(page, A));
+      await openAnother(page, B);
+      await expectPicture(viewOf(page, B));
+      await expectTabs(page, [A, B], B);
+
+      // the tab behind, by its name, past the middle of the one in front
+      const from = (await tabOf(page, A).boundingBox())!;
+      const to = (await tabOf(page, B).boundingBox())!;
+      const y = from.y + from.height / 2;
+      await page.mouse.move(from.x + 60, y);
+      await page.mouse.down();
+      await page.mouse.move(from.x + 90, y, { steps: 3 });
+      await page.mouse.move(to.x + 60, y, { steps: 10 });
+      await page.mouse.up();
+      // the drag selected nothing, and moved the tab only
+      await expectTabs(page, [B, A], B);
+      for (const machine of [A, B]) await expectPicture(viewOf(page, machine));
+
+      // the keyboard's way back
+      await tabButton(page, A).focus();
+      await page.keyboard.press('Shift+ArrowLeft');
+      await expectTabs(page, [A, B], B);
+      await expect(tabButton(page, A)).toBeFocused();
+      await page.keyboard.press('Shift+ArrowRight');
+      await expectTabs(page, [B, A], B);
+      expect(grants.map((grant) => grant.machine)).toEqual([A, B]);
+
+      await page.reload();
+      await expectTabs(page, [B, A], B);
+      for (const host of hosts) expect(host.problems).toEqual([]);
+    } finally {
+      await stopHosts(hosts);
+    }
+  });
+
+  test('down a side bar a tab drags along the bar, and stays under the pointer until it is let go', async ({ page }, testInfo) => {
+    await barAt(page, 'left');
+    await signIn(page, await seedOperator('drag-side'));
+    // no machine answers: an order needs no picture
+    await openFromMenu(page, A);
+    await openAnother(page, B);
+    await openAnother(page, C);
+    await expectTabs(page, [A, B, C], C);
+
+    const from = (await tabOf(page, A).boundingBox())!;
+    const to = (await tabOf(page, C).boundingBox())!;
+    expect(to.y).toBeGreaterThan(from.y + from.height);
+    const x = from.x + from.width / 2;
+    const [grip, dropAt] = [from.y + from.height / 2, to.y + to.height / 2 - 30];
+    await page.mouse.move(x, grip);
+    await page.mouse.down();
+    await page.mouse.move(x, dropAt, { steps: 12 });
+    const held = (await tabOf(page, A).boundingBox())!;
+    expect(Math.abs(held.y + held.height / 2 - dropAt)).toBeLessThanOrEqual(2);
+    expect(held.x).toBeCloseTo(from.x, 0);
+    await shoot(page, testInfo, 'windows', 'drag-side');
+    await page.mouse.up();
+    await expectTabs(page, [B, C, A], C);
+    expect((await tabOf(page, A).boundingBox())!.y).toBeCloseTo(to.y, 0);
+  });
+
+  test("the ✕ under the pointer stands out from its tab, in both themes", async ({ page, browser }, testInfo) => {
+    const hosts = await startHosts(page, browser, [A]);
+    try {
+      await signIn(page, await seedOperator('chip'));
+      await openFromMenu(page, A);
+      await expectPicture(viewOf(page, A));
+      const chip = tabOf(page, A).locator('[data-tab-close]');
+      await chip.hover();
+      await expect.poll(() => chip.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+      await shoot(page, testInfo, 'windows', 'close-hover');
+    } finally {
+      await stopHosts(hosts);
+    }
+  });
+
   test('the address follows the tab in front, and switching asks the server for no page', async ({ page, browser }) => {
     const hosts = await startHosts(page, browser, [A, B]);
     try {

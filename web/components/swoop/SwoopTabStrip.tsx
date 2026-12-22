@@ -18,10 +18,23 @@
  * top down a right bar, from the foot up a left one. the `bar-side` variants,
  * so it always agrees with the bar around it.
  *
- * the bar is the window's drag surface, and a press on a button never drags.
+ * a tab drags along the row to another place, and shift with an arrow moves a
+ * focused one. a finger scrolls the row instead.
+ *
+ * the bar is the window's drag surface, and a press on a button never drags it.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+} from 'react';
 import { Loader2, Plus, PowerOff, TriangleAlert, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { BarTooltip } from '@/components/swoop/BarTooltip';
@@ -59,6 +72,35 @@ const seen = (row: HTMLElement): boolean => getComputedStyle(row).visibility !==
 const into = (start: number, size: number, scroll: number, client: number): number =>
   start < scroll ? start : start + size > scroll + client ? start + size - client : scroll;
 
+/** how far a press travels before it drags the tab. */
+const DRAG_FROM = 5;
+/** how near a cut end of the row a drag scrolls it, and by how much a frame. */
+const EDGE = 24;
+const EDGE_STEP = 8;
+
+interface TabDrag {
+  key: string;
+  pointerId: number;
+  /** the row runs down a side bar. */
+  down: boolean;
+  /** where the press landed, where the pointer is, and how far into the tab it holds it, along the row. */
+  from: number;
+  at: number;
+  grip: number;
+  moved: boolean;
+}
+
+const keyed = (row: HTMLElement): HTMLElement[] =>
+  [...row.children].filter((child): child is HTMLElement => child instanceof HTMLElement && !!child.dataset.key);
+
+/** a dragged tab back in its place in the row. */
+function release(tab: HTMLElement): void {
+  delete tab.dataset.dragging;
+  tab.style.translate = '';
+}
+
+const alongRow = (event: { clientX: number; clientY: number }, down: boolean): number => (down ? event.clientY : event.clientX);
+
 // in the order of the tab's note (`tabNote`): a session waiting on a second factor is still
 // connecting, and says it needs the person before it says it is working
 function StatusIcon({ status }: { status?: SwoopTabStatus }) {
@@ -90,16 +132,18 @@ function SessionTab({
         // sizes say, and under a basis alone each tab was as wide as the names are on average
         'group/tab relative flex h-8 w-[190px] min-w-24 items-center rounded-md',
         'md:bar-side:h-[190px] md:bar-side:min-h-24 md:bar-side:w-8 md:bar-side:min-w-0 md:bar-side:flex-col',
+        'data-dragging:z-10 data-dragging:shadow-md',
         // the room the name keeps clear of the ✕: 28 px while it shows, else the tab's own 10
         front
           ? 'bg-accent [--chip-room:1.75rem]'
-          : '[--chip-room:0.625rem] hover:[--chip-room:1.75rem] has-[[data-tab-close]:focus-visible]:[--chip-room:1.75rem]',
+          : 'data-dragging:bg-secondary [--chip-room:0.625rem] hover:[--chip-room:1.75rem] has-[[data-tab-close]:focus-visible]:[--chip-room:1.75rem]',
       )}
     >
       <button
         type="button"
         title={`${tab.machineId}${tabNote(tab.status)}`}
         aria-current={front ? 'page' : undefined}
+        aria-keyshortcuts="Shift+ArrowLeft Shift+ArrowRight"
         onClick={front ? undefined : () => onSelect(tab.key)}
         // the middle button would start the browser's autoscroll on a row that scrolls
         onMouseDown={(event) => {
@@ -134,7 +178,7 @@ function SessionTab({
         )}
       >
         <Button
-          variant={ended ? 'row' : 'row-destructive'}
+          variant={ended ? 'chip' : 'chip-destructive'}
           size="icon-xs"
           data-tab-close
           aria-label={ended ? `close ${tab.machineId}` : `end session on ${tab.machineId}`}
@@ -153,6 +197,7 @@ export function SwoopTabStrip({
   front,
   onSelect,
   onClose,
+  onMove,
   onMenu,
 }: {
   tabs: readonly SwoopStripTab[];
@@ -160,6 +205,8 @@ export function SwoopTabStrip({
   front: string | null;
   onSelect: (key: string) => void;
   onClose: (key: string) => void;
+  /** the tab goes to this place among the tabs, counted from 0. */
+  onMove: (key: string, to: number) => void;
   onMenu: () => void;
 }) {
   const rowRef = useRef<HTMLDivElement>(null);
@@ -229,12 +276,145 @@ export function SwoopTabStrip({
     return () => row.removeEventListener('wheel', onWheel);
   }, []);
 
+  const drag = useRef<TabDrag | null>(null);
+  // a drag's last act is a click, which is not the person's
+  const dropped = useRef(false);
+  // moving a focused tab moves its element, which drops the focus
+  const refocus = useRef<string | null>(null);
+
+  // the dragged tab under the pointer, within what the row shows, whatever place it holds
+  const follow = useCallback(() => {
+    const row = rowRef.current;
+    const held = drag.current;
+    if (!row || !held?.moved) return null;
+    const all = keyed(row);
+    const index = all.findIndex((tab) => tab.dataset.key === held.key);
+    if (index < 0) return null;
+    const { down } = held;
+    const start = (tab: HTMLElement) => (down ? tab.offsetTop : tab.offsetLeft);
+    const size = (tab: HTMLElement) => (down ? tab.offsetHeight : tab.offsetWidth);
+    const box = row.getBoundingClientRect();
+    const scroll = down ? row.scrollTop : row.scrollLeft;
+    const client = down ? row.clientHeight : row.clientWidth;
+    const tab = all[index];
+    const wanted = held.at - held.grip - (down ? box.top : box.left) + scroll;
+    const shown = Math.max(scroll, Math.min(wanted, scroll + client - size(tab)));
+    const offset = `${shown - start(tab)}px`;
+    tab.dataset.dragging = '';
+    tab.style.translate = down ? `0px ${offset}` : offset;
+    // it takes a neighbour's place once its leading edge is past that one's middle
+    const middle = (other: HTMLElement) => start(other) + size(other) / 2;
+    const before = all.slice(0, index).filter((other) => wanted >= middle(other)).length;
+    const after = all.slice(index + 1).filter((other) => wanted + size(tab) > middle(other)).length;
+    return { index, to: before < index ? before : index + after };
+  }, []);
+
+  const dragOn = useCallback(() => {
+    const places = follow();
+    if (places && drag.current && places.to !== places.index) onMove(drag.current.key, places.to);
+  }, [follow, onMove]);
+
+  // the tab's place changed under the pointer, or under the keyboard: before that paints
+  useLayoutEffect(() => {
+    follow();
+    const row = rowRef.current;
+    if (!row || refocus.current === null) return;
+    keyed(row).find((tab) => tab.dataset.key === refocus.current)?.querySelector('button')?.focus();
+    refocus.current = null;
+  }, [follow, tabs]);
+
+  const edgeFrame = useRef(0);
+  // held at a cut end, the row keeps scrolling under the tab
+  const scrollAtEdge = useCallback(() => {
+    const row = rowRef.current;
+    const held = drag.current;
+    if (!row || !held) return;
+    const box = row.getBoundingClientRect();
+    const [low, high] = held.down ? [box.top, box.bottom] : [box.left, box.right];
+    const step = held.at < low + EDGE ? -EDGE_STEP : held.at > high - EDGE ? EDGE_STEP : 0;
+    const scroll = held.down ? row.scrollTop : row.scrollLeft;
+    if (step !== 0) {
+      if (held.down) row.scrollTop += step;
+      else row.scrollLeft += step;
+      if ((held.down ? row.scrollTop : row.scrollLeft) !== scroll) dragOn();
+    }
+  }, [dragOn]);
+
+  const letGo = useCallback(() => {
+    const held = drag.current;
+    drag.current = null;
+    cancelAnimationFrame(edgeFrame.current);
+    if (!held?.moved) return;
+    dropped.current = true;
+    const tab = rowRef.current && keyed(rowRef.current).find((other) => other.dataset.key === held.key);
+    if (tab) release(tab);
+  }, []);
+  useEffect(() => () => cancelAnimationFrame(edgeFrame.current), []);
+
+  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    dropped.current = false;
+    const target = event.target as Element;
+    if (event.button !== 0 || event.pointerType === 'touch' || target.closest('[data-tab-close]')) return;
+    const tab = target.closest<HTMLElement>('[data-key]');
+    if (!tab?.dataset.key) return;
+    const down = getComputedStyle(event.currentTarget).flexDirection === 'column';
+    const box = tab.getBoundingClientRect();
+    const at = alongRow(event, down);
+    drag.current = { key: tab.dataset.key, pointerId: event.pointerId, down, from: at, at, grip: at - (down ? box.top : box.left), moved: false };
+  };
+
+  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    const held = drag.current;
+    if (!held || event.pointerId !== held.pointerId) return;
+    // the button came up where the row could not hear it
+    if (event.buttons === 0) return letGo();
+    held.at = alongRow(event, held.down);
+    if (!held.moved) {
+      if (Math.abs(held.at - held.from) < DRAG_FROM) return;
+      held.moved = true;
+      // the row's, not the tab's: a tab that changes place is moved in the page, which drops its capture
+      event.currentTarget.setPointerCapture(event.pointerId);
+      const frame = () => {
+        scrollAtEdge();
+        if (drag.current) edgeFrame.current = requestAnimationFrame(frame);
+      };
+      edgeFrame.current = requestAnimationFrame(frame);
+    }
+    dragOn();
+  };
+
+  const onClickCapture = (event: MouseEvent<HTMLDivElement>) => {
+    // the keyboard's click has no detail, and is never a drag's
+    if (dropped.current && event.detail !== 0) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    dropped.current = false;
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[event.key];
+    const key = (event.target as Element).closest<HTMLElement>('[data-key]')?.dataset.key;
+    if (!step || !key || !event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+    event.preventDefault();
+    const to = tabs.findIndex((tab) => tab.key === key) + step;
+    if (to < 0 || to >= tabs.length) return;
+    refocus.current = key;
+    onMove(key, to);
+  };
+
   return (
     <nav aria-label="sessions" className="flex min-w-0 items-center gap-1 md:bar-side:min-h-0 md:bar-side:flex-col">
       <div
         ref={rowRef}
         data-testid="session-tabs"
         onScroll={measure}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={letGo}
+        onPointerCancel={letGo}
+        onClickCapture={onClickCapture}
+        onKeyDown={onKeyDown}
         style={
           cut.start || cut.end
             ? ({ '--cut-start': cut.start ? FADE : '0px', '--cut-end': cut.end ? FADE : '0px' } as CSSProperties)

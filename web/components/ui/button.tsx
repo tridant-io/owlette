@@ -17,7 +17,7 @@ const buttonVariants = cva(
       // Result: link buttons painted no text at all until hovered.
       variant: {
         // No `hover:bg-*` on a call site (a source guard holds that), and none
-        // here but row's: the .btn-sweep scrim (globals.css) is the hover
+        // here but row's and chip's: the .btn-sweep scrim (globals.css) is the hover
         // feedback, and a hover:bg would cross-fade the base colour underneath
         // it and muddy the sweep. A call site sets only its resting fill and
         // border. A tinted label is a variant, since outline's dark:hover:text
@@ -60,6 +60,11 @@ const buttonVariants = cva(
         // danger-bright, which clears aa over the muted fill and sweep in dark.
         "row-destructive":
           "btn-sweep text-muted-foreground hover:bg-muted hover:text-danger-bright focus-visible:text-danger-bright",
+        // an icon button that sits on a filled surface, a tab's ✕: row's muted fill
+        // comes to 1.07:1 on --accent, so these take a fill of their own, unswept.
+        chip: "text-muted-foreground hover:bg-foreground/25 hover:text-foreground focus-visible:bg-foreground/25 focus-visible:text-foreground",
+        "chip-destructive":
+          "text-muted-foreground hover:bg-danger-solid hover:text-danger-solid-foreground focus-visible:bg-danger-solid focus-visible:text-danger-solid-foreground",
         // link opts out of the button sweep — .hl-link gives it the
         // glyph-accurate text highlight instead.
         link: "hl-link text-primary",

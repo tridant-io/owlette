@@ -37,13 +37,14 @@ const TABS = [
 function renderStrip(front: string | null = 'site-a/TEC-A4D', tabs = TABS) {
   const onSelect = jest.fn();
   const onClose = jest.fn();
+  const onMove = jest.fn();
   const onMenu = jest.fn();
   render(
     <TooltipProvider delayDuration={0}>
-      <SwoopTabStrip tabs={tabs} front={front} onSelect={onSelect} onClose={onClose} onMenu={onMenu} />
+      <SwoopTabStrip tabs={tabs} front={front} onSelect={onSelect} onClose={onClose} onMove={onMove} onMenu={onMenu} />
     </TooltipProvider>,
   );
-  return { onSelect, onClose, onMenu };
+  return { onSelect, onClose, onMove, onMenu };
 }
 
 /** a tab's own button, by the machine it is named after. */
@@ -269,7 +270,7 @@ describe('SwoopTabStrip', () => {
         <TooltipProvider delayDuration={0}>
           {(['first', 'second'] as const).map((bar) => (
             <div key={bar} style={{ visibility: bar === shown ? 'visible' : 'hidden' }}>
-              <SwoopTabStrip tabs={TABS} front={front} onSelect={jest.fn()} onClose={jest.fn()} onMenu={jest.fn()} />
+              <SwoopTabStrip tabs={TABS} front={front} onSelect={jest.fn()} onClose={jest.fn()} onMove={jest.fn()} onMenu={jest.fn()} />
             </div>
           ))}
         </TooltipProvider>
@@ -295,6 +296,123 @@ describe('SwoopTabStrip', () => {
       second.scrollLeft = 0;
       fireEvent.scroll(second);
     });
+  });
+
+  describe('putting the tabs in another order', () => {
+    const capture = jest.fn();
+    beforeAll(() => {
+      Object.defineProperty(HTMLElement.prototype, 'setPointerCapture', { configurable: true, value: capture });
+    });
+    afterAll(() => {
+      delete (HTMLElement.prototype as Partial<HTMLElement>).setPointerCapture;
+    });
+    beforeEach(() => capture.mockClear());
+
+    /** four tabs of 100 px side by side, which jsdom does not lay out itself. */
+    const layOut = () => {
+      const row = screen.getByTestId('session-tabs');
+      Object.defineProperty(row, 'clientWidth', { configurable: true, value: 400 });
+      [...row.children].forEach((child, i) => {
+        Object.defineProperty(child, 'offsetLeft', { configurable: true, value: i * 100 });
+        Object.defineProperty(child, 'offsetWidth', { configurable: true, value: 100 });
+        child.getBoundingClientRect = () => ({ left: i * 100, right: i * 100 + 100, top: 0, bottom: 32, width: 100, height: 32 }) as DOMRect;
+      });
+      return row;
+    };
+    // jsdom has no PointerEvent, and testing-library's stand-in drops the position
+    const pointer = (el: Element, type: string, clientX: number, more: { button?: number; buttons?: number; pointerType?: string } = {}) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, buttons: 1, ...more });
+      Object.defineProperties(event, { pointerId: { value: 7 }, pointerType: { value: more.pointerType ?? 'mouse' } });
+      fireEvent(el, event);
+    };
+
+    it('drags a tab past half of its neighbour, following the pointer, and selects nothing', () => {
+      const { onMove, onSelect } = renderStrip();
+      const row = layOut();
+      pointer(tabButton('TEC-B4A'), 'pointerdown', 150);
+      pointer(row, 'pointermove', 190);
+      expect(onMove).not.toHaveBeenCalled();
+      expect(boxOf('TEC-B4A').style.translate).toBe('40px');
+      expect(capture).toHaveBeenCalledWith(7);
+
+      pointer(row, 'pointermove', 205);
+      expect(onMove).toHaveBeenLastCalledWith('site-a/TEC-B4A', 2);
+      pointer(row, 'pointermove', 95);
+      expect(onMove).toHaveBeenLastCalledWith('site-a/TEC-B4A', 0);
+
+      pointer(row, 'pointerup', 95, { buttons: 0 });
+      expect(boxOf('TEC-B4A').style.translate).toBe('');
+      // the click a browser sends after the drag belongs to the drag
+      fireEvent.click(tabButton('TEC-B4A'), { detail: 1 });
+      expect(onSelect).not.toHaveBeenCalled();
+      // and the next one is the person's
+      fireEvent.click(tabButton('TEC-B4A'), { detail: 1 });
+      expect(onSelect).toHaveBeenCalledWith('site-a/TEC-B4A');
+    });
+
+    it('takes a press that barely moves as a press', () => {
+      const { onMove, onSelect } = renderStrip();
+      const row = layOut();
+      pointer(tabButton('TEC-B4A'), 'pointerdown', 150);
+      pointer(row, 'pointermove', 153);
+      pointer(row, 'pointerup', 153, { buttons: 0 });
+      fireEvent.click(tabButton('TEC-B4A'), { detail: 1 });
+      expect(capture).not.toHaveBeenCalled();
+      expect(onMove).not.toHaveBeenCalled();
+      expect(onSelect).toHaveBeenCalledWith('site-a/TEC-B4A');
+    });
+
+    it('never drags from the ✕, by another button, or by a finger, which scrolls the row', () => {
+      const { onMove } = renderStrip();
+      const row = layOut();
+      const tries: Array<[Element, { button?: number; pointerType?: string }]> = [
+        [screen.getByRole('button', { name: 'end session on TEC-B4A' }), {}],
+        [tabButton('TEC-B4A'), { button: 1 }],
+        [tabButton('TEC-B4A'), { pointerType: 'touch' }],
+      ];
+      for (const [from, more] of tries) {
+        pointer(from, 'pointerdown', 150, more);
+        pointer(row, 'pointermove', 390, more);
+        pointer(row, 'pointerup', 390, { ...more, buttons: 0 });
+      }
+      expect(onMove).not.toHaveBeenCalled();
+      expect(capture).not.toHaveBeenCalled();
+    });
+
+    it('lets go of a tab whose button came up outside the window', () => {
+      const { onMove } = renderStrip();
+      const row = layOut();
+      pointer(tabButton('TEC-B4A'), 'pointerdown', 150);
+      pointer(row, 'pointermove', 390, { buttons: 0 });
+      expect(onMove).not.toHaveBeenCalled();
+    });
+
+    it('moves a focused tab with shift and an arrow, and not past either end', () => {
+      const { onMove, onSelect } = renderStrip();
+      fireEvent.keyDown(tabButton('TEC-B4A'), { key: 'ArrowRight' });
+      expect(onMove).not.toHaveBeenCalled();
+      fireEvent.keyDown(tabButton('TEC-B4A'), { key: 'ArrowRight', shiftKey: true });
+      expect(onMove).toHaveBeenLastCalledWith('site-a/TEC-B4A', 2);
+      // down a side bar
+      fireEvent.keyDown(tabButton('TEC-B4A'), { key: 'ArrowUp', shiftKey: true });
+      expect(onMove).toHaveBeenLastCalledWith('site-a/TEC-B4A', 0);
+      onMove.mockClear();
+      fireEvent.keyDown(tabButton('TEC-A4D'), { key: 'ArrowLeft', shiftKey: true });
+      fireEvent.keyDown(tabButton('KIOSK-2'), { key: 'ArrowRight', shiftKey: true });
+      expect(onMove).not.toHaveBeenCalled();
+      expect(onSelect).not.toHaveBeenCalled();
+      expect(tabButton('TEC-B4A')).toHaveAttribute('aria-keyshortcuts', 'Shift+ArrowLeft Shift+ArrowRight');
+    });
+  });
+
+  it('gives the ✕ a hover fill that shows on a filled tab: red where it ends a session, neutral where it closes a tab', () => {
+    renderStrip();
+    const end = screen.getByRole('button', { name: 'end session on TEC-A4D' });
+    expect(end).toHaveClass('hover:bg-danger-solid', 'hover:text-danger-solid-foreground');
+    const close = screen.getByRole('button', { name: 'close KIOSK-1' });
+    expect(close).toHaveClass('hover:bg-foreground/25', 'hover:text-foreground');
+    // a list row's fill, which a filled tab swallows
+    for (const chip of [end, close]) expect(chip).not.toHaveClass('hover:bg-muted');
   });
 
   it('carries no per-instance hover fill: the sweep is the hover', () => {

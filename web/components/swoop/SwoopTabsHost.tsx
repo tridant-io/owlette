@@ -47,6 +47,7 @@ import { sessionAsk, type FirstDisplay } from '@/lib/swoop/pickerDisplays';
 import type { ViewerAppPlatform } from '@/lib/swoop/viewerApp';
 import {
   closeTab,
+  moveTab,
   openTab,
   readStoredTabs,
   restoreTabs,
@@ -84,6 +85,7 @@ type TabsAction =
   | { type: 'open'; ask: OpenAsk }
   | { type: 'front'; key: string | null }
   | { type: 'close'; key: string }
+  | { type: 'move'; key: string; to: number }
   | { type: 'restore'; stored: readonly SwoopTab[] }
   | { type: 'status'; key: string; status: SwoopTabStatus };
 
@@ -105,6 +107,10 @@ function reduce(state: TabsState, action: TabsAction): TabsState {
     case 'close': {
       const statuses = Object.fromEntries(Object.entries(state.statuses).filter(([key]) => key !== action.key));
       return { ...state, ...closeTab(state.tabs, action.key, state.front), statuses };
+    }
+    case 'move': {
+      const tabs = moveTab(state.tabs, action.key, action.to);
+      return tabs === state.tabs ? state : { ...state, tabs };
     }
     case 'restore':
       return { ...state, tabs: restoreTabs(state.tabs, action.stored), restored: true };
@@ -281,6 +287,7 @@ function TabsHost({ platform, children }: { platform: ViewerAppPlatform; childre
     handles.current.get(key)?.end();
     dispatch({ type: 'close', key });
   }, []);
+  const move = useCallback((key: string, to: number) => dispatch({ type: 'move', key, to }), []);
   const report = useCallback((key: string, status: SwoopTabStatus) => dispatch({ type: 'status', key, status }), []);
   const hold = useCallback((key: string, handle: SwoopSessionViewHandle | null) => {
     if (handle) handles.current.set(key, handle);
@@ -293,9 +300,12 @@ function TabsHost({ platform, children }: { platform: ViewerAppPlatform; childre
     [tabs, statuses],
   );
   const strip = useMemo(
-    () => <SwoopTabStrip tabs={stripTabs} front={front} onSelect={select} onClose={close} onMenu={menu} />,
-    [stripTabs, front, select, close, menu],
+    () => <SwoopTabStrip tabs={stripTabs} front={front} onSelect={select} onClose={close} onMove={move} onMenu={menu} />,
+    [stripTabs, front, select, close, move, menu],
   );
+  // the views never follow the strip's order: react would move their elements, and a video
+  // taken out of the page and put back stops
+  const views = useMemo(() => [...tabs].sort((a, b) => (a.key < b.key ? -1 : 1)), [tabs]);
   const openKeys = useMemo(() => new Set(tabs.map((tab) => tab.key)), [tabs]);
   const position = useSyncExternalStore(subscribeBarPosition, currentBarPosition, barOnTop);
   const { fold, menuInBar } = useSwoopBarFold({ tabs: tabs.length, platform, position });
@@ -379,7 +389,7 @@ function TabsHost({ platform, children }: { platform: ViewerAppPlatform; childre
           {/* over the route's own box and under the dialogs' portal, which comes later in the body */}
           {routed && (
             <div className="fixed inset-0 overflow-hidden bg-background">
-              {tabs.map((tab) => (
+              {views.map((tab) => (
                 <SessionBox
                   key={tab.key}
                   tab={tab}

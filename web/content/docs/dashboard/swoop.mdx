@@ -241,7 +241,8 @@ each session in a window is a tab in the session bar, named after its machine, w
 - **when the tabs need room**, the bar folds: first its controls move into **session controls**, the **…** button, then the people in the session become a count, and then the row of tabs scrolls, with a fade at each end that is cut off. a mouse wheel over the row scrolls it sideways. the bar folds by the window's size and the number of tabs, never by the tab in front, so it holds still as you switch
 - **with the bar down a side**, the tabs run down it. the picker's bar is always along the top
 - **a reload** of the window brings its tabs back, each reconnecting by itself. a tab whose session had ended comes back only if it was in front, and then reconnects too. the tabs last as long as the window: quitting the app forgets them
-- the tabs have no keyboard shortcuts, and cannot be dragged into another order or out into a window of their own
+- **to put the tabs in another order**, drag one along the bar, or press shift with an arrow key on a focused tab. the sessions keep running, and a reload keeps the order. a tab cannot be dragged out into a window of its own
+- there is no keyboard shortcut to switch tabs
 
 closing a window that holds a live session asks first: **leave lobby-01 and close the window?** for one session, **leave 3 sessions and close the window?** for several. **close** takes only you out of each, and **cancel** keeps everything. a window with no live session closes at once, and closing the last window quits the app.
 

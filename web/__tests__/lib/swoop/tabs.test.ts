@@ -1,6 +1,7 @@
 import {
   closeTab,
   leaveCopy,
+  moveTab,
   openTab,
   readStoredTabs,
   restoreTabs,
@@ -71,6 +72,24 @@ describe('closeTab', () => {
 
   it('changes nothing for a key that is not open', () => {
     expect(closeTab(three, 'default_site/zz', tab('a').key)).toEqual({ tabs: three, front: tab('a').key });
+  });
+});
+
+describe('moveTab', () => {
+  const three = [tab('a'), tab('b'), tab('c')];
+  const machines = (tabs: readonly SwoopTab[]) => tabs.map((t) => t.machineId).join('');
+
+  it('puts a tab at the place it was dropped, either way', () => {
+    expect(machines(moveTab(three, tab('a').key, 1))).toBe('bac');
+    expect(machines(moveTab(three, tab('a').key, 2))).toBe('bca');
+    expect(machines(moveTab(three, tab('c').key, 0))).toBe('cab');
+  });
+
+  it('stops at either end, and is the same list when nothing moves', () => {
+    expect(machines(moveTab(three, tab('b').key, 9))).toBe('acb');
+    expect(moveTab(three, tab('a').key, -1)).toBe(three);
+    expect(moveTab(three, tab('b').key, 1)).toBe(three);
+    expect(moveTab(three, 'default_site/zz', 0)).toBe(three);
   });
 });
 
