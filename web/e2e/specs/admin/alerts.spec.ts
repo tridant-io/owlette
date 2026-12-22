@@ -209,7 +209,7 @@ test.describe('the default low disk rule', () => {
     await defaultRow(page).getByRole('button', { name: `delete ${DEFAULT_LOW_DISK_RULE.name}` }).click();
     const confirm = page.getByRole('dialog', { name: /^delete alert rule$/i });
     await confirm.getByRole('button', { name: /^delete$/i }).click();
-    await expect(page.getByText('Rule deleted', { exact: true })).toBeVisible();
+    await expect(page.getByText('rule deleted', { exact: true })).toBeVisible();
 
     // a saved empty list, not a missing one, which would read as the default again
     const stored = await getAdminDb().collection('sites').doc(SITE_ID).collection('settings').doc('alerts').get();
