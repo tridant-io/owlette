@@ -180,7 +180,7 @@ describe('lease.ts — the browser renewer', () => {
     expect(end).not.toHaveBeenCalled();
 
     await advance(LEASE_MS);
-    expect(end).toHaveBeenCalledWith('lease_expired', 'this session lost its lease and ended.');
+    expect(end).toHaveBeenCalledWith('lease_expired', 'the connection was lost.');
   });
 
   it('retries a failure that is not a refusal, then gives up once the host’s grace is gone', async () => {
@@ -198,7 +198,7 @@ describe('lease.ts — the browser renewer', () => {
 
     // past expiry + 30 s the host has already dropped this viewer.
     await advance(LEASE_MS);
-    expect(end).toHaveBeenCalledWith('lease_expired', 'this session lost its lease and ended.');
+    expect(end).toHaveBeenCalledWith('lease_expired', 'the connection was lost.');
     const calls = renewLease.mock.calls.length;
     await advance(LEASE_MS);
     expect(renewLease).toHaveBeenCalledTimes(calls);

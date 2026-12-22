@@ -54,6 +54,15 @@ export function closeTab(
   return { tabs: rest, front: (rest[index] ?? rest[index - 1])?.key ?? null };
 }
 
+/** a tab put at another place in the strip, no further than either end; the same list when nothing moves. */
+export function moveTab(tabs: readonly SwoopTab[], key: string, to: number): readonly SwoopTab[] {
+  const from = tabs.findIndex((tab) => tab.key === key);
+  const place = Math.max(0, Math.min(to, tabs.length - 1));
+  if (from < 0 || from === place) return tabs;
+  const rest = tabs.filter((tab) => tab.key !== key);
+  return [...rest.slice(0, place), tabs[from], ...rest.slice(place)];
+}
+
 /** the note after a tab's name in its tooltip; no status yet reads as connecting. */
 export function tabNote(status: SwoopTabStatus | undefined): string {
   if (status?.phase === 'ended') return ' · session ended';

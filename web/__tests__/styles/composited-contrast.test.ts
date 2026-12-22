@@ -85,6 +85,11 @@ const CASES: Array<[keyof typeof THEMES, string, string[]]> = [
     [theme, 'primary-foreground', ['accent-warm']],
     [theme, 'muted-foreground', ['muted']],
   ]),
+  // the ✕ of a swoop session tab, hovered, on the tab in front
+  ...(['light', 'dark'] as const).flatMap((theme): Array<[keyof typeof THEMES, string, string[]]> => [
+    [theme, 'danger-solid-foreground', ['accent', 'danger-solid']],
+    [theme, 'foreground', ['accent', 'foreground/25']],
+  ]),
   // severity and expiry chips keep their old 20% tints by night
   ['dark', 'danger', ['card', 'danger-solid/20']],
   ['dark', 'warning', ['card', 'warning-solid/20']],
@@ -95,6 +100,14 @@ const CASES: Array<[keyof typeof THEMES, string, string[]]> = [
   ['dark', 'accent-foreground', ['popover', 'accent/50', 'accent-cyan/25']],
   ['light', 'foreground', ['popover', 'accent/50', 'accent-cyan/25']],
 ];
+
+// a hover fill has to be seen against the tab it sits on: the row variants' muted fill came to 1.07:1
+describe("a session tab's ✕, hovered", () => {
+  it.each(['light', 'dark'] as const)('%s: its fill stands out from the tab in front', (theme) => {
+    expect(contrast(theme, 'danger-solid', ['accent'])).toBeGreaterThanOrEqual(2);
+    expect(contrast(theme, 'foreground/25', ['accent'])).toBeGreaterThanOrEqual(1.5);
+  });
+});
 
 describe('composited text contrast', () => {
   it.each(CASES)('%s: --%s on %j clears 4.5:1', (theme, text, layers) => {
