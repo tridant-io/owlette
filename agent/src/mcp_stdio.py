@@ -217,7 +217,7 @@ class Connection:
             self.initialized = True
             return {
                 'protocolVersion': requested if requested in HANDSHAKE_VERSIONS else HANDSHAKE_VERSIONS[-1],
-                'capabilities': {'experimental': {}, **CAPABILITIES},
+                'capabilities': CAPABILITIES,
                 'serverInfo': self.server.info,
                 'instructions': self.server.instructions,
             }

@@ -1,5 +1,5 @@
 # Screenshots on submitted issues — Plan
-**Created**: 2026-10-14 | **Branch**: `feat/issue-screenshots` (worktree `../Owlette-4114-wt`, from origin/dev 5cf47595)
+**Created**: 2026-10-14 | **Status**: Shipped in 4.1.16 (2026-10-15) | **Branch**: `feat/issue-screenshots` (worktree `../Owlette-4114-wt`, from origin/dev 5cf47595)
 
 The owner asked that a user can add screenshots to an issue from the desktop app, up to a reasonable limit, and that they ride in the zip support downloads.
 

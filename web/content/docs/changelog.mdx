@@ -8,31 +8,27 @@ tocDepth: 2
 
 ## [Unreleased]
 
+## [4.2.17] - 2026-12-21
+
 ### added
 
-- swoop's machine picker shows each machine's system and displays.
-- a menu on each machine's card in the picker, on its **…** or a right-click: control, view only, or open on one of its displays.
-- owlette swoop holds several sessions in one window as tabs that stay connected; **+** opens the machine picker. [more](https://owlette.app/docs/dashboard/swoop#session-tabs)
+- owlette swoop holds several sessions in one window as tabs that stay connected. [more](https://owlette.app/docs/dashboard/swoop#session-tabs)
+- swoop's machine picker shows each machine's system and displays, and a menu on each card.
+- the dashboard shows each machine's hardware details and remembers its GPU and disk choices.
+- every site has a **Low Disk** alert until it saves its own rules, and rules from the old preset are repaired. [more](https://owlette.app/docs/dashboard/admin/email-alerts#the-default-low-disk-rule)
+- self-hosting: run `scripts/migrations/seed-default-low-disk-rule.mjs` once, dry run first, before you deploy.
 
 ### changed
 
-- swoop's machine picker has the site in the middle of its top bar and same-size cards grouped in the middle of the window.
-- the machine picker tells an asleep machine from an offline one.
-- site lists show their filter past five sites, down from ten.
+- swoop's machine picker tells an asleep machine from an offline one.
 - closing an owlette swoop window with a live session asks first on a Mac too.
 
 ### fixed
 
-- swoop opens sooner on a click that used to wait on a slow plan lookup.
-- plan locks stay on the dashboard after you add a passkey or authenticator.
-- alt-tab and other keys reach the machine again in swoop once the mouse is back over the picture, after a click on the session bar.
-- tab from swoop's session bar no longer opens the phone keyboard's key row on a desktop.
-- swoop's pointer stays under the mouse after the phone keyboard's key row opens or closes.
-- swoop sessions no longer end on a connection that loses packets.
-- owlette swoop stays on a session that drops and reconnects to it, instead of going back to the machine picker.
-- swoop no longer ends a session because the page itself was held up, as if the machine had gone silent.
-- swoop no longer asks the machine for a full new picture each time one frame's timing record is lost.
-- swoop no longer counts a spell without frame timing records as dropped frames.
+- swoop sessions survive a connection that loses packets, and owlette swoop reconnects a dropped one.
+- alt-tab and other keys reach the machine again once the mouse is back over the picture.
+- swoop's pointer stays under the mouse after the key row opens or closes.
+- and 11 smaller fixes.
 
 ## [4.2.16] - 2026-12-08
 

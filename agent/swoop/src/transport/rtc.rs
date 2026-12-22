@@ -90,10 +90,10 @@
 //! Answers one offer captured from a browser, writes the SDP back out for the
 //! same browser to apply, and then runs ICE, DTLS and SCTP against it until the
 //! five channels of §3 are open. It is the only check that puts our answer in
-//! front of a real SDP parser, and it is what [`restore_rejected_formats`] was
-//! written against: str0m's own parser accepts an m-line Chrome throws the
-//! whole description away for. Vanilla ICE, so the offer has to carry its
-//! candidates inline and Chrome's mDNS obfuscation has to be off
+//! front of a real SDP parser, and str0m's own is not one: str0m 0.23.1 wrote a
+//! rejected m-line with no format, read it back without complaint, and Chrome
+//! threw the whole description away for it. Vanilla ICE, so the offer has to
+//! carry its candidates inline and Chrome's mDNS obfuscation has to be off
 //! (`--disable-features=WebRtcHideLocalIpsWithMdns`).
 
 use std::collections::VecDeque;
@@ -137,11 +137,12 @@ const EXT_ID_TWCC: u8 = 3;
 const OPUS_PT: u8 = 111;
 
 /// str0m caps SCTP buffering at 128 KiB across *every* channel on the
-/// association (`sctp/mod.rs:30`), and spike 0.2 §13.4 measured that cap doing
-/// useful work as an accidental latency bound — raising it to 2 MB dropped
-/// carried throughput to 42.3 Mbps. Our queue sits in front of it and gets
-/// half: enough to ride out a refusal, small enough that it cannot become the
-/// standing queue the pacer exists to prevent.
+/// association (`DEFAULT_MAX_BUFFERED_AMOUNT`, `sctp/mod.rs`; settable since
+/// 0.24.1 and left at that default here), and spike 0.2 §13.4 measured that
+/// cap doing useful work as an accidental latency bound — raising it to 2 MB
+/// dropped carried throughput to 42.3 Mbps. Our queue sits in front of it and
+/// gets half: enough to ride out a refusal, small enough that it cannot become
+/// the standing queue the pacer exists to prevent.
 const OUT_QUEUE_HIGH_WATERMARK: usize = 64 * 1024;
 
 /// How much of that queue feature records (clipboard chunks, cursor shapes)
@@ -755,7 +756,9 @@ impl RtcPeer {
         }
         let mut rtc = builder.build(Instant::now());
         if cfg.enable_bwe {
-            rtc.bwe().set_desired_bitrate(desired);
+            // zero is the minimum 0.23's `set_desired_bitrate` implied: str0m
+            // pads at its own 50 kbps target, never at a rate of ours.
+            rtc.bwe().set_bitrate(str0m::bwe::Bitrate::ZERO, desired);
         }
 
         // started at bind and not on the first offer: the mapping has to be
@@ -926,7 +929,7 @@ impl RtcPeer {
             .map_err(|e| anyhow!("accept_offer: {e}"))?
             .to_sdp_string();
         self.stats.negotiations += 1;
-        Ok(restore_rejected_formats(&answer, offer))
+        Ok(answer)
     }
 
     /// Add one local candidate and queue it for trickling. The host candidate
@@ -997,10 +1000,11 @@ impl RtcPeer {
 
     /// Is the pair ICE is on a relayed one?
     ///
-    /// str0m 0.23 reports no selected pair, so this is what can be known for
-    /// certain instead: every packet it asks to be sent once the peer is up
-    /// goes to the nominated remote candidate from the nominated local one, so
-    /// the destination *is* the viewer's candidate and the source is ours. A
+    /// str0m names the selected pair only by its two addresses, never by
+    /// candidate type, so this is what can be known for certain instead:
+    /// every packet it asks to be sent once the peer is up goes to the
+    /// nominated remote candidate from the nominated local one, so the
+    /// destination *is* the viewer's candidate and the source is ours. A
     /// destination that is none of the viewer's relay candidates, from a
     /// source that is not our relayed address, is a direct pair — including a
     /// peer-reflexive address str0m learned and we were never told about,
@@ -1106,14 +1110,14 @@ impl RtcPeer {
         // str0m does not packetise on `write`: a write is queued per media
         // and ONE queued write per media is packetised by each
         // `handle_input(Timeout)`, never by `poll_output`. A queue past 100
-        // is refused as "Consecutive calls to write() without poll_output()
-        // in between" — the wording is about polling, the rule is about
-        // timeouts. Audio arrives at 100 frames a second and this poll ran
-        // one timeout per call, so the audio queue grew until every write
-        // was refused (B4A, 2026-09-24). So each round here is: a timeout at
-        // `now` to packetise what is queued — the session's video frame and
-        // the last audio frame — then the outputs, then the next audio
-        // frame, until the audio queue is empty.
+        // (512 since str0m 0.25) is refused as "Consecutive calls to write()
+        // without poll_output() in between" — the wording is about polling,
+        // the rule is about timeouts. Audio arrives at 100 frames a second
+        // and this poll ran one timeout per call, so the audio queue grew
+        // until every write was refused (B4A, 2026-09-24). So each round here
+        // is: a timeout at `now` to packetise what is queued — the session's
+        // video frame and the last audio frame — then the outputs, then the
+        // next audio frame, until the audio queue is empty.
         let deadline = loop {
             self.rtc
                 .handle_input(Input::Timeout(now))
@@ -1207,7 +1211,7 @@ impl RtcPeer {
         Ok(())
     }
 
-    /// Mark the peer closed. str0m 0.23.1's `disconnect` only sets its state:
+    /// Mark the peer closed. str0m 0.26.0's `disconnect` only sets its state:
     /// no DTLS close and no RTCP BYE go out, and the session drops the peer
     /// straight after.
     pub fn disconnect(&mut self) {
@@ -1625,8 +1629,8 @@ impl RtcPeer {
             }
             Event::EgressBitrateEstimate(kind) => {
                 let bitrate = match kind {
-                    str0m::bwe::BweKind::Twcc(b) => b,
-                    str0m::bwe::BweKind::Remb(_, b) => b,
+                    str0m::bwe::BweKind::Twcc { estimate, .. } => estimate,
+                    str0m::bwe::BweKind::Remb { estimate, .. } => estimate,
                     // BweKind is #[non_exhaustive].
                     _ => return,
                 };
@@ -1794,72 +1798,6 @@ impl VideoSink for RtcPeer {
     fn wants_irap(&self) -> bool {
         self.gate.wants_irap()
     }
-}
-
-/// What a rejected m-line carries when the offer itself named no format —
-/// itself invalid SDP, so this only keeps the answer parseable rather than
-/// passing the offerer's mistake back to it. Payload type 0 is static and
-/// always defined.
-const REJECTED_FORMAT_FALLBACK: &str = "0";
-
-/// The format list of one `m=` line: everything after
-/// `m=<media> <port> <proto>`.
-fn media_formats(m_line: &str) -> &str {
-    m_line.splitn(4, ' ').nth(3).unwrap_or("").trim()
-}
-
-/// Put the offer's format list back on any answer m-line that has none.
-///
-/// **This is a workaround for str0m 0.23.1, not a decision of ours.** RFC 4566's
-/// `media-field` is `m=<media> <port> <proto> 1*(SP fmt)` — at least one format,
-/// on a rejected `port 0` m-line exactly as on a live one. str0m's writer
-/// (`impl fmt::Display for MediaLine`, `src/sdp/data.rs`) writes
-/// `m=<typ> <port> <proto> ` and then one token per payload type that survived
-/// negotiation; those come from
-/// `Media::as_media_line` (`src/change/sdp.rs`), which intersects the local
-/// codec config with the offer's payload types. When the intersection is empty
-/// the loop writes nothing and the line ends at that trailing space. str0m
-/// knows the rule — the `stopped` field on `Media` carries the comment "the SDP
-/// grammar requires at least one fmt on a port=0 m-line" — but only honours it
-/// for an explicitly stopped m-line, not for the "no codecs matched" one.
-///
-/// A default-feature build has no Opus, the browser offers `audio` recvonly
-/// unconditionally, so **every** default build emitted
-/// `m=audio 0 UDP/TLS/RTP/SAVPF ` and Chrome discarded the whole answer with
-/// "Failed to parse SessionDescription … Invalid value: .".
-///
-/// RFC 3264 §6 makes the repair free: a rejected m-line's formats are ignored,
-/// and the answer has the same m-lines in the same order as the offer, so the
-/// offer's own list goes straight back on.
-fn restore_rejected_formats(answer: &str, offer: &str) -> String {
-    let mut offered = offer
-        .lines()
-        .filter(|l| l.starts_with("m="))
-        .map(media_formats);
-    let mut out = String::with_capacity(answer.len());
-    for line in answer.split_inclusive('\n') {
-        let body = line.trim_end_matches(['\r', '\n']);
-        if !body.starts_with("m=") {
-            out.push_str(line);
-            continue;
-        }
-        // Advanced for every m-line and not only the broken ones: it is the
-        // offer's line at the same index that this one answers.
-        let formats = offered.next().unwrap_or("");
-        if !media_formats(body).is_empty() {
-            out.push_str(line);
-            continue;
-        }
-        out.push_str(body.trim_end());
-        out.push(' ');
-        out.push_str(if formats.is_empty() {
-            REJECTED_FORMAT_FALLBACK
-        } else {
-            formats
-        });
-        out.push_str(&line[body.len()..]);
-    }
-    out
 }
 
 /// The five labels of PROTOCOL §3. Spelled here rather than derived from
@@ -2891,7 +2829,9 @@ mod tests {
 
     /// The regression that cost a live session: a default build answered the
     /// browser's `audio` m-line with `m=audio 0 UDP/TLS/RTP/SAVPF ` and nothing
-    /// after it, and Chrome threw the whole answer away.
+    /// after it, and Chrome threw the whole answer away. str0m 0.23.1 wrote
+    /// that line and the host put the offer's formats back on it; str0m writes
+    /// `0` there since 0.25 (#1101), and this holds a later pin to it.
     ///
     /// The offer is built with str0m rather than pasted from a browser because
     /// what makes the m-line rejectable is the *host* having no Opus, not
@@ -2918,7 +2858,7 @@ mod tests {
         let mut viewer = RtcConfig::new()
             .clear_codecs()
             .enable_h264(true)
-            .enable_opus(true)
+            .enable_opus(true, false)
             .build(Instant::now());
         let mut api = viewer.sdp_api();
         api.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
@@ -2931,7 +2871,7 @@ mod tests {
 
         for line in answer.lines().filter(|l| l.starts_with("m=")) {
             assert!(
-                !media_formats(line).is_empty(),
+                line.split_whitespace().count() > 3,
                 "rfc 4566 media-field is 1*(SP fmt), rejected or not: {line:?}"
             );
         }
@@ -2941,65 +2881,14 @@ mod tests {
             .find(|l| l.starts_with("m=audio"))
             .expect("the answer mirrors the offer's m-lines");
         #[cfg(not(feature = "audio-opus"))]
-        {
-            let offered = offer
-                .lines()
-                .find(|l| l.starts_with("m=audio"))
-                .map(media_formats)
-                .expect("the offer has an audio m-line");
-            assert!(
-                audio.starts_with("m=audio 0 "),
-                "no opus to answer with, so the m-line is rejected: {audio:?}"
-            );
-            assert_eq!(
-                media_formats(audio),
-                offered,
-                "rfc 3264: the offer's format list comes back on the rejected line"
-            );
-        }
+        assert!(
+            audio.starts_with("m=audio 0 "),
+            "no opus to answer with, so the m-line is rejected: {audio:?}"
+        );
         #[cfg(feature = "audio-opus")]
         assert!(
             audio.starts_with("m=audio 9 "),
             "with opus the m-line is live and untouched: {audio:?}"
-        );
-    }
-
-    #[test]
-    fn only_a_formatless_m_line_is_repaired_and_the_lines_stay_in_step() {
-        // The first line is the literal str0m 0.23.1 writes — trailing space,
-        // no payload type. When an upgrade stops writing it this repair goes
-        // quiet on its own; it never starts rewriting a well-formed line.
-        let offer = "v=0\r\n\
-                     m=video 9 UDP/TLS/RTP/SAVPF 96 97\r\n\
-                     a=mid:0\r\n\
-                     m=audio 9 UDP/TLS/RTP/SAVPF 111 63\r\n\
-                     m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n";
-        let answer = "v=0\r\n\
-                      m=video 9 UDP/TLS/RTP/SAVPF 96\r\n\
-                      a=mid:0\r\n\
-                      m=audio 0 UDP/TLS/RTP/SAVPF \r\n\
-                      m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n";
-        assert_eq!(
-            restore_rejected_formats(answer, offer),
-            "v=0\r\n\
-             m=video 9 UDP/TLS/RTP/SAVPF 96\r\n\
-             a=mid:0\r\n\
-             m=audio 0 UDP/TLS/RTP/SAVPF 111 63\r\n\
-             m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n"
-        );
-
-        // Nothing to repair is the same bytes back, crlf and all.
-        let good = "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n";
-        assert_eq!(restore_rejected_formats(good, offer), good);
-
-        // An offer that named no format either is itself invalid sdp; the
-        // answer still leaves here parseable.
-        assert_eq!(
-            restore_rejected_formats(
-                "m=audio 0 UDP/TLS/RTP/SAVPF \r\n",
-                "m=audio 9 UDP/TLS/RTP/SAVPF \r\n"
-            ),
-            format!("m=audio 0 UDP/TLS/RTP/SAVPF {REJECTED_FORMAT_FALLBACK}\r\n")
         );
     }
 
@@ -3575,8 +3464,9 @@ mod tests {
     /// Audio arrives faster than the session polls: five 10 ms frames per
     /// poll here, a ratio the product sees whenever a poll waits on the
     /// socket. str0m packetises one queued write per media per timeout and
-    /// refuses a queue past 100, so a poll that runs one timeout loses every
-    /// audio frame after the first second (B4A, 2026-09-24). Loopback.
+    /// refused a queue past 100 (512 since 0.25), so a poll that ran one
+    /// timeout lost every audio frame after the first second (B4A,
+    /// 2026-09-24). Loopback.
     #[cfg(feature = "audio-opus")]
     #[test]
     fn audio_queued_faster_than_the_poll_rate_is_all_written() {
@@ -3609,7 +3499,7 @@ mod tests {
         let mut viewer = RtcConfig::new()
             .clear_codecs()
             .enable_h264(true)
-            .enable_opus(true)
+            .enable_opus(true, false)
             .set_extension_map(exts)
             .build(Instant::now());
         viewer.add_local_candidate(

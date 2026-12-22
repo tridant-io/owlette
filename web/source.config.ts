@@ -25,6 +25,13 @@ export default defineConfig({
     // Rewrites ```mermaid fences into <Mermaid chart="..." /> (registered in
     // mdx-components.tsx) so they render as real diagrams instead of raw text.
     remarkPlugins: [remarkMdxMermaid],
+    // one search record per table cell, fumadocs' default until 16.20, which went to
+    // one per row with the header repeated. the search ranking (keywords,
+    // lib/docsSearchRank.ts) was measured on cells; rows push the swoop page out of
+    // "remote control" (e2e/specs/public/static.spec.ts).
+    remarkStructureOptions: {
+      types: ["heading", "paragraph", "blockquote", "tableCell", "mdxJsxFlowElement"],
+    },
     // fumadocs' default themes miss AA on our code blocks: github-light's keywords
     // and github-dark's comments sit under 4.5:1. github-light-high-contrast and
     // github-dark-default clear it for every token. passing `themes` drops

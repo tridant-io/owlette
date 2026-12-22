@@ -177,15 +177,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use moq_nvenc::safe::ENCODE_API;
 use moq_nvenc::sys::nvEncodeAPI::{
     GUID, NVENCAPI_MAJOR_VERSION, NVENCAPI_MINOR_VERSION, NVENCAPI_VERSION, NVENCSTATUS, NVENC_INFINITE_GOPLENGTH, NV_ENC_BUFFER_FORMAT,
+    NV_ENCODE_API_FUNCTION_LIST, NV_ENCODE_API_FUNCTION_LIST_VER,
     NV_ENC_BUFFER_USAGE, NV_ENC_CAPS, NV_ENC_CAPS_PARAM, NV_ENC_CAPS_PARAM_VER,
     NV_ENC_CODEC_CONFIG, NV_ENC_CODEC_H264_GUID, NV_ENC_CODEC_HEVC_GUID, NV_ENC_CONFIG,
     NV_ENC_CONFIG_VER, NV_ENC_CREATE_BITSTREAM_BUFFER, NV_ENC_CREATE_BITSTREAM_BUFFER_VER,
     NV_ENC_DEVICE_TYPE, NV_ENC_EVENT_PARAMS, NV_ENC_EVENT_PARAMS_VER,
     NV_ENC_H264_ENTROPY_CODING_MODE, NV_ENC_H264_PROFILE_HIGH_GUID, NV_ENC_HEVC_PROFILE_MAIN_GUID,
-    NV_ENC_INITIALIZE_PARAMS, NV_ENC_INITIALIZE_PARAMS_VER, NV_ENC_INPUT_RESOURCE_TYPE,
+    NV_ENC_INITIALIZE_PARAMS, NV_ENC_INITIALIZE_PARAMS_VER, NV_ENC_INPUT_PTR, NV_ENC_INPUT_RESOURCE_TYPE,
     NV_ENC_LOCK_BITSTREAM, NV_ENC_LOCK_BITSTREAM_VER, NV_ENC_MAP_INPUT_RESOURCE,
     NV_ENC_MAP_INPUT_RESOURCE_VER, NV_ENC_MULTI_PASS, NV_ENC_NUM_REF_FRAMES,
     NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS, NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_VER,
@@ -317,14 +317,14 @@ fn from_hresult(e: &windows::core::Error) -> NvencError {
     }
 }
 
-/// Load nvEncodeAPI64.dll from System32 by absolute path, once.
+/// Load nvEncodeAPI64.dll from System32 by absolute path, once, and the
+/// function table it hands out.
 ///
-/// `moq-nvenc`'s `ENCODE_API` is a lazy static that **panics** when the library
-/// is missing, so nothing may touch it before this has succeeded. Loading it
-/// here also means the name the lazy static asks for later resolves to a module
-/// that is already in the process, rather than to the DLL search path.
-fn ensure_driver() -> Result<(), NvencError> {
+/// The version is checked before the table is asked for, so an older driver is
+/// reported as too old rather than as refusing the bindings' api version.
+fn ensure_driver() -> Result<&'static EncodeApi, NvencError> {
     static LIBRARY: OnceLock<Result<(libloading::Library, u32), String>> = OnceLock::new();
+    static API: OnceLock<Result<EncodeApi, String>> = OnceLock::new();
     let path = crate::platform::process::system32("nvEncodeAPI64.dll");
     // SAFETY: loading the nvidia driver library runs its initialisers, which is
     // what every nvenc client does. The handle is kept for the process lifetime.
@@ -333,9 +333,102 @@ fn ensure_driver() -> Result<(), NvencError> {
         let version = max_supported_version(&library)?;
         Ok((library, version))
     });
-    match loaded {
-        Ok((_, version)) => driver_api(*version),
-        Err(e) => Err(NvencError::DriverMissing(e.clone())),
+    let library = match loaded {
+        Ok((library, version)) => {
+            driver_api(*version)?;
+            library
+        }
+        Err(e) => return Err(NvencError::DriverMissing(e.clone())),
+    };
+    // SAFETY: the nvidia encode library at the bindings' api or newer, loaded
+    // for the process lifetime, so the table's pointers stay valid.
+    API.get_or_init(|| unsafe { EncodeApi::load(library) })
+        .as_ref()
+        .map_err(|e| NvencError::DriverMissing(e.clone()))
+}
+
+/// The driver entry points this backend calls. moq-nvenc has kept its own
+/// table private since 0.0.6, and its safe API opens CUDA sessions only, never
+/// the D3D11 one this backend needs.
+struct EncodeApi {
+    open_encode_session_ex: unsafe extern "C" fn(
+        *mut NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS,
+        *mut *mut c_void,
+    ) -> NVENCSTATUS,
+    destroy_encoder: unsafe extern "C" fn(*mut c_void) -> NVENCSTATUS,
+    get_encode_caps:
+        unsafe extern "C" fn(*mut c_void, GUID, *mut NV_ENC_CAPS_PARAM, *mut i32) -> NVENCSTATUS,
+    get_encode_preset_config_ex: unsafe extern "C" fn(
+        *mut c_void,
+        GUID,
+        GUID,
+        NV_ENC_TUNING_INFO,
+        *mut NV_ENC_PRESET_CONFIG,
+    ) -> NVENCSTATUS,
+    initialize_encoder: unsafe extern "C" fn(*mut c_void, *mut NV_ENC_INITIALIZE_PARAMS) -> NVENCSTATUS,
+    reconfigure_encoder:
+        unsafe extern "C" fn(*mut c_void, *mut NV_ENC_RECONFIGURE_PARAMS) -> NVENCSTATUS,
+    register_async_event: unsafe extern "C" fn(*mut c_void, *mut NV_ENC_EVENT_PARAMS) -> NVENCSTATUS,
+    unregister_async_event:
+        unsafe extern "C" fn(*mut c_void, *mut NV_ENC_EVENT_PARAMS) -> NVENCSTATUS,
+    create_bitstream_buffer:
+        unsafe extern "C" fn(*mut c_void, *mut NV_ENC_CREATE_BITSTREAM_BUFFER) -> NVENCSTATUS,
+    destroy_bitstream_buffer: unsafe extern "C" fn(*mut c_void, NV_ENC_OUTPUT_PTR) -> NVENCSTATUS,
+    register_resource: unsafe extern "C" fn(*mut c_void, *mut NV_ENC_REGISTER_RESOURCE) -> NVENCSTATUS,
+    unregister_resource: unsafe extern "C" fn(*mut c_void, NV_ENC_REGISTERED_PTR) -> NVENCSTATUS,
+    map_input_resource:
+        unsafe extern "C" fn(*mut c_void, *mut NV_ENC_MAP_INPUT_RESOURCE) -> NVENCSTATUS,
+    unmap_input_resource: unsafe extern "C" fn(*mut c_void, NV_ENC_INPUT_PTR) -> NVENCSTATUS,
+    encode_picture: unsafe extern "C" fn(*mut c_void, *mut NV_ENC_PIC_PARAMS) -> NVENCSTATUS,
+    lock_bitstream: unsafe extern "C" fn(*mut c_void, *mut NV_ENC_LOCK_BITSTREAM) -> NVENCSTATUS,
+    unlock_bitstream: unsafe extern "C" fn(*mut c_void, NV_ENC_OUTPUT_PTR) -> NVENCSTATUS,
+}
+
+impl EncodeApi {
+    /// `NvEncodeAPICreateInstance`'s table, with every entry this backend calls.
+    ///
+    /// # Safety
+    /// `library` is the nvidia encode library at [`NEEDS_API`] or newer, and
+    /// stays loaded while the table is used.
+    unsafe fn load(library: &libloading::Library) -> Result<Self, String> {
+        type CreateInstance = unsafe extern "C" fn(*mut NV_ENCODE_API_FUNCTION_LIST) -> NVENCSTATUS;
+        let create: libloading::Symbol<CreateInstance> =
+            unsafe { library.get(b"NvEncodeAPICreateInstance\0") }
+                .map_err(|e| format!("NvEncodeAPICreateInstance: {e}"))?;
+        let mut list = NV_ENCODE_API_FUNCTION_LIST {
+            version: NV_ENCODE_API_FUNCTION_LIST_VER,
+            ..Default::default()
+        };
+        // SAFETY: fills one owned struct of the version it names.
+        match unsafe { create(&mut list) } {
+            NVENCSTATUS::NV_ENC_SUCCESS => {}
+            status => return Err(format!("NvEncodeAPICreateInstance: {status:?}")),
+        }
+        macro_rules! entry {
+            ($field:ident) => {
+                list.$field
+                    .ok_or(concat!("the driver's table has no ", stringify!($field)))?
+            };
+        }
+        Ok(Self {
+            open_encode_session_ex: entry!(nvEncOpenEncodeSessionEx),
+            destroy_encoder: entry!(nvEncDestroyEncoder),
+            get_encode_caps: entry!(nvEncGetEncodeCaps),
+            get_encode_preset_config_ex: entry!(nvEncGetEncodePresetConfigEx),
+            initialize_encoder: entry!(nvEncInitializeEncoder),
+            reconfigure_encoder: entry!(nvEncReconfigureEncoder),
+            register_async_event: entry!(nvEncRegisterAsyncEvent),
+            unregister_async_event: entry!(nvEncUnregisterAsyncEvent),
+            create_bitstream_buffer: entry!(nvEncCreateBitstreamBuffer),
+            destroy_bitstream_buffer: entry!(nvEncDestroyBitstreamBuffer),
+            register_resource: entry!(nvEncRegisterResource),
+            unregister_resource: entry!(nvEncUnregisterResource),
+            map_input_resource: entry!(nvEncMapInputResource),
+            unmap_input_resource: entry!(nvEncUnmapInputResource),
+            encode_picture: entry!(nvEncEncodePicture),
+            lock_bitstream: entry!(nvEncLockBitstream),
+            unlock_bitstream: entry!(nvEncUnlockBitstream),
+        })
     }
 }
 
@@ -356,9 +449,9 @@ unsafe fn max_supported_version(library: &libloading::Library) -> Result<u32, St
     }
 }
 
-/// The api version these bindings were generated against. moq-nvenc's lazy
-/// init asserts the driver supports it and **panics** when it does not, so a
-/// driver older than this is refused here, before anything touches `ENCODE_API`.
+/// The api version these bindings were generated against, and so the version
+/// of the function table asked of the driver: an older driver is refused
+/// before it is asked.
 const NEEDS_API: (u32, u32) = (NVENCAPI_MAJOR_VERSION, NVENCAPI_MINOR_VERSION);
 
 /// The oldest Windows driver Video Codec SDK 12.1 runs on, from its release notes.
@@ -501,7 +594,7 @@ fn probe_device() -> Option<ID3D11Device> {
 
 /// [`probe_device`], with the reason the last adapter gave when none opens.
 fn find_device() -> Result<ID3D11Device, NvencError> {
-    ensure_driver()?;
+    let api = ensure_driver()?;
     // SAFETY: the factory is a plain COM object; every call below writes only
     // into locals.
     let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.map_err(|e| from_hresult(&e))?;
@@ -526,9 +619,9 @@ fn find_device() -> Result<ID3D11Device, NvencError> {
                 continue;
             }
         };
-        match open_session(&device) {
+        match open_session(api, &device) {
             Ok(session) => {
-                destroy_session(session);
+                destroy_session(api, session);
                 return Ok(device);
             }
             Err(e) => last = e,
@@ -539,7 +632,7 @@ fn find_device() -> Result<ID3D11Device, NvencError> {
 
 /// Open a bare encode session. Capabilities can be queried on one before
 /// `nvEncInitializeEncoder`, which is why `probe` never initialises one.
-fn open_session(device: &ID3D11Device) -> Result<*mut c_void, NvencError> {
+fn open_session(api: &EncodeApi, device: &ID3D11Device) -> Result<*mut c_void, NvencError> {
     let mut encoder: *mut c_void = ptr::null_mut();
     let mut open = NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS {
         version: NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_VER,
@@ -550,18 +643,18 @@ fn open_session(device: &ID3D11Device) -> Result<*mut c_void, NvencError> {
     };
     // SAFETY: both arguments are owned locals and the device outlives the call.
     check(
-        unsafe { (ENCODE_API.open_encode_session_ex)(&mut open, &mut encoder) },
+        unsafe { (api.open_encode_session_ex)(&mut open, &mut encoder) },
         "nvEncOpenEncodeSessionEx",
     )?;
     Ok(encoder)
 }
 
-fn destroy_session(encoder: *mut c_void) {
+fn destroy_session(api: &EncodeApi, encoder: *mut c_void) {
     // SAFETY: `encoder` came from nvEncOpenEncodeSessionEx and is destroyed once.
-    let _ = unsafe { (ENCODE_API.destroy_encoder)(encoder) };
+    let _ = unsafe { (api.destroy_encoder)(encoder) };
 }
 
-fn query_cap(encoder: *mut c_void, guid: GUID, cap: NV_ENC_CAPS) -> Option<i32> {
+fn query_cap(api: &EncodeApi, encoder: *mut c_void, guid: GUID, cap: NV_ENC_CAPS) -> Option<i32> {
     let mut param = NV_ENC_CAPS_PARAM {
         version: NV_ENC_CAPS_PARAM_VER,
         capsToQuery: cap,
@@ -570,7 +663,7 @@ fn query_cap(encoder: *mut c_void, guid: GUID, cap: NV_ENC_CAPS) -> Option<i32> 
     let mut value = 0i32;
     // SAFETY: owned locals; the session outlives the call.
     let status =
-        unsafe { (ENCODE_API.get_encode_caps)(encoder, guid, &mut param, &mut value) };
+        unsafe { (api.get_encode_caps)(encoder, guid, &mut param, &mut value) };
     (status == NVENCSTATUS::NV_ENC_SUCCESS).then_some(value)
 }
 
@@ -589,24 +682,24 @@ pub fn probe() -> BackendCaps {
         max_fps: 0,
         concurrent_sessions: 0,
     };
-    let Some(device) = probe_device() else {
+    let (Some(device), Ok(api)) = (probe_device(), ensure_driver()) else {
         return caps;
     };
 
     for codec in [Codec::H265, Codec::H264] {
-        let Ok(session) = open_session(&device) else {
+        let Ok(session) = open_session(api, &device) else {
             continue;
         };
         let guid = codec_guid(codec);
-        let width = query_cap(session, guid, NV_ENC_CAPS::NV_ENC_CAPS_WIDTH_MAX);
-        let height = query_cap(session, guid, NV_ENC_CAPS::NV_ENC_CAPS_HEIGHT_MAX);
+        let width = query_cap(api, session, guid, NV_ENC_CAPS::NV_ENC_CAPS_WIDTH_MAX);
+        let height = query_cap(api, session, guid, NV_ENC_CAPS::NV_ENC_CAPS_HEIGHT_MAX);
         // Frames per second at the largest size this codec supports, from the
         // driver's own throughput figure for this part. It is not a wall-clock
         // benchmark on purpose: probe can run while a session is streaming, and
         // a benchmark would take an encoder away from it.
-        let mbs_per_frame = query_cap(session, guid, NV_ENC_CAPS::NV_ENC_CAPS_MB_NUM_MAX);
-        let mbs_per_sec = query_cap(session, guid, NV_ENC_CAPS::NV_ENC_CAPS_MB_PER_SEC_MAX);
-        destroy_session(session);
+        let mbs_per_frame = query_cap(api, session, guid, NV_ENC_CAPS::NV_ENC_CAPS_MB_NUM_MAX);
+        let mbs_per_sec = query_cap(api, session, guid, NV_ENC_CAPS::NV_ENC_CAPS_MB_PER_SEC_MAX);
+        destroy_session(api, session);
 
         let (Some(max_width), Some(max_height)) = (width, height) else {
             continue;
@@ -627,24 +720,24 @@ pub fn probe() -> BackendCaps {
     }
 
     if !caps.codecs.is_empty() {
-        caps.concurrent_sessions = count_sessions(&device);
+        caps.concurrent_sessions = count_sessions(api, &device);
     }
     caps
 }
 
 /// How many sessions the driver hands out, by asking for them. There is no
 /// capability that reports the consumer cap.
-fn count_sessions(device: &ID3D11Device) -> u32 {
+fn count_sessions(api: &EncodeApi, device: &ID3D11Device) -> u32 {
     let mut open = Vec::new();
     while (open.len() as u32) < MAX_PROBE_SESSIONS {
-        match open_session(device) {
+        match open_session(api, device) {
             Ok(session) => open.push(session),
             Err(_) => break,
         }
     }
     let count = open.len() as u32;
     for session in open {
-        destroy_session(session);
+        destroy_session(api, session);
     }
     count
 }
@@ -836,6 +929,7 @@ struct Encoded {
 }
 
 struct Session {
+    api: &'static EncodeApi,
     encoder: *mut c_void,
     device: ID3D11Device,
     event: HANDLE,
@@ -853,17 +947,19 @@ struct Session {
 
 impl Session {
     fn open(device: ID3D11Device, cfg: &EncoderConfig, preset: Preset) -> Result<Self, NvencError> {
+        let api = ensure_driver()?;
         let guid = codec_guid(cfg.codec);
-        let encoder = open_session(&device)?;
+        let encoder = open_session(api, &device)?;
         // Anything after this point that fails must not leak the session.
-        let session = Self::init(device, encoder, guid, cfg, preset.guid());
+        let session = Self::init(api, device, encoder, guid, cfg, preset.guid());
         if session.is_err() {
-            destroy_session(encoder);
+            destroy_session(api, encoder);
         }
         session
     }
 
     fn init(
+        api: &'static EncodeApi,
         device: ID3D11Device,
         encoder: *mut c_void,
         guid: GUID,
@@ -884,7 +980,7 @@ impl Session {
         // SAFETY: owned locals; the session outlives the call.
         check(
             unsafe {
-                (ENCODE_API.get_encode_preset_config_ex)(
+                (api.get_encode_preset_config_ex)(
                     encoder,
                     guid,
                     preset_guid,
@@ -931,7 +1027,7 @@ impl Session {
         // SAFETY: `config` is boxed and kept in the returned Session, so the
         // pointer inside `init` stays valid for as long as the encoder does.
         check(
-            unsafe { (ENCODE_API.initialize_encoder)(encoder, &mut init) },
+            unsafe { (api.initialize_encoder)(encoder, &mut init) },
             "nvEncInitializeEncoder",
         )?;
 
@@ -945,7 +1041,7 @@ impl Session {
         };
         // SAFETY: owned locals; the handle outlives the session (closed in Drop).
         if let Err(e) = check(
-            unsafe { (ENCODE_API.register_async_event)(encoder, &mut event_params) },
+            unsafe { (api.register_async_event)(encoder, &mut event_params) },
             "nvEncRegisterAsyncEvent",
         ) {
             let _ = unsafe { CloseHandle(event) };
@@ -958,19 +1054,20 @@ impl Session {
         };
         // SAFETY: owned local.
         if let Err(e) = check(
-            unsafe { (ENCODE_API.create_bitstream_buffer)(encoder, &mut create_bitstream) },
+            unsafe { (api.create_bitstream_buffer)(encoder, &mut create_bitstream) },
             "nvEncCreateBitstreamBuffer",
         ) {
             // Nothing owns the event yet — there is no Session to drop.
             // SAFETY: unregistering and closing the handle this call created.
             unsafe {
-                let _ = (ENCODE_API.unregister_async_event)(encoder, &mut event_params);
+                let _ = (api.unregister_async_event)(encoder, &mut event_params);
                 let _ = CloseHandle(event);
             }
             return Err(e);
         }
 
         Ok(Self {
+            api,
             encoder,
             device,
             event,
@@ -1011,7 +1108,7 @@ impl Session {
         // SAFETY: the texture is alive for the call and stays alive as long as
         // the device this session pinned.
         check(
-            unsafe { (ENCODE_API.register_resource)(self.encoder, &mut reg) },
+            unsafe { (self.api.register_resource)(self.encoder, &mut reg) },
             "nvEncRegisterResource",
         )?;
         self.registered.insert(handle, reg.registeredResource);
@@ -1022,7 +1119,7 @@ impl Session {
         for (_, registered) in self.registered.drain() {
             // SAFETY: each pointer came from nvEncRegisterResource on this
             // session and is unregistered once.
-            let _ = unsafe { (ENCODE_API.unregister_resource)(self.encoder, registered) };
+            let _ = unsafe { (self.api.unregister_resource)(self.encoder, registered) };
         }
     }
 
@@ -1040,13 +1137,13 @@ impl Session {
         };
         // SAFETY: owned local; the registration belongs to this session.
         check(
-            unsafe { (ENCODE_API.map_input_resource)(self.encoder, &mut map) },
+            unsafe { (self.api.map_input_resource)(self.encoder, &mut map) },
             "nvEncMapInputResource",
         )?;
         let result = self.encode_mapped(&map, force_irap);
         // SAFETY: unmapping the resource this call mapped, exactly once,
         // whether or not the encode succeeded.
-        let _ = unsafe { (ENCODE_API.unmap_input_resource)(self.encoder, map.mappedResource) };
+        let _ = unsafe { (self.api.unmap_input_resource)(self.encoder, map.mappedResource) };
         result
     }
 
@@ -1074,7 +1171,7 @@ impl Session {
         };
         // SAFETY: owned local; every pointer inside belongs to this session.
         check(
-            unsafe { (ENCODE_API.encode_picture)(self.encoder, &mut pic) },
+            unsafe { (self.api.encode_picture)(self.encoder, &mut pic) },
             "nvEncEncodePicture",
         )?;
         // SAFETY: the event is registered with this session and auto-resets.
@@ -1092,7 +1189,7 @@ impl Session {
         };
         // SAFETY: owned local; the bitstream buffer belongs to this session.
         check(
-            unsafe { (ENCODE_API.lock_bitstream)(self.encoder, &mut lock) },
+            unsafe { (self.api.lock_bitstream)(self.encoder, &mut lock) },
             "nvEncLockBitstream",
         )?;
         // SAFETY: the driver just handed back this pointer and length, and they
@@ -1110,7 +1207,7 @@ impl Session {
         let is_irap = lock.pictureType == NV_ENC_PIC_TYPE::NV_ENC_PIC_TYPE_IDR;
         // SAFETY: unlocking the buffer this call locked.
         check(
-            unsafe { (ENCODE_API.unlock_bitstream)(self.encoder, self.bitstream) },
+            unsafe { (self.api.unlock_bitstream)(self.encoder, self.bitstream) },
             "nvEncUnlockBitstream",
         )?;
         Ok(Encoded {
@@ -1138,7 +1235,7 @@ impl Session {
         params.set_forceIDR(0);
         // SAFETY: owned local pointing at this session's boxed config.
         check(
-            unsafe { (ENCODE_API.reconfigure_encoder)(self.encoder, &mut params) },
+            unsafe { (self.api.reconfigure_encoder)(self.encoder, &mut params) },
             "nvEncReconfigureEncoder",
         )
     }
@@ -1150,15 +1247,15 @@ impl Drop for Session {
         // SAFETY: every handle below belongs to this session and is released
         // once, in the order the SDK requires.
         unsafe {
-            let _ = (ENCODE_API.destroy_bitstream_buffer)(self.encoder, self.bitstream);
+            let _ = (self.api.destroy_bitstream_buffer)(self.encoder, self.bitstream);
             let mut event_params = NV_ENC_EVENT_PARAMS {
                 version: NV_ENC_EVENT_PARAMS_VER,
                 completionEvent: self.event.0,
                 ..Default::default()
             };
-            let _ = (ENCODE_API.unregister_async_event)(self.encoder, &mut event_params);
+            let _ = (self.api.unregister_async_event)(self.encoder, &mut event_params);
             let _ = CloseHandle(self.event);
-            let _ = (ENCODE_API.destroy_encoder)(self.encoder);
+            let _ = (self.api.destroy_encoder)(self.encoder);
         }
     }
 }

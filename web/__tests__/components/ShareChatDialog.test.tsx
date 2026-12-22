@@ -589,10 +589,12 @@ describe('ShareChatDialog', () => {
       });
       expect(screen.getByRole('status')).toHaveTextContent('copied to clipboard');
 
-      act(() => {
-        jest.advanceTimersByTime(3000);
+      // the countdown starts in an effect, and React may run that effect a task after the
+      // notice paints, so the clock can't be advanced blind: waitFor keeps it moving and
+      // yields to React until the notice goes.
+      await waitFor(() => expect(screen.queryByText('copied to clipboard')).toBeNull(), {
+        timeout: 5000,
       });
-      expect(screen.queryByText('copied to clipboard')).toBeNull();
       expect(screen.getByRole('textbox', { name: 'share link' })).toBeInTheDocument();
     });
 

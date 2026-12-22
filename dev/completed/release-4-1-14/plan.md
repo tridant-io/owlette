@@ -1,5 +1,5 @@
 # 4.1.14 — Plan
-**Created**: 2026-10-14 | **Status**: Active | **Branch**: `feat/issue-dialog-progress` (worktree `../Owlette-4114-wt`, cut from origin/docs/issue-logs-env = dev + PR #375)
+**Created**: 2026-10-14 | **Status**: Shipped as 4.1.14 (2026-10-14) | **Branch**: `feat/issue-dialog-progress` (worktree `../Owlette-4114-wt`, cut from origin/docs/issue-logs-env = dev + PR #375)
 
 The owner asked for this release to go out tonight (2026-10-14), coordinated with the swoop session (owlette-ac [0639dc]). That session owns PR #376 (fix/swoop-gap-count) and the swoop files; this session owns everything below and drives the release.
 

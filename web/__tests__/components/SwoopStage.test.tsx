@@ -405,6 +405,15 @@ describe('SwoopStage — the keyboard comes back with the mouse', () => {
 
     expect(holder).toHaveFocus();
   });
+
+  it('takes nothing for a session tab behind another', () => {
+    captureControl();
+    const stageRef = renderStage({ active: false });
+
+    mouseOver(stageRef.current);
+
+    expect(stageRef.current).not.toHaveFocus();
+  });
 });
 
 describe('SwoopStage layout', () => {

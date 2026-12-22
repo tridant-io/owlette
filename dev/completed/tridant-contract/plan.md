@@ -1,5 +1,5 @@
 # tridant contract adoption — Plan
-**Created**: 2026-11-20 | **Status**: Active
+**Created**: 2026-11-20 | **Status**: Shipped in 4.2.5 (#552, merged 2026-11-21)
 
 ## Summary
 
