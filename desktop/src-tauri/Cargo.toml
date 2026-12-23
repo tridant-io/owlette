@@ -58,7 +58,7 @@ libc = "0.2"
 # inhibitor (awake.rs); its blocking api adds no packages.
 [target.'cfg(target_os = "linux")'.dependencies]
 notify-rust = "4"
-zbus = "5"
+zbus = "6"
 
 # appkit, for the one thing tauri does not expose: the toolbar that gives a
 # window the macos 26 corner radius (mac_window.rs). both crates are already in
