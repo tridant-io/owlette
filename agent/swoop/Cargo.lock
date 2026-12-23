@@ -1245,7 +1245,7 @@ dependencies = [
  "rand 0.10.5",
  "rustls",
  "rustls-native-certs",
- "sctp-proto",
+ "sctp-proto 0.11.0",
  "serde",
  "serde_json",
  "sha2",
@@ -1588,6 +1588,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "sctp-proto"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a1c9e22bf34eb861a63efbfedc352ec067e388658681750c458818797feee30"
+dependencies = [
+ "bytes",
+ "crc",
+ "log",
+ "rand 0.9.5",
+ "rustc-hash",
+ "slab",
+ "thiserror",
+]
+
+[[package]]
 name = "sec1"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1758,7 +1773,7 @@ dependencies = [
  "dimpl",
  "fastrand",
  "is",
- "sctp-proto",
+ "sctp-proto 0.10.9",
  "serde",
  "str0m-proto",
  "str0m-rust-crypto",
