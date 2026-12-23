@@ -33,7 +33,7 @@ log = "0.4"
 # opens file explorer for any url with a query. already in the lock file
 # through tauri
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # the clipboard grant (permissions_windows.rs) answers webview2's permission
 # request. no new package: the lock file already has it through tauri and wry,
 # at this version and, as they take it, with no features
