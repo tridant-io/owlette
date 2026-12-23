@@ -719,7 +719,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -1984,9 +1984,9 @@ dependencies = [
 
 [[package]]
 name = "mio"
-version = "1.2.2"
+version = "1.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "30d65c71f1ce40ab09135ce117d742b9f8a19ff91a41a8b57ed50bc2de59c427"
+checksum = "2cdc282e00476816b4c0672d24e3cbf09caf9fef4916d8910fd9ffcefaebdc0b"
 dependencies = [
  "libc",
  "log",
@@ -2092,7 +2092,7 @@ dependencies = [
  "mac-notification-sys",
  "serde",
  "tauri-winrt-notification",
- "zbus 6.8.0",
+ "zbus 6.6.0",
 ]
 
 [[package]]
@@ -2402,7 +2402,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "windows",
  "windows-service",
- "zbus 5.19.0",
+ "zbus 6.6.0",
 ]
 
 [[package]]
@@ -3737,16 +3737,18 @@ dependencies = [
 
 [[package]]
 name = "tokio"
-version = "1.53.1"
+version = "1.55.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "202caea871b69668250d242070849eb495be178ed697a3e98aebce5bc81a0bed"
+checksum = "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
 dependencies = [
  "bytes",
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
- "windows-sys 0.61.2",
+ "tracing",
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -4813,9 +4815,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "6.8.0"
+version = "6.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9aefdaeb64fd23280fd64bb0a13426ee68489806517c05b2702156b0c7199882"
+checksum = "1e0ea2f1a9da0558d47969ca08a4bb5397aa0a2d1e700e599c72f2064b2c0abe"
 dependencies = [
  "async-trait",
  "bitflags",
@@ -4824,16 +4826,19 @@ dependencies = [
  "hex",
  "libc",
  "ordered-stream",
+ "rustix",
  "serde",
  "serde_repr",
+ "socket2",
+ "tokio",
+ "tracing",
  "uds_windows",
  "uuid",
- "windows-sys 0.101.0",
+ "windows-sys 0.61.2",
  "winnow",
  "zbus_macros 6.8.0",
  "zbus_utils",
  "zcheapstr",
- "zocket",
  "zruntime",
 ]
 
@@ -4976,6 +4981,7 @@ dependencies = [
  "futures-core",
  "futures-io",
  "libc",
+ "tracing",
  "windows-sys 0.61.2",
  "zocket",
 ]
