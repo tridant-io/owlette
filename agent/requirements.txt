@@ -16,7 +16,7 @@ requests==2.34.2  # >=2.32.0/.4/2.33.0 CVE fixes; 2.34.0 also fixes greedy no_pr
 # what all three 4.2.14 installers bundled. Move it with requests, once
 # HTTPConnection.default_socket_options and the pools' socket_options still hold
 # (test_shared_utils.py TestApiKeepalive runs against the installed pair).
-urllib3==2.8.0
+urllib3==2.8.1
 tzlocal==5.4.5  # Convert Windows registry tz names to IANA (e.g. "Pacific Standard Time" -> "America/Los_Angeles") for dashboard timezone display
 # DIRECT dependency (R5). Windows ships no IANA database, so zoneinfo.ZoneInfo
 # can only resolve "America/Los_Angeles" out of this package. It arrived
@@ -38,7 +38,7 @@ mss==10.2.0 ; sys_platform == "win32"
 HardwareMonitor==1.2.1 ; sys_platform == "win32"
 pythonnet==3.2.1 ; sys_platform == "win32"  # HardwareMonitor's CLR bridge (was transitive via WinTmp) — pinned like everything else
 wmi==1.5.1 ; sys_platform == "win32"  # DIRECT dependency (hardware_profile + shared_utils disk/BIOS probes); used to arrive transitively through WinTmp
-nvidia-ml-py==13.615.71  # NVML bindings — the GPU load/VRAM/temperature source (shared_utils, mcp_tools)
+nvidia-ml-py==13.620.70  # NVML bindings — the GPU load/VRAM/temperature source (shared_utils, mcp_tools)
 
 # swoop doorbell — the one persistent WebSocket the agent holds to the signalling
 # room (swoop_doorbell.py). Approved in plan.md, "Approved new dependencies".
@@ -74,7 +74,7 @@ websocket-client==1.9.2
 # lands, or hoot keeps fetching the old CLI.
 # Only pin a release that ships a win_amd64 wheel: 0.2.157 and 0.2.160-0.2.163
 # ship none, and pip then builds the sdist, which has no CLI, and exits 0.
-claude-agent-sdk==0.2.190
+claude-agent-sdk==0.2.198
 mcp==2.3.0
 
 # Error monitoring (optional — only active when DSN configured in config.json)
