@@ -662,7 +662,7 @@ jobs:
         # zizmor: ignore[superfluous-actions] — kept over `gh release upload`
         # because it CREATES the release when a bare tag push arrives without
         # one; the gh equivalent errors out in that case.
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           files: |
             Owlette-Installer-v${{ needs.digest.outputs.version }}.exe
