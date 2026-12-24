@@ -120,7 +120,7 @@ log = { version = "=0.4.35", features = ["std"] }
 # every tracing event to the log facade while no tracing subscriber is set,
 # which is this binary's case for good. already in the tree via str0m; this
 # only turns the feature on.
-tracing = { version = "=0.1.44", default-features = false, features = ["std", "log"] }
+tracing = { version = "=0.1.45", default-features = false, features = ["std", "log"] }
 
 # Vendor DLLs (NVENC, and whatever spike 6.7 picks) are loaded by absolute path
 # at runtime, never linked. Exit condition: none — this is how the binary stays
@@ -301,7 +301,7 @@ windows = { version = "=0.62.2", features = [
 # header stable (12.1, byte for byte 0.0.5's). It also sets this crate's MSRV.
 # Exit condition: read its changelog at the dependency-currency review; a bump
 # re-runs spike 0.9's validation.
-moq-nvenc = { version = "=0.1.2", optional = true }
+moq-nvenc = { version = "=0.1.3", optional = true }
 
 [target.'cfg(not(windows))'.dependencies]
 # str0m off Windows: the version, the default-features reasoning and the pacer
