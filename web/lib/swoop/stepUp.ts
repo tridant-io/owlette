@@ -39,6 +39,9 @@ export type SwoopStepUpAnswer = SwoopStepUpProof | typeof STEP_UP_WINDOW_OPEN;
 /** the step-up dialog's props, as the page passes them through from the hook. */
 export interface SwoopStepUpProps {
   open: boolean;
+  /** the machine control is asked for: where owlette swoop's browser check is passed and read. */
+  siteId: string;
+  machineId: string;
   /** the account's second factors; none at all means it cannot control. */
   factors: MfaFactorInventory;
   /** resolves when the retry has been made; rejects with the reason to show. */

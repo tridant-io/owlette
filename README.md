@@ -6,7 +6,7 @@
 
 ### ai-powered fleet management for Windows, macOS and Linux applications
 
-[![Version](https://img.shields.io/badge/version-4.2.16-blue)](https://github.com/tridant-io/owlette/releases)
+[![Version](https://img.shields.io/badge/version-4.2.17-blue)](https://github.com/tridant-io/owlette/releases)
 [![License](https://img.shields.io/badge/license-FSL--1.1--Apache--2.0-green)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](https://owlette.app)
 
@@ -55,7 +55,7 @@ restart machines on a weekly schedule in their own timezone, and keep screens aw
 organize machines into sites by location, department or project. roles are per site (member, admin, owner), granted by a membership on each site that can be limited to some of its machines; a platform superadmin reaches every site. a site's owners and admins run it from its settings page in the admin panel: members with their roles and swoop modes, and machines with the keep screens awake switch; the swoop switch is on the admin panel's swoop page. an owner or admin of two sites moves a machine from one to the other in that machines section, with nobody at the machine. superadmins also get an activity page: one timeline of changes, refusals and sign-ins across every site, with risky ones flagged and emailed. sign-in with email, Google or a passkey, and a required second factor.
 
 **alerts, webhooks and api**
-threshold and offline alerts by email, signed webhooks for external systems, and an activity log across the fleet. a public REST API with an [OpenAPI reference](https://owlette.app/docs/api), a command line client (`@owlette/cli`), and SDKs for Node (`@owlette/sdk`) and Python (`owlette-sdk`).
+threshold and offline alerts by email, with a low disk alert on by default, signed webhooks for external systems, and an activity log across the fleet. a public REST API with an [OpenAPI reference](https://owlette.app/docs/api), a command line client (`@owlette/cli`), and SDKs for Node (`@owlette/sdk`) and Python (`owlette-sdk`).
 
 **desktop app**
 the local window and tray (menu bar on macOS) icon on each machine: the process list, launch modes and schedules, drag and drop to add a process, joining or leaving a site, and the service's status. **submit issue** sends support a problem or a request with the machine's system info, any screenshots and videos you add and, if you tick it, its logs; the dashboard's help menu has it too, with screenshots and videos but no logs. light, dark or system appearance, like the dashboard.
@@ -82,7 +82,7 @@ bulk file bytes do **not** go through Firestore. roost chunks and version bodies
 
 - **agent** (`agent/`): Python 3.11 service. monitors processes every 5s, sends heartbeats and metrics on an adaptive interval (5s with the desktop window open, 30s while processes run, 120s idle), executes commands, works offline from cached config.
 - **desktop app** (`desktop/`): Tauri 2. the local UI, sharing the service's config file. on macOS and Linux it runs as the signed-in user beside the root daemon, and the two hand each other the work only the other can do: the app captures the screen for the daemon, and the daemon pairs, leaves a site and restarts for the app.
-- **owlette swoop** (`desktop/viewer/`): Tauri 2. the viewer app, binary `owlette-swoop-viewer`: the dashboard's swoop viewer in a window of its own instead of a browser tab, carried by every agent installer.
+- **owlette swoop** (`desktop/viewer/`): Tauri 2. the viewer app, binary `owlette-swoop-viewer`: the dashboard's swoop viewer in windows of its own instead of browser tabs, several sessions to a window as session tabs, carried by every agent installer.
 - **dashboard** (`web/`): Next.js 16. real-time Firestore listeners, the REST API, and the docs site at `/docs`.
 - **cloud functions** (`functions/`): deployment status, roost fan-out and chunk verification, quotas, threshold alerts, webhook dispatch, and the audit log.
 - **object storage**: Cloudflare R2. content-addressed roost chunks and version bodies under a per-site prefix, reachable only through signed URLs.
@@ -147,6 +147,8 @@ running your own instance (Firebase project, Cloudflare R2, Cloud Functions, the
 | swoop signalling worker (`infra/swoop-signal`) | a push to `dev` that touches it deploys the dev worker; production is a manual workflow dispatch |
 | agent installers | bump with `node scripts/sync-versions.js X.Y.Z` and add the changelog entry, then build: locally (the exe on Windows, the pkg on a Mac, the deb on Linux), or from a `vX.Y.Z` tag, where `build-installer.yml` builds all three with SLSA L3 provenance and attaches them to the GitHub release. agents only see a version once it is uploaded with `scripts/upload-installer.mjs`, which publishes it to `download.tridant.io/owlette/` (dev: `download-staging.tridant.io`; Firebase Storage on a server without the installer R2 keys); a version set as latest is listed in tridant id's release log |
 | CLI and SDKs | tags `cli-vX.Y.Z`, `node-sdk-vX.Y.Z` and `py-sdk-vX.Y.Z` publish to npm and PyPI |
+
+security fixes reach `dev` by themselves. Dependabot raises them against `main` only, so four times a day the `security fixes to dev` workflow (`scripts/port-security-fixes.mjs`) carries each minor or patch fix onto its own branch off `dev`, runs the suites that cover it, merges it into `dev` when they pass, and opens an issue assigned to the owner once dev has it. promoting `dev` to `main` stays a person's step. a major update, a conflict with `dev`, or a lockfile no suite covers waits for a person, and `security preflight` stays red until it is dealt with. `node scripts/port-security-fixes.mjs --dry-run` in a checkout of `dev` says what the next run would carry.
 
 environment variables are registered by name in `scripts/env-manifest.json` and checked across Railway and Vercel with `node scripts/sync-env.mjs`. the step-by-step procedures are in [docs/runbooks](docs/runbooks): [production-deploy.md](docs/runbooks/production-deploy.md), [agent-installer-release.md](docs/runbooks/agent-installer-release.md), [manual-infrastructure.md](docs/runbooks/manual-infrastructure.md) and [hotfix-rollback.md](docs/runbooks/hotfix-rollback.md).
 

@@ -91,6 +91,27 @@ export function attach(session: SwoopSession): SwoopDetach {
   const connection = session.peer.connection;
   connection.addEventListener('track', onTrack);
 
+  const tellHost = (muted: boolean) => session.send('swoop-control', encodeControlMessage({ t: 'mute', on: muted }));
+
+  // only the session in front is heard. behind another tab the element is muted
+  // and the host told to stop sending, as a mute does, and `state` keeps the
+  // person's choice for when it comes back to front.
+  const offActive = session.onActive((active) => {
+    if (detached || state === 'unavailable') return;
+    if (!active) {
+      element.muted = true;
+      tellHost(true);
+      return;
+    }
+    if (state !== 'playing') return;
+    element.muted = false;
+    void element.play().catch(() => {
+      element.muted = true;
+      set('muted');
+    });
+    tellHost(false);
+  });
+
   const handle: SwoopAudio = {
     state: () => state,
     subscribe: (listener) => {
@@ -113,7 +134,7 @@ export function attach(session: SwoopSession): SwoopDetach {
       // tell the host as well: a muted viewer that keeps receiving opus is
       // bandwidth nobody hears. §5 allows this from a watcher, so it is never
       // gated on `ctl` here or on the host.
-      session.send('swoop-control', encodeControlMessage({ t: 'mute', on: !wantAudible }));
+      tellHost(!wantAudible);
       set(wantAudible ? 'playing' : 'muted');
     },
   };
@@ -123,6 +144,7 @@ export function attach(session: SwoopSession): SwoopDetach {
     if (detached) return;
     detached = true;
     handles.delete(session);
+    offActive();
     connection.removeEventListener('track', onTrack);
     listeners.clear();
     element.pause();

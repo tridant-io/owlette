@@ -11,16 +11,16 @@ const allowedDevOrigins = (process.env.NEXT_ALLOWED_DEV_ORIGINS ?? '')
 
 const nextConfig: NextConfig = {
   reactStrictMode: false,
-  // Sigstore loads the bundled trust root relative to its installed package.
-  serverExternalPackages: ['sigstore'],
   // `ai` 7.x and the @ai-sdk/* providers are ESM-only (no CommonJS entry).
+  // So are zod's `v4/locales/*` files, which its exports map gives `require`
+  // too: @ai-sdk/provider-utils imports `zod/v4/locales/en.js`.
   // This is also what makes them testable: next/jest builds its own
   // transformIgnorePatterns and, in its words, "custom config can append to
   // transformIgnorePatterns but not modify it" — a negated pattern in
   // jest.config.js is inert. transpilePackages is the only lever that lets
-  // Jest transform them, so removing an entry here breaks 15 suites at load
+  // Jest transform them, so removing an entry here breaks suites at load
   // with "Cannot use import statement outside a module".
-  transpilePackages: ['ai', '@ai-sdk/react', '@ai-sdk/openai', '@ai-sdk/anthropic', '@ai-sdk/provider-utils', '@ai-sdk/provider', '@ai-sdk/gateway', '@ai-sdk/mcp', '@workflow/serde'],
+  transpilePackages: ['ai', '@ai-sdk/react', '@ai-sdk/openai', '@ai-sdk/anthropic', '@ai-sdk/provider-utils', '@ai-sdk/provider', '@ai-sdk/gateway', '@ai-sdk/mcp', '@workflow/serde', 'zod'],
   ...(e2eDistDir ? { distDir: e2eDistDir } : {}),
   env: {
     NEXT_PUBLIC_APP_VERSION: version,

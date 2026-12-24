@@ -12,14 +12,15 @@
  * frame's size, the screen's dpr, the bar moving the area without resizing it,
  * and this browser's size and smooth scaling settings. each layout, and each
  * change of the local zoom, tells the session's presenter, so smooth scaling's
- * canvas follows the box and redraws the frame it shows.
+ * canvas follows the box and redraws the frame it shows. each layout also says
+ * so on the video (`PICTURE_LAID_OUT`), for the overlays that read the box back.
  */
 
 import { useEffect, type RefObject } from 'react';
 import { subscribeBarPosition } from '@/lib/swoop/barPosition';
 import type { SwoopSession } from '@/lib/swoop/features';
 import { swoopTouch } from '@/lib/swoop/touch';
-import { layoutPicture } from '@/lib/swoop/view';
+import { PICTURE_LAID_OUT, layoutPicture } from '@/lib/swoop/view';
 import { readSize, readSmooth, subscribeView } from '@/lib/swoop/viewStore';
 import { smoothAvailable } from '@/lib/swoop/video/smooth';
 
@@ -67,6 +68,7 @@ export function useSwoopView({
       style.width = `${box.width}px`;
       style.height = `${box.height}px`;
       session?.presenter.invalidate();
+      video.dispatchEvent(new Event(PICTURE_LAID_OUT));
     };
 
     const resizes =

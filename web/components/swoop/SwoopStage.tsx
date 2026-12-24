@@ -84,6 +84,8 @@ export interface SwoopStageProps {
    * `InputCapture.onEscapeTwice`. without it the stage only lets focus go.
    */
   onLeave?: () => void;
+  /** whether this is the session tab in front; only that one takes the keyboard. */
+  active?: boolean;
   children?: React.ReactNode;
 }
 
@@ -91,6 +93,8 @@ const HINT_MS = 4000;
 /** the fullscreen hint's fade; matches its `motion-safe:duration-300`. */
 const HINT_FADE_MS = 300;
 const mouseFree = (): boolean => false;
+/** what holds the keyboard on purpose: a field being typed in, or an open menu or dialog. */
+const HOLDS_KEYBOARD = 'input, textarea, select, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
 
 /** four seconds, once per entry, then gone. */
 function Hint({ children, onDone }: { children: React.ReactNode; onDone: () => void }) {
@@ -202,13 +206,14 @@ export function SwoopStage({
   videoRef,
   canvasRef,
   onLeave,
+  active = true,
   children,
 }: SwoopStageProps) {
   const [locked, setLocked] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const areaRef = useRef<HTMLDivElement | null>(null);
   useSwoopView({ videoRef, areaRef, session });
-  // in the app the way back from a settled notice is the picker
+  // in the app a settled session stays as its tab, so its notice offers no way back
   const inApp = useViewerAppPlatform() !== null;
   // the way out, said on each entry into fullscreen and only where it is not
   // obvious: owlette swoop always says it (its hold is its own, and nothing
@@ -226,9 +231,13 @@ export function SwoopStage({
   // fullscreen leaves the mouse free unless the session bar's toggle says otherwise
   const mouseCapture = useSyncExternalStore(subscribeMouseCapture, readMouseCapture, mouseFree);
 
+  // escape twice hands the keyboard to the page, which keeps it until focus is back in the stage
+  const leftByKeyboard = useRef(false);
+
   useEffect(() => {
     if (!capture) return;
     return capture.onEscapeTwice(() => {
+      leftByKeyboard.current = true;
       if (onLeave) onLeave();
       else stageRef.current?.blur();
     });
@@ -256,10 +265,11 @@ export function SwoopStage({
   // keys only reach input capture while the stage holds focus, and it cannot
   // take focus on a click: input capture calls `preventDefault` on pointerdown
   // to keep the browser from starting a selection, which also suppresses the
-  // default focus. so focus is taken explicitly, here and on first picture.
+  // default focus. so focus is taken explicitly, here and on first picture, and
+  // by a connected tab brought to front.
   useEffect(() => {
-    if (state === 'connected') stageRef.current?.focus();
-  }, [state, stageRef]);
+    if (active && state === 'connected') stageRef.current?.focus();
+  }, [active, state, stageRef]);
 
   const onPointerDown = useCallback(
     (event: React.PointerEvent) => {
@@ -274,6 +284,18 @@ export function SwoopStage({
     },
     [fullscreen, locked, mouseCapture, session, stageRef],
   );
+
+  // a click on the bar, a menu closing or the window dragged by its bar leaves
+  // the keyboard with the page: no key reaches the machine, and tab walks the
+  // bar. the mouse back over the picture brings the keyboard with it, unless
+  // something holds it on purpose or this session's tab is behind another.
+  const onPointerMove = useCallback(() => {
+    const stage = stageRef.current;
+    if (!active || !capture || !stage || leftByKeyboard.current) return;
+    const held = document.activeElement;
+    if (stage.contains(held) || held?.closest(HOLDS_KEYBOARD)) return;
+    stage.focus({ preventScroll: true });
+  }, [active, capture, stageRef]);
 
   const windowedCapture = capture !== null && !fullscreen;
   const captureHint = state === 'connected' && fullscreen && !locked && mouseCapture;
@@ -308,6 +330,10 @@ export function SwoopStage({
       aria-label={capture ? 'remote screen' : undefined}
       aria-describedby={windowedCapture ? leaveHintId : undefined}
       onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onFocus={() => {
+        leftByKeyboard.current = false;
+      }}
       className="dark relative h-full w-full overflow-hidden bg-swoop-stage outline-none touch-none overscroll-none select-none [-webkit-touch-callout:none] [&:fullscreen]:bg-black"
     >
       {/* the area is in flow, so the phone keyboard's padding on the stage shrinks it. the
@@ -383,8 +409,9 @@ export function SwoopStage({
             <span className={NOTICE_DETAIL}>a site owner or admin sets who can watch and control. ask one of them.</span>
           )}
           {/* text lines carry leading above and below their ink and the buttons' edge does not,
-              so the same gap reads 7px tighter there; measured at these sizes */}
-          <span className="pointer-events-auto mt-[7px] flex gap-2">
+              so the same gap reads 7px tighter there; measured at these sizes. in owlette swoop a
+              notice can have no button at all, and the empty row then takes no room */}
+          <span className="pointer-events-auto mt-[7px] flex gap-2 empty:hidden">
             {onTryAgain && (
               <Button type="button" size="sm" onClick={onTryAgain}>
                 try again
@@ -405,9 +432,11 @@ export function SwoopStage({
                 <Link href={upgradeHref}>upgrade</Link>
               </Button>
             )}
-            <Button asChild variant="outline" size="sm">
-              <Link href={inApp ? '/swoop' : '/dashboard'}>{inApp ? 'back to machines' : 'back to dashboard'}</Link>
-            </Button>
+            {!inApp && (
+              <Button asChild variant="outline" size="sm">
+                <Link href="/dashboard">back to dashboard</Link>
+              </Button>
+            )}
           </span>
         </p>
       )}

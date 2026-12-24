@@ -2,7 +2,9 @@ version: 2
 
 # Version updates target `dev`, where all work lands before promotion to `main`.
 # `target-branch` does not apply to security updates: GitHub always raises those
-# against the default branch (`main`), so a security PR lands on `dev` by hand.
+# against the default branch (`main`). The `security fixes to dev` workflow carries
+# each minor or patch one onto `dev` (scripts/port-security-fixes.mjs); a major, a
+# conflict or a lockfile no suite covers still lands on `dev` by hand.
 
 updates:
   # GitHub Actions across all workflows (.github/workflows/*), grouped into one
@@ -70,6 +72,15 @@ updates:
       # the rules configured; then delete this rule and match next's version.
       - dependency-name: "eslint-config-next"
         versions: [">=16.4.0"]
+      # eslint 10 is held in web: eslint-config-next (16.3.8 here, 16.5.3 too) pulls in
+      # eslint-plugin-react 7.37.5, eslint-plugin-jsx-a11y 6.10.2 and eslint-plugin-import
+      # 2.32.0, the latest of each, which declare eslint up to 9 and crash web lint on 10
+      # ("Class extends value undefined", 2026-12-17). Nothing else here runs eslint. Exit:
+      # all three release eslint 10 support (eslint-plugin-react#3977,
+      # eslint-plugin-jsx-a11y#1075, eslint-plugin-import#3278); then delete this rule and
+      # take the PR.
+      - dependency-name: "eslint"
+        update-types: ["version-update:semver-major"]
 
   # Rust crates: the owlette-host service wrapper, the Tauri desktop app, the
   # swoop viewer app, and the swoop remote-desktop host crate.

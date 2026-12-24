@@ -25,7 +25,8 @@
  * primary display, so the ask is this viewer's first switch, sent the moment the
  * roster lands, and only when the roster has exactly one display it can mean.
  * it is taken out of the url as it is used, so a reconnect or a reload leaves
- * whatever is on screen where it is.
+ * whatever is on screen where it is. a page of session tabs hands it over on
+ * the session instead (`SwoopSession.firstDisplay`) and the url is left alone.
  */
 
 import type { SwoopDetach, SwoopSession } from '@/lib/swoop/features';
@@ -81,6 +82,8 @@ export const swoopDisplays = (session: SwoopSession | null): SwoopDisplayStore |
 export function attach(session: SwoopSession): SwoopDetach {
   const listeners = new Set<() => void>();
   let state = NO_DISPLAYS;
+  // the session's own ask is spent on the first roster, as the address's is
+  let firstAsk = session.firstDisplay;
 
   const set = (next: SwoopDisplayState) => {
     state = next;
@@ -123,7 +126,8 @@ export function attach(session: SwoopSession): SwoopDetach {
       displays,
       selected: displays.find((display) => display.primary)?.index ?? displays[0]?.index ?? null,
     });
-    const first = takeFirstDisplay();
+    const first = firstAsk === undefined ? takeFirstDisplay() : firstAsk;
+    firstAsk = null;
     const index = first ? firstDisplayIndex(first, displays) : null;
     if (index !== null && index !== state.selected) store.select(index);
   });

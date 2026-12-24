@@ -284,6 +284,138 @@ describe('SwoopStage — leaving with the keyboard', () => {
   });
 });
 
+/** a session tab behind another takes no keyboard; brought to front, it does. */
+describe('SwoopStage — the tab in front', () => {
+  function renderTab(props: Partial<React.ComponentProps<typeof SwoopStage>>) {
+    const stageRef = React.createRef<HTMLDivElement>();
+    const videoRef = React.createRef<HTMLVideoElement>();
+    const canvasRef = React.createRef<HTMLCanvasElement>();
+    const stage = (next: Partial<React.ComponentProps<typeof SwoopStage>>) => (
+      <SwoopStage session={null} state="connected" stageRef={stageRef} videoRef={videoRef} canvasRef={canvasRef} {...next} />
+    );
+    const view = render(stage(props));
+    return { stageRef, rerender: (next: Partial<React.ComponentProps<typeof SwoopStage>>) => view.rerender(stage(next)) };
+  }
+
+  it('takes no focus on connecting while behind another tab', () => {
+    const { stageRef, rerender } = renderTab({ active: false, state: 'connecting' });
+    rerender({ active: false, state: 'connected' });
+    expect(stageRef.current).not.toHaveFocus();
+  });
+
+  it('takes focus when it comes to front connected', () => {
+    const { stageRef, rerender } = renderTab({ active: false });
+    expect(stageRef.current).not.toHaveFocus();
+    rerender({ active: true });
+    expect(stageRef.current).toHaveFocus();
+  });
+
+  it('takes no focus when it comes to front before it is connected', () => {
+    const { stageRef, rerender } = renderTab({ active: false, state: 'connecting' });
+    rerender({ active: true, state: 'connecting' });
+    expect(stageRef.current).not.toHaveFocus();
+  });
+});
+
+/**
+ * a click on the bar, a menu closing or the window dragged by its bar leaves
+ * the keyboard with the page: no key reaches the machine, and tab walks the
+ * bar instead. the mouse coming back over the picture brings the keyboard back
+ * with it, unless something holds it on purpose.
+ */
+describe('SwoopStage — the keyboard comes back with the mouse', () => {
+  let outside: HTMLDivElement;
+  beforeEach(() => {
+    outside = document.body.appendChild(document.createElement('div'));
+  });
+  afterEach(() => outside.remove());
+
+  /** what took the keyboard from the stage: the element marked `data-holds`. */
+  function focusOutside(markup: string): HTMLElement {
+    outside.innerHTML = markup;
+    const holder = outside.querySelector<HTMLElement>('[data-holds]')!;
+    act(() => holder.focus());
+    return holder;
+  }
+
+  const mouseOver = (stage: HTMLElement | null) =>
+    act(() => {
+      stage!.dispatchEvent(new Event('pointermove', { bubbles: true }));
+    });
+
+  it('takes the keyboard back from a bar button the mouse clicked', () => {
+    captureControl();
+    const stageRef = renderStage();
+    focusOutside('<button data-holds>latency stats</button>');
+    expect(stageRef.current).not.toHaveFocus();
+
+    mouseOver(stageRef.current);
+
+    expect(stageRef.current).toHaveFocus();
+  });
+
+  it('takes it back when nothing holds it, as after a click on the bar in webkit', () => {
+    captureControl();
+    const stageRef = renderStage();
+    act(() => stageRef.current!.blur());
+    expect(document.body).toHaveFocus();
+
+    mouseOver(stageRef.current);
+
+    expect(stageRef.current).toHaveFocus();
+  });
+
+  it.each([
+    ['a field being typed in', '<input data-holds />'],
+    ['an open menu', '<div role="menu"><button data-holds>ctrl+alt+del</button></div>'],
+    ['an open dialog', '<div role="dialog"><button data-holds>verify</button></div>'],
+  ])('leaves the keyboard with %s', (_what, markup) => {
+    captureControl();
+    const stageRef = renderStage();
+    const holder = focusOutside(markup);
+
+    mouseOver(stageRef.current);
+
+    expect(holder).toHaveFocus();
+  });
+
+  it('leaves it with the page after escape twice, until a click on the picture', () => {
+    captureControl();
+    const stageRef = renderStage();
+    act(() => escapeTwice?.());
+
+    mouseOver(stageRef.current);
+    expect(stageRef.current).not.toHaveFocus();
+
+    // the click takes the keyboard, and from then on the mouse brings it back as before
+    act(() => {
+      stageRef.current!.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    });
+    expect(stageRef.current).toHaveFocus();
+    act(() => stageRef.current!.blur());
+    mouseOver(stageRef.current);
+    expect(stageRef.current).toHaveFocus();
+  });
+
+  it('takes nothing for a view-only session, which has no keys to send', () => {
+    const stageRef = renderStage();
+    const holder = focusOutside('<button data-holds>latency stats</button>');
+
+    mouseOver(stageRef.current);
+
+    expect(holder).toHaveFocus();
+  });
+
+  it('takes nothing for a session tab behind another', () => {
+    captureControl();
+    const stageRef = renderStage({ active: false });
+
+    mouseOver(stageRef.current);
+
+    expect(stageRef.current).not.toHaveFocus();
+  });
+});
+
 describe('SwoopStage layout', () => {
   it('names the stage, and lays the video out in an area inside it', () => {
     const stageRef = renderStage();
@@ -428,13 +560,14 @@ describe('SwoopStage — a session that failed or ended', () => {
     expect(screen.getByRole('link', { name: 'back to dashboard' })).toHaveAttribute('href', '/dashboard');
   });
 
-  it('leads back to the picker inside the owlette swoop desktop app', () => {
+  it('leads nowhere inside the owlette swoop desktop app, where the ended session stays as a tab', () => {
     const ua = jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 owlette-swoop-viewer/4.1.8',
     );
     try {
       renderStage({ state: 'ended', error: 'this session was ended from elsewhere.' });
-      expect(screen.getByRole('link', { name: 'back to machines' })).toHaveAttribute('href', '/swoop');
+      expect(screen.getByRole('alert')).toHaveTextContent('session ended');
+      expect(screen.queryByRole('link', { name: 'back to machines' })).toBeNull();
       expect(screen.queryByRole('link', { name: 'back to dashboard' })).toBeNull();
     } finally {
       ua.mockRestore();

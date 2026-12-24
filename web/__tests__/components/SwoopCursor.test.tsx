@@ -58,6 +58,9 @@ function harness(options: { input?: boolean; picture?: boolean; ctl?: boolean } 
     video,
     contentRect: () => rect(0, 81, 1000, 638),
     send: () => true,
+    // a page with one session: always in front
+    isActive: () => true,
+    onActive: () => () => {},
     onChannelMessage: (label: string, incoming: (data: unknown) => void) => {
       handlers.set(label, incoming);
       return () => {

@@ -55,7 +55,6 @@ import { readContinuity, writeContinuity } from '@/lib/swoop/continuityStore';
 import { readCodecChoice, writeCodecChoice } from '@/lib/swoop/codecStore';
 import {
   base64UrlDecode,
-  encodeControlMessage,
   type SignalingMessage,
   type SwoopChannel,
 } from '@/lib/swoop/protocol';
@@ -92,6 +91,7 @@ import {
 // type-only: mfaFactors.server.ts is Admin-SDK code that must never reach the client bundle
 import type { MfaFactorInventory } from '@/lib/mfaFactors.server';
 import { isViewerApp } from '@/lib/swoop/viewerApp';
+import type { FirstDisplay } from '@/lib/swoop/pickerDisplays';
 import { smoothActive } from '@/hooks/useSwoopView';
 
 /**
@@ -365,8 +365,6 @@ const EMPTY_STATS: SwoopStats = {
     framesObserved: 0,
     metaRecords: 0,
     metaDropped: {},
-    idrRequests: 0,
-    awaitingIrap: false,
     unjoinableFrames: 0,
     unmatchedHostRecordsDropped: 0,
     unmatchedClientFramesDropped: 0,
@@ -394,9 +392,26 @@ const STATS_INTERVAL_MS = 1000;
 export function useSwoopSession(
   siteId: string,
   machineId: string,
-  options?: { control?: boolean },
+  options?: {
+    control?: boolean;
+    /** whether this session is the session tab in front (`SwoopSession.isActive`). */
+    active?: boolean;
+    /** the display this mount's first session starts on (`SwoopSession.firstDisplay`). */
+    firstDisplay?: FirstDisplay | null;
+  },
 ): UseSwoopSession {
   const control = options?.control ?? true;
+  const active = options?.active ?? true;
+  // the runs' closures read it here, and each change is told to the listeners once
+  const activeRef = useRef(active);
+  const activeListenersRef = useRef(new Set<(active: boolean) => void>());
+  useEffect(() => {
+    if (activeRef.current === active) return;
+    activeRef.current = active;
+    for (const listener of [...activeListenersRef.current]) listener(active);
+  }, [active]);
+  // read once: a reconnect starts where the picture is, not where the page first asked
+  const firstDisplayRef = useRef(options?.firstDisplay);
   const { mfaFactors, user } = useAuth();
   // a run's callbacks outlive the render they were made in, so they read whose page this is here
   const uid = user?.uid ?? null;
@@ -602,11 +617,14 @@ export function useSwoopSession(
     setRetryAt(Date.now() + delay);
     retryTimerRef.current = setTimeout(() => {
       retryTimerRef.current = null;
-      setRetryAt(null);
       const gen = retryGenRef.current;
       void recordedEnd(lastSidRef.current).then((ended) => {
         // the operator reconnected or ended while the record was being read
-        if (gen !== retryGenRef.current || stoppedRef.current) return;
+        if (gen !== retryGenRef.current) return;
+        // the countdown stands through the read: with none, the page reads as
+        // over, and owlette swoop left for its picker before the retry began.
+        setRetryAt(null);
+        if (stoppedRef.current) return;
         const recorded = ended === null || ended === 'refused' ? null : ended;
         const reason = recorded?.reason ?? null;
         const previous = lastMachineFailureRef.current;
@@ -747,10 +765,10 @@ export function useSwoopSession(
       receiver?.stop();
       peer?.close();
       signaling?.close(1000, reason);
-      // only a deliberate end tells the server. a DELETE fans out into kills
-      // that can land on the next session, and spends this tab's continuity,
-      // so a path that may come back sends none, and nor does a run settling
-      // a bye: the machine ended it.
+      // only a deliberate end takes this viewer's seat out on the server. a
+      // DELETE fans out into kills that can land on the next session, and
+      // spends this tab's continuity, so a path that may come back sends
+      // none, and nor does a run settling a bye: the machine ended it.
       if (grant && !settling && (reason === 'closed' || reason === 'unmounted')) {
         // best effort: this viewer's seat goes server-side, and the last one out
         // ends the record and stops the streamer over two independent paths, so
@@ -764,6 +782,25 @@ export function useSwoopSession(
             keepalive: true,
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ endReason: 'closed', viewerReason: reason, viewerId: grant.viewerId }),
+          },
+        ).catch(() => undefined);
+      }
+      // a path that may come back says why instead, which writes one log line
+      // and nothing more. the machine sees only its viewer's peer close, so
+      // this is the one record of what ended it (tec-a4d, 2026-12-20: six
+      // drops, none of them named).
+      if (grant && isTransientEnd(reason)) {
+        void fetch(
+          `/api/sites/${encodeURIComponent(siteId)}/machines/${encodeURIComponent(machineId)}/swoop/sessions/${encodeURIComponent(grant.sid)}/end-report`,
+          {
+            method: 'POST',
+            keepalive: true,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              viewerId: grant.viewerId,
+              reason,
+              hidden: document.visibilityState === 'hidden',
+            }),
           },
         ).catch(() => undefined);
       }
@@ -1110,9 +1147,6 @@ export function useSwoopSession(
           }
         },
         onPresent: (metadata) => presenter?.present(metadata),
-        onIdrRequest: () => {
-          sendOnChannel('swoop-control', encodeControlMessage({ t: 'idr' }));
-        },
       });
       presenter = createPresenter(video, { canvas, smooth: smoothActive });
 
@@ -1276,6 +1310,9 @@ export function useSwoopSession(
       await peer.start();
       if (disposed) return;
 
+      const firstDisplay = firstDisplayRef.current;
+      if (firstDisplay !== undefined) firstDisplayRef.current = null;
+
       const live: SwoopSession = {
         siteId,
         machineId,
@@ -1317,13 +1354,23 @@ export function useSwoopSession(
           teardown('restart');
           startNext();
         },
+        firstDisplay,
+        isActive: () => activeRef.current,
+        onActive: (listener) => {
+          const listeners = activeListenersRef.current;
+          listeners.add(listener);
+          return () => {
+            listeners.delete(listener);
+          };
+        },
       };
 
       for (const feature of SWOOP_FEATURES) detachers.push(feature.attach(live));
       setSession(live);
 
-      // whether a picture could reach the screen: its link up, the tab in front.
-      const visibleLink = (): boolean => peer?.linkUp() === true && document.visibilityState === 'visible';
+      // whether a picture could reach the screen: its link up, the browser tab and the session tab in front.
+      const visibleLink = (): boolean =>
+        peer?.linkUp() === true && document.visibilityState === 'visible' && activeRef.current;
       // whether anything could be seen at all: a picture up, and a picture could reach the screen.
       const watchable = (): boolean => connected && visibleLink();
 
@@ -1443,6 +1490,35 @@ export function useSwoopSession(
         void receiver?.reattach().catch(() => undefined);
         checkReattach(mark);
       };
+
+      // a session tab is judged only in front, so a change either way starts the
+      // judgment again. a browser may stop decoding a video it is not showing,
+      // so one brought to front whose picture has not moved a grace later,
+      // while the machine kept sending, is reloaded once, quietly: a tab switch
+      // is no stall to report, and spends nothing of the cap. a picture still
+      // dead after it is the watchdog's.
+      let frontCheck: ReturnType<typeof setTimeout> | null = null;
+      const offActive = live.onActive((nowActive) => {
+        rebaseline();
+        if (frontCheck !== null) clearTimeout(frontCheck);
+        frontCheck = null;
+        if (!nowActive || !connected) return;
+        const mark = presentedMark();
+        const sent = receiver?.diagnostics().metaRecords ?? 0;
+        frontCheck = setTimeout(() => {
+          frontCheck = null;
+          if (disposed || stallEpisode || frozen || !watchable() || recoveredSince(mark)) return;
+          // nothing sent since is capture paused (a uac prompt, a display
+          // switch): the frame on screen is all there is, and a reload blanks it
+          if ((receiver?.diagnostics().metaRecords ?? 0) <= sent) return;
+          detector.reset();
+          void receiver?.reattach().catch(() => undefined);
+        }, REATTACH_GRACE_MS);
+      });
+      detachers.push(() => {
+        offActive();
+        if (frontCheck !== null) clearTimeout(frontCheck);
+      });
 
       const declareStall = async (
         evidence: NonNullable<StallTick['evidence']>,

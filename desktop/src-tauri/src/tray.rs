@@ -419,9 +419,14 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
   crate::menu_bar_position::seed(&app.config().identifier);
 
   let menu = build_menu(app, &view)?;
-  let tray = TrayIconBuilder::with_id(TRAY_ID)
-    .icon(icon_for(icon_code(&view)))
-    .icon_as_template(icon_is_template(icon_code(&view)))
+  let code = icon_code(&view);
+  let builder = TrayIconBuilder::with_id(TRAY_ID);
+  let builder = if icon_is_template(code) {
+    builder.icon_templated(icon_for(code))
+  } else {
+    builder.icon(icon_for(code))
+  };
+  let tray = builder
     .tooltip(tooltip(&paths::install_root(), &view))
     .menu(&menu.menu)
     // Windows defaults to the menu on either button; left click must open the
@@ -807,12 +812,14 @@ fn set_icon(app: &AppHandle, code: StatusCode) -> Result<(), String> {
   let Some(tray) = app.tray_by_id(TRAY_ID) else {
     return Err("no tray icon to paint".to_string());
   };
-  tray
-    .set_icon(Some(icon_for(code)))
-    .map_err(|error| format!("could not set the tray icon: {error}"))?;
-  tray
-    .set_icon_as_template(icon_is_template(code))
-    .map_err(|error| format!("could not set the tray icon template flag: {error}"))
+  // a plain set_icon clears the template flag, so the call decides it
+  let icon = Some(icon_for(code));
+  let painted = if icon_is_template(code) {
+    tray.set_icon_templated(icon)
+  } else {
+    tray.set_icon(icon)
+  };
+  painted.map_err(|error| format!("could not set the tray icon: {error}"))
 }
 
 fn set_tooltip(app: &AppHandle, text: &str) -> Result<(), String> {

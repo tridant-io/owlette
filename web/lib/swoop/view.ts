@@ -23,6 +23,13 @@ export type SwoopSize = 'fit' | 'sharp';
 /** how far above 1:1 or 1:2 a fit still snaps down to it. */
 export const SNAP_BAND = 0.1;
 
+/**
+ * fired on the `<video>` each time `useSwoopView` has written the picture's
+ * box onto it. what reads the box back listens for this and not for a resize:
+ * a picture that keeps its size and only moves reports no resize at all.
+ */
+export const PICTURE_LAID_OUT = 'swoop-picture-laid-out';
+
 export interface PictureLayoutInput {
   /** the area's client rect, css px. */
   area: { left: number; top: number; width: number; height: number };

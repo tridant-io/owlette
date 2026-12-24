@@ -2,7 +2,7 @@
 
 Owlette is a cloud-connected process management and remote deployment system for Windows, macOS and Linux machines: TouchDesigner installations, digital signage, kiosks, and media servers. Monorepo: Python agent service (agent; a Windows service, a launchd daemon on macOS, a systemd unit on Linux) + Next.js web dashboard (web) + Firebase/Firestore backend.
 
-**Version**: 4.2.16 | **License**: FSL-1.1-Apache-2.0
+**Version**: 4.2.17 | **License**: FSL-1.1-Apache-2.0
 
 **Words and settled decisions:** use the terms in `GLOSSARY.md` (and none of the synonyms it lists under _Avoid_), and read the ADRs in `docs/adr/` for the area you touch. Output that contradicts an ADR says so and argues the reversal; it never overrides one quietly.
 
@@ -98,7 +98,7 @@ Version files: `/VERSION`, `agent/VERSION`, `web/package.json`, `firestore.rules
 
 **Lint as you go — don't let errors accumulate.** After editing any web file, run `npx eslint <file>` on that file (or `npm run lint` for a broader change) and fix every error and warning you introduced before moving on. Never commit new lint errors, and never rationalise them as "pre-existing" if your edit touched the same file. The repo has historical lint debt — your job is to not add to it, and to clean up any issues in lines you modified. Same principle for TypeScript: if `tsc` / IDE diagnostics flag your change, fix it before the next edit, not at commit time.
 
-**Security alerts are a release gate, not a notification.** Run `node scripts/check-security-alerts.mjs` before any release build and as part of `/preflight`. It resolves every open GitHub alert against *this branch's* lockfiles, because Dependabot files security alerts and PRs against `main` (`target-branch` does not apply to them) and `main` trails `dev` — so the raw alert list mixes live vulnerabilities with ones fixed on `dev` weeks ago. Exit 1 means a vulnerable version is still pinned here: fix it, dismiss it on GitHub with a written reason, or get explicit user acceptance and re-run with `--ack "<key>=<why>"` — every ack needs a written reason, `verify:*` keys are refused outright (a check that could not run must be fixed, not waived), and acked items go in the release commit body so the decision is on record. Never ack on your own judgment. The `security preflight` workflow runs the same check daily and on every push to `dev`/`main`. Security PRs land on `dev` by hand; a Dependabot PR open past 30 days blocks only when its title names a package with an alert this branch cannot show is safe (live, unresolved or unproven); otherwise it warns.
+**Security alerts are a release gate, not a notification.** Run `node scripts/check-security-alerts.mjs` before any release build and as part of `/preflight`. It resolves every open GitHub alert against *this branch's* lockfiles, because Dependabot files security alerts and PRs against `main` (`target-branch` does not apply to them) and `main` trails `dev` — so the raw alert list mixes live vulnerabilities with ones fixed on `dev` weeks ago. Exit 1 means a vulnerable version is still pinned here: fix it, dismiss it on GitHub with a written reason, or get explicit user acceptance and re-run with `--ack "<key>=<why>"` — every ack needs a written reason, `verify:*` keys are refused outright (a check that could not run must be fixed, not waived), and acked items go in the release commit body so the decision is on record. Never ack on your own judgment. The `security preflight` workflow runs the same check daily and on every push to `dev`/`main`. The `security fixes to dev` workflow (`scripts/port-security-fixes.mjs`) carries Dependabot's minor and patch security PRs from `main` onto `dev` once their suites pass on a port branch, then opens an issue assigned to the owner saying `dev` is ready to promote; it never touches `main`. A major, a conflict with `dev`, or a lockfile no suite covers (the root workspace, `sdks/python`) still lands on `dev` by hand. A Dependabot PR open past 30 days blocks only when its title names a package with an alert this branch cannot show is safe (live, unresolved or unproven); otherwise it warns.
 
 **E2E verification (two layers).** The `playwright e2e` GitHub Action ([.github/workflows/e2e.yml](../.github/workflows/e2e.yml)) gates pushes to `dev`/`main` that touch `web/**`, `functions/**`, `firestore.rules`, `firestore.indexes.json`, `storage.rules`, or `firebase.json`.
 - **Proactive (preferred):** before pushing such changes, run `/preflight` — it runs lint, typecheck, unit tests, and the local e2e suite (the exact mirror of CI; about 5 minutes cold, 2–3 warm, against about 27 minutes on the hosted runner). Fix reds locally; don't ship them to a branch that auto-deploys.
@@ -182,6 +182,7 @@ that stops being true.
 | `mcp` to 2.x | `pywin32>=311` (mcp 1.11.0+ already needs `>=310`) |
 | `ai` / `@ai-sdk/*` | re-check the hoot test fixtures — `ai>=6.0.280` runs tools only on `finishReason.unified`, and string mock chunks silently skip tool calls |
 | `pywin32` | full agent suite **and** a real machine test — it is how the agent does services and COM, not an incidental dep |
+| `sctp-proto` (swoop, under str0m) | run `agent/swoop/tests/sctp_lossy_path.rs` with its sweeps (`-- --include-ignored`) on the new version before it ships, and keep `maxPacketLifeTime` on `swoop-feedback` and `swoop-meta` (`web/lib/swoop/protocol.ts`) longer than the slowest round trip — from 0.10.7 a shorter one jams the data channels. The host takes the lifetime the page asks for, so a lifetime change goes live on the web before the agent that needs it |
 
 ### The check that makes it visible
 
@@ -274,4 +275,4 @@ detail that changes a decision.
 
 ---
 
-**Last Updated**: 2026-12-08
+**Last Updated**: 2026-12-21

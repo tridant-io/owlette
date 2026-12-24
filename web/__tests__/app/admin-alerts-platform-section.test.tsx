@@ -108,6 +108,8 @@ it('hides it from a site admin', async () => {
 // owner review 2026-11-28: the section titles read at the size of the settings under them
 it("sets each section's title above what it holds, the empty rules state under custom rules", async () => {
   mockIsSuperadmin = true;
+  // the empty state is a site that saved an empty list: one that never saved has the default rule
+  (getDoc as jest.Mock).mockResolvedValueOnce({ exists: () => true, data: () => ({ rules: [] }) });
   renderPage();
 
   await screen.findByRole('heading', { name: /^platform/ });

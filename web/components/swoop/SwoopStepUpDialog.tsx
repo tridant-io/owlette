@@ -24,7 +24,6 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
 import { Fingerprint, Globe, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -56,13 +55,13 @@ import {
 const BROWSER_POLL_MS = 3000;
 const BROWSER_WAIT_MS = 10 * 60 * 1000;
 
-export function SwoopStepUpDialog({ open, factors, onProof, onCancel }: SwoopStepUpProps) {
+export function SwoopStepUpDialog({ open, siteId, machineId, factors, onProof, onCancel }: SwoopStepUpProps) {
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onCancel()}>
       <DialogContent className="sm:max-w-sm">
         {/* the form is a child so that closing the dialog unmounts it: a fresh
             ask never inherits the last attempt's code or error. */}
-        <StepUpForm factors={factors} onProof={onProof} onCancel={onCancel} />
+        <StepUpForm siteId={siteId} machineId={machineId} factors={factors} onProof={onProof} onCancel={onCancel} />
       </DialogContent>
     </Dialog>
   );
@@ -214,7 +213,7 @@ export function BackupCodeLink({ onClick, disabled }: { onClick: () => void; dis
   );
 }
 
-function StepUpForm({ factors, onProof, onCancel }: Omit<SwoopStepUpProps, 'open'>) {
+function StepUpForm({ siteId, machineId, factors, onProof, onCancel }: Omit<SwoopStepUpProps, 'open'>) {
   const choices = useSecondFactorChoices(factors);
   const enrolled = holdsSecondFactor(factors);
   const ceremony = useStepUpCeremony(onProof, {
@@ -223,12 +222,9 @@ function StepUpForm({ factors, onProof, onCancel }: Omit<SwoopStepUpProps, 'open
   });
   const { pending, error, setError, submit } = ceremony;
   const viewerApp = useViewerAppPlatform() !== null;
-  const params = useParams<{ siteId: string; machineId: string }>();
-  // the browser check stands in for a passkey the app cannot prompt for
-  const machine =
-    viewerApp && factors.passkeys > 0 && params?.siteId && params?.machineId
-      ? { siteId: params.siteId, machineId: params.machineId }
-      : null;
+  // the browser check stands in for a passkey the app cannot prompt for. the machine is the
+  // dialog's own, never the address's: a session tab in owlette swoop is not the page's route
+  const machine = viewerApp && factors.passkeys > 0 ? { siteId, machineId } : null;
   // a backup code waits behind its link while the account has another way here
   const [backupOpen, setBackupOpen] = useState(false);
   const showCode = choices.authenticatorCode || (choices.backupCode && (backupOpen || (!choices.passkey && !machine)));

@@ -24,6 +24,9 @@
  * a second factor the browser passed under five minutes ago is itself the
  * step-up, so the app takes control of the first machine with no dialog; the
  * dialog spec dates the browser's second factor back on the app-link record.
+ *
+ * a session that drops is found again where it is. that one runs through the
+ * fake host (`e2e/helpers/swoopHost.ts`), since only a session that ran can drop.
  */
 
 import crypto from 'crypto';
@@ -33,6 +36,7 @@ import { E2E_BASE_URL, getAdminDb } from '../../helpers/emulator';
 import { dedicatedUser, seedDedicatedUser } from '../../helpers/coverageSeed';
 import { roleState } from '../../helpers/roles';
 import { grantMembership, heartbeatOnlineMachines, seedMachine, seedSite } from '../../helpers/seed';
+import { FakeSwoopHost, presentedPicture } from '../../helpers/swoopHost';
 import { expectSignedInFooterOnOneLine } from '../../helpers/signedInFooter';
 
 const SITE_ID = 'site-A';
@@ -254,25 +258,25 @@ test.describe('inside owlette swoop — admin on site-A', () => {
     await expect(hint).toHaveCount(0, { timeout: 8000 });
   });
 
-  test("the picker's header is the title bar", async ({ page }) => {
+  test("the main menu's header is the title bar: the session tabs lead it, and the site sits at its end, before the window's buttons", async ({
+    page,
+  }) => {
     await page.goto('/swoop');
     const header = page.getByTestId('swoop-picker').getByRole('banner');
     await expect(header).toHaveAttribute('data-tauri-drag-region', 'deep');
     await header.getByRole('button', { name: 'maximize' }).click();
     expect(await bridgeCalls(page)).toEqual(['toggleMaximize']);
-    // owlette swoop's own small eye and one plain name, nothing between the words
-    const mark = header.getByTestId('swoop-picker-mark');
-    await expect(mark).toHaveText('owlette swoop');
-    await expect(mark.locator('img')).toHaveAttribute('src', /owlette-swoop-icon\.png/);
-    await expect(mark.locator('svg')).toHaveCount(0);
-    // the site is in the middle of the title bar, both ways, between the mark and the window's buttons
+    // the tabs took the mark's place, and with none open the main menu's own chip leads
+    await expect(header.getByTestId('swoop-picker-mark')).toHaveCount(0);
+    const chip = (await header.getByTestId('new-session-chip').boundingBox())!;
     const bar = (await header.boundingBox())!;
+    expect(chip.x).toBeLessThanOrEqual(bar.x + 16);
+    // the site in the bar's far half, past the tabs and short of the window's buttons, centered on the bar's height
     const site = (await header.getByTestId('swoop-picker-site').boundingBox())!;
-    expect(Math.abs(site.x + site.width / 2 - (bar.x + bar.width / 2))).toBeLessThanOrEqual(1);
-    expect(Math.abs(site.y + site.height / 2 - (bar.y + bar.height / 2))).toBeLessThanOrEqual(1);
-    expect(site.x).toBeGreaterThan((await mark.boundingBox())!.x + (await mark.boundingBox())!.width);
+    expect(site.x).toBeGreaterThan(Math.max(chip.x + chip.width, bar.x + bar.width / 2));
     expect(site.x + site.width).toBeLessThan((await header.getByTestId('window-controls').boundingBox())!.x);
-    await test.info().attach('picker header', { body: await header.screenshot(), contentType: 'image/png' });
+    expect(Math.abs(site.y + site.height / 2 - (bar.y + bar.height / 2))).toBeLessThanOrEqual(1);
+    await test.info().attach('main menu header', { body: await header.screenshot(), contentType: 'image/png' });
   });
 
   test("the page hands its window the theme it shows, for the window's edge", async ({ page }) => {
@@ -293,7 +297,9 @@ test.describe('inside owlette swoop — admin on site-A', () => {
 test.describe('inside owlette swoop on a mac — admin on site-A', () => {
   test.use({ ...roleState('admin'), userAgent: MAC_APP_UA });
 
-  test('the picker has no header: the site row is the top bar, beside the traffic lights', async ({ page }) => {
+  test("the main menu has no header: its top bar holds the session tabs after the traffic lights, and the site at its end", async ({
+    page,
+  }) => {
     await fakeBridge(page);
     await page.goto('/swoop');
     const picker = page.getByTestId('swoop-picker');
@@ -303,16 +309,17 @@ test.describe('inside owlette swoop on a mac — admin on site-A', () => {
     const top = picker.getByTestId('swoop-picker-top');
     await expect(top).toHaveAttribute('data-tauri-drag-region', 'deep');
     await expect(top).toHaveCSS('height', '48px');
-    // the traffic lights keep their room at the bar's start, and the site is in the middle of
-    // the window, not of what they leave
+    // the traffic lights keep their room at the bar's start, and the tabs start after it
     const bar = (await top.boundingBox())!;
+    const chip = (await top.getByTestId('new-session-chip').boundingBox())!;
+    expect(chip.x).toBeGreaterThanOrEqual(86);
     const site = (await top.getByTestId('swoop-picker-site').boundingBox())!;
-    expect(site.x).toBeGreaterThan(86);
-    expect(Math.abs(site.x + site.width / 2 - bar.width / 2)).toBeLessThanOrEqual(1);
+    expect(site.x).toBeGreaterThan(Math.max(chip.x + chip.width, bar.width / 2));
+    expect(site.x + site.width).toBeLessThanOrEqual(bar.width);
     expect(Math.abs(site.y + site.height / 2 - bar.height / 2)).toBeLessThanOrEqual(1);
     // a mac window has no such edge, and its theme is app-wide
     expect(await bridgeThemes(page)).toEqual([]);
-    await test.info().attach('mac picker top', { body: await page.screenshot({ clip: { x: 0, y: 0, width: 640, height: 160 } }), contentType: 'image/png' });
+    await test.info().attach('mac main menu top', { body: await page.screenshot({ clip: { x: 0, y: 0, width: 640, height: 160 } }), contentType: 'image/png' });
   });
 });
 
@@ -926,6 +933,102 @@ test.describe('inside owlette swoop — the step-up passed in the browser', () =
       await expect(dialog.getByRole('button', { name: 'use a backup code instead' })).toBeVisible();
     } finally {
       await app.close();
+    }
+  });
+});
+
+test.describe('inside owlette swoop — a session that drops', () => {
+  test.use({ storageState: { cookies: [], origins: [] }, userAgent: APP_UA });
+
+  const SUFFIX = crypto.randomBytes(4).toString('hex');
+  const DROP_SITE = `site-drop-${SUFFIX}`;
+  const DROP_MACHINE = `mach-drop-${SUFFIX}`;
+  const DROP_SESSION = `/swoop/${DROP_SITE}/${DROP_MACHINE}`;
+
+  test.beforeEach(() => heartbeatOnlineMachines(DROP_SITE));
+
+  test.beforeAll(async () => {
+    await seedSite({ id: DROP_SITE, name: `drop ${SUFFIX}`, owner: 'someone-else', timezone: 'UTC' });
+    await seedMachine(DROP_SITE, DROP_MACHINE, { monitorCount: 0 });
+    await getAdminDb().doc(`sites/${DROP_SITE}/settings/swoop`).set({ enabled: true, membersMayWatch: true }, { merge: true });
+  });
+
+  /** the host's picture is on the page and moving: its frame count differs between two looks. */
+  async function expectMovingPicture(page: Page): Promise<void> {
+    let seen = -1;
+    await expect
+      .poll(
+        async () => {
+          const { playing, frames } = await presentedPicture(page);
+          const moving = playing && seen >= 0 && frames !== seen;
+          seen = frames;
+          return moving;
+        },
+        { timeout: 30_000 },
+      )
+      .toBe(true);
+  }
+
+  // a retry that fell due read as over while it read the session record, a round trip of 0.65 to
+  // 0.9 s on dev, and the app left for its picker in that time, so the retry never dialed
+  // (tec-a4d, 2026-12-20). a session's tab now stays, but one read as over is dimmed, gives up
+  // fullscreen and closes without a question, so through the read the tab is still connecting.
+  test('the tab stays connecting while a due retry reads the session record, and the picture comes back', async ({
+    page,
+    browser,
+  }) => {
+    // a member with no second factor: watching is all a reconnect needs
+    const user = await seedDedicatedUser(dedicatedUser('member', `drop-${SUFFIX}`));
+    await grantMembership(DROP_SITE, user.uid, 'member');
+    await fakeBridge(page);
+    const host = await FakeSwoopHost.start({ browser, viewer: page, siteId: DROP_SITE, machineId: DROP_MACHINE });
+    try {
+      await page.goto('/login?redirect=%2Fswoop');
+      await page.getByRole('button', { name: 'or use your email and password' }).click();
+      await page.getByLabel(/email/i).fill(user.email);
+      await page.getByLabel(/password/i).first().fill(user.password);
+      await page.getByRole('button', { name: /sign in with email/i }).click();
+      await expect(page).toHaveURL((url) => url.pathname === '/swoop', { timeout: 20_000 });
+      await page.goto(DROP_SESSION);
+      await expectMovingPicture(page);
+
+      // from here a read of the session record takes 1.5 s. the first tells a restart from a
+      // machine that left its site; the second is the due retry's.
+      let reads = 0;
+      let held = () => {};
+      const retryHeld = new Promise<void>((resolve) => {
+        held = resolve;
+      });
+      await page.route(new RegExp(`/machines/${DROP_MACHINE}/swoop/sessions/[^/]+$`), async (route) => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+        reads += 1;
+        if (reads === 2) held();
+        await route.fallback();
+      });
+
+      // the end the page reconnects from is reported to the server: the machine never hears why
+      const reported = page.waitForRequest((r) => r.url().endsWith('/end-report') && r.method() === 'POST', {
+        timeout: 45_000,
+      });
+      await host.restart();
+      await retryHeld;
+      // read once: a check that waits would pass anyway once the read is answered and the retry dials
+      expect(await page.getByTestId('session-tab').getAttribute('data-phase')).toBe('connecting');
+      expect(new URL(page.url()).pathname).toBe(DROP_SESSION);
+      // the read is answered only after this, so the session the retry asks for is still to come
+      await page.waitForResponse(
+        (r) => r.url().endsWith(`/machines/${DROP_MACHINE}/swoop/sessions`) && r.request().method() === 'POST' && r.status() === 201,
+        { timeout: 45_000 },
+      );
+      await expectMovingPicture(page);
+      expect(new URL(page.url()).pathname).toBe(DROP_SESSION);
+      const report = await reported;
+      expect(report.postDataJSON()).toEqual({ viewerId: expect.any(String), reason: 'host_gone', hidden: false });
+      expect((await report.response())?.status()).toBe(204);
+      expect(host.problems).toEqual([]);
+    } finally {
+      await host.stop();
     }
   });
 });

@@ -13,7 +13,10 @@
  * the machines are a grid of up to four columns (2.10). the site row's sites
  * are a popover with the site filter past five sites, behind a trigger that is
  * still a combobox named site. a card names the people in its machine's
- * session, from the seats the server mirrors onto the machine.
+ * session, from the seats the server mirrors onto the machine. inside owlette
+ * swoop it is the main menu under the session tabs (dev/active/swoop-session-tabs,
+ * task 2.3): a card hands its machine to the tabs host, and says so when the
+ * machine already has a tab.
  */
 
 import React from 'react';
@@ -37,11 +40,6 @@ jest.mock('@/lib/swoop/openViewerApp', () => ({
   openInViewerApp: (...args: unknown[]) => mockOpenInViewerApp(...args),
 }));
 
-const mockPush = jest.fn();
-jest.mock('next/navigation', () => ({
-  useRouter: () => ({ push: mockPush, replace: jest.fn(), prefetch: jest.fn() }),
-}));
-
 // jsdom ships no ResizeObserver; the card menu's positioning constructs one.
 global.ResizeObserver = class {
   observe() {}
@@ -53,10 +51,16 @@ window.HTMLElement.prototype.hasPointerCapture = jest.fn();
 window.HTMLElement.prototype.releasePointerCapture = jest.fn();
 
 // the root layout's provider, without its delay
-const renderPicker = () =>
-  render(<SwoopPicker />, {
+const renderPicker = (props: React.ComponentProps<typeof SwoopPicker> = {}) =>
+  render(<SwoopPicker {...props} />, {
     wrapper: ({ children }) => <TooltipProvider delayDuration={0}>{children}</TooltipProvider>,
   });
+// the tabs host's open, which the app always passes
+const mockOpen = jest.fn();
+// the session tabs, as the tabs host hands them in
+const LEAD = <nav aria-label="sessions" data-testid="tab-strip" />;
+// the session bar's box (`SwoopToolbar`)
+const SESSION_BAR = ['h-12', 'items-center', 'gap-2', 'bg-card', 'px-3', 'py-2', 'shadow-[inset_0_-1px_0_0_var(--border)]'];
 
 let siteAdmin = true;
 let sites = [{ id: SITE, name: 'Site One' }];
@@ -143,7 +147,7 @@ beforeEach(() => {
   excluded = [];
   displaysOf = {};
   localStorage.clear();
-  mockPush.mockClear();
+  mockOpen.mockClear();
 });
 
 afterEach(() => {
@@ -165,7 +169,6 @@ describe('SwoopPicker', () => {
 
     await user.click(ready);
     expect(open).toHaveBeenCalledWith('/swoop/site-1/kiosk.lobby', '_blank', 'noopener');
-    expect(mockPush).not.toHaveBeenCalled();
   });
 
   it('groups the machines in the middle of the page, in rows as full as each other', async () => {
@@ -366,19 +369,26 @@ describe('SwoopPicker', () => {
     expect(card('m-old')).not.toHaveClass('cursor-pointer');
   });
 
-  it("opens a machine on the display picked from its card's menu, in this window inside owlette swoop", async () => {
+  it("opens a machine on the display picked from its card's menu, as a session tab inside owlette swoop", async () => {
     const user = userEvent.setup();
+    const open = jest.spyOn(window, 'open').mockReturnValue(null);
     jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(APP_UA);
     machines = [machine('m1')];
     displaysOf = { m1: [{ ...UHD, primary: true }, { ...UHD, width: 2160, height: 3840 }] };
-    renderPicker();
+    renderPicker({ onOpen: mockOpen });
 
     await screen.findByTestId('swoop-picker-machine-m1');
     const menu = await openMenu(user, 'm1');
     expect(itemNames(menu)).toEqual(['control', 'view', 'new window', 'display 13840×2160 @60', 'display 22160×3840 @60']);
     await user.click(within(menu).getByRole('menuitem', { name: /display 2/ }));
-    expect(mockPush).toHaveBeenCalledTimes(1);
-    expect(mockPush).toHaveBeenCalledWith('/swoop/site-1/m1?display=2160x3840');
+    expect(mockOpen).toHaveBeenCalledTimes(1);
+    expect(mockOpen).toHaveBeenCalledWith({
+      siteId: SITE,
+      machineId: 'm1',
+      control: true,
+      firstDisplay: expect.objectContaining({ width: 2160, height: 3840, primary: false }),
+    });
+    expect(open).not.toHaveBeenCalled();
   });
 
   it('in a browser the picked display opens in the tab the card would open', async () => {
@@ -564,27 +574,53 @@ describe('SwoopPicker', () => {
     const user = userEvent.setup();
     jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(APP_UA);
     machines = [machine('m1')];
-    renderPicker();
+    renderPicker({ onOpen: mockOpen });
 
     await screen.findByTestId('swoop-picker-machine-m1');
     expect(itemNames(await openMenu(user, 'm1'))).toEqual(['control', 'view', 'new window']);
     expect(screen.queryByTestId('swoop-picker-app-m1')).toBeNull();
   });
 
-  it('inside owlette swoop a ready card opens the session in this window', async () => {
+  it('inside owlette swoop a ready card hands its machine to the tabs host', async () => {
     const user = userEvent.setup();
     const open = jest.spyOn(window, 'open').mockReturnValue(null);
     jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(APP_UA);
     machines = [machine('kiosk.lobby'), machine('m-offline', { online: false })];
-    renderPicker();
+    renderPicker({ onOpen: mockOpen });
 
     const ready = await screen.findByTestId('swoop-picker-machine-kiosk.lobby');
     await user.click(ready);
-    expect(mockPush).toHaveBeenCalledWith('/swoop/site-1/kiosk.lobby');
+    expect(mockOpen).toHaveBeenCalledWith({ siteId: SITE, machineId: 'kiosk.lobby', control: true });
+    expect(mockOpen.mock.calls[0][0].firstDisplay).toBeUndefined();
     ready.focus();
     await user.keyboard('{Enter}');
-    expect(mockPush).toHaveBeenCalledTimes(2);
+    expect(mockOpen).toHaveBeenCalledTimes(2);
     expect(open).not.toHaveBeenCalled();
+  });
+
+  it('inside owlette swoop a view from the card menu asks the tabs host for a tab without control', async () => {
+    const user = userEvent.setup();
+    const open = jest.spyOn(window, 'open').mockReturnValue(null);
+    jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(APP_UA);
+    machines = [machine('m1')];
+    renderPicker({ onOpen: mockOpen });
+
+    await screen.findByTestId('swoop-picker-machine-m1');
+    await user.click(within(await openMenu(user, 'm1')).getByRole('menuitem', { name: 'view' }));
+    expect(mockOpen).toHaveBeenCalledTimes(1);
+    expect(mockOpen).toHaveBeenCalledWith({ siteId: SITE, machineId: 'm1', control: false });
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('inside owlette swoop with no tabs host a card opens a window of its own', async () => {
+    const user = userEvent.setup();
+    const open = jest.spyOn(window, 'open').mockReturnValue(null);
+    jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(APP_UA);
+    machines = [machine('m1')];
+    renderPicker();
+
+    await user.click(await screen.findByTestId('swoop-picker-machine-m1'));
+    expect(open).toHaveBeenCalledWith('/swoop/site-1/m1', '_blank', 'noopener');
   });
 
   it('a right-click on a ready card opens its menu at the pointer, with a new window inside owlette swoop', async () => {
@@ -592,7 +628,7 @@ describe('SwoopPicker', () => {
     const open = jest.spyOn(window, 'open').mockReturnValue(null);
     jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(APP_UA);
     machines = [machine('m1')];
-    renderPicker();
+    renderPicker({ onOpen: mockOpen });
 
     const ready = await screen.findByTestId('swoop-picker-machine-m1');
     // false: the webview's own menu is held back
@@ -601,7 +637,7 @@ describe('SwoopPicker', () => {
     expect(ready.parentElement!.querySelector('span[aria-haspopup="menu"]')).toHaveStyle({ left: '120px', top: '80px' });
     await user.click(item);
     expect(open).toHaveBeenCalledWith('/swoop/site-1/m1', '_blank', 'noopener');
-    expect(mockPush).not.toHaveBeenCalled();
+    expect(mockOpen).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
     expect(ready).toHaveFocus();
   });
@@ -611,7 +647,7 @@ describe('SwoopPicker', () => {
     const open = jest.spyOn(window, 'open').mockReturnValue(null);
     jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(APP_UA);
     machines = [machine('m1')];
-    renderPicker();
+    renderPicker({ onOpen: mockOpen });
 
     const ready = await screen.findByTestId('swoop-picker-machine-m1');
     fireEvent.contextMenu(ready, { clientX: 10, clientY: 10 });
@@ -620,7 +656,7 @@ describe('SwoopPicker', () => {
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
     expect(ready).toHaveFocus();
     expect(open).not.toHaveBeenCalled();
-    expect(mockPush).not.toHaveBeenCalled();
+    expect(mockOpen).not.toHaveBeenCalled();
   });
 
   it('inside owlette swoop a card that goes offline drops its menu, which stays shut when it is back', async () => {
@@ -644,13 +680,13 @@ describe('SwoopPicker', () => {
     const open = jest.spyOn(window, 'open').mockReturnValue(null);
     jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(APP_UA);
     machines = [machine('m1')];
-    renderPicker();
+    renderPicker({ onOpen: mockOpen });
 
     (await screen.findByTestId('swoop-picker-machine-m1')).focus();
     await user.keyboard('{Shift>}{Enter}{/Shift}');
     expect(open).toHaveBeenCalledTimes(1);
     expect(open).toHaveBeenCalledWith('/swoop/site-1/m1', '_blank', 'noopener');
-    expect(mockPush).not.toHaveBeenCalled();
+    expect(mockOpen).not.toHaveBeenCalled();
   });
 
   it('in a browser a right-click opens the same menu, and shift+enter opens the card as enter does', async () => {
@@ -669,7 +705,6 @@ describe('SwoopPicker', () => {
     await user.keyboard('{Shift>}{Enter}{/Shift}');
     expect(open).toHaveBeenCalledTimes(1);
     expect(open).toHaveBeenCalledWith('/swoop/site-1/m1', '_blank', 'noopener');
-    expect(mockPush).not.toHaveBeenCalled();
   });
 
   it("is the window's title bar inside owlette swoop, and only there", async () => {
@@ -718,6 +753,9 @@ describe('SwoopPicker', () => {
     expect(screen.queryByTestId('swoop-picker-mark')).toBeNull();
     const top = screen.getByTestId('swoop-picker-top');
     expect(top).toHaveAttribute('data-tauri-drag-region', 'deep');
+    // the page's tone: with no session tabs above it, a bar of card color would be a header
+    expect(top).toHaveClass('bg-background');
+    expect(top).not.toHaveClass('bg-card');
     // the traffic lights' room is the bar's first part, not its padding: the site in the
     // middle part is in the middle of the window, not of what the lights leave
     expect(top.children).toHaveLength(3);
@@ -877,6 +915,121 @@ describe('SwoopPicker', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'sites' })).toBeNull());
     expect(screen.getByTestId('swoop-picker-site')).toHaveFocus();
     expect(updateLastSite).not.toHaveBeenCalled();
+  });
+});
+
+describe('SwoopPicker — the main menu under the session tabs', () => {
+  const nineMachines = () => Array.from({ length: 9 }, (_, i) => machine(`m${i}`));
+
+  it('on windows the tabs lead the title bar in place of the mark, in the session bar', async () => {
+    jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(APP_UA);
+    machines = nineMachines();
+    renderPicker({ lead: LEAD, onOpen: mockOpen });
+    await screen.findByTestId('swoop-picker-machine-m0');
+
+    const header = screen.getByRole('banner');
+    expect(header).toHaveAttribute('data-tauri-drag-region', 'deep');
+    expect(header).toHaveClass('sticky');
+    expect(screen.queryByTestId('swoop-picker-mark')).toBeNull();
+    const row = within(header).getByTestId('swoop-picker-header-row');
+    expect(row).toHaveClass('flex', ...SESSION_BAR);
+    // the tabs, then the site picker and the filter, then the window's buttons
+    const [lead, menu, controls] = Array.from(row.children) as HTMLElement[];
+    expect(row.children).toHaveLength(3);
+    expect(within(lead).getByTestId('tab-strip')).toBeInTheDocument();
+    // the tabs take the room that is left, so they shrink before the site picker does
+    expect(lead).toHaveClass('min-w-0', 'flex-1');
+    expect(within(menu).getByTestId('swoop-picker-site')).toBeInTheDocument();
+    expect(within(menu).getByLabelText('filter machines')).toBeInTheDocument();
+    expect(menu).toHaveClass('shrink-0');
+    expect(controls).toBe(within(header).getByTestId('window-controls'));
+  });
+
+  it('on a mac the tabs follow the traffic lights, and the bar wears the session bar\'s tone', async () => {
+    jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(MAC_APP_UA);
+    machines = nineMachines();
+    renderPicker({ lead: LEAD, onOpen: mockOpen });
+    await screen.findByTestId('swoop-picker-machine-m0');
+
+    expect(screen.queryByRole('banner')).toBeNull();
+    expect(screen.queryByTestId('swoop-picker-mark')).toBeNull();
+    const top = screen.getByTestId('swoop-picker-top');
+    expect(top).toHaveAttribute('data-tauri-drag-region', 'deep');
+    expect(top).toHaveClass('flex', 'sticky', ...SESSION_BAR);
+    expect(top).not.toHaveClass('bg-background');
+    const [lights, lead, menu] = Array.from(top.children) as HTMLElement[];
+    expect(top.children).toHaveLength(3);
+    expect(lights).toHaveStyle({ width: '86px' });
+    expect(within(lead).getByTestId('tab-strip')).toBeInTheDocument();
+    expect(lead).toHaveClass('min-w-0', 'flex-1');
+    expect(within(menu).getByTestId('swoop-picker-site')).toBeInTheDocument();
+    expect(within(menu).getByLabelText('filter machines')).toBeInTheDocument();
+    expect(screen.queryByTestId('window-controls')).toBeNull();
+  });
+
+  it('with the menu out of the bar, the site picker and the filter sit in a row at the top of the page', async () => {
+    jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(APP_UA);
+    machines = nineMachines();
+    renderPicker({ lead: LEAD, menuInBar: false, onOpen: mockOpen });
+    await screen.findByTestId('swoop-picker-machine-m0');
+
+    const row = within(screen.getByRole('banner')).getByTestId('swoop-picker-header-row');
+    expect(row.children).toHaveLength(2);
+    expect(within(row).getByTestId('tab-strip')).toBeInTheDocument();
+    expect(within(row).getByTestId('window-controls')).toBeInTheDocument();
+    expect(within(row).queryByTestId('swoop-picker-site')).toBeNull();
+    expect(within(row).queryByLabelText('filter machines')).toBeNull();
+
+    const main = screen.getByRole('main');
+    const [menu, grid] = Array.from(main.children) as HTMLElement[];
+    expect(within(menu).getByTestId('swoop-picker-site')).toBeInTheDocument();
+    expect(within(menu).getByLabelText('filter machines')).toBeInTheDocument();
+    expect(grid).toBe(screen.getByTestId('swoop-picker-grid'));
+  });
+
+  it('with the menu out of the bar on a mac, the bar keeps only the lights and the tabs', async () => {
+    jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(MAC_APP_UA);
+    machines = nineMachines();
+    renderPicker({ lead: LEAD, menuInBar: false, onOpen: mockOpen });
+    await screen.findByTestId('swoop-picker-machine-m0');
+
+    const top = screen.getByTestId('swoop-picker-top');
+    expect(top.children).toHaveLength(2);
+    expect(within(top).queryByTestId('swoop-picker-site')).toBeNull();
+    expect(screen.getByRole('main')).toContainElement(screen.getByTestId('swoop-picker-site'));
+    expect(screen.getByRole('main')).toContainElement(screen.getByLabelText('filter machines'));
+  });
+
+  it("says open in a tab on a ready card whose machine has a session tab, and on no other", async () => {
+    jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(APP_UA);
+    machines = [machine('m-tab'), machine('m-watch-tab'), machine('m-plain'), machine('m-off-tab', { online: false })];
+    displaysOf = { 'm-tab': [UHD], 'm-plain': [UHD] };
+    const openKeys = new Set([`${SITE}/m-tab`, `${SITE}/m-watch-tab`, `${SITE}/m-off-tab`, 'site-2/m-plain']);
+    renderPicker({ lead: LEAD, openKeys, onOpen: mockOpen });
+    await screen.findByTestId('swoop-picker-machine-m-tab');
+
+    const line = screen.getByTestId('swoop-picker-displays-m-tab');
+    expect(line).toHaveTextContent(/^open in a tab$/);
+    expect(line).toHaveClass('text-primary');
+    expect(line).not.toHaveClass('text-muted-foreground');
+    expect(card('m-tab')).toHaveAccessibleDescription('open in a tab');
+    // a machine with no displays reported still says it
+    expect(screen.getByTestId('swoop-picker-displays-m-watch-tab')).toHaveTextContent(/^open in a tab$/);
+    // the same machine id on another site is another machine
+    const plain = screen.getByTestId('swoop-picker-displays-m-plain');
+    expect(plain).toHaveTextContent(/^3840×2160 @60$/);
+    expect(plain).toHaveClass('text-muted-foreground');
+    // a card that cannot open says why, as it does today
+    expect(reason('m-off-tab')).toHaveTextContent(/^offline$/);
+  });
+
+  it('a card says open in a tab in place of view only, for someone who may only watch', async () => {
+    mode = 'view';
+    machines = [machine('m1')];
+    displaysOf = { m1: [UHD] };
+    renderPicker({ openKeys: new Set([`${SITE}/m1`]), onOpen: mockOpen });
+
+    expect(await screen.findByTestId('swoop-picker-displays-m1')).toHaveTextContent(/^open in a tab$/);
   });
 });
 

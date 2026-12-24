@@ -24,6 +24,7 @@
  */
 
 import type { SwoopPeer } from '@/lib/swoop/peer';
+import type { FirstDisplay } from '@/lib/swoop/pickerDisplays';
 import type { SwoopChannel } from '@/lib/swoop/protocol';
 import type { SwoopPresenter } from '@/lib/swoop/video/presenter';
 import type { FrameObservation } from '@/lib/swoop/video/receiver';
@@ -115,6 +116,20 @@ export interface SwoopSession {
    * so the tab's continuity carries control over without a second factor.
    */
   restart(): void;
+  /**
+   * the display this session starts on, from the page that opened it. unless
+   * it is `undefined`, `displays.ts` takes it instead of reading the address:
+   * the first session of a page has it, and a reconnect gets null.
+   */
+  readonly firstDisplay?: FirstDisplay | null;
+  /**
+   * whether this session is the one in front. several sessions may share a
+   * page, one per session tab, and only the one in front takes keys, the
+   * clipboard and sound. true for a page with one session.
+   */
+  isActive(): boolean;
+  /** called once each time `isActive()` changes. returns an unsubscribe. */
+  onActive(listener: (active: boolean) => void): SwoopDetach;
 }
 
 export interface SwoopFeature {
@@ -163,9 +178,12 @@ const inputFeature: SwoopFeature = {
       // the PICTURE's box, never the element's — see `contentRect` above. the
       // normalisation, including its `size - 1` convention, stays in input.ts.
       rect: () => session.contentRect(),
+      active: session.isActive(),
     });
+    const offActive = session.onActive((active) => capture.setActive(active));
     inputCaptures.set(session, capture);
     return () => {
+      offActive();
       inputCaptures.delete(session);
       capture.detach();
     };

@@ -65,6 +65,7 @@ const FIRST_PICTURE_ID = `mach-first-picture-${SUFFIX}`;
 const KILLED_ID = `mach-killed-${SUFFIX}`;
 const CURSOR_ID = `mach-cursor-${SUFFIX}`;
 const FIT_ID = `mach-fit-${SUFFIX}`;
+const KEY_ROW_ID = `mach-key-row-${SUFFIX}`;
 const PHONE_ID = `mach-phone-${SUFFIX}`;
 const SHARED_ID = `mach-shared-${SUFFIX}`;
 const MODE_CONTROL_ID = `mach-mode-control-${SUFFIX}`;
@@ -93,6 +94,8 @@ let pointerOperator: TestUser;
 let pointerOperatorSecret = '';
 let fitOperator: TestUser;
 let fitOperatorSecret = '';
+let keyRowOperator: TestUser;
+let keyRowOperatorSecret = '';
 let phoneOperator: TestUser;
 let phoneOperatorSecret = '';
 let sharedOperator: TestUser;
@@ -236,6 +239,7 @@ test.beforeAll(async () => {
   await seedMachine(SITE_ID, KILLED_ID, { displayName: `killed box ${SUFFIX}` });
   await seedMachine(SITE_ID, CURSOR_ID, { displayName: `cursor box ${SUFFIX}` });
   await seedMachine(SITE_ID, FIT_ID, { displayName: `fit box ${SUFFIX}` });
+  await seedMachine(SITE_ID, KEY_ROW_ID, { displayName: `key row box ${SUFFIX}` });
   await seedMachine(SITE_ID, PHONE_ID, { displayName: `phone box ${SUFFIX}` });
   await seedMachine(SITE_ID, SHARED_ID, { displayName: `shared box ${SUFFIX}` });
   await seedMachine(SITE_ID, REVOKED_ID, { displayName: `revoked box ${SUFFIX}` });
@@ -261,6 +265,11 @@ test.beforeAll(async () => {
   fitOperator = fitSeeded.user;
   fitOperatorSecret = fitSeeded.secret;
   await grantMembership(SITE_ID, fitOperator.uid, 'admin', undefined, people);
+
+  const keyRowSeeded = await seedTotpUser(`swoop-key-row-${SUFFIX}`, people);
+  keyRowOperator = keyRowSeeded.user;
+  keyRowOperatorSecret = keyRowSeeded.secret;
+  await grantMembership(SITE_ID, keyRowOperator.uid, 'admin', undefined, people);
 
   const phoneSeeded = await seedTotpUser(`swoop-phone-${SUFFIX}`, people);
   phoneOperator = phoneSeeded.user;
@@ -761,6 +770,28 @@ function nextGrant(page: Page, machineId: string): Promise<{ sid: string; viewer
     .then(async (r) => ((await r.json()) as { data: { sid: string; viewerId: string; ctl: boolean } }).data);
 }
 
+/** what reached the host's input channel after a mark: the channel is ordered, so in the order it was sent. */
+function hostInputs(host: FakeSwoopHost) {
+  const lastSeq = () => Math.max(0, ...host.inputs.map((m) => m.seq));
+  const after = (seq: number) => host.inputs.filter((m) => m.seq > seq);
+  const buttons = (seq: number) => after(seq).filter((m) => m.t === 'b').map((m) => `${m.button}:${m.down ? 'down' : 'up'}`);
+  // a release whose press came before the mark is not counted
+  const keys = (seq: number) => {
+    const down = new Set<string>();
+    const out: string[] = [];
+    for (const m of after(seq)) {
+      if (m.t !== 'k') continue;
+      const code = String(m.code);
+      if (m.down) {
+        down.add(code);
+        out.push(`${code}:down`);
+      } else if (down.delete(code)) out.push(`${code}:up`);
+    }
+    return out;
+  };
+  return { lastSeq, after, buttons, keys };
+}
+
 test.describe('through a host', () => {
   test('a session reaches a picture, from a host that checked who it streams to', async ({ page, browser }) => {
     const host = await FakeSwoopHost.start({ browser, viewer: page, siteId: SITE_ID, machineId: LIVE_ID });
@@ -1243,6 +1274,116 @@ test.describe('through a host, inside owlette swoop', () => {
       await host.stop();
     }
   });
+
+  test('alt-tab reaches the machine once the mouse is back over the picture, tab never opens the phone keyboard, the drawn pointer stays on the mouse as the key row comes and goes, and a drag arrives whole', async ({
+    page,
+    browser,
+  }) => {
+    // taller than the picture, which then has room above and below it, so the key row only moves it
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const host = await FakeSwoopHost.start({ browser, viewer: page, siteId: SITE_ID, machineId: KEY_ROW_ID });
+    try {
+      // a fresh sign-in is the step-up, so control comes without a dialog.
+      await signIn(page, keyRowOperator, keyRowOperatorSecret, { fresh: true, inApp: true, redirect: '/swoop' });
+      const granted = nextGrant(page, KEY_ROW_ID);
+      await page.goto(`/swoop/${SITE_ID}/${KEY_ROW_ID}`);
+      const grant = await granted;
+      expect(grant.ctl).toBe(true);
+      await expectHostPicture(page);
+
+      const bar = page.getByTestId('session-bar');
+      const stage = page.getByTestId('swoop-stage');
+      const video = page.locator('video[aria-label="remote screen"]');
+      const row = page.getByTestId('swoop-key-row');
+      const field = page.getByLabel('type on the machine');
+      const drawn = page.getByTestId('machine-cursor');
+      const { lastSeq, after, buttons, keys } = hostInputs(host);
+      // each part is checked softly, so one red run names every part that broke
+      const softly = expect.configure({ soft: true });
+      const picture = async () => (await video.boundingBox())!;
+      await expect.poll(async () => [(await picture()).width, (await picture()).height]).toEqual([1280, 720]);
+      const resting = await picture();
+      /** moves the mouse to a point of the picture, and says where in the window that is. */
+      const mouseTo = async (x: number, y: number) => {
+        const box = await picture();
+        const point = { x: box.x + x * box.width, y: box.y + y * box.height };
+        await page.mouse.move(point.x, point.y);
+        return point;
+      };
+
+      // a click on the bar leaves the keyboard with the bar, and the mouse back over the picture
+      // brings it back: alt-tab switches windows on the machine
+      const stats = bar.getByRole('button', { name: 'latency stats' });
+      await stats.click();
+      await stats.click();
+      await expect(stats).toBeFocused();
+      let mark = lastSeq();
+      await mouseTo(0.5, 0.5);
+      await page.keyboard.press('Alt+Tab');
+      await softly.poll(() => keys(mark)).toEqual(['AltLeft:down', 'Tab:down', 'Tab:up', 'AltLeft:up']);
+
+      // escape twice hands the keyboard to the bar, where tab walks the controls. it never reaches
+      // the phone keyboard's field, which opened the key row along the bottom and kept every key
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+      await expect(stage).not.toBeFocused();
+      for (let presses = 0; presses < 30 && (await row.count()) === 0; presses += 1) await page.keyboard.press('Tab');
+      await softly(row).toHaveCount(0, { timeout: 1_000 });
+
+      // the host places its pointer, which the app draws over the picture, on the mouse
+      const arrow = JSON.stringify({ t: 'cshape', id: 1, hotX: 5, hotY: 5, w: 28, h: 40, scale: 2, dpi: 192, png: ONE_PIXEL_PNG });
+      const centre = JSON.stringify({ t: 'cpos', x: 0.5, y: 0.5, visible: true, tsUs: 1 });
+      await expect(async () => {
+        await host.cursor(grant.viewerId, arrow);
+        await host.cursor(grant.viewerId, centre);
+        await expect(drawn).toBeVisible({ timeout: 1_000 });
+      }).toPass({ timeout: 15_000 });
+      /** how far the drawn arrow's hot spot, 5 css px in, is from the mouse. */
+      const offMouse = async (mouse: { x: number; y: number }) => {
+        const box = (await drawn.boundingBox())!;
+        return Math.max(Math.abs(box.x + 5 - mouse.x), Math.abs(box.y + 5 - mouse.y));
+      };
+      let mouse = await mouseTo(0.3, 0.3);
+      await softly.poll(() => offMouse(mouse), { timeout: 2_000 }).toBeLessThanOrEqual(2);
+
+      // the key row comes up and the picture moves up to clear it, at the size it was: the drawn
+      // pointer goes with the picture, where it used to stay behind by half the row's height
+      await field.focus();
+      await expect(row).toBeVisible();
+      await expect.poll(async () => (await picture()).y).toBeLessThan(resting.y);
+      expect((await picture()).height).toBe(resting.height);
+      mouse = await mouseTo(0.6, 0.4);
+      await softly.poll(() => offMouse(mouse), { timeout: 2_000 }).toBeLessThanOrEqual(2);
+      await test.info().attach('key row on a desktop', { body: await page.screenshot(), contentType: 'image/png' });
+      // and back down with it when the row goes
+      await field.blur();
+      await expect(row).toHaveCount(0);
+      await expect.poll(async () => (await picture()).y).toBe(resting.y);
+      mouse = await mouseTo(0.4, 0.6);
+      await softly.poll(() => offMouse(mouse), { timeout: 2_000 }).toBeLessThanOrEqual(2);
+
+      // a drag: the press where it started, the moves under it, and the release where it ended
+      mark = lastSeq();
+      await mouseTo(0.25, 0.25);
+      await page.mouse.down();
+      await page.mouse.move(resting.x + 0.75 * resting.width, resting.y + 0.5 * resting.height, { steps: 6 });
+      await page.mouse.up();
+      await expect.poll(() => buttons(mark)).toEqual(['0:down', '0:up']);
+      const drag = after(mark);
+      const pressed = drag.findIndex((m) => m.t === 'b');
+      const released = drag.findIndex((m) => m.t === 'b' && !m.down);
+      const lastMove = (inputs: typeof drag) => inputs.filter((m) => m.t === 'm').at(-1);
+      const started = lastMove(drag.slice(0, pressed));
+      const ended = lastMove(drag.slice(pressed, released));
+      expect(Number(started?.x)).toBeCloseTo(0.25, 2);
+      expect(Number(started?.y)).toBeCloseTo(0.25, 2);
+      expect(Number(ended?.x)).toBeCloseTo(0.75, 2);
+      expect(Number(ended?.y)).toBeCloseTo(0.5, 2);
+      expect(host.problems).toEqual([]);
+    } finally {
+      await host.stop();
+    }
+  });
 });
 
 test.describe('through a host, on a phone', () => {
@@ -1286,24 +1427,7 @@ test.describe('through a host, on a phone', () => {
       });
       const at = (x: number, y: number) => ({ x: picture.left + x * picture.width, y: picture.top + y * picture.height });
       const middleX = () => picture.left + picture.width / 2;
-      // what arrived after a mark: the channel is ordered, so in the order it was sent
-      const lastSeq = () => Math.max(0, ...host.inputs.map((m) => m.seq));
-      const after = (seq: number) => host.inputs.filter((m) => m.seq > seq);
-      const buttons = (seq: number) => after(seq).filter((m) => m.t === 'b').map((m) => `${m.button}:${m.down ? 'down' : 'up'}`);
-      // a release whose press came before the mark is not counted
-      const keys = (seq: number) => {
-        const down = new Set<string>();
-        const out: string[] = [];
-        for (const m of after(seq)) {
-          if (m.t !== 'k') continue;
-          const code = String(m.code);
-          if (m.down) {
-            down.add(code);
-            out.push(`${code}:down`);
-          } else if (down.delete(code)) out.push(`${code}:up`);
-        }
-        return out;
-      };
+      const { lastSeq, after, buttons, keys } = hostInputs(host);
       const cdp = await page.context().newCDPSession(page);
       const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', points: { x: number; y: number }[]) =>
         cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map((p, id) => ({ x: p.x, y: p.y, id })) });

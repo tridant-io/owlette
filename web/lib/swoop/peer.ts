@@ -526,10 +526,10 @@ export class SwoopPeer {
     // and the only alternative, a host signal saying so, would add a message to
     // a frozen vocabulary to pre-empt a case the host must get right anyway. so
     // the guarantee lives there instead: a host with no opus rejects the m-line
-    // and `agent/swoop/src/transport/rtc.rs` keeps that rejection well formed
-    // (rfc 4566 wants a format list even on `port 0`; str0m 0.23.1 writes none,
-    // which chrome refuses outright and which killed a real session). `audio.ts`
-    // then simply never sees a track and reports `unavailable`.
+    // well formed, and a test in `agent/swoop/src/transport/rtc.rs` holds it to
+    // that (rfc 4566 wants a format list even on `port 0`; str0m 0.23.1 wrote
+    // none, which chrome refuses outright and which killed a real session).
+    // `audio.ts` then simply never sees a track and reports `unavailable`.
     this.pc.addTransceiver('audio', { direction: 'recvonly' });
 
     for (const config of SWOOP_CHANNELS) {

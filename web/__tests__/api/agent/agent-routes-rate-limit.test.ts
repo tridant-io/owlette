@@ -52,7 +52,9 @@ let getSite: Route;
 
 /** a fresh copy of the route and lib/rateLimit, with redis configured. */
 function loadRoute() {
-  process.env.UPSTASH_REDIS_REST_URL = 'https://redis.test';
+  // an upstash host, as in production: @upstash/ratelimit sends any other host the
+  // whole script with `eval`, never `evalsha`
+  process.env.UPSTASH_REDIS_REST_URL = 'https://example.upstash.io';
   process.env.UPSTASH_REDIS_REST_TOKEN = 'redis-token';
   jest.isolateModules(() => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -203,7 +205,7 @@ describe("a paired machine's call, in round trips to redis", () => {
   it("reads its address's budget and spends its own in one request", async () => {
     expect((await getSite(request(machineToken(0)))).status).toBe(200);
 
-    expect(requests.map(({ url }) => url)).toEqual(['https://redis.test/pipeline']);
+    expect(requests.map(({ url }) => url)).toEqual(['https://example.upstash.io/pipeline']);
     expect(requests[0].commands.map(([name, , , key, ...args]) => [name, key, args.length])).toEqual([
       ['evalsha', `api-ops:agent_api_unauthorized:${VENUE_IP}:${HOUR}`, 1],
       ['evalsha', `agent-api:agent_api:${SITE}:machine-0:${HOUR}`, 3],
@@ -213,7 +215,7 @@ describe("a paired machine's call, in round trips to redis", () => {
   it("spends the address's budget in one request when the token does not verify", async () => {
     expect((await getSite(request('forged'))).status).toBe(401);
 
-    expect(requests.map(({ url }) => url)).toEqual(['https://redis.test/pipeline']);
+    expect(requests.map(({ url }) => url)).toEqual(['https://example.upstash.io/pipeline']);
     expect(requests[0].commands.map(([name, , , key, ...args]) => [name, key, args.length])).toEqual([
       ['evalsha', `api-ops:agent_api_unauthorized:${VENUE_IP}:${HOUR}`, 3],
     ]);

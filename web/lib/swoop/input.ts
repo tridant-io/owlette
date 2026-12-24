@@ -34,10 +34,11 @@
  *
  * the top user-visible bug in this class of product. every key and button we
  * believe is held is released on blur, on `visibilitychange`, on pointer-lock
- * exit and on detach — once each, because the held sets are cleared as the
- * releases are queued. a modifier a key or pointer event says is up is
- * released before that event goes. `swoop-input` is reliable and ordered, so a
- * release that goes lands, and after its press.
+ * exit, on going behind another session tab and on detach — once each,
+ * because the held sets are cleared as the releases are queued. a modifier a
+ * key or pointer event says is up is released before that event goes.
+ * `swoop-input` is reliable and ordered, so a release that goes lands, and
+ * after its press.
  */
 
 import type { MachineOsFamily } from '@/lib/machineOs';
@@ -102,6 +103,8 @@ export interface InputCaptureOptions {
   schedule?: (tick: () => void) => () => void;
   /** viewer clock in microseconds. defaults to the document timeline. */
   nowUs?: () => number;
+  /** whether the stage is the session tab in front; see `setActive`. defaults to true. */
+  active?: boolean;
 }
 
 export interface InputCapture {
@@ -212,6 +215,13 @@ export interface InputCapture {
    * it as `window.__owletteNativeKey`, which exists only inside the app.
    */
   nativeKey(code: string, down: boolean): void;
+  /**
+   * whether the stage is the session tab in front. the app's key slot is one
+   * per page, so only the capture in front holds it; one going behind lets go
+   * of it, releases everything held and leaves pointer lock. its stage is
+   * `inert` behind, so nothing else reaches it.
+   */
+  setActive(active: boolean): void;
   detach(): void;
 }
 
@@ -289,6 +299,7 @@ export function attachInputCapture(options: InputCaptureOptions): InputCapture {
   let lastEscapeMs = -Infinity;
   let lastEscapeTapMs = -Infinity;
   let detached = false;
+  let active = options.active ?? true;
   const escapeTwiceListeners = new Set<() => void>();
   const holdEscapeToExit = isViewerApp();
   let escapeHold: ReturnType<typeof setTimeout> | null = null;
@@ -733,7 +744,11 @@ export function attachInputCapture(options: InputCaptureOptions): InputCapture {
 
   // never in a browser: only the app calls it
   const nativeKeyHost = viewerAppHasNativeKeys() ? (view as NativeKeyHost | null) : null;
-  if (nativeKeyHost) nativeKeyHost.__owletteNativeKey = nativeKey;
+  if (nativeKeyHost && active) nativeKeyHost.__owletteNativeKey = nativeKey;
+  // a newer capture's, or the one in front's, keeps its place
+  const letGoOfNativeKey = (): void => {
+    if (nativeKeyHost?.__owletteNativeKey === nativeKey) delete nativeKeyHost.__owletteNativeKey;
+  };
 
   const cancelSchedule = (options.schedule ?? defaultSchedule)(flush);
 
@@ -838,6 +853,23 @@ export function attachInputCapture(options: InputCaptureOptions): InputCapture {
       if (shift) releaseKey('ShiftLeft');
     },
 
+    setActive(next: boolean): void {
+      if (detached || next === active) return;
+      active = next;
+      if (active) {
+        if (nativeKeyHost) nativeKeyHost.__owletteNativeKey = nativeKey;
+        return;
+      }
+      letGoOfNativeKey();
+      clearEscapeHold();
+      releaseAll();
+      // asked for, so the host is sent no escape for it
+      if (doc.pointerLockElement === target) {
+        exitRequested = true;
+        doc.exitPointerLock?.();
+      }
+    },
+
     detach(): void {
       if (detached) return;
       detached = true;
@@ -862,8 +894,7 @@ export function attachInputCapture(options: InputCaptureOptions): InputCapture {
       // the host is sent no escape for it.
       if (doc.pointerLockElement === target) doc.exitPointerLock?.();
       view?.removeEventListener('blur', onBlur);
-      // a newer capture's keeps its place
-      if (nativeKeyHost?.__owletteNativeKey === nativeKey) delete nativeKeyHost.__owletteNativeKey;
+      letGoOfNativeKey();
     },
   };
 }

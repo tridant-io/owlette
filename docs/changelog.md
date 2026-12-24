@@ -13,19 +13,37 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ### added
 
-- swoop's machine picker shows each machine's system and displays.
-- a menu on each machine's card in the picker, on its **…** or a right-click: control, view only, or open on one of its displays.
+- owlette swoop's session tabs can be dragged into another order. [more](https://owlette.app/docs/dashboard/swoop#session-tabs)
 
 ### changed
 
-- swoop's machine picker has the site in the middle of its top bar and same-size cards grouped in the middle of the window.
-- the machine picker tells an asleep machine from an offline one.
-- site lists show their filter past five sites, down from ten.
+- swoop says "the connection was lost" when a session runs out, not that it lost its lease.
 
 ### fixed
 
-- swoop opens sooner on a click that used to wait on a slow plan lookup.
-- plan locks stay on the dashboard after you add a passkey or authenticator.
+- the close button on a swoop session tab stands out when you point at it.
+
+## [4.2.17] - 2026-12-21
+
+### added
+
+- owlette swoop holds several sessions in one window as tabs that stay connected. [more](https://owlette.app/docs/dashboard/swoop#session-tabs)
+- swoop's machine picker shows each machine's system and displays, and a menu on each card.
+- the dashboard shows each machine's hardware details and remembers its GPU and disk choices.
+- every site has a **Low Disk** alert until it saves its own rules, and rules from the old preset are repaired. [more](https://owlette.app/docs/dashboard/admin/email-alerts#the-default-low-disk-rule)
+- self-hosting: run `scripts/migrations/seed-default-low-disk-rule.mjs` once, dry run first, before you deploy.
+
+### changed
+
+- swoop's machine picker tells an asleep machine from an offline one.
+- closing an owlette swoop window with a live session asks first on a Mac too.
+
+### fixed
+
+- swoop sessions survive a connection that loses packets, and owlette swoop reconnects a dropped one.
+- alt-tab and other keys reach the machine again once the mouse is back over the picture.
+- swoop's pointer stays under the mouse after the key row opens or closes.
+- and 11 smaller fixes.
 
 ## [4.2.16] - 2026-12-08
 

@@ -16,6 +16,7 @@ import { SwoopToolbar } from '@/components/swoop/SwoopToolbar';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import type { SwoopSession } from '@/lib/swoop/features';
 import type { SwoopPeerOptions } from '@/lib/swoop/peer';
+import type { FirstDisplay } from '@/lib/swoop/pickerDisplays';
 import type { SwoopSignalingOptions } from '@/lib/swoop/signaling';
 import { writeCodecChoice } from '@/lib/swoop/codecStore';
 
@@ -186,9 +187,12 @@ let record: Reply;
 
 /** while set, a lease ask waits on it. */
 let leaseHeld: Promise<void> | null = null;
+/** while set, a read of the session record waits on it. */
+let recordHeld: Promise<void> | null = null;
 
 const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
   if (leaseHeld && url.endsWith('/lease')) await leaseHeld;
+  if (recordHeld && url === `${SESSIONS}/${GRANT.sid}` && !init?.method) await recordHeld;
   const reply =
     init?.method === 'DELETE'
       ? { status: 200 }
@@ -203,6 +207,11 @@ const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
 const deletes = () => fetchMock.mock.calls.filter(([, init]) => init?.method === 'DELETE');
 const mints = () => fetchMock.mock.calls.filter(([url]) => url === SESSIONS);
 const recordReads = () => fetchMock.mock.calls.filter(([url, init]) => url === `${SESSIONS}/${GRANT.sid}` && !init?.method);
+/** what the page said about each end it reconnects from. */
+const endReports = () =>
+  fetchMock.mock.calls
+    .filter(([url]) => url === `${SESSIONS}/${GRANT.sid}/end-report`)
+    .map(([, init]) => ({ method: init?.method, keepalive: init?.keepalive, body: JSON.parse(String(init?.body)) as unknown }));
 
 /** the record as the GET answers it once the session ended, for `endReason` and, on a revocation, `endedFor`. */
 function ended(endReason: string, endedFor?: string): Reply {
@@ -277,6 +286,7 @@ beforeEach(() => {
   record = { status: 404 };
   identities.fingerprints = [];
   leaseHeld = null;
+  recordHeld = null;
   wired.peer = null;
   wired.signaling = null;
   wired.session = null;
@@ -289,19 +299,62 @@ afterEach(() => jest.useRealTimers());
 
 describe('useSwoopSession — how a session ends', () => {
   it.each([
-    ['the feedback watchdog', () => wired.session!.end('peer_failed')],
-    ['a host that let this viewer go', () => wired.peer!.onClosed!('timeout')],
-  ])('%s ends it without a DELETE, and the next session starts on the ladder', async (_what, endIt) => {
+    ['the feedback watchdog', () => wired.session!.end('peer_failed'), 'peer_failed'],
+    ['a host that let this viewer go', () => wired.peer!.onClosed!('timeout'), 'host_gone'],
+  ])('%s ends it without a DELETE, says why, and the next session starts on the ladder', async (_what, endIt, reason) => {
     await open();
     expect(wired.session).not.toBeNull();
 
     act(() => endIt());
     expect(swoop.state).toBe('ended');
     expect(swoop.retryIn).not.toBeNull();
+    expect(endReports()).toEqual([
+      { method: 'POST', keepalive: true, body: { viewerId: GRANT.viewerId, reason, hidden: false } },
+    ]);
 
     await advance(30_000);
     expect(mints()).toHaveLength(2);
     expect(deletes()).toHaveLength(0);
+    expect(endReports()).toHaveLength(1);
+  });
+
+  it('says when the page was not on screen as it ended', async () => {
+    await open();
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    try {
+      act(() => wired.session!.end('peer_failed'));
+    } finally {
+      delete (document as unknown as Record<string, unknown>).visibilityState;
+    }
+
+    expect(endReports().map(({ body }) => body)).toEqual([{ viewerId: GRANT.viewerId, reason: 'peer_failed', hidden: true }]);
+  });
+
+  /**
+   * the read takes a round trip, 0.65 to 0.9 s on dev. a page that read as
+   * over meanwhile was taken at its word: owlette swoop went back to its
+   * picker 800 ms in, and the session the retry then asked for was never
+   * dialled (tec-a4d, 2026-12-20, six drops in an afternoon).
+   */
+  it('still counts down while the record is read when a retry falls due', async () => {
+    await open();
+    act(() => wired.session!.end('peer_failed'));
+
+    let answer = () => {};
+    recordHeld = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await advance(2_000);
+    expect(recordReads()).toHaveLength(1);
+    expect(mints()).toHaveLength(1);
+    expect(swoop.state).toBe('ended');
+    expect(swoop.retryIn).toBe(0);
+
+    answer();
+    await flush();
+    expect(mints()).toHaveLength(2);
+    expect(swoop.state).toBe('connecting');
+    expect(swoop.retryIn).toBeNull();
   });
 
   /**
@@ -744,6 +797,8 @@ describe('useSwoopSession — how a session ends', () => {
       viewerId: GRANT.viewerId,
     });
     expect(mints()).toHaveLength(1);
+    // a decision is not reported as an end to come back from.
+    expect(endReports()).toHaveLength(0);
   });
 
   it.each([
@@ -2347,6 +2402,169 @@ describe('useSwoopSession — a picture that froze', () => {
       // and the picture's own watchdog still judges it afterwards
       await freeze(6);
       expect(reports()).toHaveLength(1);
+    });
+  });
+
+  /** one of several sessions in a page of session tabs: in front or behind, as the tabs host says. */
+  describe('a session tab', () => {
+    interface TabProps {
+      active?: boolean;
+      firstDisplay?: FirstDisplay | null;
+    }
+
+    function TabPage({ active, firstDisplay, onCommit }: TabProps & { onCommit: (session: UseSwoopSession) => void }) {
+      const session = useSwoopSession(SITE, MACHINE, { active, firstDisplay });
+      const { stageRef, videoRef, canvasRef } = session;
+      useEffect(() => onCommit(session));
+      return (
+        <div ref={stageRef}>
+          <video ref={videoRef} />
+          <canvas ref={canvasRef} />
+        </div>
+      );
+    }
+
+    /** mount a tab and get as far as a live session; `toFront` is the tabs host bringing it to front or sending it behind. */
+    async function openTab(props: TabProps = {}) {
+      const commit = (session: UseSwoopSession) => {
+        swoop = session;
+      };
+      const view = render(<TabPage {...props} onCommit={commit} />);
+      await flush();
+      return {
+        toFront: async (active: boolean) => {
+          view.rerender(<TabPage {...props} active={active} onCommit={commit} />);
+          await flush();
+        },
+      };
+    }
+
+    const FOUR_K: FirstDisplay = { width: 3840, height: 2160, primary: false };
+
+    it('is in front by default, and tells its listeners once for each change', async () => {
+      const tab = await openTab();
+      const session = wired.session!;
+      expect(session.isActive()).toBe(true);
+      const heard: boolean[] = [];
+      session.onActive((active) => heard.push(active));
+
+      await tab.toFront(false);
+      await tab.toFront(false);
+      expect(session.isActive()).toBe(false);
+      await tab.toFront(true);
+      expect(session.isActive()).toBe(true);
+      expect(heard).toEqual([false, true]);
+    });
+
+    it('reports no stall behind another tab, however long its picture is frozen, and stays up', async () => {
+      await openTab({ active: false });
+      await connect();
+      await freeze(30);
+      expect(swoop.state).toBe('connected');
+      expect(reports()).toHaveLength(0);
+      expect(picture.reattach).not.toHaveBeenCalled();
+      expect(mints()).toHaveLength(1);
+    });
+
+    it('starts the watchdog’s judgment again when it goes behind and comes back', async () => {
+      const tab = await openTab();
+      await connect();
+      await show(3);
+      // suspect for two seconds: one more and it would be declared
+      await freeze(2);
+      await tab.toFront(false);
+      await tab.toFront(true);
+      await freeze(1);
+      expect(reports()).toHaveLength(0);
+      expect(swoop.stats.stall.episodes).toBe(0);
+    });
+
+    it('waits for its first picture behind another tab without ending, and counts only from coming to front', async () => {
+      picture.startHangs = true;
+      const tab = await openTab({ active: false });
+      await connect();
+      await freeze(120);
+      expect(swoop.state).toBe('connecting');
+      expect(swoop.error).toBeNull();
+      expect(reports()).toHaveLength(0);
+
+      await tab.toFront(true);
+      await freeze(9);
+      expect(swoop.state).toBe('connecting');
+      expect(reports()).toHaveLength(0);
+      await freeze(2);
+      expect(swoop.state).toBe('ended');
+      expect(reports()).toEqual([expect.objectContaining({ action: 'reconnect', stalledMs: 10_000 })]);
+    });
+
+    it('reloads a picture still frozen a grace after coming to front, once, reporting nothing and spending none of the cap', async () => {
+      const tab = await openTab();
+      await connect();
+      await show(3);
+      await tab.toFront(false);
+      await freeze(10);
+
+      await tab.toFront(true);
+      await freeze(2);
+      expect(picture.reattach).toHaveBeenCalledTimes(1);
+      expect(reports()).toHaveLength(0);
+      expect(swoop.stats.stall.recovery).toBe('none');
+      expect(swoop.state).toBe('connected');
+
+      // still dead after it: the watchdog takes over, with both of the cap's reconnects left
+      await freeze(6);
+      expect(picture.reattach).toHaveBeenCalledTimes(1);
+      expect(swoop.stats.stall.recovery).toBe('reconnecting');
+      await advance(30_000);
+      await connect();
+      await reconnectedOnce();
+      expect(mints()).toHaveLength(3);
+      expect(reports().map((report) => report.action)).toEqual(['reconnect', 'reconnect']);
+    });
+
+    it('leaves a still picture alone on coming to front while the machine sends nothing', async () => {
+      const tab = await openTab();
+      await connect();
+      await show(3);
+      await tab.toFront(false);
+      await tab.toFront(true);
+      // capture paused, a uac prompt say: no frame sent, so none to show
+      await advance(5_000);
+      expect(picture.reattach).not.toHaveBeenCalled();
+      expect(reports()).toHaveLength(0);
+      expect(swoop.state).toBe('connected');
+    });
+
+    it('leaves a picture that moves on coming to front alone', async () => {
+      const tab = await openTab();
+      await connect();
+      await show(3);
+      await tab.toFront(false);
+      await show(5);
+      await tab.toFront(true);
+      await show(5);
+      expect(picture.reattach).not.toHaveBeenCalled();
+      expect(reports()).toHaveLength(0);
+    });
+
+    it('hands the display the page asked for to its first session only', async () => {
+      await openTab({ firstDisplay: FOUR_K });
+      expect(wired.session!.firstDisplay).toEqual(FOUR_K);
+
+      act(() => wired.session!.end('peer_failed'));
+      await advance(30_000);
+      expect(mints()).toHaveLength(2);
+      expect(wired.session!.firstDisplay).toBeNull();
+    });
+
+    it('asks for no display of its own when the page gave none, so the address is read as before', async () => {
+      await openTab();
+      expect(wired.session!.firstDisplay).toBeUndefined();
+
+      act(() => wired.session!.end('peer_failed'));
+      await advance(30_000);
+      expect(mints()).toHaveLength(2);
+      expect(wired.session!.firstDisplay).toBeUndefined();
     });
   });
 });

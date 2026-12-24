@@ -12,9 +12,10 @@
 //! `pliCount`, `nackCount` and `freezeCount` were **zero in both columns**, so
 //! the failure presents purely as latency and **no loss-based health check
 //! will ever catch it**. str0m installs the leaky bucket only when BWE is on
-//! (`session.rs:167-171`); with BWE off it uses a null pacer and sends when
-//! told to, which is the configuration every latency row in the bake-off was
-//! measured in and the configuration [`crate::transport::rtc`] ships.
+//! (`session.rs:171-175` in 0.26.0); with BWE off it uses a null pacer and
+//! sends when told to, which is the configuration every latency row in the
+//! bake-off was measured in and the configuration [`crate::transport::rtc`]
+//! ships.
 //!
 //! So this is **not** a wrapper over `LeakyBucketPacer` and not a bandwidth
 //! estimator. It is the honest half of the job that can be done without one:

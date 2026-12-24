@@ -2,11 +2,13 @@
 /**
  * @jest-environment jsdom
  *
- * the viewer page inside owlette swoop when the session is over (task 2.11b):
- * a moment after "session ended" the main window goes back to the picker and a
- * session's own window closes. a session counting down to a reconnect, a
- * refusal or a failure stays where it is, and so does the page in a browser.
- * the session hook is a stand-in, so each state is set directly.
+ * the viewer page when the session is over. inside owlette swoop a session
+ * something else ended stays as its session tab, in the main window and in a
+ * session's own window alike (dev/active/swoop-session-tabs, decision 10): the
+ * page neither goes back to the picker nor closes its window. so does a
+ * session counting down to a reconnect, a refusal or a failure, and so does
+ * the page in a browser. the session hook is a stand-in, so each state is set
+ * directly.
  */
 
 import { createRef } from 'react';
@@ -14,14 +16,19 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import type { SwoopSessionState, SwoopStats } from '@/hooks/useSwoopSession';
 import SwoopPage from '@/app/swoop/[siteId]/[machineId]/page';
+import { SwoopTabsHost } from '@/components/swoop/SwoopTabsHost';
 
 const APP_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36 owlette-swoop-viewer/4.1.8';
-const ENDED_RETURN_MS = 800;
 
-// stable, as the app router's is: a new router each render would restart the wait.
 const mockRouter = { push: jest.fn(), replace: jest.fn(), prefetch: jest.fn() };
-jest.mock('next/navigation', () => ({ useRouter: () => mockRouter }));
+// the address the page is on: the tabs host reads it for its first render, as the page reads its own
+let mockQuery = '';
+jest.mock('next/navigation', () => ({
+  useRouter: () => mockRouter,
+  usePathname: () => '/swoop/site-1/machine-1',
+  useSearchParams: () => new URLSearchParams(mockQuery),
+}));
 
 jest.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({
@@ -66,19 +73,31 @@ const mockCanvasRef = createRef<HTMLCanvasElement>();
 const mockStageRef = createRef<HTMLDivElement>();
 const mockStepUp = { required: false, enrolled: true, submitProof: jest.fn(), cancel: jest.fn() };
 const mockAsked = jest.fn();
+// the stand-in renders its view again when its state moves, as the real hook does: in owlette
+// swoop the view is a session tab, which a render of the page above it does not reach
+const mockMoved = new Set<() => void>();
+let mockMoves = 0;
+const mockFollow = (moved: () => void) => {
+  mockMoved.add(moved);
+  return () => mockMoved.delete(moved);
+};
 jest.mock('@/hooks/useSwoopSession', () => ({
-  useSwoopSession: (...asked: unknown[]) => (mockAsked(...asked), {
-    ...mockView,
-    stats: mockStats,
-    session: null,
-    videoRef: mockVideoRef,
-    canvasRef: mockCanvasRef,
-    stageRef: mockStageRef,
-    stepUp: mockStepUp,
-    end: jest.fn(),
-    reconnect: jest.fn(),
-    noPath: null,
-  }),
+  useSwoopSession: (...asked: unknown[]) => (
+    jest.requireActual<typeof import('react')>('react').useSyncExternalStore(mockFollow, () => mockMoves),
+    mockAsked(...asked),
+    {
+      ...mockView,
+      stats: mockStats,
+      session: null,
+      videoRef: mockVideoRef,
+      canvasRef: mockCanvasRef,
+      stageRef: mockStageRef,
+      stepUp: mockStepUp,
+      end: jest.fn(),
+      reconnect: jest.fn(),
+      noPath: null,
+    }
+  ),
 }));
 
 type TauriHolder = { __TAURI__?: unknown };
@@ -100,9 +119,12 @@ function fakeBridge(label: string) {
 
 let params: Promise<{ siteId: string; machineId: string }>;
 let searchParams: Promise<Record<string, string>>;
+// as the swoop layout mounts it: inside owlette swoop the session is a tab of the tabs host
 const page = () => (
   <TooltipProvider>
-    <SwoopPage params={params} searchParams={searchParams} />
+    <SwoopTabsHost>
+      <SwoopPage params={params} searchParams={searchParams} />
+    </SwoopTabsHost>
   </TooltipProvider>
 );
 
@@ -110,6 +132,7 @@ const page = () => (
 async function openViewer(query: Record<string, string> = {}) {
   params = Promise.resolve({ siteId: 'site-1', machineId: 'machine-1' });
   searchParams = Promise.resolve(query);
+  mockQuery = new URLSearchParams(query).toString();
   const view = await act(async () => render(page()));
   jest.useFakeTimers();
   return view;
@@ -117,7 +140,11 @@ async function openViewer(query: Record<string, string> = {}) {
 
 function moveTo(view: ReturnType<typeof render>, next: Partial<typeof mockView>) {
   Object.assign(mockView, next);
-  act(() => view.rerender(page()));
+  act(() => {
+    mockMoves += 1;
+    for (const moved of mockMoved) moved();
+    view.rerender(page());
+  });
 }
 
 const wait = (ms: number) => act(() => jest.advanceTimersByTime(ms));
@@ -127,6 +154,7 @@ beforeEach(() => {
   mockDisplays.mockReturnValue(null);
   Object.assign(mockView, { state: 'connected', retryIn: null, error: null, refusal: null, endDetail: null });
   mockRouter.replace.mockClear();
+  mockRouter.push.mockClear();
   jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(APP_UA);
 });
 
@@ -136,30 +164,28 @@ afterEach(() => {
   delete (window as TauriHolder).__TAURI__;
 });
 
-it('inside owlette swoop, the main window goes back to the picker a moment after the session ends', async () => {
+it('inside owlette swoop, an ended session stays in the main window: no return to the picker, no close', async () => {
   const close = fakeBridge('main');
   const view = await openViewer();
   moveTo(view, { state: 'ended' });
-  // "session ended" is seen first
+  wait(5000);
   expect(screen.getByRole('alert')).toHaveTextContent('session ended');
-  wait(ENDED_RETURN_MS - 1);
   expect(mockRouter.replace).not.toHaveBeenCalled();
-  wait(1);
-  expect(mockRouter.replace).toHaveBeenCalledWith('/swoop');
-  expect(mockRouter.replace).toHaveBeenCalledTimes(1);
+  expect(mockRouter.push).not.toHaveBeenCalled();
   expect(close).not.toHaveBeenCalled();
 });
 
-it("a session's own window closes instead, since it has no picker to go back to", async () => {
+it("an ended session stays in a session's own window too: the window does not close", async () => {
   const close = fakeBridge('swoop-site-1/machine-1');
   const view = await openViewer();
   moveTo(view, { state: 'ended', error: 'this session was ended from elsewhere.' });
-  wait(ENDED_RETURN_MS);
-  expect(close).toHaveBeenCalledTimes(1);
+  wait(5000);
+  expect(screen.getByRole('alert')).toHaveTextContent('this session was ended from elsewhere.');
+  expect(close).not.toHaveBeenCalled();
   expect(mockRouter.replace).not.toHaveBeenCalled();
 });
 
-it('a refusal before any picture keeps its notice: no picture ran, nothing is over', async () => {
+it('a refusal before any picture keeps its notice', async () => {
   Object.assign(mockView, { state: 'connecting' });
   const close = fakeBridge('main');
   const view = await openViewer();
@@ -229,7 +255,7 @@ it('stays while the session counts down to a reconnect', async () => {
   expect(mockRouter.replace).not.toHaveBeenCalled();
 });
 
-it('a refusal or failure keeps its notice and the way back', async () => {
+it('a refusal or failure keeps its notice', async () => {
   const close = fakeBridge('swoop-site-1/machine-1');
   const view = await openViewer();
   moveTo(view, { state: 'error', error: 'this machine did not answer.' });
@@ -249,21 +275,6 @@ it('a machine that left the site keeps its notice in owlette swoop too', async (
   expect(close).not.toHaveBeenCalled();
 });
 
-it('a reconnect inside the moment, or leaving the page, calls the return off', async () => {
-  fakeBridge('main');
-  const view = await openViewer();
-  moveTo(view, { state: 'ended' });
-  wait(ENDED_RETURN_MS / 2);
-  moveTo(view, { state: 'connecting' });
-  wait(ENDED_RETURN_MS);
-  expect(mockRouter.replace).not.toHaveBeenCalled();
-
-  moveTo(view, { state: 'ended' });
-  view.unmount();
-  wait(ENDED_RETURN_MS);
-  expect(mockRouter.replace).not.toHaveBeenCalled();
-});
-
 it('in a browser an ended session stays on the page', async () => {
   jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(APP_UA.replace(' owlette-swoop-viewer/4.1.8', ''));
   const view = await openViewer();
@@ -281,12 +292,12 @@ it('in a browser an ended session stays on the page', async () => {
  */
 it('asks for control, or to watch where the url says view=1', async () => {
   await openViewer();
-  expect(mockAsked).toHaveBeenLastCalledWith('site-1', 'machine-1', { control: true });
+  expect(mockAsked).toHaveBeenLastCalledWith('site-1', 'machine-1', { control: true, active: true, firstDisplay: null });
   cleanup();
   jest.useRealTimers();
 
   await openViewer({ view: '1' });
-  expect(mockAsked).toHaveBeenLastCalledWith('site-1', 'machine-1', { control: false });
+  expect(mockAsked).toHaveBeenLastCalledWith('site-1', 'machine-1', { control: false, active: true, firstDisplay: null });
 });
 
 describe('leaving fullscreen on a disconnect', () => {
@@ -313,15 +324,14 @@ describe('leaving fullscreen on a disconnect', () => {
     delete (document as { exitPointerLock?: unknown }).exitPointerLock;
   });
 
-  it('inside owlette swoop, an ended session leaves fullscreen at once, before the return', async () => {
+  it('inside owlette swoop, an ended session leaves fullscreen at once, and stays', async () => {
     fakeBridge('main');
     const view = await openFullscreen();
     moveTo(view, { state: 'ended' });
     expect(exitFullscreen).toHaveBeenCalledTimes(1);
     expect(exitPointerLock).toHaveBeenCalledTimes(1);
+    wait(5000);
     expect(mockRouter.replace).not.toHaveBeenCalled();
-    wait(ENDED_RETURN_MS);
-    expect(mockRouter.replace).toHaveBeenCalledWith('/swoop');
     expect(exitFullscreen).toHaveBeenCalledTimes(1);
   });
 
