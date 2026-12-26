@@ -101,9 +101,10 @@ an account with no passkey and no authenticator app cannot take control, and bac
 
 ## in the viewer
 
-the toolbar carries the session state, an **end** button, and:
+in a browser, the viewer opens in a tab of its own, so the dashboard is still in the tab you came from: close the viewer's to go back, which ends your session. a session that ended or was refused also has a **back to dashboard** button in the middle of the screen.
 
-- **back to dashboard**: the arrow at the start of the bar, there in every state. leaving the page ends your session. owlette swoop has the window's [session tabs](#session-tabs) there instead
+the toolbar starts with the machine's name, or the window's [session tabs](#session-tabs) in owlette swoop. it carries the session state, an **end** button, and:
+
 - **capture the mouse in fullscreen**: off unless you turn it on, and remembered by this browser. fullscreen leaves your mouse free, so the pointer moves the moment you do, as it does in a window; turn this on for a game or a 3D view that turns with the mouse, which needs the raw movement only a captured mouse gives. captured, the pointer you see is the machine's, so on a slow connection it lags. press `esc` to let the mouse go, and click the picture to capture it again. not in owlette swoop on a Mac, which never captures the mouse
 - **fullscreen with keyboard capture**: takes `alt+tab`, `ctrl+w` and the rest, which a remote desktop needs. hold `esc` for two seconds to get out; a session that ends or fails for good also lets go of fullscreen. a browser without keyboard lock keeps its own shortcuts, and the toolbar says so. what owlette swoop captures is [below](#fullscreen-and-the-keyboard)
 - **latency stats**: an overlay, off by default because it covers the picture. its codec row shows what the picture is arriving in, and **frozen pictures** how often the picture [froze](#when-the-picture-freezes) in this tab or window. **shown at** is the picture's size on your screen against the machine's own pixels, zoom included: 100% is one for one. **scaling** says how it is drawn: **exact** on whole pixels of your screen at full size, a half, a third and so on, **smooth** through [smooth scaling](#quality), **standard** with the browser's own filter. while smooth scaling draws, a **smooth scaling** row estimates the time it adds; it is an estimate, and **capture → display** is the picture's own measured figure, without it
@@ -127,7 +128,7 @@ the machine's pointer is drawn at the size it is on the machine, which is the si
 
 ### on a phone
 
-on a phone or a tablet, or in any window narrower than a tablet, the bar keeps one row: the back arrow and the machine's name (in owlette swoop, the session tabs), a button with a count of the people in the session, which lists them with their full names, a warning as an icon you can tap to read, and one button with three dots that opens every other control, each with its name under it. an iPhone has no fullscreen for a page, so it is left out there. on a touch screen **latency stats** is a glance: it opens clear of the menu and closes at your next tap elsewhere. the machine's pointer is always drawn, since a touch screen has no pointer of its own, and your finger drives it. as with a mouse, nothing you do on the dark bars around the picture reaches the machine:
+on a phone or a tablet, or in any window narrower than a tablet, the bar keeps one row: the machine's name (in owlette swoop, the session tabs), a button with a count of the people in the session, which lists them with their full names, a warning as an icon you can tap to read, and one button with three dots that opens every other control, each with its name under it. an iPhone has no fullscreen for a page, so it is left out there. on a touch screen **latency stats** is a glance: it opens clear of the menu and closes at your next tap elsewhere. the machine's pointer is always drawn, since a touch screen has no pointer of its own, and your finger drives it. as with a mouse, nothing you do on the dark bars around the picture reaches the machine:
 
 | gesture | does |
 |---|---|
@@ -235,7 +236,7 @@ a click on a card opens its session as a tab in the same window; choose **new wi
 
 ### session tabs
 
-each session in a window is a tab in the session bar, named after its machine, where a browser's viewer has the back arrow and the machine's name. **+** after the tabs shows the machine picker with the tabs still in the bar, and while the picker shows, **new session** takes the place of the **+**. hover a tab to read how its session stands: connecting, poor connection, needs a second factor or session ended.
+each session in a window is a tab in the session bar, named after its machine, where a browser's viewer has the machine's name. **+** after the tabs shows the machine picker with the tabs still in the bar, and while the picker shows, **new session** takes the place of the **+**. hover a tab to read how its session stands: connecting, poor connection, needs a second factor or session ended.
 
 - **the tab in front** takes your keyboard, your clipboard, sound and fullscreen. switching tabs leaves fullscreen
 - **the tabs behind stay connected**, and in this version each keeps receiving its machine's picture as the tab in front does. a copy made on a machine whose tab is behind is dropped, not kept for later. a tab behind that needs the [second factor](#the-second-factor) shows a warning and asks when you bring it to the front

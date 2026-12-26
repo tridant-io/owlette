@@ -19,6 +19,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 - swoop says "the connection was lost" when a session runs out, not that it lost its lease.
 - swoop's keys menu on a touch screen lists shortcuts by what they do, in rows sized for a finger.
+- swoop's bar has no back arrow in the browser: the dashboard is still in the tab you opened it from.
 
 ### fixed
 

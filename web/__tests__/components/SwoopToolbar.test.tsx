@@ -95,7 +95,6 @@ describe('SwoopToolbar on a phone', () => {
     narrowWindow();
     renderBar('connected');
     expect(screen.queryByRole('button', { name: 'latency stats' })).toBeNull();
-    expect(screen.getByRole('link', { name: 'back to dashboard' })).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: 'session controls' }));
     const menu = screen.getByRole('dialog');
@@ -128,10 +127,10 @@ describe('SwoopToolbar on a phone', () => {
 
 describe('SwoopToolbar', () => {
   it.each(['idle', 'authorizing', 'connecting', 'connected', 'ended', 'error'] as const)(
-    'carries the way back to the dashboard while %s',
+    'has no way back to the dashboard while %s: that is in the tab the viewer was opened from',
     (state) => {
       renderBar(state);
-      expect(screen.getByRole('link', { name: 'back to dashboard' })).toHaveAttribute('href', '/dashboard');
+      expect(screen.queryByRole('link')).toBeNull();
     },
   );
 

@@ -1,11 +1,13 @@
 'use client';
 
 /**
- * the session bar: the way back to the dashboard, the machine's name, who is
- * in the session, a badge only when something is wrong, the one gesture that
- * takes fullscreen and keyboard lock together (and pointer lock, when the
- * mouse-capture toggle beside it is on), and whatever menus the page hands it
- * as children. every control is an icon with a tooltip; the bar stays clean.
+ * the session bar: the machine's name, who is in the session, a badge only
+ * when something is wrong, the one gesture that takes fullscreen and keyboard
+ * lock together (and pointer lock, when the mouse-capture toggle beside it is
+ * on), and whatever menus the page hands it as children. every control is an
+ * icon with a tooltip; the bar stays clean. no way back to the dashboard: the
+ * viewer opens in a tab of its own, with the dashboard still in the one before,
+ * and the stage offers it once a session is over.
  *
  * **the locks ride one click, and the order is fixed.** keyboard lock is only
  * granted in js-initiated fullscreen, so fullscreen must be awaited first;
@@ -50,9 +52,7 @@
  */
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import Link from 'next/link';
 import {
-  ArrowLeft,
   Ellipsis,
   Eye,
   Gauge,
@@ -480,7 +480,7 @@ export interface SwoopToolbarProps {
   position?: SwoopBarPosition;
   /** the bar itself, where the page sends keyboard focus off the stage. */
   ref?: React.Ref<HTMLDivElement>;
-  /** what heads the bar in place of the way back and the machine's name: the session tabs. */
+  /** what heads the bar in place of the machine's name: the session tabs. */
   lead?: React.ReactNode;
   /** how far the bar folds to make room for the lead (`useSwoopBarFold`). */
   fold?: SwoopBarFold;
@@ -672,7 +672,7 @@ export function SwoopToolbar({
       )}
 
       {/* an ended or failed session has nothing left to end: the way on is
-          another one, or the way back. */}
+          another one, or the stage's way back. */}
       {state === 'ended' || state === 'error' ? (
         reconnectButton
       ) : (
@@ -718,25 +718,12 @@ export function SwoopToolbar({
         {lead ? (
           <div className="flex min-w-0 items-center md:bar-side:min-h-0 md:bar-side:flex-col">{lead}</div>
         ) : (
-          <>
-            {/* the way out in every state, a refused or failed session included.
-                leaving unmounts the page, which ends a live session properly.
-                owlette swoop leads with its session tabs instead. */}
-            <BarTooltip label="back to dashboard">
-              <Button asChild variant="ghost" size="icon-sm">
-                <Link href="/dashboard" aria-label="back to dashboard">
-                  <ArrowLeft aria-hidden />
-                </Link>
-              </Button>
-            </BarTooltip>
-
-            <span
-              className={cn('min-w-0 truncate text-sm font-medium text-foreground md:bar-side:min-h-0', VERTICAL)}
-              title={machineId}
-            >
-              {machineId}
-            </span>
-          </>
+          <span
+            className={cn('min-w-0 truncate text-sm font-medium text-foreground md:bar-side:min-h-0', VERTICAL)}
+            title={machineId}
+          >
+            {machineId}
+          </span>
         )}
 
         {/* keyed to this tab's seat: a kick asked about one session's viewer is not carried into the next */}

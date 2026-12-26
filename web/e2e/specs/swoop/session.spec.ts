@@ -610,7 +610,7 @@ test.describe('the viewer page', () => {
       '/admin/swoop',
     );
     await expect(alertLine(page).getByRole('link', { name: 'back to dashboard' })).toBeVisible();
-    await expect(page.getByTestId('session-bar').getByRole('link', { name: 'back to dashboard' })).toBeVisible();
+    await expect(page.getByTestId('session-bar').getByRole('link')).toHaveCount(0);
     await swoopSettings({ enabled: true });
 
     await page.goto(`/swoop/${SITE_ID}/${EXCLUDED_ID}`);
