@@ -90,8 +90,12 @@ function useFieldFocused(session: SwoopSession | null): boolean {
 interface VisibleArea {
   top: number;
   bottom: number;
-  /** how much of the layout viewport's bottom the keyboard covers, where the key row sits. */
-  covered: number;
+  /**
+   * the window's height, so a change of it alone pads the stage again. nothing is
+   * placed by it: chrome on android counts its address bar in it, and a key row
+   * measured up from it sat that bar's height above the keyboard.
+   */
+  windowHeight: number;
 }
 
 /**
@@ -105,10 +109,15 @@ function useVisibleArea(open: boolean): VisibleArea | null {
     const viewport = window.visualViewport;
     if (!open || !viewport) return;
     const sync = () => {
-      const bottom = viewport.offsetTop + viewport.height;
-      const next = { top: viewport.offsetTop, bottom, covered: Math.max(0, window.innerHeight - bottom) };
+      const next = {
+        top: viewport.offsetTop,
+        bottom: viewport.offsetTop + viewport.height,
+        windowHeight: window.innerHeight,
+      };
       setArea((held) =>
-        held && held.top === next.top && held.bottom === next.bottom && held.covered === next.covered ? held : next,
+        held && held.top === next.top && held.bottom === next.bottom && held.windowHeight === next.windowHeight
+          ? held
+          : next,
       );
     };
     sync();
@@ -260,7 +269,7 @@ export function SwoopPhoneKeyboard({ session, osFamily }: { session: SwoopSessio
           ref={rowRef}
           data-testid="swoop-key-row"
           className="fixed inset-x-0 z-30 border-t border-border bg-card"
-          style={{ bottom: visible?.covered ?? 0 }}
+          style={visible ? { top: visible.bottom, transform: 'translateY(-100%)' } : { bottom: 0 }}
         >
           {note && <p className="px-3 pt-1.5 text-xs text-muted-foreground">{note}</p>}
           {/* ten keys sharing the width, so the narrowest phone shows every one */}

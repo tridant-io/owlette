@@ -77,7 +77,7 @@ import {
 } from '@/components/ui/dialog';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { SwoopBarMenuPlacement, menuPlacementFor, useBarMenuPlacement } from '@/components/swoop/barMenuPlacement';
-import { BarTooltip, SwoopBarInMenu } from '@/components/swoop/BarTooltip';
+import { BarTooltip, SwoopBarMenuClose } from '@/components/swoop/BarTooltip';
 import { tintOf } from '@/components/swoop/SwoopPresence';
 import {
   SwoopWindowControls,
@@ -526,7 +526,7 @@ export function SwoopToolbar({
   const mouseCapture = useSyncExternalStore(subscribeMouseCapture, readMouseCapture, mouseFree);
   const compact = useSwoopCompactBar();
   const controlsFolded = compact || fold >= 1;
-  // the menu closes when stats opens, which sits where the menu was
+  // the menu closes when stats opens, which sits where the menu was, and when a key is sent
   const [menuOpen, setMenuOpen] = useState(false);
   const fullscreenAvailable = useSyncExternalStore(subscribeNever, canFullscreen, fullscreenOnServer);
   const viewOnly = session !== null && !session.ctl;
@@ -791,9 +791,9 @@ export function SwoopToolbar({
                 if (session?.stage.contains(document.activeElement)) event.preventDefault();
               }}
             >
-              <SwoopBarInMenu.Provider value>
+              <SwoopBarMenuClose.Provider value={() => setMenuOpen(false)}>
                 <div className="grid grid-cols-4 gap-1">{controls}</div>
-              </SwoopBarInMenu.Provider>
+              </SwoopBarMenuClose.Provider>
             </PopoverContent>
           </Popover>
         )}

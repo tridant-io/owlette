@@ -9,10 +9,17 @@
  * viewer's own system keeps that key until keyboard lock is held. the list is
  * the host's own, by its system. all of it needs `ctl`; a view-only session
  * sees the menu disabled rather than absent, so the affordance is learnable.
+ *
+ * on a touch screen the menu is only what can be tapped: a row per combination,
+ * named for what it does. what is said of a real keyboard goes, but for the
+ * modifier setting on a tablet, which may have one attached; and so does the
+ * sticky super key, which the phone keyboard's own row holds
+ * (`SwoopPhoneKeyboard`).
  */
 
 import {
   Fragment,
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -39,9 +46,10 @@ import { isMacViewer, modifierSwap, type ModifierMapping, type ModifierSwap } fr
 import { modifierLegend } from '@/lib/swoop/modifierLegend';
 import { decodeControlMessage } from '@/lib/swoop/protocol';
 import { sendSpecialKey, specialKeysFor } from '@/lib/swoop/specialKeys';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useViewerAppNativeKeys } from '@/hooks/useViewerAppPlatform';
 import { useBarMenuPlacement } from '@/components/swoop/barMenuPlacement';
-import { BarTooltip } from '@/components/swoop/BarTooltip';
+import { BarTooltip, SwoopBarMenuClose } from '@/components/swoop/BarTooltip';
 
 /** the two settings, named for what each keeps the same. */
 const SETTING_LABELS: Readonly<Record<ModifierSwap, Readonly<Record<ModifierMapping, string>>>> = {
@@ -82,8 +90,9 @@ function WithKeyGlyphs({ text }: { text: string }) {
     const Glyph = index % 2 === 1 ? KEY_GLYPHS[part] : undefined;
     if (!Glyph) return part;
     return (
-      <span key={index} className="inline-flex items-center gap-1">
-        <Glyph aria-hidden className="size-[0.85em]" />
+      // inline, not a flex box, whose baseline is the glyph's: the name sat above the text beside it
+      <span key={index} className="whitespace-nowrap">
+        <Glyph aria-hidden className="mr-1 inline size-[0.85em] align-[-0.08em]" />
         {part}
       </span>
     );
@@ -107,12 +116,14 @@ export interface SwoopSpecialKeysProps {
 
 export function SwoopSpecialKeys({ session, osFamily }: SwoopSpecialKeysProps) {
   const menuPlacement = useBarMenuPlacement();
+  const closeBarMenu = useContext(SwoopBarMenuClose);
   const [note, setNote] = useState<string | null>(null);
   const [mapping, setMapping] = useState<ModifierMapping>('swap');
   const viewerIsMac = useSyncExternalStore(subscribeNever, isMacViewer, onServer);
   const keyboardLock = useSyncExternalStore(subscribeNever, hasKeyboardLock, onServer);
   const nativeKeys = useViewerAppNativeKeys();
   const fullscreen = useSyncExternalStore(subscribeFullscreen, inFullscreen, onServer);
+  const touch = useMediaQuery('(pointer: coarse)', false);
   const swap = modifierSwap(osFamily, viewerIsMac);
   const legend = modifierLegend(osFamily, viewerIsMac, mapping);
   const superKey = viewerIsMac ? 'cmd' : 'the windows key';
@@ -138,6 +149,65 @@ export function SwoopSpecialKeys({ session, osFamily }: SwoopSpecialKeysProps) {
 
   const enabled = session !== null && session.ctl;
 
+  // the legend goes with the setting, only where a key is converted: on a
+  // machine with the viewer's own system every key arrives as itself, and three
+  // rows saying so read as a puzzle.
+  const modifiers = swap && (
+    <>
+      <DropdownMenuLabel>modifier keys</DropdownMenuLabel>
+      <DropdownMenuRadioGroup
+        value={mapping}
+        onValueChange={(value) => setMapping(value === 'passthrough' ? 'passthrough' : 'swap')}
+      >
+        <DropdownMenuRadioItem value="swap" className="pointer-coarse:min-h-11">
+          {SETTING_LABELS[swap].swap}
+        </DropdownMenuRadioItem>
+        <DropdownMenuRadioItem value="passthrough" className="pointer-coarse:min-h-11">
+          {SETTING_LABELS[swap].passthrough}
+        </DropdownMenuRadioItem>
+      </DropdownMenuRadioGroup>
+      <dl
+        className="grid grid-cols-[auto_auto_1fr] gap-x-2 px-2 py-1.5 text-xs text-muted-foreground"
+        aria-label="what your keys do on the machine"
+        data-testid="modifier-legend"
+      >
+        {legend.map((row) => (
+          <Fragment key={row.press}>
+            <dt>
+              <WithKeyGlyphs text={row.press} />
+            </dt>
+            <dd aria-hidden>→</dd>
+            <dd>
+              <WithKeyGlyphs text={row.gets} />
+            </dd>
+          </Fragment>
+        ))}
+      </dl>
+    </>
+  );
+
+  const keys = specialKeysFor(osFamily, fullscreen)
+    .filter((key) => !(touch && key.hold))
+    .map((key) => {
+      const combination = <WithKeyGlyphs text={key.label} />;
+      const [name, detail] = touch && key.hint ? [key.hint, combination] : [combination, key.hint];
+      return (
+        <DropdownMenuItem
+          key={key.id}
+          className="cursor-pointer justify-between pointer-coarse:min-h-11"
+          onSelect={() => {
+            if (!session) return;
+            setNote(null);
+            sent.current = sendSpecialKey({ send: session.send, capture: swoopInputCapture(session) }, key);
+            if (!sent.current) setNote('that key could not be sent right now.');
+          }}
+        >
+          <span>{name}</span>
+          {detail && <span className="text-xs text-muted-foreground">{detail}</span>}
+        </DropdownMenuItem>
+      );
+    });
+
   return (
     <DropdownMenu>
       <BarTooltip label="send a key combination" short="keys">
@@ -156,74 +226,41 @@ export function SwoopSpecialKeys({ session, osFamily }: SwoopSpecialKeysProps) {
           sent.current = false;
           event.preventDefault();
           session?.stage.focus();
+          // after the focus: the bar's menu leaves it alone once the stage has it
+          closeBarMenu?.();
         }}
       >
-        {swap && (
+        {touch ? (
           <>
-            <DropdownMenuLabel>modifier keys</DropdownMenuLabel>
-            <DropdownMenuRadioGroup
-              value={mapping}
-              onValueChange={(value) => setMapping(value === 'passthrough' ? 'passthrough' : 'swap')}
-            >
-              <DropdownMenuRadioItem value="swap">{SETTING_LABELS[swap].swap}</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="passthrough">{SETTING_LABELS[swap].passthrough}</DropdownMenuRadioItem>
-            </DropdownMenuRadioGroup>
+            {keys}
+            {modifiers && (
+              <div className="max-md:hidden">
+                <DropdownMenuSeparator />
+                {modifiers}
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            {modifiers}
+            {!fullscreen && (
+              <p className="px-2 py-1.5 text-xs text-muted-foreground" data-testid="super-key-note">
+                {keyboardLock || nativeKeys
+                  ? `outside fullscreen your own ${ownSystem} keeps ${superKey}. go fullscreen, or use ${holdItem} below.`
+                  : `this browser never hands ${superKey} to a page. use ${holdItem} below.`}
+              </p>
+            )}
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel>send keys</DropdownMenuLabel>
+            {keys}
+            <DropdownMenuSeparator />
+            <p className="px-2 py-1.5 text-xs text-muted-foreground" data-testid="special-keys-footer">
+              {nativeKeys
+                ? `in fullscreen the app hands every shortcut it can to the machine; hold esc to come back.${viewerIsMac ? ' cmd+tab stays on this mac.' : ''}`
+                : 'these are the shortcuts your browser or your own windows keeps. in fullscreen most others reach the machine directly.'}
+            </p>
           </>
         )}
-        {/* the legend only where a key is converted: on a machine with the
-            viewer's own system every key arrives as itself, and three rows
-            saying so read as a puzzle. */}
-        {swap && (
-          <dl
-            className="grid grid-cols-[auto_auto_1fr] gap-x-2 px-2 py-1.5 text-xs text-muted-foreground"
-            aria-label="what your keys do on the machine"
-            data-testid="modifier-legend"
-          >
-            {legend.map((row) => (
-              <Fragment key={row.press}>
-                <dt>
-                  <WithKeyGlyphs text={row.press} />
-                </dt>
-                <dd aria-hidden>→</dd>
-                <dd>
-                  <WithKeyGlyphs text={row.gets} />
-                </dd>
-              </Fragment>
-            ))}
-          </dl>
-        )}
-        {!fullscreen && (
-          <p className="px-2 py-1.5 text-xs text-muted-foreground" data-testid="super-key-note">
-            {keyboardLock || nativeKeys
-              ? `outside fullscreen your own ${ownSystem} keeps ${superKey}. go fullscreen, or use ${holdItem} below.`
-              : `this browser never hands ${superKey} to a page. use ${holdItem} below.`}
-          </p>
-        )}
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel>send keys</DropdownMenuLabel>
-        {specialKeysFor(osFamily, fullscreen).map((key) => (
-          <DropdownMenuItem
-            key={key.id}
-            className="cursor-pointer justify-between"
-            onSelect={() => {
-              if (!session) return;
-              setNote(null);
-              sent.current = sendSpecialKey({ send: session.send, capture: swoopInputCapture(session) }, key);
-              if (!sent.current) setNote('that key could not be sent right now.');
-            }}
-          >
-            <span>
-              <WithKeyGlyphs text={key.label} />
-            </span>
-            {key.hint && <span className="text-xs text-muted-foreground">{key.hint}</span>}
-          </DropdownMenuItem>
-        ))}
-        <DropdownMenuSeparator />
-        <p className="px-2 py-1.5 text-xs text-muted-foreground" data-testid="special-keys-footer">
-          {nativeKeys
-            ? `in fullscreen the app hands every shortcut it can to the machine; hold esc to come back.${viewerIsMac ? ' cmd+tab stays on this mac.' : ''}`
-            : 'these are the shortcuts your browser or your own windows keeps. in fullscreen most others reach the machine directly.'}
-        </p>
         {note && <p className="px-2 pb-1.5 text-xs text-destructive">{note}</p>}
       </DropdownMenuContent>
     </DropdownMenu>

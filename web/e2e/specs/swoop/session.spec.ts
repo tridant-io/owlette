@@ -1545,6 +1545,25 @@ test.describe('through a host, on a phone', () => {
       expect(Math.abs(lifted.x - (aim.x + 12))).toBeLessThanOrEqual(2);
       expect(Math.abs(lifted.y - aim.y)).toBeLessThanOrEqual(2);
 
+      // the keys menu: a row a finger can hit for each combination, named for what it does
+      mark = lastSeq();
+      await bar.getByRole('button', { name: 'session controls' }).tap();
+      await page.getByRole('dialog').getByRole('button', { name: 'send a key combination' }).tap();
+      const combinations = page.getByRole('menu');
+      await expect(combinations.getByRole('menuitem', { name: /^task manager/ })).toBeVisible();
+      await test.info().attach('keys menu', { body: await page.screenshot(), contentType: 'image/png' });
+      // polled: the menu zooms open
+      for (const item of await combinations.getByRole('menuitem').all()) {
+        await expect.poll(async () => (await item.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+      }
+      await combinations.getByRole('menuitem', { name: /^task manager/ }).tap();
+      await expect(combinations).toHaveCount(0);
+      // the bar's menu goes too, off the picture the key just changed
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect
+        .poll(() => keys(mark))
+        .toEqual(['ControlLeft:down', 'ShiftLeft:down', 'Escape:down', 'Escape:up', 'ShiftLeft:up', 'ControlLeft:up']);
+
       // the phone keyboard, from the bar's menu, types on the machine as a us keyboard's keys
       await bar.getByRole('button', { name: 'session controls' }).tap();
       await page.getByRole('dialog').getByRole('button', { name: "type with this phone's keyboard" }).tap();
@@ -1562,13 +1581,16 @@ test.describe('through a host, on a phone', () => {
       // the phone's keyboard comes up: chromium has none, so its visual viewport
       // shrinks the way a phone's does, the layout viewport staying as it was.
       // the picture moves up, centred between the bar and the key row, and the
-      // field sits at the top, where no keyboard covers it
+      // field sits at the top, where no keyboard covers it. chrome on android also
+      // reported a window 56 px taller than the page, its address bar's height,
+      // which left the key row that far above the keyboard
       const keyboardPx = 300;
       const keyboardCovers = (px: number) =>
         page.evaluate((cover) => {
           const viewport = window.visualViewport!;
-          const height = window.innerHeight - cover;
-          Object.defineProperty(viewport, 'height', { configurable: true, get: () => height });
+          const layout = document.documentElement.clientHeight;
+          Object.defineProperty(viewport, 'height', { configurable: true, get: () => layout - cover });
+          Object.defineProperty(window, 'innerHeight', { configurable: true, get: () => layout + 56 });
           viewport.dispatchEvent(new Event('resize'));
         }, px);
       await keyboardCovers(keyboardPx);
@@ -1602,6 +1624,10 @@ test.describe('through a host, on a phone', () => {
       await page.evaluate(() => {
         const viewport = window.visualViewport!;
         delete (viewport as unknown as Record<string, unknown>).height;
+        Object.defineProperty(window, 'innerHeight', {
+          configurable: true,
+          get: () => document.documentElement.clientHeight,
+        });
         viewport.dispatchEvent(new Event('resize'));
       });
       mark = lastSeq();
