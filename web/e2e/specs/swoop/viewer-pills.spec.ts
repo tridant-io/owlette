@@ -162,10 +162,10 @@ test('two people on one machine each see both on the bar, and only the admin is 
 
     // a pill is a tab stop, focused as quietly as a button is (DESIGN.md, keyboard focus)
     await page.mouse.move(640, 600);
-    await adminBar.getByRole('link', { name: 'back to dashboard' }).focus();
-    await page.keyboard.press('Tab');
+    await pills(page).nth(1).focus();
+    await page.keyboard.press('Shift+Tab');
     await expect(pills(page).first()).toBeFocused();
-    // the back link's tooltip and the hovered one fade out first, leaving the focused pill's
+    // the second pill's tooltip and the hovered one fade out first, leaving the focused pill's
     await expect(page.getByRole('tooltip')).toHaveCount(1);
     const barTop = { x: 0, y: 0, width: 640, height: 120 };
     await test.info().attach('focused pill, dark', { body: await page.screenshot({ clip: barTop }), contentType: 'image/png' });

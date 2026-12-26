@@ -243,10 +243,10 @@ describe('fullscreen when the session ends', () => {
 });
 
 describe('as a session tab', () => {
-  it('heads its bar with the lead in place of the way back and the name', async () => {
+  it('heads its bar with the lead in place of the name', async () => {
     await open({ lead: <span data-testid="lead">tabs</span> });
     expect(screen.getByTestId('session-bar')).toContainElement(screen.getByTestId('lead'));
-    expect(screen.queryByRole('link', { name: 'back to dashboard' })).toBeNull();
+    expect(screen.getByTestId('session-bar')).not.toHaveTextContent('machine-1');
   });
 
   it('folds its controls as the tabs host says', async () => {

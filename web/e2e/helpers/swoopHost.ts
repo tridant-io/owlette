@@ -267,6 +267,9 @@ interface HostPageApi {
   candidate(viewer: string, candidate: RTCIceCandidateInit): Promise<void>;
   control(viewer: string, message: string): void;
   cursor(viewer: string, message: string): void;
+  answerPings(): void;
+  letGo(): void;
+  pongs(): number;
   close(): void;
   codecs(): Promise<string[]>;
 }
@@ -330,6 +333,10 @@ function installHostPage([colour, out, { width, height }, detail, hello]: [
   const peers = new Map<string, RTCPeerConnection>();
   const controls = new Map<string, RTCDataChannel>();
   const cursors = new Map<string, RTCDataChannel>();
+  let answering = false;
+  /** the viewers in the room when `letGo` was called. */
+  const gone = new Set<string>();
+  let pongs = 0;
   const send = (window as unknown as Record<string, (message: unknown) => void>)[out];
 
   const api: HostPageApi = {
@@ -345,6 +352,15 @@ function installHostPage([colour, out, { width, height }, detail, hello]: [
         if (channel.label === 'swoop-cursor') cursors.set(viewer, channel);
         if (channel.label === 'swoop-input') {
           channel.onmessage = ({ data }) => send({ kind: 'input', viewer, message: String(data) });
+          return;
+        }
+        if (channel.label === 'swoop-feedback') {
+          channel.onmessage = ({ data }) => {
+            const { t, id, tUs } = JSON.parse(String(data)) as { t?: string; id?: number; tUs?: number };
+            if (t !== 'ping' || !answering || gone.has(viewer)) return;
+            channel.send(JSON.stringify({ t: 'pong', id, tUs, hostUs: Math.round(performance.now() * 1000) }));
+            pongs += 1;
+          };
           return;
         }
         if (channel.label !== 'swoop-control') return;
@@ -401,6 +417,13 @@ function installHostPage([colour, out, { width, height }, detail, hello]: [
       const channel = cursors.get(viewer);
       if (channel?.readyState === 'open') channel.send(message);
     },
+    answerPings() {
+      answering = true;
+    },
+    letGo() {
+      for (const viewer of peers.keys()) gone.add(viewer);
+    },
+    pongs: () => pongs,
     close() {
       for (const pc of peers.values()) pc.close();
       peers.clear();
@@ -566,6 +589,24 @@ export class FakeSwoopHost {
       ([v, m]) => (window as unknown as HostWindow).swoopHost.cursor(v, m),
       [viewer, message] as const,
     );
+  }
+
+  /** answer the viewers' pings from now on, as the streamer does; without it none is answered. */
+  async answerPings(): Promise<void> {
+    await this.hostPage.evaluate(() => (window as unknown as HostWindow).swoopHost.answerPings());
+  }
+
+  /** the pings answered so far. */
+  async pongs(): Promise<number> {
+    return this.hostPage.evaluate(() => (window as unknown as HostWindow).swoopHost.pongs());
+  }
+
+  /**
+   * give up on every viewer in the room without a word to it, as the streamer does on one
+   * whose path went quiet: no ping of theirs is answered again. a viewer that joins later is.
+   */
+  async letGo(): Promise<void> {
+    await this.hostPage.evaluate(() => (window as unknown as HostWindow).swoopHost.letGo());
   }
 
   /** the video codecs the host is encoding, by mime type. */

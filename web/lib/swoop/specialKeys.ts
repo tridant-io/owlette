@@ -36,7 +36,7 @@ const WINDOWS_KEYS: readonly SpecialKey[] = [
   { id: 'sas', label: 'ctrl + alt + del', sas: true },
   { id: 'win', label: 'windows key', codes: ['MetaLeft'] },
   { id: 'hold-win', label: 'hold the windows key for the next key', hold: 'MetaLeft' },
-  { id: 'alt-tab', label: 'alt + tab', codes: ['AltLeft', 'Tab'] },
+  { id: 'alt-tab', label: 'alt + tab', hint: 'switch app', codes: ['AltLeft', 'Tab'] },
   { id: 'alt-f4', label: 'alt + f4', hint: 'close window', codes: ['AltLeft', 'F4'] },
   { id: 'win-d', label: 'win + d', hint: 'show desktop', codes: ['MetaLeft', 'KeyD'] },
   { id: 'win-l', label: 'win + l', hint: 'lock', codes: ['MetaLeft', 'KeyL'] },
@@ -48,7 +48,7 @@ const WINDOWS_KEYS: readonly SpecialKey[] = [
 
 const MACOS_KEYS: readonly SpecialKey[] = [
   { id: 'hold-cmd', label: 'hold cmd for the next key', hold: 'MetaLeft' },
-  { id: 'cmd-tab', label: 'cmd + tab', codes: ['MetaLeft', 'Tab'] },
+  { id: 'cmd-tab', label: 'cmd + tab', hint: 'switch app', codes: ['MetaLeft', 'Tab'] },
   { id: 'cmd-space', label: 'cmd + space', hint: 'spotlight', codes: ['MetaLeft', 'Space'] },
   { id: 'cmd-q', label: 'cmd + q', hint: 'quit app', codes: ['MetaLeft', 'KeyQ'] },
   { id: 'cmd-ctrl-q', label: 'cmd + control + q', hint: 'lock', codes: ['MetaLeft', 'ControlLeft', 'KeyQ'] },

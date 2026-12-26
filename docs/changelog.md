@@ -18,10 +18,15 @@ All notable changes to owlette are documented here. The format is based on [Keep
 ### changed
 
 - swoop says "the connection was lost" when a session runs out, not that it lost its lease.
+- swoop's keys menu on a touch screen lists shortcuts by what they do, in rows sized for a finger.
+- swoop's bar has no back arrow in the browser: the dashboard is still in the tab you opened it from.
 
 ### fixed
 
 - the close button on a swoop session tab stands out when you point at it.
+- swoop's key row sits right on the phone keyboard in Chrome on Android, with no gap under it.
+- coming back to swoop from another app on a phone reconnects within seconds, with no countdown.
+- in swoop on a phone, a tap, then a second touch that drags, moves a window by its title bar instead of double-clicking it.
 
 ## [4.2.17] - 2026-12-21
 
