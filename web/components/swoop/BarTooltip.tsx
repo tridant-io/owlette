@@ -20,8 +20,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useBarMenuPlacement } from '@/components/swoop/barMenuPlacement';
 import { cn } from '@/lib/utils';
 
-/** true inside the bar's menu, where each button wears its label. */
-export const SwoopBarInMenu = createContext(false);
+/** closes the bar's menu, for a control inside it, where each button wears its label; null in the bar itself. */
+export const SwoopBarMenuClose = createContext<(() => void) | null>(null);
 
 export function BarTooltip({
   label,
@@ -37,7 +37,7 @@ export function BarTooltip({
   children: ReactElement;
 }) {
   const placement = useBarMenuPlacement();
-  const inMenu = useContext(SwoopBarInMenu);
+  const inMenu = useContext(SwoopBarMenuClose) !== null;
   if (inMenu) {
     return (
       <span className={cn('inline-flex w-16 flex-col items-center gap-0.5', className)}>

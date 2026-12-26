@@ -131,13 +131,10 @@ it('a member on a site whose plan leaves swoop out is told to ask the owner, wit
   expect(within(notice).queryByRole('link', { name: 'upgrade' })).toBeNull();
 });
 
-it('the way back to the dashboard is in the notice and on the bar', async () => {
+it('the way back to the dashboard is in the notice, not on the bar', async () => {
   const notice = await openViewer();
   expect(within(notice).getByRole('link', { name: 'back to dashboard' })).toHaveAttribute('href', '/dashboard');
-  expect(within(screen.getByTestId('session-bar')).getByRole('link', { name: 'back to dashboard' })).toHaveAttribute(
-    'href',
-    '/dashboard',
-  );
+  expect(within(screen.getByTestId('session-bar')).queryByRole('link')).toBeNull();
 });
 
 /**

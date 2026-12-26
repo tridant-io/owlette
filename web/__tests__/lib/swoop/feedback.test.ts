@@ -314,6 +314,23 @@ describe('swoop feedback reports', () => {
     expect(silences).toHaveBeenCalledTimes(1);
   });
 
+  it('tells a host silent since a moment by the pings sent after it, not by a pong that came late', () => {
+    const h = harness();
+    h.feedback.start();
+    // a host that never answered a ping is one nothing can be told about
+    expect(h.feedback.silentSince(h.now())).toBe(false);
+
+    h.advance(1_000);
+    const back = h.now() + 1;
+    // the pong to the last ping before that moment, delivered after it
+    h.answerPings();
+    expect(h.feedback.silentSince(back)).toBe(true);
+
+    h.advance(1_000);
+    h.answerPings();
+    expect(h.feedback.silentSince(back)).toBe(false);
+  });
+
   it('counts a pong it never asked for instead of applying it', () => {
     const h = harness();
     h.feedback.start();

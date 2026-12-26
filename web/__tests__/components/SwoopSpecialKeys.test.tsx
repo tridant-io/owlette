@@ -68,7 +68,7 @@ describe('SwoopSpecialKeys', () => {
     expect(glyphs(/^windows key$/)).toBe(1);
     expect(glyphs(/^win \+ d/)).toBe(1);
     expect(glyphs(/^ctrl \+ shift \+ esc/)).toBe(1);
-    expect(glyphs(/^alt \+ tab$/)).toBe(0);
+    expect(glyphs(/^alt \+ tab/)).toBe(0);
   });
 
   it('offers to hold the super key outside fullscreen, says what to do, and shows no legend where nothing is converted', async () => {
@@ -116,6 +116,43 @@ describe('SwoopSpecialKeys', () => {
       expect(screen.getByRole('menuitem', { name: /^cmd \+ tab/ })).toBeInTheDocument();
       expect(screen.getByRole('menuitem', { name: /^cmd \+ control \+ q/ })).toBeInTheDocument();
       expect(screen.queryByTestId('super-key-note')).toBeNull();
+    });
+  });
+
+  describe('on a touch screen', () => {
+    const originalMatchMedia = window.matchMedia;
+
+    beforeEach(() => {
+      window.matchMedia = ((query: string) => ({
+        matches: query === '(pointer: coarse)',
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      })) as unknown as typeof window.matchMedia;
+    });
+
+    afterEach(() => {
+      window.matchMedia = originalMatchMedia;
+    });
+
+    it('names each row for what it does, and leaves out what is said of a real keyboard', async () => {
+      await open('macos');
+      expect(screen.getAllByRole('menuitem').map((row) => row.textContent)).toEqual([
+        'switch appcmd + tab',
+        'spotlightcmd + space',
+        'quit appcmd + q',
+        'lockcmd + control + q',
+        'esc',
+      ]);
+      expect(screen.queryByTestId('super-key-note')).toBeNull();
+      expect(screen.queryByTestId('special-keys-footer')).toBeNull();
+    });
+
+    it('puts the modifier setting under the keys, for a tablet with a keyboard attached', async () => {
+      await open('macos');
+      const setting = screen.getByRole('menuitemradio', { name: 'shortcuts match: ctrl acts as cmd' });
+      const last = screen.getByRole('menuitem', { name: 'esc' });
+      expect(last.compareDocumentPosition(setting) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
   });
 

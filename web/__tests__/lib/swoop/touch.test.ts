@@ -6,6 +6,7 @@
 
 import {
   DOUBLE_TAP_MS,
+  DRAG_ASIDE_PX,
   HOLD_MS,
   SLOP_PX,
   TWO_FINGER_TAP_MS,
@@ -170,6 +171,74 @@ describe('one finger', () => {
     r.gestures.move(1, 140, 50);
     r.gestures.dispose();
     expect(r.calls.at(-1)).toBe('up 0');
+  });
+});
+
+/**
+ * a trackpad's tap and drag. the machine counts a press as a double-click by how soon and how near
+ * the last one it is, and a double-clicked title bar zooms its window instead of moving it.
+ */
+describe('a tap, then a second touch that drags', () => {
+  // the rig shows a machine pixel as half a css pixel
+  const ASIDE = DRAG_ASIDE_PX * 0.5;
+
+  /** a tap at 100,50 and a finger back down at 112,58, with what the tap sent dropped. */
+  const tapThenTouch = (at = { x: 100, y: 50 }) => {
+    const r = rig();
+    r.gestures.down(1, at.x, at.y);
+    r.gestures.up(1, at.x, at.y);
+    r.advance(100);
+    r.gestures.down(2, at.x + 12, at.y + 8);
+    r.calls.length = 0;
+    return r;
+  };
+
+  it('presses beside the tap, too far off to count as a double-click, and carries what it holds by the finger’s travel', () => {
+    const r = tapThenTouch();
+    r.gestures.move(2, 142, 58);
+    r.gestures.move(2, 162, 88);
+    r.gestures.up(2, 162, 88);
+    expect(r.calls).toEqual([
+      `move ${100 + ASIDE},50`,
+      'down 0',
+      `move ${130 + ASIDE},50`,
+      `move ${150 + ASIDE},80`,
+      'up 0',
+    ]);
+  });
+
+  it('presses on the side the finger goes', () => {
+    const r = tapThenTouch();
+    r.gestures.move(2, 82, 58);
+    expect(r.calls).toEqual([`move ${100 - ASIDE},50`, 'down 0', `move ${70 - ASIDE},50`]);
+  });
+
+  it('presses on the other side where that one is off the picture', () => {
+    const r = tapThenTouch({ x: 398, y: 50 });
+    r.gestures.move(2, 425, 58);
+    expect(r.calls.slice(0, 2)).toEqual([`move ${398 - ASIDE},50`, 'down 0']);
+  });
+
+  it('takes hold with a tick when the second touch is held, with no magnifier', () => {
+    const r = tapThenTouch();
+    r.advance(HOLD_MS);
+    expect(r.calls).toEqual([`move ${100 + ASIDE},50`, 'down 0']);
+    expect(r.haptics()).toBe(1);
+    r.gestures.move(2, 132, 58);
+    r.gestures.up(2, 132, 58);
+    expect(r.calls.slice(2)).toEqual([`move ${120 + ASIDE},50`, 'up 0']);
+    expect(r.aims).toEqual([]);
+  });
+
+  it('leaves the next touch a tap of its own', () => {
+    const r = tapThenTouch();
+    r.gestures.move(2, 142, 58);
+    r.gestures.up(2, 142, 58);
+    r.calls.length = 0;
+    r.advance(100);
+    r.gestures.down(3, 110, 50);
+    r.gestures.up(3, 110, 50);
+    expect(r.calls).toEqual(['move 110,50', 'down 0', 'up 0']);
   });
 });
 

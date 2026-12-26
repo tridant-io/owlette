@@ -20,12 +20,17 @@ All notable changes to owlette are documented here. The format is based on [Keep
 - swoop says "the connection was lost" when a session runs out, not that it lost its lease.
 - swoop reconnects quickly when you come back within a few minutes, not just one.
 - the machine's sound is no longer captured while nobody is in a swoop session.
+- swoop's keys menu on a touch screen lists shortcuts by what they do, in rows sized for a finger.
+- swoop's bar has no back arrow in the browser: the dashboard is still in the tab you opened it from.
 
 ### fixed
 
 - the close button on a swoop session tab stands out when you point at it.
 - swoop starts sooner on a busy Mac, and the viewer keeps waiting while a slow machine is still starting.
 - swoop no longer reconnects to a session the machine has already ended.
+- swoop's key row sits right on the phone keyboard in Chrome on Android, with no gap under it.
+- coming back to swoop from another app on a phone reconnects within seconds, with no countdown.
+- in swoop on a phone, a tap, then a second touch that drags, moves a window by its title bar instead of double-clicking it.
 
 ## [4.2.17] - 2026-12-21
 

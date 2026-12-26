@@ -211,6 +211,8 @@ export class SwoopFeedback {
   private offsetUs: number | null = null;
   private rttUs: number | null = null;
   private lastPongMs: number | null = null;
+  /** when the newest ping the host has answered was sent. */
+  private lastAnsweredMs: number | null = null;
   /** when this loop last ticked, or was started. */
   private lastTickMs = 0;
   /** the path was down at the last look, so the next look that finds it up restarts the clock. */
@@ -321,7 +323,17 @@ export class SwoopFeedback {
     const rttUs = Math.max(0, usFromMs(this.now() - sentMs));
     this.stats.pongsMatched += 1;
     this.lastPongMs = this.now();
+    this.lastAnsweredMs = Math.max(this.lastAnsweredMs ?? sentMs, sentMs);
     this.record({ rttUs, offsetUs: hostUs - (usFromMs(sentMs) + Math.round(rttUs / 2)) });
+  }
+
+  /**
+   * whether a host that has answered pings has answered none sent since `atMs`.
+   * by when the ping went out, not when its pong came in: a phone's page wakes
+   * to the pongs that queued while it was frozen, which say nothing about now.
+   */
+  silentSince(atMs: number): boolean {
+    return this.lastAnsweredMs !== null && this.lastAnsweredMs < atMs;
   }
 
   diagnostics(): SwoopFeedbackDiagnostics {

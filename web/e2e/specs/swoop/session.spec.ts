@@ -62,6 +62,7 @@ const CODEC_ID = `mach-codec-${SUFFIX}`;
 const FRESH_ID = `mach-fresh-${SUFFIX}`;
 const LIVE_ID = `mach-live-${SUFFIX}`;
 const FIRST_PICTURE_ID = `mach-first-picture-${SUFFIX}`;
+const AWAY_ID = `mach-away-${SUFFIX}`;
 const KILLED_ID = `mach-killed-${SUFFIX}`;
 const CURSOR_ID = `mach-cursor-${SUFFIX}`;
 const FIT_ID = `mach-fit-${SUFFIX}`;
@@ -236,6 +237,7 @@ test.beforeAll(async () => {
   await seedMachine(SITE_ID, FRESH_ID, { displayName: `fresh box ${SUFFIX}` });
   await seedMachine(SITE_ID, LIVE_ID, { displayName: `live box ${SUFFIX}` });
   await seedMachine(SITE_ID, FIRST_PICTURE_ID, { displayName: `first picture box ${SUFFIX}` });
+  await seedMachine(SITE_ID, AWAY_ID, { displayName: `away box ${SUFFIX}` });
   await seedMachine(SITE_ID, KILLED_ID, { displayName: `killed box ${SUFFIX}` });
   await seedMachine(SITE_ID, CURSOR_ID, { displayName: `cursor box ${SUFFIX}` });
   await seedMachine(SITE_ID, FIT_ID, { displayName: `fit box ${SUFFIX}` });
@@ -608,7 +610,7 @@ test.describe('the viewer page', () => {
       '/admin/swoop',
     );
     await expect(alertLine(page).getByRole('link', { name: 'back to dashboard' })).toBeVisible();
-    await expect(page.getByTestId('session-bar').getByRole('link', { name: 'back to dashboard' })).toBeVisible();
+    await expect(page.getByTestId('session-bar').getByRole('link')).toHaveCount(0);
     await swoopSettings({ enabled: true });
 
     await page.goto(`/swoop/${SITE_ID}/${EXCLUDED_ID}`);
@@ -876,6 +878,70 @@ test.describe('through a host', () => {
       await secondGrant;
       await expectHostPicture(page);
       await expect(page.getByText(/picture stalled|connecting/)).toHaveCount(0);
+      expect(host.problems).toEqual([]);
+    } finally {
+      await host.stop();
+    }
+  });
+
+  // 2026-12-26, android chrome: the system freezes the page of an app that is left, the machine lets
+  // the silent viewer go, and the page came back to a dead picture, then to "session ended" and a
+  // countdown. headless chrome never hides a page, so its leaving is played in.
+  test('coming back to a session the machine let go starts the next one at once, and one it still holds is kept', async ({
+    page,
+    browser,
+  }) => {
+    const leave = (state: 'hidden' | 'visible') =>
+      page.evaluate((to) => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => to });
+        document.dispatchEvent(new Event('visibilitychange'));
+      }, state);
+    const host = await FakeSwoopHost.start({ browser, viewer: page, siteId: SITE_ID, machineId: AWAY_ID });
+    try {
+      await host.answerPings();
+      await signIn(page, watcher);
+      let creates = 0;
+      page.on('request', (r) => {
+        if (r.method() === 'POST' && r.url().endsWith(`/machines/${AWAY_ID}/swoop/sessions`)) creates += 1;
+      });
+      const firstGrant = nextGrant(page, AWAY_ID);
+      await page.goto(`/swoop/${SITE_ID}/${AWAY_ID}`);
+      const first = await firstGrant;
+      await expectHostPicture(page);
+      await expect.poll(() => host.pongs()).toBeGreaterThan(0);
+
+      // a look at another app that the session outlives: longer back than the page waits for an answer
+      await leave('hidden');
+      await page.waitForTimeout(1_000);
+      await leave('visible');
+      await page.waitForTimeout(5_000);
+      expect(creates).toBe(1);
+      await expectHostPicture(page);
+
+      // what the stage says from here on, however briefly
+      await page.evaluate(() => {
+        const said: string[] = [];
+        (window as unknown as { said: string[] }).said = said;
+        new MutationObserver(() => {
+          const alert = document.querySelector('[data-testid="swoop-stage"] [role="alert"]')?.textContent;
+          if (alert) said.push(alert);
+        }).observe(document.body, { subtree: true, childList: true, characterData: true });
+      });
+      await leave('hidden');
+      await host.letGo();
+      const secondGrant = nextGrant(page, AWAY_ID);
+      await leave('visible');
+      const back = Date.now();
+      const second = await secondGrant;
+      // three seconds for an answer, then the record's read and the create
+      expect(Date.now() - back).toBeLessThan(7_000);
+      expect(second.sid).toBe(first.sid);
+      expect(second.viewerId).not.toBe(first.viewerId);
+
+      await expect(page.getByText(/connecting|starting video/)).toHaveCount(0);
+      await expectHostPicture(page);
+      expect(await page.evaluate(() => (window as unknown as { said: string[] }).said)).toEqual([]);
+      expect(creates).toBe(2);
       expect(host.problems).toEqual([]);
     } finally {
       await host.stop();
@@ -1389,7 +1455,7 @@ test.describe('through a host, inside owlette swoop', () => {
 test.describe('through a host, on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
-  test('one button holds the bar, a tap clicks where it lands, two fingers right-click, scroll, pinch and pan a zoomed picture, a hold magnifies, and the phone keyboard types', async ({
+  test('one button holds the bar, a tap clicks where it lands, two fingers right-click, scroll, pinch and pan a zoomed picture, a hold magnifies, a tap and drag drags, and the phone keyboard types', async ({
     page,
     browser,
   }) => {
@@ -1545,6 +1611,57 @@ test.describe('through a host, on a phone', () => {
       expect(Math.abs(lifted.x - (aim.x + 12))).toBeLessThanOrEqual(2);
       expect(Math.abs(lifted.y - aim.y)).toBeLessThanOrEqual(2);
 
+      // a tap, then a second touch that drags: a press of its own, clear of the 4 px in which a
+      // machine counts a double-click, held to the lift. the same whether the finger moves at once
+      // or rests first
+      for (const rest of [0, 600]) {
+        // past the last tap's reach, so the first of these starts a pair of its own
+        await page.waitForTimeout(500);
+        mark = lastSeq();
+        const header = at(0.3, 0.3);
+        await touch('touchStart', [header]);
+        await touch('touchEnd', []);
+        await touch('touchStart', [header]);
+        await page.waitForTimeout(rest);
+        await expect(magnifier).toHaveCount(0);
+        for (const travel of [20, 40, 60]) await touch('touchMove', [{ x: header.x + travel, y: header.y + travel / 2 }]);
+        await touch('touchEnd', []);
+        await expect.poll(() => buttons(mark)).toEqual(['0:down', '0:up', '0:down', '0:up']);
+
+        const sent = after(mark);
+        const [click, , press, lift] = sent.flatMap((m, i) => (m.t === 'b' ? [i] : []));
+        const placed = (before: number) => {
+          const { x, y } = sent.slice(0, before).filter((m) => m.t === 'm').at(-1)!;
+          return { x: Number(x) * 640, y: Number(y) * 360 };
+        };
+        const [tapSpot, grip, drop] = [placed(click), placed(press), placed(lift)];
+        expect(Math.abs(grip.x - tapSpot.x)).toBeGreaterThan(8);
+        expect(Math.abs(grip.x - tapSpot.x)).toBeLessThan(16);
+        expect(Math.abs(grip.y - tapSpot.y)).toBeLessThan(1);
+        // what is held goes as far as the finger did
+        expect(Math.abs(drop.x - grip.x - (60 / picture.width) * 640)).toBeLessThan(2);
+        expect(Math.abs(drop.y - grip.y - (30 / picture.height) * 360)).toBeLessThan(2);
+      }
+
+      // the keys menu: a row a finger can hit for each combination, named for what it does
+      mark = lastSeq();
+      await bar.getByRole('button', { name: 'session controls' }).tap();
+      await page.getByRole('dialog').getByRole('button', { name: 'send a key combination' }).tap();
+      const combinations = page.getByRole('menu');
+      await expect(combinations.getByRole('menuitem', { name: /^task manager/ })).toBeVisible();
+      await test.info().attach('keys menu', { body: await page.screenshot(), contentType: 'image/png' });
+      // polled: the menu zooms open
+      for (const item of await combinations.getByRole('menuitem').all()) {
+        await expect.poll(async () => (await item.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+      }
+      await combinations.getByRole('menuitem', { name: /^task manager/ }).tap();
+      await expect(combinations).toHaveCount(0);
+      // the bar's menu goes too, off the picture the key just changed
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect
+        .poll(() => keys(mark))
+        .toEqual(['ControlLeft:down', 'ShiftLeft:down', 'Escape:down', 'Escape:up', 'ShiftLeft:up', 'ControlLeft:up']);
+
       // the phone keyboard, from the bar's menu, types on the machine as a us keyboard's keys
       await bar.getByRole('button', { name: 'session controls' }).tap();
       await page.getByRole('dialog').getByRole('button', { name: "type with this phone's keyboard" }).tap();
@@ -1562,13 +1679,16 @@ test.describe('through a host, on a phone', () => {
       // the phone's keyboard comes up: chromium has none, so its visual viewport
       // shrinks the way a phone's does, the layout viewport staying as it was.
       // the picture moves up, centred between the bar and the key row, and the
-      // field sits at the top, where no keyboard covers it
+      // field sits at the top, where no keyboard covers it. chrome on android also
+      // reported a window 56 px taller than the page, its address bar's height,
+      // which left the key row that far above the keyboard
       const keyboardPx = 300;
       const keyboardCovers = (px: number) =>
         page.evaluate((cover) => {
           const viewport = window.visualViewport!;
-          const height = window.innerHeight - cover;
-          Object.defineProperty(viewport, 'height', { configurable: true, get: () => height });
+          const layout = document.documentElement.clientHeight;
+          Object.defineProperty(viewport, 'height', { configurable: true, get: () => layout - cover });
+          Object.defineProperty(window, 'innerHeight', { configurable: true, get: () => layout + 56 });
           viewport.dispatchEvent(new Event('resize'));
         }, px);
       await keyboardCovers(keyboardPx);
@@ -1602,6 +1722,10 @@ test.describe('through a host, on a phone', () => {
       await page.evaluate(() => {
         const viewport = window.visualViewport!;
         delete (viewport as unknown as Record<string, unknown>).height;
+        Object.defineProperty(window, 'innerHeight', {
+          configurable: true,
+          get: () => document.documentElement.clientHeight,
+        });
         viewport.dispatchEvent(new Event('resize'));
       });
       mark = lastSeq();
