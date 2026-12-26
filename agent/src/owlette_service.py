@@ -1575,7 +1575,7 @@ class OwletteService:
         """Build the swoop section for service_status.json from SwoopManager.status().
 
         `active` is capture running, not a process being alive: the streamer
-        lingers for a minute after the last viewer leaves, and the tray badge
+        lingers for minutes after the last viewer leaves, and the tray badge
         must go out at the departure, not at the exit. A viewer attached is
         exactly when capture runs — the streamer's capture gate pauses on the
         last departure and resumes on the next join — so the viewer count is

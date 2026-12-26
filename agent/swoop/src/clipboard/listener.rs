@@ -120,6 +120,12 @@ impl Listener {
         latest.take()
     }
 
+    /// What the thread leaves here when something is copied on this machine.
+    #[cfg(test)]
+    pub fn copied(&self, payload: Payload) {
+        *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = Some(payload);
+    }
+
     /// Put a payload on this machine's clipboard. Best effort and never
     /// blocking: the write happens on the listener thread, and a full queue is
     /// a viewer pasting faster than the machine applies it.

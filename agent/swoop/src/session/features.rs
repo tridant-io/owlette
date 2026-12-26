@@ -36,6 +36,8 @@
 //! - [`Feature::hello_displays`] is the one contribution to §5's `hello-host`.
 //!   `signal/messages.rs` is frozen, so a display list cannot be a new message:
 //!   it rides the field that already exists.
+//! - [`Feature::on_first_viewer`] says somebody joined a session with nobody in
+//!   it: the first viewer, or one back within the linger.
 //! - [`Feature::stop`] runs in reverse registration order.
 //!
 //! Everything but `name`, `start` and `stop` defaults to nothing, so a feature

@@ -108,7 +108,10 @@ fields, beyond `type`, `from`, `fromRole` and `serverTimeMs`:
 - `viewer-join`: `viewer`, `sid`, `ctl`. the host ignores a repeat for a viewer it already holds, until that
   viewer leaves
 - `offer` / `answer`: `sdp`; `answer` also carries `mac` (section 9) and `to`
-- `host-ready`: `sid`, optional `to`
+- `host-ready`: `sid`, optional `to`. until its first answer, the viewer meets each one by sending its offer and
+  candidates again and starting its 20 s wait for that answer over. so a streamer that has the room but is
+  still opening its encoder or capture sends one with no `to`, 2 s after its dial and every 10 s after that,
+  and the offers wait in its socket until it reads them
 - `candidate`: `candidate`, `sdpMid`, `sdpMLineIndex`, optional `to`
 - `kill`: `sid` (may be null — "kill whatever is running")
 - `bye`: optional `reason`, optional `to`. from the host, `restart` means the service is stopping to come
@@ -451,7 +454,9 @@ loop.
 the route answers 400 for the whole batch. `viewer` is absent when the refusal is not attributable to one.
 The service also posts `session_ended` rows of its own, never the streamer's: one when it refuses to spawn
 (`reason` is the refusal) and one when the streamer is gone (`reason` is the exit's name, or the `exiting`
-reason on exit 0), so the session record says why a viewer got no picture.
+reason on exit 0), so the session record says why a viewer got no picture. a page joins whatever session its
+record still calls live, so the end is posted before anything else about it is logged, and one whose post
+failed is posted again when a request names that sid. a sid whose streamer is gone is never run again.
 
 `exiting` is the last line before the process exits, and its `code` is the one it exits with. on a non-zero
 code, `detail` says what the failure met, in at most 500 bytes: `<rung>: <error>` clauses joined by `; ` (rungs
@@ -516,7 +521,8 @@ bundle never appears on stdout, on stderr, in a log, or in an error message — 
 | 14 | signaling unreachable |
 | 20 | internal error |
 
-one streamer per machine serves every viewer, lingers about 60 s after the last one leaves, then exits 0.
+one streamer per machine serves every viewer, lingers 4 minutes after the last one leaves, then exits 0. a session
+nobody ever joins ends after 60 s.
 
 golden vectors: `pipe/pipe-stdout-events.ndjson`, `pipe/pipe-stdin-control.ndjson`. there is deliberately no
 golden vector containing a real bundle line; the bundle vectors in section 7 are all fake. the stdout vector
@@ -683,7 +689,10 @@ whose server sent none asks the lease route. the host sends that viewer nothing 
 `hello-host` — until one has verified, and a viewer whose peer connected and that presents none within the same
 30 s grace is dropped the way a missed renewal is.
 
-when the last viewer is gone the streamer lingers about 60 s and exits 0 with `reason: "idle"`.
+when the last viewer is gone the streamer lingers 4 minutes and exits 0 with `reason: "idle"`: a page back within its
+lease rejoins the same session, and a streamer that is still up answers it at once. nothing is captured meanwhile.
+the picture and the audio stop with the last viewer, and what is copied on the machine while nobody is in the session
+is dropped, not kept for the next one to join.
 
 **host behaviour on a lost path.** ice going `disconnected` does not end a viewer. the host asks the viewer for
 an ice restart after 2 s, pauses that viewer's media while the path is down, and asks for a keyframe once it

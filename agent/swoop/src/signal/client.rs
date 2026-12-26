@@ -499,15 +499,9 @@ impl SignalClient {
         })
     }
 
-    /// `host-ready`, to one viewer or, with `to` absent, to all of them.
+    /// This session's [`host_ready`].
     pub fn host_ready(&self, viewer: Option<&str>) -> Message {
-        Message::HostReady {
-            sid: self.sid.clone(),
-            to: viewer.map(str::to_owned),
-            from: None,
-            from_role: None,
-            server_time_ms: None,
-        }
+        host_ready(&self.sid, viewer)
     }
 
     /// Drop a viewer the host is ending, e.g. §10's expired lease. Frees the
@@ -520,6 +514,17 @@ impl SignalClient {
             Effect::Send(bye(Some(viewer), left_reason_text(reason))),
             Effect::ViewerGone { viewer: viewer.to_owned(), reason },
         ]
+    }
+}
+
+/// `host-ready`, to one viewer or, with `to` absent, to all of them.
+pub fn host_ready(sid: &str, viewer: Option<&str>) -> Message {
+    Message::HostReady {
+        sid: sid.to_owned(),
+        to: viewer.map(str::to_owned),
+        from: None,
+        from_role: None,
+        server_time_ms: None,
     }
 }
 

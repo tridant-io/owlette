@@ -1014,3 +1014,68 @@ class TestEndReasonsReachTheRecord:
         assert self.posted_rows(backend) == [
             {'type': 'session_ended', 'sid': 'sid_1', 'reason': 'kill'},
         ]
+
+    @pytest.mark.parametrize('logged, reason', [
+        ('swoop_session_end', 'no_capture_source'),
+        ('swoop_spawn_refused', 'spawn_rate_ceiling'),
+    ])
+    def test_the_record_does_not_wait_for_the_site_log(self, firebase, logged, reason):
+        # a site log line is a network write of its own. on a loaded mac it held
+        # the end back ten seconds, and the page's retry joined the dead session
+        # in that gap (tec-mba, 2026-12-26).
+        log_written = threading.Event()
+        firebase.log_event.side_effect = (
+            lambda action, *args, **kwargs: action == logged and log_written.wait(5.0))
+        backend = FakeSpawn(proc=FakeProc(exit_code=swoop_spawn.EXIT_NO_CAPTURE_SOURCE))
+        manager = make_manager(backend, firebase)
+        if logged == 'swoop_spawn_refused':
+            manager._spawn_times = [time.monotonic()] * swoop_manager.SPAWN_CEILING
+
+        manager.ensure_streamer('sid_1')
+        if logged == 'swoop_session_end':
+            assert wait_for(lambda: manager._proc is not None)
+            backend.proc.close()
+        try:
+            assert wait_for(lambda: self.posted_rows(backend))
+            assert self.posted_rows(backend) == [
+                {'type': 'session_ended', 'sid': 'sid_1', 'reason': reason},
+            ]
+        finally:
+            log_written.set()
+
+    def _crash(self, backend, firebase):
+        manager = make_manager(backend, firebase)
+        manager.ensure_streamer('sid_1')
+        assert wait_for(lambda: manager._proc is not None)
+        backend.proc.close()
+        assert wait_for(lambda: backend.post_attempts == 1)
+        return manager
+
+    @staticmethod
+    def ignored(firebase):
+        return [call for call in firebase.log_event.call_args_list
+                if call.args[0] == 'swoop_session_ignored']
+
+    def test_a_request_for_a_gone_session_posts_the_end_its_record_missed(self, firebase):
+        backend = FakeSpawn(proc=FakeProc(exit_code=swoop_spawn.EXIT_NO_CAPTURE_SOURCE),
+                            post_error=RuntimeError('timed out'))
+        manager = self._crash(backend, firebase)
+        assert wait_for(lambda: manager._lost_ends)
+        backend.post_error = None
+
+        # the web still has the session live, so the page's retry joined it.
+        manager.ensure_streamer('sid_1')
+        assert wait_for(lambda: self.posted_rows(backend))
+        assert self.posted_rows(backend) == [
+            {'type': 'session_ended', 'sid': 'sid_1', 'reason': 'no_capture_source'},
+        ]
+        assert backend.spawned == 1, 'a dead sid is answered for, never run again'
+
+    def test_an_end_the_record_has_is_not_posted_again(self, firebase):
+        backend = FakeSpawn(proc=FakeProc(exit_code=swoop_spawn.EXIT_NO_CAPTURE_SOURCE))
+        manager = self._crash(backend, firebase)
+
+        manager.ensure_streamer('sid_1')
+        assert wait_for(lambda: self.ignored(firebase))
+        assert backend.post_attempts == 1
+        assert len(self.posted_rows(backend)) == 1

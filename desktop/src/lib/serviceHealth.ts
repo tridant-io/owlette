@@ -40,7 +40,7 @@ export interface ServiceStatusFile {
   /**
    * Live swoop state, published by every agent that carries swoop. `active`
    * is capture running, not the streamer being alive — it goes false the moment the last
-   * viewer leaves, while the process lingers for another minute. Written with
+   * viewer leaves, while the process lingers for minutes yet. Written with
    * every count zeroed when swoop is idle or absent, so the shape never
    * depends on whether a session has ever run.
    */

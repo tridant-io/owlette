@@ -108,11 +108,13 @@
 //!
 //! # Capture and the linger
 //!
-//! §6 keeps the process alive for about a minute after the last viewer leaves,
+//! §6 keeps the process alive for four minutes after the last viewer leaves,
 //! so a browser that reconnects does not pay for a respawn. The indicator is
 //! down the moment that viewer goes, though, so [`CaptureGate`] closes the
 //! duplication at the **departure** and the next admission opens the next one:
-//! capture stops when the last viewer leaves, not when the process exits.
+//! capture stops when the last viewer leaves, not when the process exits. The
+//! audio capture goes the same way, with the last viewer's track
+//! ([`crate::audio`]).
 //!
 //! # The clock
 //!
@@ -263,6 +265,11 @@ pub trait Feature: Send {
     /// tells only that one. `ok` is false when the service could not raise the
     /// secure attention sequence at all.
     fn on_sas_result(&mut self, _ok: bool) {}
+
+    /// Somebody joined a session with nobody in it. What a feature picked up
+    /// of the machine until now had no viewer, and this one was not there for
+    /// it.
+    fn on_first_viewer(&mut self) {}
 
     /// This feature's contribution to §6's `status` event, filled in place.
     ///
@@ -983,6 +990,15 @@ impl FirstLease {
     }
 }
 
+/// §6: how long the streamer outlives its last viewer. The api keeps a seat
+/// until its five-minute lease runs out, and a page back within that rejoins
+/// this session, so a longer linger would wait for nobody.
+const LINGER: Duration = Duration::from_secs(4 * 60);
+
+/// The same for a session nobody has joined. Short, because its capture is
+/// open the whole time.
+const UNJOINED_LINGER: Duration = Duration::from_secs(60);
+
 /// Capture runs only while somebody is watching.
 ///
 /// §6 keeps the process alive for the linger after the last viewer leaves, but
@@ -1007,6 +1023,16 @@ impl CaptureGate {
         }
         self.running = running;
         true
+    }
+
+    /// How long a session with nobody in it goes on. Capture is still running
+    /// then only when nobody ever joined: a departure stops it.
+    pub fn linger(&self) -> Duration {
+        if self.running {
+            UNJOINED_LINGER
+        } else {
+            LINGER
+        }
     }
 }
 
@@ -1187,7 +1213,7 @@ mod host {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use crossbeam_channel::{bounded, Receiver, Sender, TryRecvError};
+    use crossbeam_channel::{bounded, Receiver, SendTimeoutError, Sender, TryRecvError};
 
     use super::{
         codec_wire_name, feature_room, feeds, limits_for, moved, pick_codec, settles, tier_encodes,
@@ -1217,7 +1243,7 @@ mod host {
     #[cfg(all(windows, feature = "testhooks"))]
     use crate::capture::testpattern::{self, PassSource as CaptureSource};
     use crate::bundle::Secret;
-    use crate::signal::client::{Effect, SignalTransport};
+    use crate::signal::client::{host_ready, Effect, SignalTransport};
     use crate::signal::messages::channel::{
         self, Channel, Control as ControlMessage, Feedback, Input as InputMessage,
     };
@@ -1244,10 +1270,6 @@ mod host {
 
     use super::quality::{auto_bitrate_bps, Ceiling};
     use super::tiers::{TierKeyframes, TierPlan, TierViewer};
-
-    /// §6: the streamer lingers about a minute after the last viewer leaves,
-    /// then exits 0. The same timer covers a session nobody ever joins.
-    const LINGER: Duration = Duration::from_secs(60);
 
     /// One turn of the session loop. It is the peer's socket-read timeout, so
     /// it is also the worst case an encoded frame waits in the channel before
@@ -1279,9 +1301,25 @@ mod host {
     /// then an IRAP, so the gap cannot dangle.
     const WORKER_QUEUE: usize = 64;
 
-    /// How long to wait for the capture thread's first word. Its own
-    /// re-duplication deadline is 10 s, so this only has to outlast that.
+    /// How long to wait for the capture thread's first word. The source bounds
+    /// its own open, a re-duplication on Windows at 10 s, so this only has to
+    /// outlast that.
+    #[cfg(not(target_os = "macos"))]
     const CAPTURE_OPEN_TIMEOUT: Duration = Duration::from_secs(15);
+    #[cfg(target_os = "macos")]
+    const CAPTURE_OPEN_TIMEOUT: Duration =
+        Duration::from_secs(crate::capture::sck::OPEN_LIMIT.as_secs() + 5);
+
+    /// How long the dialled room waits for the session to take it before its
+    /// viewers are told this machine is starting, and how often they are told
+    /// again. Most starts take the room well inside the first of these and say
+    /// nothing. The page gives a first offer 20 s, and starts that wait over on
+    /// every `host-ready` (`ANSWER_TIMEOUT_MS` in `web/lib/swoop/peer.ts`): a
+    /// start slower than that lost its viewer while it was still coming up
+    /// (TEC-MBA, 2026-12-26). Each one also has the page send its offer and
+    /// candidates again, so it is not said more often than the wait needs.
+    const STARTING_AFTER: Duration = Duration::from_secs(2);
+    const STARTING_EVERY: Duration = Duration::from_secs(10);
 
     // ------------------------------------------------------------- clock ---
 
@@ -1486,6 +1524,7 @@ mod host {
         // that offers into the socket before then is not lost: the room
         // forwards it, and it waits in the socket for the session loop.
         let room = first_dial_in_background(
+            bundle.sid.clone(),
             bundle.signal_url.clone(),
             bundle.site.clone(),
             bundle.machine.clone(),
@@ -2525,7 +2564,11 @@ mod host {
                 Joining::Admit => {}
             }
             ::log::info!("swoop: viewer {viewer} admitted (room ctl {ctl})");
-            self.idle_since = None;
+            if self.idle_since.take().is_some() {
+                for feature in &mut self.features {
+                    feature.on_first_viewer();
+                }
+            }
             if self.capture.set(true) {
                 let _ = self.capture_tx.try_send(ToCapture::Resume);
             }
@@ -2744,7 +2787,7 @@ mod host {
             self.leases.forget(viewer);
             if self.viewers.is_empty() {
                 // At the last departure, not at the exit: the linger keeps the
-                // process alive for another minute and the indicator is already
+                // process alive for minutes yet and the indicator is already
                 // down. Never a blocking send — a capture thread inside a
                 // re-duplication can take ten seconds to read its channel, and
                 // the peers cannot wait that long for their next turn.
@@ -4277,7 +4320,7 @@ mod host {
             self.sweep_first_leases(now);
             if self
                 .idle_since
-                .is_some_and(|since| now.duration_since(since) >= LINGER)
+                .is_some_and(|since| now.duration_since(since) >= self.capture.linger())
             {
                 return Some(self.teardown(Exit::Ok, ExitReason::Idle, LeftReason::Timeout));
             }
@@ -4383,7 +4426,7 @@ mod host {
     /// next acquire and `Duplication` is not `Send`.
     ///
     /// The duplication is opened per pass rather than once for the process:
-    /// §6's linger outlives the last viewer by a minute, and nothing may be
+    /// §6's linger outlives the last viewer by minutes, and nothing may be
     /// captured behind an indicator that has already come down.
     fn capture_thread(
         output: OutputInfo,
@@ -5297,28 +5340,60 @@ mod host {
         }
     }
 
-    /// [`dial_room`] on a thread of its own, started before capture opens.
-    /// `None` when the thread could not start.
+    /// [`dial_room`] on a thread of its own, started before capture opens,
+    /// which keeps the room's viewers waiting until the session takes the
+    /// socket. `None` when the thread could not start.
     fn first_dial_in_background(
+        sid: String,
         signal_url: String,
         site: String,
         machine: String,
         host_token: Secret,
     ) -> Option<Receiver<Result<RoomSocket, DialFailure>>> {
-        let (tx, rx) = bounded(1);
+        // no buffer: the socket stays with this thread until the session asks.
+        let (tx, rx) = bounded(0);
         thread::Builder::new()
             .name("swoop-dial".into())
             .spawn(move || {
                 let started = Instant::now();
-                let dialed = dial_room(&signal_url, &site, &machine, host_token.expose());
-                if dialed.is_ok() {
-                    ::log::info!("swoop: room dialed in {} ms", started.elapsed().as_millis());
+                match dial_room(&signal_url, &site, &machine, host_token.expose()) {
+                    Ok(socket) => {
+                        ::log::info!("swoop: room dialed in {} ms", started.elapsed().as_millis());
+                        hold_room(&tx, socket, &sid, STARTING_AFTER, STARTING_EVERY);
+                    }
+                    // a session that ended before the room answered is not listening
+                    Err(e) => {
+                        let _ = tx.send(Err(e));
+                    }
                 }
-                // a session that ended before the room answered is not listening
-                let _ = tx.send(dialed);
             })
             .ok()?;
         Some(rx)
+    }
+
+    /// Hand the dialled room to the session when it asks, and until then tell
+    /// the viewers in it that this machine is starting. That is `host-ready`:
+    /// it is the one word the page waits longer for, and the offer it brings
+    /// back waits in the socket like the first.
+    fn hold_room(
+        tx: &Sender<Result<RoomSocket, DialFailure>>,
+        mut socket: RoomSocket,
+        sid: &str,
+        after: Duration,
+        every: Duration,
+    ) {
+        let mut wait = after;
+        while let Err(SendTimeoutError::Timeout(Ok(held))) = tx.send_timeout(Ok(socket), wait) {
+            socket = held;
+            wait = every;
+            let said = serde_json::to_string(&host_ready(sid, None))
+                .map_err(anyhow::Error::from)
+                .and_then(|text| socket.send_text(&text));
+            match said {
+                Ok(()) => ::log::info!("swoop: still starting; the room's viewers were told to wait"),
+                Err(e) => ::log::warn!("swoop: host-ready not sent: {e}"),
+            }
+        }
     }
 
     /// Dial the room on a thread of its own and hand back where the socket
@@ -5535,6 +5610,7 @@ mod host {
             );
             let started = Instant::now();
             let dialing = first_dial_in_background(
+                "sid_1".to_owned(),
                 url,
                 "site".to_owned(),
                 "machine".to_owned(),
@@ -5563,6 +5639,77 @@ mod host {
                 Ok(Err(DialFailure::Exhausted { attempts: 5, .. }))
             ));
             hanging_up.join().expect("four more dials were hung up on");
+        }
+
+        /// A room that takes one dial and passes on every text frame it hears.
+        fn listening_room() -> (String, Receiver<String>) {
+            use tungstenite::handshake::server::{Request, Response};
+
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a room");
+            let url = format!(
+                "ws://{}/v1/room/site/machine",
+                listener.local_addr().expect("its address")
+            );
+            let (tx, heard) = crossbeam_channel::unbounded();
+            thread::spawn(move || {
+                let Ok((stream, _)) = listener.accept() else { return };
+                // the error type is tungstenite's handshake callback's, not ours.
+                #[allow(clippy::result_large_err)]
+                let echo = |_: &Request, mut response: Response| {
+                    let value = crate::signal::SUBPROTOCOL.parse().expect("a header value");
+                    response.headers_mut().insert("sec-websocket-protocol", value);
+                    Ok(response)
+                };
+                let Ok(mut socket) = tungstenite::accept_hdr(stream, echo) else { return };
+                while let Ok(frame) = socket.read() {
+                    if let tungstenite::Message::Text(text) = frame {
+                        let _ = tx.send(text.as_str().to_owned());
+                    }
+                }
+            });
+            (url, heard)
+        }
+
+        /// The page gave up 20 s after its offer while the streamer was still
+        /// opening its capture, and came back to the same session (TEC-MBA,
+        /// 2026-12-26).
+        #[test]
+        fn a_slow_start_keeps_its_viewers_waiting() {
+            let (url, heard) = listening_room();
+            let dialing = first_dial_in_background(
+                "sid_1".to_owned(),
+                url,
+                "site".to_owned(),
+                "machine".to_owned(),
+                Secret::for_tests("token"),
+            )
+            .expect("the dial thread starts");
+
+            let said = heard
+                .recv_timeout(STARTING_AFTER + Duration::from_secs(5))
+                .expect("the room hears from a machine that is still starting");
+            let said: serde_json::Value = serde_json::from_str(&said).expect("json");
+            assert_eq!(said, serde_json::json!({ "type": "host-ready", "sid": "sid_1" }));
+
+            let socket = first_dial_answer(&dialing).expect("the socket is still the session's to take");
+            assert!(socket.is_open());
+        }
+
+        #[test]
+        fn a_starting_machine_says_so_until_the_session_takes_the_room() {
+            let (url, heard) = listening_room();
+            let socket = dial_room(&url, "site", "machine", "token").expect("the room answers");
+            let (tx, dialing) = bounded(0);
+            let every = Duration::from_millis(100);
+            let holding = thread::spawn(move || hold_room(&tx, socket, "sid_1", every, every));
+
+            for _ in 0..3 {
+                heard.recv_timeout(Duration::from_secs(5)).expect("said again");
+            }
+            let _socket = first_dial_answer(&dialing).expect("the socket");
+            holding.join().expect("the thread ends once the socket is taken");
+            while heard.recv_timeout(every).is_ok() {}
+            assert!(heard.recv_timeout(every * 5).is_err(), "said after the session took the room");
         }
 
         #[test]
@@ -7689,6 +7836,17 @@ mod tests {
         assert!(gate.set(false), "the departure pauses capture");
         assert!(!gate.set(false), "the exit has nothing left to pause");
         assert!(gate.set(true), "the next viewer resumes it");
+    }
+
+    /// The four minutes are for a viewer on the way back, with nothing captured
+    /// meanwhile. A session nobody joined is capturing, and keeps the one.
+    #[test]
+    fn only_a_session_somebody_left_lingers_for_minutes() {
+        let mut gate = CaptureGate::open();
+        assert_eq!(gate.linger(), Duration::from_secs(60), "nobody has joined");
+        gate.set(true);
+        gate.set(false);
+        assert_eq!(gate.linger(), Duration::from_secs(4 * 60), "the last viewer left");
     }
 
     #[test]

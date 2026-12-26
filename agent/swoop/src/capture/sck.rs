@@ -95,7 +95,7 @@ use objc2_screen_capture_kit::{
     SCStreamOutputType,
 };
 
-use super::{FrameRects, OutputInfo, RebuildSignal, Rect, Source};
+use super::{open_answered, FrameRects, NoAnswer, OutputInfo, RebuildSignal, Rect, Source};
 use crate::cursor::{PointerSample, PointerSampler};
 use crate::displays::mac as displays;
 use crate::gpu::Frame;
@@ -103,9 +103,23 @@ use crate::platform::clock;
 use crate::platform::macos::{display_pixel_rect, display_point_rect};
 use crate::session::StoppedAtHost;
 
-/// How long a ScreenCaptureKit stream start or stop is waited for. They
-/// answer in well under a second when they answer at all; this bounds a hang.
+/// How long a ScreenCaptureKit stream stop is waited for, and a start inside a
+/// rebuild, which has [`REBUILD_DEADLINE`] over it. They answer in well under
+/// a second when they answer at all; this bounds a hang.
 const SCK_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long each of the two tries at opening a capture waits for its stream to
+/// start. Of 32 starts in TEC-MBA's logs, 31 answered in under a second and one
+/// had not in 5 s, on a busy CPU (2026-12-26). That one hung or was only slow,
+/// so a try is long enough for a slow one and there is a second for a hung one.
+/// The viewer is told to wait meanwhile (`STARTING_EVERY` in `session`).
+const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// What [`ScreenCapture::open_with`] can take at the very most: two tries, each
+/// a listing, a start and the stop of a stream that never answered.
+pub(crate) const OPEN_LIMIT: Duration = Duration::from_secs(
+    2 * (SCK_LIST_TIMEOUT.as_secs() + OPEN_TIMEOUT.as_secs() + SCK_TIMEOUT.as_secs()),
+);
 
 /// How long the shareable-content listing is waited for. The framework walks
 /// every window of every app before it answers, and on a loaded laptop that
@@ -196,7 +210,7 @@ impl ScreenCapture {
             cursor_in_frame,
             hz: clock::hz()?,
         };
-        source.start()?;
+        open_answered(|| source.start(OPEN_TIMEOUT))?;
         Ok(source)
     }
 
@@ -300,7 +314,7 @@ impl ScreenCapture {
         );
         let deadline = Instant::now() + REBUILD_DEADLINE;
         loop {
-            match self.start() {
+            match self.start(SCK_TIMEOUT) {
                 Ok(()) => return Ok(()),
                 Err(e) if Instant::now() >= deadline => {
                     return Err(e.context(format!(
@@ -317,8 +331,9 @@ impl ScreenCapture {
     }
 
     /// Stop whatever runs, then open a new stream at the display's current
-    /// size. One attempt; [`Self::rebuild`] is the retry.
-    fn start(&mut self) -> anyhow::Result<()> {
+    /// size, waiting up to `within` for it to start. One attempt;
+    /// [`open_answered`] and [`Self::rebuild`] are the retries.
+    fn start(&mut self, within: Duration) -> anyhow::Result<()> {
         self.stop();
         // ScreenCaptureKit asks for the grant when it has none, and nothing
         // here may raise a prompt nobody clicked for.
@@ -365,9 +380,22 @@ impl ScreenCapture {
         }
         .map_err(|e| sck_error(e.code(), "add the stream output"))?;
         // SAFETY: the handler has the signature the method declares.
-        completion("start the capture", |handler| unsafe {
+        let started = completion("start the capture", within, |handler| unsafe {
             stream.startCaptureWithCompletionHandler(Some(handler))
-        })?;
+        });
+        let live = Live {
+            stream,
+            _sink: sink,
+            shared,
+            _queue: queue,
+        };
+        if let Err(e) = started {
+            // a start nobody answered may land yet: kept, so the next stop ends it.
+            if e.is::<NoAnswer>() {
+                self.live = Some(live);
+            }
+            return Err(e);
+        }
 
         ::log::info!(
             "swoop: capturing {} at {}x{}",
@@ -381,12 +409,7 @@ impl ScreenCapture {
         self.next_read = Instant::now() + MODE_POLL;
         self.size = size;
         self.rects = whole_frame(size);
-        self.live = Some(Live {
-            stream,
-            _sink: sink,
-            shared,
-            _queue: queue,
-        });
+        self.live = Some(live);
         self.generation = self.signal.generation();
         self.idr_requested = true;
         Ok(())
@@ -401,7 +424,7 @@ impl ScreenCapture {
         // A stream that already stopped answers with an error; either way it
         // delivers nothing after the answer.
         // SAFETY: the handler has the signature the method declares.
-        if let Err(e) = completion("stop the capture", |handler| unsafe {
+        if let Err(e) = completion("stop the capture", SCK_TIMEOUT, |handler| unsafe {
             live.stream.stopCaptureWithCompletionHandler(Some(handler))
         }) {
             ::log::debug!("swoop: capture stop: {e:#}");
@@ -770,9 +793,11 @@ fn shareable_display(id: u32) -> anyhow::Result<Retained<SCDisplay>> {
 }
 
 /// Make one ScreenCaptureKit call whose completion handler takes an optional
-/// error, and wait for it. `what` finishes "screencapturekit could not …".
+/// error, and wait up to `within` for it. `what` finishes "screencapturekit
+/// could not …".
 fn completion(
-    what: &str,
+    what: &'static str,
+    within: Duration,
     call: impl FnOnce(&block2::DynBlock<dyn Fn(*mut NSError)>),
 ) -> anyhow::Result<()> {
     let (tx, rx) = mpsc::sync_channel::<Option<isize>>(1);
@@ -781,10 +806,10 @@ fn completion(
         let _ = tx.try_send(unsafe { error.as_ref() }.map(|error| error.code()));
     });
     call(&handler);
-    match rx.recv_timeout(SCK_TIMEOUT) {
+    match rx.recv_timeout(within) {
         Ok(None) => Ok(()),
         Ok(Some(code)) => Err(sck_error(code, what)),
-        Err(_) => bail!("screencapturekit did not {what} within 5 s"),
+        Err(_) => Err(NoAnswer { what, within }.into()),
     }
 }
 
