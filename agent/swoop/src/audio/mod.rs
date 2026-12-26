@@ -55,6 +55,10 @@
 //!
 //! # What this feature will not do
 //!
+//! Never records for nobody: the capture is open only while a viewer holds a
+//! track, so a session waiting for its first viewer, or lingering after its
+//! last, has none.
+//!
 //! Never creates a virtual audio device, and never changes the default render
 //! endpoint. A machine with no render endpoint reports `no_endpoint` on every
 //! `status` and the session runs on without audio — it is not a failure, and
@@ -80,7 +84,7 @@ pub use live::{feature, subscribe, AudioPacket, AudioTrack};
 #[cfg(feature = "audio-opus")]
 mod live {
     use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Mutex, Weak};
     use std::thread::JoinHandle;
     #[cfg(any(windows, target_os = "macos", test))]
     use std::time::Duration;
@@ -90,7 +94,7 @@ mod live {
     // Windows and macOS have, so its imports and its constants are theirs.
     // The hub and the feature itself are portable.
     #[cfg(any(windows, target_os = "macos"))]
-    use crossbeam_channel::{RecvTimeoutError, TrySendError};
+    use crossbeam_channel::RecvTimeoutError;
 
     // The platform's capture and its endpoint probe, under one pair of names.
     #[cfg(target_os = "macos")]
@@ -108,6 +112,11 @@ mod live {
     /// a two-second cadence), and the probe is a single COM or CoreAudio call.
     #[cfg(any(windows, target_os = "macos"))]
     const PROBE_INTERVAL: Duration = Duration::from_secs(2);
+
+    /// How often the hub is looked at while nobody is listening, and so the
+    /// most a viewer's audio waits for the capture to be opened.
+    #[cfg(any(windows, target_os = "macos"))]
+    const LISTENER_INTERVAL: Duration = Duration::from_millis(250);
 
     /// Nothing reported yet — the probe has not run once.
     const UNKNOWN: u8 = 0;
@@ -129,19 +138,26 @@ mod live {
     /// Bounded and lossy on purpose — see [`TRACK_DEPTH`]. Held by the peer,
     /// which is the only thing that knows when the viewer can take a packet.
     #[derive(Debug, Clone)]
-    pub struct AudioTrack(Receiver<AudioPacket>);
+    pub struct AudioTrack {
+        packets: Receiver<AudioPacket>,
+        /// Goes with the last clone of the track. The hub holds its weak half,
+        /// because a [`Sender`] learns that its receiver is gone only by
+        /// sending, and a muted session sends nothing.
+        held: Arc<()>,
+    }
 
     impl AudioTrack {
         /// The next packet, or `None` when there is nothing waiting or the
         /// feature has stopped. Never blocks.
         pub fn try_recv(&self) -> Option<AudioPacket> {
-            self.0.try_recv().ok()
+            self.packets.try_recv().ok()
         }
 
         /// For a test or a fake source: the sending half of a track.
         pub fn channel() -> (Sender<AudioPacket>, Self) {
-            let (tx, rx) = bounded(TRACK_DEPTH);
-            (tx, Self(rx))
+            let (tx, packets) = bounded(TRACK_DEPTH);
+            let held = Arc::new(());
+            (tx, Self { packets, held })
         }
     }
 
@@ -152,7 +168,13 @@ mod live {
     /// of the [`Feature`]. One streamer process serves one session, so one hub
     /// — and the capture thread reaches it without the session thread having to
     /// be the one holding it.
-    static VIEWERS: Mutex<Vec<Sender<AudioPacket>>> = Mutex::new(Vec::new());
+    static VIEWERS: Hub = Mutex::new(Vec::new());
+
+    type Hub = Mutex<Vec<Listener>>;
+
+    /// The sending half of one viewer's track, and whether the track is still
+    /// held.
+    type Listener = (Sender<AudioPacket>, Weak<()>);
 
     /// One viewer's audio, for `RtcPeer::set_audio_source`.
     ///
@@ -160,33 +182,41 @@ mod live {
     /// whose capture has not opened yet, simply never puts a packet on it —
     /// which is what the peer already does nothing about.
     pub fn subscribe() -> AudioTrack {
+        join(&VIEWERS)
+    }
+
+    fn join(hub: &Hub) -> AudioTrack {
         let (tx, track) = AudioTrack::channel();
-        viewers().push(tx);
+        viewers(hub).push((tx, Arc::downgrade(&track.held)));
         track
     }
 
-    /// The hub. A panicking capture thread must not take audio out for the rest
-    /// of the session, so a poisoned lock is taken as-is.
-    fn viewers() -> std::sync::MutexGuard<'static, Vec<Sender<AudioPacket>>> {
-        VIEWERS.lock().unwrap_or_else(|e| e.into_inner())
+    /// The hub's viewers. A panicking capture thread must not take audio out
+    /// for the rest of the session, so a poisoned lock is taken as-is.
+    fn viewers(hub: &Hub) -> std::sync::MutexGuard<'_, Vec<Listener>> {
+        hub.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// One encoded frame to every viewer still listening.
+    /// Whether anybody is still listening. A viewer whose peer is gone is
+    /// dropped here, muted or not.
     #[cfg(any(windows, target_os = "macos"))]
-    fn broadcast(rtp_48k: u64, payload: &[u8]) {
-        viewers().retain(|tx| {
-            match tx.try_send(AudioPacket {
+    fn listened_to(hub: &Hub) -> bool {
+        let mut viewers = viewers(hub);
+        viewers.retain(|(_, held)| held.strong_count() > 0);
+        !viewers.is_empty()
+    }
+
+    /// One encoded frame to every viewer. A refused send is [`TRACK_DEPTH`]'s,
+    /// or a viewer that just left: the frame is dropped for that one alone, and
+    /// its next timestamp is still contiguous.
+    #[cfg(any(windows, target_os = "macos"))]
+    fn broadcast(hub: &Hub, rtp_48k: u64, payload: &[u8]) {
+        for (tx, _) in viewers(hub).iter() {
+            let _ = tx.try_send(AudioPacket {
                 rtp_48k,
                 payload: payload.to_vec(),
-            }) {
-                // The peer is gone: drop its track rather than encoding into a
-                // channel nobody will ever read.
-                Err(TrySendError::Disconnected(_)) => false,
-                // Full is [`TRACK_DEPTH`]'s refusal. The frame is dropped, the
-                // viewer stays, and the next timestamp is still contiguous.
-                _ => true,
-            }
-        });
+            });
+        }
     }
 
     pub fn feature() -> Box<dyn Feature> {
@@ -256,7 +286,7 @@ mod live {
             }
             // The peers are being torn down with the session; a track left
             // here would outlive the capture that feeds it.
-            viewers().clear();
+            viewers(&VIEWERS).clear();
         }
 
         fn on_message(&mut self, channel: Channel, _ctl: bool, payload: &[u8]) -> anyhow::Result<()> {
@@ -289,13 +319,7 @@ mod live {
         }
     }
 
-    /// The worker: probe the render endpoint, capture what it is playing,
-    /// encode on the frame clock, and hand the frames to every viewer — until
-    /// told to stop.
-    ///
-    /// The tick is the frame length while a capture is running and
-    /// [`PROBE_INTERVAL`] while there is nothing to read, so an idle machine
-    /// wakes twice a second rather than a hundred times.
+    /// The worker, on the thread that owns the capture.
     #[cfg(any(windows, target_os = "macos"))]
     fn capture(shared: &Shared, stop: &Receiver<()>) {
         // WASAPI wants COM on the thread that owns the capture; ScreenCaptureKit
@@ -308,8 +332,28 @@ mod live {
                 return;
             }
         };
+        run(shared, stop, &VIEWERS, probe, Stream::open, Stream::pump);
+    }
 
-        let mut stream: Option<Stream> = None;
+    /// Probe the render endpoint, capture what it is playing while anybody is
+    /// listening, encode on the frame clock, and hand the frames to every
+    /// viewer — until told to stop. The device's three calls are arguments so
+    /// that a test can stand in for it.
+    ///
+    /// The tick is the frame length while a capture is running,
+    /// [`LISTENER_INTERVAL`] while nobody is listening and [`PROBE_INTERVAL`]
+    /// while there is nothing to read, so an idle machine is not woken a
+    /// hundred times a second.
+    #[cfg(any(windows, target_os = "macos"))]
+    fn run<S>(
+        shared: &Shared,
+        stop: &Receiver<()>,
+        hub: &Hub,
+        probe: impl Fn() -> u8,
+        open: impl Fn(u64) -> anyhow::Result<S>,
+        pump: impl Fn(&mut S, &Hub, &AtomicBool) -> anyhow::Result<()>,
+    ) {
+        let mut stream: Option<S> = None;
         // One log line per device, not one every probe: opening fails for the
         // whole life of a machine whose audio stack is unhappy.
         let mut reported = false;
@@ -334,9 +378,14 @@ mod live {
                 }
             }
 
-            if stream.is_none() && shared.endpoint.load(Ordering::Relaxed) == OK {
+            let listened_to = listened_to(hub);
+            if !listened_to && stream.take().is_some() {
+                ::log::info!("swoop: host audio capture closed, nobody is listening");
+            }
+
+            if listened_to && stream.is_none() && shared.endpoint.load(Ordering::Relaxed) == OK {
                 let elapsed = clock.get_or_insert_with(std::time::Instant::now).elapsed();
-                match Stream::open(rtp_at(elapsed)) {
+                match open(rtp_at(elapsed)) {
                     Ok(opened) => {
                         ::log::info!("swoop: host audio capture is running");
                         stream = Some(opened);
@@ -352,7 +401,7 @@ mod live {
             }
 
             let tick = match stream.as_mut() {
-                Some(running) => match running.pump(&shared.muted) {
+                Some(running) => match pump(running, hub, &shared.muted) {
                     Ok(()) => opus::FRAME,
                     Err(e) => {
                         // A device that went away mid-session: drop it and let
@@ -362,7 +411,8 @@ mod live {
                         PROBE_INTERVAL
                     }
                 },
-                None => PROBE_INTERVAL,
+                None if listened_to => PROBE_INTERVAL,
+                None => LISTENER_INTERVAL,
             };
 
             match stop.recv_timeout(tick) {
@@ -432,7 +482,7 @@ mod live {
 
         /// One turn: drain the device, top the clock up, and encode whatever
         /// whole frames that makes.
-        fn pump(&mut self, muted: &AtomicBool) -> anyhow::Result<()> {
+        fn pump(&mut self, hub: &Hub, muted: &AtomicBool) -> anyhow::Result<()> {
             self.pcm.clear();
             self.loopback.drain(&mut self.pcm)?;
             self.timeline.push(&self.pcm);
@@ -448,7 +498,7 @@ mod live {
                     continue;
                 }
                 self.encoder.encode(&self.frame, &mut self.payload)?;
-                broadcast(self.rtp_base + rtp_48k, &self.payload);
+                broadcast(hub, self.rtp_base + rtp_48k, &self.payload);
             }
             Ok(())
         }
@@ -585,14 +635,73 @@ mod live {
         #[cfg(any(windows, target_os = "macos"))]
         #[test]
         fn a_departed_viewer_is_dropped_from_the_hub() {
-            viewers().clear();
-            let track = subscribe();
-            broadcast(0, b"frame");
+            let hub = Hub::default();
+            let track = join(&hub);
+            broadcast(&hub, 0, b"frame");
             assert_eq!(track.try_recv().map(|p| p.payload), Some(b"frame".to_vec()));
+            assert!(listened_to(&hub));
 
             drop(track);
-            broadcast(opus::FRAME_RTP_TICKS, b"frame");
-            assert!(viewers().is_empty(), "the peer is gone and so is its track");
+            assert!(!listened_to(&hub), "the peer is gone, and nothing had to be sent to tell");
+            assert!(viewers(&hub).is_empty(), "and so is its track");
+        }
+
+        /// Nothing of the machine is recorded for nobody: the capture opens for
+        /// the first viewer, closes when the last one goes, muted or not, and
+        /// opens again for the next.
+        #[cfg(any(windows, target_os = "macos"))]
+        #[test]
+        fn the_capture_runs_only_while_somebody_is_listening() {
+            struct Open<'a>(&'a AtomicBool);
+            impl Drop for Open<'_> {
+                fn drop(&mut self) {
+                    self.0.store(false, Ordering::SeqCst);
+                }
+            }
+            let settles = |open: &AtomicBool, to: bool| {
+                let by = std::time::Instant::now() + 20 * LISTENER_INTERVAL;
+                while open.load(Ordering::SeqCst) != to && std::time::Instant::now() < by {
+                    std::thread::sleep(opus::FRAME);
+                }
+                open.load(Ordering::SeqCst) == to
+            };
+
+            let hub = Hub::default();
+            let shared = Shared::default();
+            shared.muted.store(true, Ordering::Relaxed);
+            let open = AtomicBool::new(false);
+            let (stop, stopped) = bounded::<()>(1);
+            std::thread::scope(|threads| {
+                // Moved in, so that a failed assertion stops the worker too.
+                let _stop = stop;
+                threads.spawn(|| {
+                    run(
+                        &shared,
+                        &stopped,
+                        &hub,
+                        || OK,
+                        |_| {
+                            open.store(true, Ordering::SeqCst);
+                            Ok(Open(&open))
+                        },
+                        |_, _, _| Ok(()),
+                    );
+                });
+
+                std::thread::sleep(2 * LISTENER_INTERVAL);
+                assert!(!open.load(Ordering::SeqCst), "nobody has joined");
+
+                let (one, other) = (join(&hub), join(&hub));
+                assert!(settles(&open, true), "a viewer joined");
+                drop(one);
+                std::thread::sleep(2 * LISTENER_INTERVAL);
+                assert!(open.load(Ordering::SeqCst), "one viewer is still in");
+
+                drop(other);
+                assert!(settles(&open, false), "the last viewer left");
+                let _back = join(&hub);
+                assert!(settles(&open, true), "and somebody came back");
+            });
         }
 
         /// A device that opens 30 s into a session picks the clock up where it
@@ -614,7 +723,7 @@ mod live {
         fn the_whole_path_encodes_what_this_machine_is_playing() {
             use std::time::Instant;
 
-            viewers().clear();
+            viewers(&VIEWERS).clear();
             let track = subscribe();
             let mut audio = Audio::default();
             audio.start(&handle()).expect("start");
@@ -638,6 +747,16 @@ mod live {
                 }
                 std::thread::sleep(opus::FRAME);
             }
+
+            // Nobody for a second, which closes the capture, then a viewer
+            // back: audio again, on a clock that went on without it.
+            drop(track);
+            std::thread::sleep(Duration::from_secs(1));
+            let track = subscribe();
+            std::thread::sleep(Duration::from_secs(2));
+            let back = track.try_recv().expect("audio for the viewer that came back");
+            let gone = back.rtp_48k - last.expect("audio before that");
+            assert!(gone >= opus::FRAME_RTP_TICKS * 100, "the clock lost a second: {gone}");
             audio.stop();
 
             println!(

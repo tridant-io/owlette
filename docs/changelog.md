@@ -18,6 +18,8 @@ All notable changes to owlette are documented here. The format is based on [Keep
 ### changed
 
 - swoop says "the connection was lost" when a session runs out, not that it lost its lease.
+- swoop reconnects quickly when you come back within a few minutes, not just one.
+- the machine's sound is no longer captured while nobody is in a swoop session.
 
 ### fixed
 

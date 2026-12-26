@@ -108,11 +108,13 @@
 //!
 //! # Capture and the linger
 //!
-//! §6 keeps the process alive for about a minute after the last viewer leaves,
+//! §6 keeps the process alive for four minutes after the last viewer leaves,
 //! so a browser that reconnects does not pay for a respawn. The indicator is
 //! down the moment that viewer goes, though, so [`CaptureGate`] closes the
 //! duplication at the **departure** and the next admission opens the next one:
-//! capture stops when the last viewer leaves, not when the process exits.
+//! capture stops when the last viewer leaves, not when the process exits. The
+//! audio capture goes the same way, with the last viewer's track
+//! ([`crate::audio`]).
 //!
 //! # The clock
 //!
@@ -263,6 +265,11 @@ pub trait Feature: Send {
     /// tells only that one. `ok` is false when the service could not raise the
     /// secure attention sequence at all.
     fn on_sas_result(&mut self, _ok: bool) {}
+
+    /// Somebody joined a session with nobody in it. What a feature picked up
+    /// of the machine until now had no viewer, and this one was not there for
+    /// it.
+    fn on_first_viewer(&mut self) {}
 
     /// This feature's contribution to §6's `status` event, filled in place.
     ///
@@ -983,6 +990,15 @@ impl FirstLease {
     }
 }
 
+/// §6: how long the streamer outlives its last viewer. The api keeps a seat
+/// until its five-minute lease runs out, and a page back within that rejoins
+/// this session, so a longer linger would wait for nobody.
+const LINGER: Duration = Duration::from_secs(4 * 60);
+
+/// The same for a session nobody has joined. Short, because its capture is
+/// open the whole time.
+const UNJOINED_LINGER: Duration = Duration::from_secs(60);
+
 /// Capture runs only while somebody is watching.
 ///
 /// §6 keeps the process alive for the linger after the last viewer leaves, but
@@ -1007,6 +1023,16 @@ impl CaptureGate {
         }
         self.running = running;
         true
+    }
+
+    /// How long a session with nobody in it goes on. Capture is still running
+    /// then only when nobody ever joined: a departure stops it.
+    pub fn linger(&self) -> Duration {
+        if self.running {
+            UNJOINED_LINGER
+        } else {
+            LINGER
+        }
     }
 }
 
@@ -1244,10 +1270,6 @@ mod host {
 
     use super::quality::{auto_bitrate_bps, Ceiling};
     use super::tiers::{TierKeyframes, TierPlan, TierViewer};
-
-    /// §6: the streamer lingers about a minute after the last viewer leaves,
-    /// then exits 0. The same timer covers a session nobody ever joins.
-    const LINGER: Duration = Duration::from_secs(60);
 
     /// One turn of the session loop. It is the peer's socket-read timeout, so
     /// it is also the worst case an encoded frame waits in the channel before
@@ -2542,7 +2564,11 @@ mod host {
                 Joining::Admit => {}
             }
             ::log::info!("swoop: viewer {viewer} admitted (room ctl {ctl})");
-            self.idle_since = None;
+            if self.idle_since.take().is_some() {
+                for feature in &mut self.features {
+                    feature.on_first_viewer();
+                }
+            }
             if self.capture.set(true) {
                 let _ = self.capture_tx.try_send(ToCapture::Resume);
             }
@@ -2761,7 +2787,7 @@ mod host {
             self.leases.forget(viewer);
             if self.viewers.is_empty() {
                 // At the last departure, not at the exit: the linger keeps the
-                // process alive for another minute and the indicator is already
+                // process alive for minutes yet and the indicator is already
                 // down. Never a blocking send — a capture thread inside a
                 // re-duplication can take ten seconds to read its channel, and
                 // the peers cannot wait that long for their next turn.
@@ -4294,7 +4320,7 @@ mod host {
             self.sweep_first_leases(now);
             if self
                 .idle_since
-                .is_some_and(|since| now.duration_since(since) >= LINGER)
+                .is_some_and(|since| now.duration_since(since) >= self.capture.linger())
             {
                 return Some(self.teardown(Exit::Ok, ExitReason::Idle, LeftReason::Timeout));
             }
@@ -4400,7 +4426,7 @@ mod host {
     /// next acquire and `Duplication` is not `Send`.
     ///
     /// The duplication is opened per pass rather than once for the process:
-    /// §6's linger outlives the last viewer by a minute, and nothing may be
+    /// §6's linger outlives the last viewer by minutes, and nothing may be
     /// captured behind an indicator that has already come down.
     fn capture_thread(
         output: OutputInfo,
@@ -7810,6 +7836,17 @@ mod tests {
         assert!(gate.set(false), "the departure pauses capture");
         assert!(!gate.set(false), "the exit has nothing left to pause");
         assert!(gate.set(true), "the next viewer resumes it");
+    }
+
+    /// The four minutes are for a viewer on the way back, with nothing captured
+    /// meanwhile. A session nobody joined is capturing, and keeps the one.
+    #[test]
+    fn only_a_session_somebody_left_lingers_for_minutes() {
+        let mut gate = CaptureGate::open();
+        assert_eq!(gate.linger(), Duration::from_secs(60), "nobody has joined");
+        gate.set(true);
+        gate.set(false);
+        assert_eq!(gate.linger(), Duration::from_secs(4 * 60), "the last viewer left");
     }
 
     #[test]

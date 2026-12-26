@@ -121,6 +121,10 @@ impl Feature for ClipboardFeature {
         out.clipboard = self.listener.as_ref().map(Listener::reads);
     }
 
+    fn on_first_viewer(&mut self) {
+        let _ = self.listener.as_ref().and_then(Listener::take_update);
+    }
+
     fn on_message(&mut self, channel: Channel, ctl: bool, payload: &[u8]) -> anyhow::Result<()> {
         if channel != Channel::SwoopControl {
             return Ok(());
@@ -438,6 +442,27 @@ mod tests {
         feature.stop();
         assert!(feature.listener.is_none());
         // stopping twice is what the session does after a failed start.
+        feature.stop();
+    }
+
+    /// The listener runs for the whole session, the linger with it, and a copy
+    /// made at the machine with nobody watching is not the next viewer's.
+    #[test]
+    fn a_copy_made_with_nobody_in_the_session_goes_to_nobody() {
+        let mut feature = ClipboardFeature::default();
+        feature.start(&handle()).expect("a listener");
+        let copy = |feature: &ClipboardFeature, text: &str| {
+            feature.listener.as_ref().expect("started").copied(Payload::text(text));
+        };
+
+        copy(&feature, "copied behind everyone's back");
+        feature.on_first_viewer();
+        feature.collect_updates();
+        assert!(feature.outgoing.queue.is_empty(), "it was not theirs to see");
+
+        copy(&feature, "copied while they watch");
+        feature.collect_updates();
+        assert_eq!(feature.outgoing.queue, [Payload::text("copied while they watch")]);
         feature.stop();
     }
 
