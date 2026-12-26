@@ -1455,7 +1455,7 @@ test.describe('through a host, inside owlette swoop', () => {
 test.describe('through a host, on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
-  test('one button holds the bar, a tap clicks where it lands, two fingers right-click, scroll, pinch and pan a zoomed picture, a hold magnifies, and the phone keyboard types', async ({
+  test('one button holds the bar, a tap clicks where it lands, two fingers right-click, scroll, pinch and pan a zoomed picture, a hold magnifies, a tap and drag drags, and the phone keyboard types', async ({
     page,
     browser,
   }) => {
@@ -1610,6 +1610,38 @@ test.describe('through a host, on a phone', () => {
       const lifted = (await drawn.boundingBox())!;
       expect(Math.abs(lifted.x - (aim.x + 12))).toBeLessThanOrEqual(2);
       expect(Math.abs(lifted.y - aim.y)).toBeLessThanOrEqual(2);
+
+      // a tap, then a second touch that drags: a press of its own, clear of the 4 px in which a
+      // machine counts a double-click, held to the lift. the same whether the finger moves at once
+      // or rests first
+      for (const rest of [0, 600]) {
+        // past the last tap's reach, so the first of these starts a pair of its own
+        await page.waitForTimeout(500);
+        mark = lastSeq();
+        const header = at(0.3, 0.3);
+        await touch('touchStart', [header]);
+        await touch('touchEnd', []);
+        await touch('touchStart', [header]);
+        await page.waitForTimeout(rest);
+        await expect(magnifier).toHaveCount(0);
+        for (const travel of [20, 40, 60]) await touch('touchMove', [{ x: header.x + travel, y: header.y + travel / 2 }]);
+        await touch('touchEnd', []);
+        await expect.poll(() => buttons(mark)).toEqual(['0:down', '0:up', '0:down', '0:up']);
+
+        const sent = after(mark);
+        const [click, , press, lift] = sent.flatMap((m, i) => (m.t === 'b' ? [i] : []));
+        const placed = (before: number) => {
+          const { x, y } = sent.slice(0, before).filter((m) => m.t === 'm').at(-1)!;
+          return { x: Number(x) * 640, y: Number(y) * 360 };
+        };
+        const [tapSpot, grip, drop] = [placed(click), placed(press), placed(lift)];
+        expect(Math.abs(grip.x - tapSpot.x)).toBeGreaterThan(8);
+        expect(Math.abs(grip.x - tapSpot.x)).toBeLessThan(16);
+        expect(Math.abs(grip.y - tapSpot.y)).toBeLessThan(1);
+        // what is held goes as far as the finger did
+        expect(Math.abs(drop.x - grip.x - (60 / picture.width) * 640)).toBeLessThan(2);
+        expect(Math.abs(drop.y - grip.y - (30 / picture.height) * 360)).toBeLessThan(2);
+      }
 
       // the keys menu: a row a finger can hit for each combination, named for what it does
       mark = lastSeq();
