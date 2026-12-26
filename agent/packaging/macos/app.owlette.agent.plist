@@ -7,6 +7,9 @@
   the agent's own `service_control` counts on — a stop is a bootout, a signal
   is a relaunch. the log paths are the daemon's own stdio only; the service
   log proper is logs/service.log under the data root.
+  ProcessType is Interactive because launchd throttles a daemon that names
+  none below every app: a busy mac then starves the agent, and a swoop session
+  waits on it for half a minute.
 -->
 <plist version="1.0">
 <dict>
@@ -25,6 +28,8 @@
   <true/>
   <key>ThrottleInterval</key>
   <integer>5</integer>
+  <key>ProcessType</key>
+  <string>Interactive</string>
   <key>StandardOutPath</key>
   <string>/Library/Application Support/Owlette/logs/launchd-agent.log</string>
   <key>StandardErrorPath</key>

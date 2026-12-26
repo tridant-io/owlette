@@ -22,6 +22,8 @@ All notable changes to owlette are documented here. The format is based on [Keep
 ### fixed
 
 - the close button on a swoop session tab stands out when you point at it.
+- swoop starts sooner on a busy Mac, and the viewer keeps waiting while a slow machine is still starting.
+- swoop no longer reconnects to a session the machine has already ended.
 
 ## [4.2.17] - 2026-12-21
 

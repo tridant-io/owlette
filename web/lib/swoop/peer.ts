@@ -105,7 +105,9 @@ export const DISCONNECTED_GRACE_MS = 2000;
  * neither says so on the wire: without a bound the viewer sits on
  * "connecting" for hours (b4a, 2026-09-25). a spawning host is slow, hence
  * the margin. a `host-ready` before the first answer re-arms it: that host is
- * alive and has only now seen the offer.
+ * alive and has only now seen the offer, or is still starting and says so
+ * every 10 s (`STARTING_EVERY` in agent/swoop/src/session/mod.rs), so this has
+ * to stay well above that.
  */
 export const ANSWER_TIMEOUT_MS = 20_000;
 /**

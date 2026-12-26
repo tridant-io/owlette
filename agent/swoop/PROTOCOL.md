@@ -108,7 +108,10 @@ fields, beyond `type`, `from`, `fromRole` and `serverTimeMs`:
 - `viewer-join`: `viewer`, `sid`, `ctl`. the host ignores a repeat for a viewer it already holds, until that
   viewer leaves
 - `offer` / `answer`: `sdp`; `answer` also carries `mac` (section 9) and `to`
-- `host-ready`: `sid`, optional `to`
+- `host-ready`: `sid`, optional `to`. until its first answer, the viewer meets each one by sending its offer and
+  candidates again and starting its 20 s wait for that answer over. so a streamer that has the room but is
+  still opening its encoder or capture sends one with no `to`, 2 s after its dial and every 10 s after that,
+  and the offers wait in its socket until it reads them
 - `candidate`: `candidate`, `sdpMid`, `sdpMLineIndex`, optional `to`
 - `kill`: `sid` (may be null — "kill whatever is running")
 - `bye`: optional `reason`, optional `to`. from the host, `restart` means the service is stopping to come
@@ -451,7 +454,9 @@ loop.
 the route answers 400 for the whole batch. `viewer` is absent when the refusal is not attributable to one.
 The service also posts `session_ended` rows of its own, never the streamer's: one when it refuses to spawn
 (`reason` is the refusal) and one when the streamer is gone (`reason` is the exit's name, or the `exiting`
-reason on exit 0), so the session record says why a viewer got no picture.
+reason on exit 0), so the session record says why a viewer got no picture. a page joins whatever session its
+record still calls live, so the end is posted before anything else about it is logged, and one whose post
+failed is posted again when a request names that sid. a sid whose streamer is gone is never run again.
 
 `exiting` is the last line before the process exits, and its `code` is the one it exits with. on a non-zero
 code, `detail` says what the failure met, in at most 500 bytes: `<rung>: <error>` clauses joined by `; ` (rungs

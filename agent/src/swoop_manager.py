@@ -173,6 +173,8 @@ class SwoopManager:
         self._retry_after = 0.0
         self._spawn_times = []
         self._served = collections.deque(maxlen=SERVED_SIDS_MAX)
+        # ends of served sids whose post failed, by sid: see _do_ensure.
+        self._lost_ends = {}
 
         self._events = queue.Queue(maxsize=EVENT_QUEUE_MAX)
         self._work = queue.Queue(maxsize=WORK_QUEUE_MAX)
@@ -283,6 +285,12 @@ class SwoopManager:
             return
         if served:
             logger.info('swoop: session request for %s ignored, that sid was already served', sid)
+            # a page joins whatever session its record still calls live, so a
+            # request for one whose end never got there is answered with the end.
+            with self._lock:
+                lost = self._lost_ends.pop(sid, None)
+            if lost is not None:
+                self._queue_host_event({**lost, 'kind': lost['type']})
             self._log_event('swoop_session_ignored', 'info',
                             f'sid={sid} reason=served running={live}')
             return
@@ -462,13 +470,14 @@ class SwoopManager:
                 self._sid = None
         logger.warning('swoop: refusing to spawn (%s)%s', reason,
                        f': {detail}' if detail else '')
-        self._log_event('swoop_spawn_refused', 'warning',
-                        f'reason={reason}' + (f' detail={detail}' if detail else ''))
         # the viewer learns nothing from a streamer that never dials in: the
         # record is ended with the refusal so the page can say it and stop
-        # asking, instead of "connecting" until its ladder gives up.
+        # asking, instead of "connecting" until its ladder gives up. queued ahead
+        # of the site log, whose write is on the network and holds this thread.
         if sid is not None:
             self._queue_host_event({'kind': 'session_ended', 'sid': sid, 'reason': reason})
+        self._log_event('swoop_spawn_refused', 'warning',
+                        f'reason={reason}' + (f' detail={detail}' if detail else ''))
 
     # teardown
 
@@ -530,15 +539,17 @@ class SwoopManager:
             if self._token_timer is not None:
                 self._token_timer.cancel()
                 self._token_timer = None
-        self._log_event('swoop_session_end', 'info',
-                        f'sid={sid} reason={reason} exit={code}' + (f' {detail}' if detail else ''))
         # the streamer posts no end of its own; the record carries this reason
         # so a viewer whose streamer is gone can tell a crash it should not retry
-        # (no capture source, no encoder) from a path that may come back.
+        # (no capture source, no encoder) from a path that may come back. queued
+        # ahead of the site log, whose write is on the network: until the record
+        # has its end, a page's retry joins this dead session.
         ended = {'kind': 'session_ended', 'sid': sid, 'reason': reason}
         if detail:
             ended['detail'] = detail
         self._queue_host_event(ended)
+        self._log_event('swoop_session_end', 'info',
+                        f'sid={sid} reason={reason} exit={code}' + (f' {detail}' if detail else ''))
 
     def _apply_backoff(self, code):
         """Called under the lock. A clean exit clears the ladder; a crash climbs
@@ -733,6 +744,13 @@ class SwoopManager:
                 # retry loop against a down api is how this thread stops
                 # draining. requests' message carries the status and url only.
                 logger.warning('swoop: %d host events not recorded: %s', len(batch), e)
+                # an end is more than evidence: it is kept for the request that
+                # shows a page still waiting on it, which _do_ensure matches
+                # against the served sids alone.
+                lost = {row['sid']: row for row in batch if row['type'] == 'session_ended'}
+                with self._lock:
+                    lost = {**self._lost_ends, **lost}
+                    self._lost_ends = {sid: lost[sid] for sid in self._served if sid in lost}
 
     # side effects
 

@@ -260,6 +260,30 @@ fn lost_duplication(hresult: u32) -> Option<&'static str> {
     }
 }
 
+/// A capture framework that never answered a call, as opposed to one that
+/// refused it.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, thiserror::Error)]
+#[error("screencapturekit did not {what} within {} s", .within.as_secs())]
+struct NoAnswer {
+    /// Finishes "screencapturekit did not …".
+    what: &'static str,
+    within: std::time::Duration,
+}
+
+/// Open a capture, and once more when the framework never answered the first
+/// time. A refusal is an answer, and a second try would only hear it again.
+#[cfg(any(target_os = "macos", test))]
+fn open_answered(mut open: impl FnMut() -> anyhow::Result<()>) -> anyhow::Result<()> {
+    match open() {
+        Err(e) if e.is::<NoAnswer>() => {
+            ::log::warn!("swoop: {e}; trying a fresh stream");
+            open()
+        }
+        answered => answered,
+    }
+}
+
 /// Shared "every duplication in this process is stale" counter.
 ///
 /// A mode change on one output killed the duplication on *both* outputs in 6 of
@@ -1025,6 +1049,43 @@ fn desktop_name(desktop: HDESK) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One start on TEC-MBA got no answer in 5 s, where every other in its logs
+    /// took under a second (2026-12-26), and the session ended on it.
+    #[test]
+    fn a_capture_start_that_got_no_answer_is_tried_once_more() {
+        let no_answer = || NoAnswer {
+            what: "start the capture",
+            within: std::time::Duration::from_secs(10),
+        };
+
+        let mut tries = 0;
+        let opened = open_answered(|| {
+            tries += 1;
+            if tries == 1 { Err(no_answer().into()) } else { Ok(()) }
+        });
+        assert!(opened.is_ok());
+        assert_eq!(tries, 2);
+
+        let mut tries = 0;
+        let hung = open_answered(|| {
+            tries += 1;
+            Err(no_answer().into())
+        });
+        assert_eq!(
+            hung.expect_err("it never answered").to_string(),
+            "screencapturekit did not start the capture within 10 s"
+        );
+        assert_eq!(tries, 2);
+
+        let mut tries = 0;
+        let refused = open_answered(|| {
+            tries += 1;
+            anyhow::bail!("screen recording is not granted")
+        });
+        assert!(refused.is_err());
+        assert_eq!(tries, 1, "a refusal is final");
+    }
 
     /// The two outputs spike 0.8 measured, including the rotated 4K one whose
     /// desktop rect is negative in both axes.
