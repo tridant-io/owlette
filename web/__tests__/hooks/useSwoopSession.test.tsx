@@ -28,7 +28,9 @@ const wired: {
   signalOpen: boolean[];
   /** what the faked peer answers about the path under its channels. */
   linkUp: boolean;
-} = { peer: null, signaling: null, session: null, signalOpen: [], linkUp: true };
+  /** what the faked feedback loop answers when asked whether the host went silent; null while the session has no loop. */
+  silent: boolean | null;
+} = { peer: null, signaling: null, session: null, signalOpen: [], linkUp: true, silent: null };
 
 /**
  * what the faked receiver reports: the host's records, rvfc, and `getStats()`
@@ -152,7 +154,8 @@ jest.mock('@/lib/swoop/features', () => ({
       },
     },
   ],
-  swoopFeedback: () => null,
+  swoopFeedback: () =>
+    wired.silent === null ? null : { diagnostics: () => null, silentSince: () => wired.silent },
 }));
 
 import { useSwoopSession, type UseSwoopSession } from '@/hooks/useSwoopSession';
@@ -292,6 +295,7 @@ beforeEach(() => {
   wired.session = null;
   wired.signalOpen = [];
   wired.linkUp = true;
+  wired.silent = null;
   (globalThis as unknown as { fetch: typeof fetch }).fetch = fetchMock as unknown as typeof fetch;
 });
 
@@ -2584,6 +2588,142 @@ describe('useSwoopSession — frames', () => {
     expect(seen).toEqual([{ frameId: 1 }]);
     expect(logged).toHaveBeenCalledWith(expect.stringContaining('[swoop]'), expect.any(Error));
     logged.mockRestore();
+  });
+});
+
+/**
+ * a phone freezes the page of an app that is left, and the machine lets a viewer that silent go
+ * (android chrome, 2026-12-26: a dead picture for eight seconds after every look at another app,
+ * then a countdown, then the new session).
+ */
+describe('useSwoopSession — coming back from another app', () => {
+  afterEach(() => {
+    delete (document as unknown as Record<string, unknown>).visibilityState;
+  });
+
+  async function show(state: DocumentVisibilityState) {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    await flush();
+  }
+
+  async function openWithPicture() {
+    await open();
+    wired.silent = false;
+    act(() => wired.peer!.onTrack!({} as MediaStream, { track: { kind: 'video' } } as RTCRtpReceiver));
+    await flush();
+    expect(swoop.state).toBe('connected');
+  }
+
+  it('replaces a session the machine no longer answers three seconds after the return, with no countdown', async () => {
+    await openWithPicture();
+    await show('hidden');
+    wired.silent = true;
+    await advance(60_000);
+    expect(mints()).toHaveLength(1);
+
+    await show('visible');
+    await advance(2_900);
+    expect(swoop.state).toBe('connected');
+    await advance(100);
+    expect(endReports().map(({ body }) => body)).toEqual([{ viewerId: GRANT.viewerId, reason: 'peer_failed', hidden: false }]);
+    expect(swoop.state).toBe('connecting');
+    expect(swoop.retryIn).toBeNull();
+    expect(mints()).toHaveLength(2);
+  });
+
+  it('keeps a session the machine still answers', async () => {
+    await openWithPicture();
+    await show('hidden');
+    await advance(20_000);
+    await show('visible');
+    await advance(30_000);
+    expect(swoop.state).toBe('connected');
+    expect(mints()).toHaveLength(1);
+  });
+
+  it('judges nothing before the page is back for three seconds in a row', async () => {
+    await openWithPicture();
+    wired.silent = true;
+    await show('hidden');
+    await show('visible');
+    await advance(2_000);
+    await show('hidden');
+    await advance(20_000);
+    expect(swoop.state).toBe('connected');
+    await show('visible');
+    await advance(3_000);
+    expect(mints()).toHaveLength(2);
+  });
+
+  it('starts the next session at once when the last one ended while the page was away', async () => {
+    await openWithPicture();
+    await show('hidden');
+    act(() => wired.session!.end('lease_expired', 'the connection was lost.'));
+    expect(swoop.state).toBe('ended');
+
+    await show('visible');
+    expect(swoop.state).toBe('connecting');
+    expect(swoop.error).toBeNull();
+    expect(swoop.retryIn).toBeNull();
+    expect(mints()).toHaveLength(2);
+    // the rung it did not wait for starts no third
+    await advance(30_000);
+    expect(mints()).toHaveLength(2);
+  });
+
+  it('skips one rung a return: a machine that fails again is asked on the ladder', async () => {
+    await openWithPicture();
+    await show('hidden');
+    act(() => wired.session!.end('lease_expired'));
+    await show('visible');
+    expect(mints()).toHaveLength(2);
+
+    act(() => wired.peer!.onError!('host_silent'));
+    expect(swoop.state).toBe('error');
+    expect(swoop.retryIn).toBeGreaterThan(0);
+    await show('hidden');
+    await show('visible');
+    expect(mints()).toHaveLength(2);
+  });
+
+  it('leaves the ladder alone for a page left before it had a picture', async () => {
+    await open();
+    await show('hidden');
+    act(() => wired.peer!.onError!('host_silent'));
+    await show('visible');
+    expect(swoop.retryIn).toBeGreaterThan(0);
+    expect(mints()).toHaveLength(1);
+  });
+
+  it("still takes the machine's record at its word before the next session", async () => {
+    await openWithPicture();
+    await show('hidden');
+    act(() => wired.session!.end('lease_expired'));
+    record = ended('kicked', 'user-me');
+    await show('visible');
+    expect(swoop.refusal).toBe('kicked');
+    expect(swoop.state).toBe('error');
+    expect(mints()).toHaveLength(1);
+  });
+
+  it('can be ended while that record is read', async () => {
+    await openWithPicture();
+    await show('hidden');
+    act(() => wired.session!.end('lease_expired'));
+    let answer = () => {};
+    recordHeld = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await show('visible');
+    expect(swoop.state).toBe('connecting');
+
+    act(() => swoop.end());
+    expect(swoop.state).toBe('ended');
+    answer();
+    await advance(30_000);
+    expect(swoop.state).toBe('ended');
+    expect(mints()).toHaveLength(1);
   });
 });
 

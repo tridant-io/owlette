@@ -24,6 +24,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 - the close button on a swoop session tab stands out when you point at it.
 - swoop's key row sits right on the phone keyboard in Chrome on Android, with no gap under it.
+- coming back to swoop from another app on a phone reconnects within seconds, with no countdown.
 
 ## [4.2.17] - 2026-12-21
 

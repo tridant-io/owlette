@@ -179,6 +179,15 @@ const FIRST_PICTURE_SILENT_MS = 90_000;
 const NO_FIRST_PICTURE = 'no picture showed from this machine, so swoop stopped trying. reconnect from the bar to try again.';
 
 /**
+ * how long the machine has to answer a ping once the page is back on screen.
+ * a phone freezes the page of an app that is left, the link with it, and the
+ * machine lets a viewer that silent go, so what comes back is often a dead
+ * picture. the pong watchdog took eight seconds to say so and the ladder a
+ * few more, after every look at another app (android chrome, 2026-12-26).
+ */
+const RETURN_ANSWER_MS = 3_000;
+
+/**
  * how old the first lease may be when `swoop-control` opens, whether the grant
  * carried it or it was asked for at the grant. a viewer token lives 60 s
  * (PROTOCOL.md §8), and its age is counted from the ask that brought it rather
@@ -476,6 +485,13 @@ export function useSwoopSession(
   // the live run, let go of without a DELETE; a no-op once it has ended.
   const abandonRef = useRef<() => void>(() => {});
   const stoppedRef = useRef(false);
+  /**
+   * the page left the screen with a picture up, and the session has not been
+   * heard from since it came back. its end waits for no rung: the person is
+   * looking, and it was the page that went away, not the machine. good for one
+   * retry, so a machine that keeps failing is still asked on the ladder.
+   */
+  const leftLiveRef = useRef(false);
 
   // the dialog's answer in flight: the create it rides on settles it, and the
   // dialog stays open until then, so a refusal is said there and not on a page.
@@ -531,6 +547,7 @@ export function useSwoopSession(
     clearRetry();
     automaticRef.current = automatic;
     stoppedRef.current = false;
+    leftLiveRef.current = false;
     proofRef.current = null;
     setError(null);
     setEndDetail(null);
@@ -600,6 +617,56 @@ export function useSwoopSession(
     [siteId, machineId],
   );
 
+  /** a retry that is due: the record's word first, then the next session or the stop it says. */
+  const retryNow = useCallback(() => {
+    retryTimerRef.current = null;
+    const gen = retryGenRef.current;
+    void recordedEnd(lastSidRef.current).then((ended) => {
+      // the operator reconnected or ended while the record was being read
+      if (gen !== retryGenRef.current) return;
+      // the countdown stands through the read: with none, the page reads as
+      // over, and owlette swoop left for its picker before the retry began.
+      setRetryAt(null);
+      if (stoppedRef.current) return;
+      const recorded = ended === null || ended === 'refused' ? null : ended;
+      const reason = recorded?.reason ?? null;
+      const previous = lastMachineFailureRef.current;
+      lastMachineFailureRef.current = reason;
+      // a kick of this user stops a page that missed its bye, already between sessions
+      const kicked = kickedMe(ended, uidRef.current);
+      const why = leftTheSite(ended)
+        ? LEFT_SITE
+        : kicked
+          ? KICKED
+          : reason !== null && machineFailureStops(reason, previous, recorded?.detail)
+            ? machineFailureCopy(reason, recorded?.detail)
+            : null;
+      if (reason === null || why === null) {
+        startNext(true);
+        return;
+      }
+      if (kicked) lastSidRef.current = null;
+      stoppedRef.current = true;
+      setRestarting(false);
+      setStall({ recovery: 'none' });
+      setRefusal(reason);
+      // only the machine's own end carries a detail: a kick or a removal is written without one
+      setEndDetail(recorded?.detail ?? null);
+      setError(why);
+      setState('error');
+    });
+  }, [recordedEnd, startNext, setStall]);
+
+  /** the retry `leftLiveRef` is good for: at once, and as connecting rather than as a session that ended. */
+  const retryOnReturn = useCallback(() => {
+    if (retryTimerRef.current !== null) clearTimeout(retryTimerRef.current);
+    leftLiveRef.current = false;
+    setRetryAt(null);
+    setError(null);
+    setState('connecting');
+    retryNow();
+  }, [retryNow]);
+
   /**
    * the end of a session that was not a decision — a lost path, a host that
    * went away, a room that closed — is the start of the next one, after a
@@ -612,54 +679,33 @@ export function useSwoopSession(
   const scheduleReconnect = useCallback(() => {
     if (stoppedRef.current || retryTimerRef.current !== null) return;
     retryAttemptRef.current += 1;
+    if (leftLiveRef.current && document.visibilityState === 'visible') {
+      retryOnReturn();
+      return;
+    }
     const delay = backoffDelayMs(retryAttemptRef.current, RETRY_LADDER);
     setNow(Date.now());
     setRetryAt(Date.now() + delay);
-    retryTimerRef.current = setTimeout(() => {
-      retryTimerRef.current = null;
-      const gen = retryGenRef.current;
-      void recordedEnd(lastSidRef.current).then((ended) => {
-        // the operator reconnected or ended while the record was being read
-        if (gen !== retryGenRef.current) return;
-        // the countdown stands through the read: with none, the page reads as
-        // over, and owlette swoop left for its picker before the retry began.
-        setRetryAt(null);
-        if (stoppedRef.current) return;
-        const recorded = ended === null || ended === 'refused' ? null : ended;
-        const reason = recorded?.reason ?? null;
-        const previous = lastMachineFailureRef.current;
-        lastMachineFailureRef.current = reason;
-        // a kick of this user stops a page that missed its bye, already between sessions
-        const kicked = kickedMe(ended, uidRef.current);
-        const why = leftTheSite(ended)
-          ? LEFT_SITE
-          : kicked
-            ? KICKED
-            : reason !== null && machineFailureStops(reason, previous, recorded?.detail)
-              ? machineFailureCopy(reason, recorded?.detail)
-              : null;
-        if (reason === null || why === null) {
-          startNext(true);
-          return;
-        }
-        if (kicked) lastSidRef.current = null;
-        stoppedRef.current = true;
-        setRestarting(false);
-        setStall({ recovery: 'none' });
-        setRefusal(reason);
-        // only the machine's own end carries a detail: a kick or a removal is written without one
-        setEndDetail(recorded?.detail ?? null);
-        setError(why);
-        setState('error');
-      });
-    }, delay);
-  }, [recordedEnd, startNext, setStall]);
+    retryTimerRef.current = setTimeout(retryNow, delay);
+  }, [retryNow, retryOnReturn]);
+
+  // back on screen with the next session still waiting its rung.
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (leftLiveRef.current && retryTimerRef.current !== null) retryOnReturn();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [retryOnReturn]);
 
   const end = useCallback(() => {
     clearRetry();
     // a deliberate end: the next session from this tab asks again.
     writeContinuity(siteId, machineId, null);
     endRef.current('closed');
+    // between two sessions there is no run to say so, and `retryOnReturn` reads as connecting.
+    setState((now) => (now === 'connecting' ? 'ended' : now));
   }, [clearRetry, siteId, machineId]);
 
   // owlette swoop fires this before it closes a swoop window, so the session ends with its DELETE.
@@ -1518,6 +1564,29 @@ export function useSwoopSession(
       detachers.push(() => {
         offActive();
         if (frontCheck !== null) clearTimeout(frontCheck);
+      });
+
+      // a session the page comes back to answers within `RETURN_ANSWER_MS`, or is replaced.
+      let returnCheck: ReturnType<typeof setTimeout> | null = null;
+      const onVisibility = () => {
+        if (returnCheck !== null) clearTimeout(returnCheck);
+        returnCheck = null;
+        if (document.visibilityState !== 'visible') {
+          if (connected) leftLiveRef.current = true;
+          return;
+        }
+        if (!leftLiveRef.current) return;
+        const backAt = performance.now();
+        returnCheck = setTimeout(() => {
+          returnCheck = null;
+          if (swoopFeedback(live)?.silentSince(backAt)) finish('peer_failed');
+          else leftLiveRef.current = false;
+        }, RETURN_ANSWER_MS);
+      };
+      document.addEventListener('visibilitychange', onVisibility);
+      detachers.push(() => {
+        document.removeEventListener('visibilitychange', onVisibility);
+        if (returnCheck !== null) clearTimeout(returnCheck);
       });
 
       const declareStall = async (

@@ -62,6 +62,7 @@ const CODEC_ID = `mach-codec-${SUFFIX}`;
 const FRESH_ID = `mach-fresh-${SUFFIX}`;
 const LIVE_ID = `mach-live-${SUFFIX}`;
 const FIRST_PICTURE_ID = `mach-first-picture-${SUFFIX}`;
+const AWAY_ID = `mach-away-${SUFFIX}`;
 const KILLED_ID = `mach-killed-${SUFFIX}`;
 const CURSOR_ID = `mach-cursor-${SUFFIX}`;
 const FIT_ID = `mach-fit-${SUFFIX}`;
@@ -236,6 +237,7 @@ test.beforeAll(async () => {
   await seedMachine(SITE_ID, FRESH_ID, { displayName: `fresh box ${SUFFIX}` });
   await seedMachine(SITE_ID, LIVE_ID, { displayName: `live box ${SUFFIX}` });
   await seedMachine(SITE_ID, FIRST_PICTURE_ID, { displayName: `first picture box ${SUFFIX}` });
+  await seedMachine(SITE_ID, AWAY_ID, { displayName: `away box ${SUFFIX}` });
   await seedMachine(SITE_ID, KILLED_ID, { displayName: `killed box ${SUFFIX}` });
   await seedMachine(SITE_ID, CURSOR_ID, { displayName: `cursor box ${SUFFIX}` });
   await seedMachine(SITE_ID, FIT_ID, { displayName: `fit box ${SUFFIX}` });
@@ -876,6 +878,70 @@ test.describe('through a host', () => {
       await secondGrant;
       await expectHostPicture(page);
       await expect(page.getByText(/picture stalled|connecting/)).toHaveCount(0);
+      expect(host.problems).toEqual([]);
+    } finally {
+      await host.stop();
+    }
+  });
+
+  // 2026-12-26, android chrome: the system freezes the page of an app that is left, the machine lets
+  // the silent viewer go, and the page came back to a dead picture, then to "session ended" and a
+  // countdown. headless chrome never hides a page, so its leaving is played in.
+  test('coming back to a session the machine let go starts the next one at once, and one it still holds is kept', async ({
+    page,
+    browser,
+  }) => {
+    const leave = (state: 'hidden' | 'visible') =>
+      page.evaluate((to) => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => to });
+        document.dispatchEvent(new Event('visibilitychange'));
+      }, state);
+    const host = await FakeSwoopHost.start({ browser, viewer: page, siteId: SITE_ID, machineId: AWAY_ID });
+    try {
+      await host.answerPings();
+      await signIn(page, watcher);
+      let creates = 0;
+      page.on('request', (r) => {
+        if (r.method() === 'POST' && r.url().endsWith(`/machines/${AWAY_ID}/swoop/sessions`)) creates += 1;
+      });
+      const firstGrant = nextGrant(page, AWAY_ID);
+      await page.goto(`/swoop/${SITE_ID}/${AWAY_ID}`);
+      const first = await firstGrant;
+      await expectHostPicture(page);
+      await expect.poll(() => host.pongs()).toBeGreaterThan(0);
+
+      // a look at another app that the session outlives: longer back than the page waits for an answer
+      await leave('hidden');
+      await page.waitForTimeout(1_000);
+      await leave('visible');
+      await page.waitForTimeout(5_000);
+      expect(creates).toBe(1);
+      await expectHostPicture(page);
+
+      // what the stage says from here on, however briefly
+      await page.evaluate(() => {
+        const said: string[] = [];
+        (window as unknown as { said: string[] }).said = said;
+        new MutationObserver(() => {
+          const alert = document.querySelector('[data-testid="swoop-stage"] [role="alert"]')?.textContent;
+          if (alert) said.push(alert);
+        }).observe(document.body, { subtree: true, childList: true, characterData: true });
+      });
+      await leave('hidden');
+      await host.letGo();
+      const secondGrant = nextGrant(page, AWAY_ID);
+      await leave('visible');
+      const back = Date.now();
+      const second = await secondGrant;
+      // three seconds for an answer, then the record's read and the create
+      expect(Date.now() - back).toBeLessThan(7_000);
+      expect(second.sid).toBe(first.sid);
+      expect(second.viewerId).not.toBe(first.viewerId);
+
+      await expect(page.getByText(/connecting|starting video/)).toHaveCount(0);
+      await expectHostPicture(page);
+      expect(await page.evaluate(() => (window as unknown as { said: string[] }).said)).toEqual([]);
+      expect(creates).toBe(2);
       expect(host.problems).toEqual([]);
     } finally {
       await host.stop();
