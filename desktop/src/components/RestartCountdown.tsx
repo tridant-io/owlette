@@ -154,7 +154,7 @@ export function RestartCountdown({ open, onClose }: RestartCountdownProps) {
 
         <DialogFooter>
           <Button variant="outline" onClick={dismiss} disabled={busy !== null}>
-            {busy === 'dismissing' ? 'cancelling…' : 'cancel'}
+            {busy === 'dismissing' ? 'canceling…' : 'cancel'}
           </Button>
           <Button variant="destructive" onClick={restart} disabled={busy !== null}>
             {busy === 'restarting' ? 'restarting…' : 'restart now'}

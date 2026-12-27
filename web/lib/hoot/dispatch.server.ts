@@ -210,7 +210,7 @@ function interpretToolCallResult(
   // A `cancelled` entry (no `result` field) is terminal but NOT a success —
   // surface it as a failure so the LLM doesn't read undefined as success.
   if (cmdResult.status === 'cancelled') {
-    return { error: (cmdResult.error as string) || 'cancelled by user' };
+    return { error: (cmdResult.error as string) || 'canceled by user' };
   }
 
   const result = cmdResult.result;

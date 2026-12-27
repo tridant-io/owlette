@@ -375,7 +375,7 @@ describe('dispatchToolCallAsSystem', () => {
   it('returns a cancelled `error` envelope when the agent reports the tool was cancelled', async () => {
     const { db } = buildFakeDb({
       completedResults: new Proxy({}, {
-        get: () => ({ status: 'cancelled', error: 'cancelled by user' }),
+        get: () => ({ status: 'cancelled', error: 'canceled by user' }),
       }) as Record<string, Record<string, unknown>>,
     });
     const out = await dispatchToolCallAsSystem(
@@ -385,7 +385,7 @@ describe('dispatchToolCallAsSystem', () => {
     );
     // A cancelled entry has no `result` field — must NOT fall through to a
     // phantom-success `return result` (undefined). Finding-6 dispatch half.
-    expect(out).toEqual({ error: 'cancelled by user' });
+    expect(out).toEqual({ error: 'canceled by user' });
   });
 
   it('defaults the cancelled message when the agent omits an error string', async () => {
@@ -399,7 +399,7 @@ describe('dispatchToolCallAsSystem', () => {
       'get_system_info',
       {},
     );
-    expect(out).toEqual({ error: 'cancelled by user' });
+    expect(out).toEqual({ error: 'canceled by user' });
   });
 
   it('returns an `error` envelope on poll timeout and cleans up pending', async () => {
@@ -578,7 +578,7 @@ describe('dispatchExistingCommandAsSystem', () => {
   it('surfaces a cancelled entry through the status/result shape', async () => {
     const { db } = buildFakeDb({
       completedResults: new Proxy({}, {
-        get: () => ({ status: 'cancelled', error: 'cancelled by user' }),
+        get: () => ({ status: 'cancelled', error: 'canceled by user' }),
       }) as Record<string, Record<string, unknown>>,
     });
     const out = await dispatchExistingCommandAsSystem(
@@ -588,7 +588,7 @@ describe('dispatchExistingCommandAsSystem', () => {
     );
     // Not a phantom success: status is 'cancelled' and the agent's error
     // string surfaces as the result (mirrors executeExistingCommand).
-    expect(out).toEqual({ status: 'cancelled', result: 'cancelled by user' });
+    expect(out).toEqual({ status: 'cancelled', result: 'canceled by user' });
   });
 
   it('returns timeout envelope when agent does not respond', async () => {

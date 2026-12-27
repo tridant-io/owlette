@@ -98,7 +98,7 @@ use **re-sync targets** after fixing a failed machine, or whenever every target 
 | `assembling` | assembling | the agent is rebuilding files under the extract path |
 | `committed` | synced | files were assembled and committed atomically |
 | `failed` | failed | the agent reported an error; the message is in the target row's tooltip |
-| `cancelled` | cancelled | the sync was cancelled before commit |
+| `cancelled` | canceled | the sync was canceled before commit |
 
 collapsed rows roll these up as `synced`, `syncing`, `partial`, `queued`, `failed` or `no targets`. a report for an older version counts as awaiting the current one, so a row never shows stale success.
 

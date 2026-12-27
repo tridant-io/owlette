@@ -187,7 +187,7 @@ export function useDisplayModes(
         });
       },
       (err) => {
-        console.error('Error subscribing to display modes catalogue:', err);
+        console.error('Error subscribing to display modes catalog:', err);
         setState({
           siteId,
           machineId,

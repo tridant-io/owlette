@@ -302,7 +302,7 @@ async function resolveMachineEntry(
         kind: 'error',
         errorText:
           (typeof cmd.error === 'string' && cmd.error) ||
-          (cmd.status === 'cancelled' ? 'cancelled by user' : 'Tool execution failed'),
+          (cmd.status === 'cancelled' ? 'canceled by user' : 'Tool execution failed'),
       };
     }
 

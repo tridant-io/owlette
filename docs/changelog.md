@@ -121,7 +121,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 - changing a display's resolution no longer ends a swoop session on Windows, or leaves the picture at the old size on a Mac, and the pointer follows the new size. [more](https://owlette.app/docs/dashboard/swoop#agent-versions)
 - a swoop session whose streamer stopped reconnects sooner: the viewer no longer waits out "this machine did not answer" on a start its machine refused.
-- on Windows 11, owlette swoop's window edge matches its theme instead of Windows' grey.
+- on Windows 11, owlette swoop's window edge matches its theme instead of Windows' gray.
 
 ## [4.2.10] - 2026-11-29
 
@@ -277,7 +277,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 ### changed
 
 - the swoop **allow control of this machine?** and sign-in pages are one compact card.
-- links are accent-coloured, with a highlight on hover, instead of underlined.
+- links are accent-colored, with a highlight on hover, instead of underlined.
 
 ### fixed
 
@@ -301,7 +301,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ### fixed
 
-- cancelling a deployment stops it on the machine, and apps close only right before installing.
+- canceling a deployment stops it on the machine, and apps close only right before installing.
 - hoot acts only on the machines you name, not every machine in the chat.
 - and 71 smaller fixes.
 
@@ -440,7 +440,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ### fixed
 
-- on a Mac, owlette swoop's window buttons sit centred on its bar.
+- on a Mac, owlette swoop's window buttons sit centered on its bar.
 - on a slow link, swoop's pointer follows your mouse at once, not the machine's reply.
 - **shortcuts match** maps a Mac's control to the Windows key, and back.
 - a modifier key such as ctrl no longer sticks down on the machine.
@@ -573,7 +573,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 ### fixed
 
 - owlette swoop has its own minimal sign-in card, with browser sign-in first.
-- owlette swoop's loading notice sits centred with a spinner.
+- owlette swoop's loading notice sits centered with a spinner.
 - the verify and approve pages offer "not you? sign in as someone else".
 
 ### security
@@ -608,7 +608,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 ## [4.1.6] - 2026-10-04
 
 ### changed
-- swoop won't open the machine you are sitting at, and greys it out there.
+- swoop won't open the machine you are sitting at, and grays it out there.
 
 ## [4.1.5] - 2026-10-04
 
@@ -761,7 +761,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 ## [3.3.12] - 2026-09-24
 
 ### changed
-- swoop sessions ride out a lost signalling connection and keep reconnecting until they get through.
+- swoop sessions ride out a lost signaling connection and keep reconnecting until they get through.
 - the machine's cursor shows in fullscreen.
 
 ### fixed
@@ -840,7 +840,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ### changed
 
-- machine cards are easier to read: aligned metrics, colour only on crossed thresholds.
+- machine cards are easier to read: aligned metrics, color only on crossed thresholds.
 - you can no longer demote or remove yourself as site owner or admin.
 - after a permission repair, re-pairing from a remote session needs the console or an elevated prompt.
 - and 3 smaller fixes.
@@ -1063,7 +1063,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 - machines come online seconds after power-on, not minutes.
 - restarting the agent no longer flickers the machine offline.
-- one slow heartbeat no longer greys out a healthy machine; offline now waits five minutes.
+- one slow heartbeat no longer grays out a healthy machine; offline now waits five minutes.
 
 ## [2.12.20] - 2026-08-08
 
@@ -1100,7 +1100,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ### fixed
 
-- cancelling a running hoot tool now stops it within seconds.
+- canceling a running hoot tool now stops it within seconds.
 
 ## [2.12.17] - 2026-07-08
 
@@ -1112,7 +1112,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ### fixed
 
-- cancelling a running tool now works for `run_powershell` and `run_command`, not only `execute_script`.
+- canceling a running tool now works for `run_powershell` and `run_command`, not only `execute_script`.
 
 ## [2.12.15] - 2026-07-07
 
@@ -1125,7 +1125,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 ### fixed
 
 - an interrupted tool call no longer breaks the conversation.
-- cancelled or restarted commands no longer re-run or strand a deployment.
+- canceled or restarted commands no longer re-run or strand a deployment.
 
 ### security
 

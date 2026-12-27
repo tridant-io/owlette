@@ -369,7 +369,7 @@ export function registerChatCommands(program: Command): void {
           `delete conversation ${conversationId}? this is a soft delete (recoverable for 30d). [y/N] `,
         );
         if (!ok) {
-          process.stdout.write('delete cancelled\n');
+          process.stdout.write('delete canceled\n');
           return;
         }
       }

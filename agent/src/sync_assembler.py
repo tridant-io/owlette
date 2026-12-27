@@ -163,7 +163,7 @@ def assemble_all(
     for f in files_list:
         if cancel_event.is_set():
             logger.info(
-                f"sync_assembler: distribution {distribution_id} cancelled "
+                f"sync_assembler: distribution {distribution_id} canceled "
                 f"after {assembled} assembled, {skipped} skipped"
             )
             break

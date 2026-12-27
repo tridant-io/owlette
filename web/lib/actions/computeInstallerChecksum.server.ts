@@ -60,7 +60,7 @@ export async function computeInstallerChecksum(
 
   const abortError = (): InstallerChecksumError =>
     opts.signal?.aborted
-      ? new InstallerChecksumError('cancelled', 'checksum computation cancelled by client')
+      ? new InstallerChecksumError('cancelled', 'checksum computation canceled by client')
       : new InstallerChecksumError(
           'timeout',
           `checksum computation exceeded ${Math.round(COMPUTE_DEADLINE_MS / 1000)}s`,

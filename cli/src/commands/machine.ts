@@ -577,7 +577,7 @@ async function honoursAfterActiveHours(
   }
   if (!res?.ok) {
     process.stderr.write(
-      `owlette: could not check that machine ${machineId} honours --after-active-hours (${res ? res.status : 'no response'}); the API refuses it if the machine cannot hold the restart\n`,
+      `owlette: could not check that machine ${machineId} honors --after-active-hours (${res ? res.status : 'no response'}); the API refuses it if the machine cannot hold the restart\n`,
     );
     return true;
   }

@@ -724,7 +724,7 @@ class SwoopDoorbell:
         # the room's integer is server-controlled text and this module logs
         # enums and class names only, so the log carries ours, not theirs.
         self.logger.warning(
-            f"[SWOOP-DOORBELL] the signalling room does not speak protocol "
+            f"[SWOOP-DOORBELL] the signaling room does not speak protocol "
             f"{SWOOP_PROTOCOL_VERSION}; {VERSION_MISMATCH_MESSAGE}")
         self._close_reason = VERSION_MISMATCH_REASON
         try:

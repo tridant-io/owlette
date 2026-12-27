@@ -160,7 +160,7 @@ def lanes(monkeypatch, tmp_path):
 
 def cancelled(client, cmd_id='inst-1', deployment_id='dep-1'):
     """Whether an install's terminal record is `cancelled`."""
-    record = ((cmd_id, 'cancelled by user', deployment_id, 'install_software'),)
+    record = ((cmd_id, 'canceled by user', deployment_id, 'install_software'),)
     return record in client._mark_command_cancelled.call_args_list
 
 
@@ -177,7 +177,7 @@ def test_cancel_installation_runs_on_the_fast_lane(lanes):
 
     # answered now, not behind the install it is meant to stop
     lanes.client._mark_command_cancelled.assert_called_once_with(
-        'cancel-1', 'Installation cancelled: app.exe', 'dep-1', 'cancel_installation')
+        'cancel-1', 'Installation canceled: app.exe', 'dep-1', 'cancel_installation')
     assert lanes.client._slow_command_queue.qsize() == 1
 
 
@@ -228,7 +228,7 @@ def test_a_cancel_while_queued_stops_the_install_before_it_starts(lanes):
     assert cancelled(lanes.client)
     assert site_log(lanes.client) == [(
         'deployment_cancelled', 'warning', 'app.exe',
-        'Deployment dep-1 cancelled: Error: Installation cancelled before it started')]
+        'Deployment dep-1 canceled: Error: Installation canceled before it started')]
     assert installer_utils._held_installs == {}
 
 
@@ -246,7 +246,7 @@ def test_a_cancel_during_the_download_stops_the_download(lanes, tmp_path):
     lanes.client._mark_command_failed.assert_not_called()
     assert site_log(lanes.client) == [(
         'deployment_cancelled', 'warning', 'app.exe',
-        'Deployment dep-1 cancelled: Error: Installation cancelled during the download')]
+        'Deployment dep-1 canceled: Error: Installation canceled during the download')]
 
 
 def test_a_cancel_after_the_download_closes_nothing(lanes, tmp_path):
@@ -261,7 +261,7 @@ def test_a_cancel_after_the_download_closes_nothing(lanes, tmp_path):
     assert cancelled(lanes.client)
     assert site_log(lanes.client) == [(
         'deployment_cancelled', 'warning', 'app.exe',
-        'Deployment dep-1 cancelled: Error: Installation cancelled before anything was closed')]
+        'Deployment dep-1 canceled: Error: Installation canceled before anything was closed')]
 
 
 def test_a_cancel_during_the_close_stops_before_the_installer(lanes, tmp_path):
@@ -278,7 +278,7 @@ def test_a_cancel_during_the_close_stops_before_the_installer(lanes, tmp_path):
     assert cancelled(lanes.client)
     assert site_log(lanes.client) == [(
         'deployment_cancelled', 'warning', 'app.exe',
-        'Deployment dep-1 cancelled: Error: Installation cancelled before the installer ran')]
+        'Deployment dep-1 canceled: Error: Installation canceled before the installer ran')]
 
 
 @pytest.mark.parametrize('moment', ['hide', 'installer'])
@@ -504,6 +504,6 @@ def test_on_real_threads_a_cancel_stops_a_download_in_flight(monkeypatch, tmp_pa
     client._mark_command_failed.assert_not_called()
     assert site_log(client) == [(
         'deployment_cancelled', 'warning', 'app.exe',
-        'Deployment dep-1 cancelled: Error: Installation cancelled during the download')]
+        'Deployment dep-1 canceled: Error: Installation canceled during the download')]
     assert not target.exists()
     assert service.install_locks == {}

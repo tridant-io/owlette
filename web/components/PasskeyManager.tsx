@@ -90,7 +90,7 @@ export function PasskeyManager({
       onChange?.();
     } catch (err) {
       if (err instanceof Error && err.name === 'NotAllowedError') {
-        toast.error('passkey registration was cancelled');
+        toast.error('passkey registration was canceled');
       } else {
         toast.error(err instanceof Error ? err.message : 'failed to register passkey');
         if (isMfaChallengeRequired(err)) {

@@ -1,6 +1,6 @@
 ---
 title: "web deployment"
-description: "the owlette dashboard and API are one Next.js application in web/. this guide covers Railway, Vercel and generic Node.js hosting, the failover load balancer in front of them, the /api/health probe, the swoop signalling worker, and the scheduled endpoints every deployment needs."
+description: "the owlette dashboard and API are one Next.js application in web/. this guide covers Railway, Vercel and generic Node.js hosting, the failover load balancer in front of them, the /api/health probe, the swoop signaling worker, and the scheduled endpoints every deployment needs."
 ---
 
 ---
@@ -197,7 +197,7 @@ terraform apply
 
 the token needs **Account › Load Balancing: Monitors and Pools › Edit**, and **Zone › Load Balancers › Edit** and **Zone › Transform Rules › Edit** on your zone. in `terraform.tfvars`, `railway_origin` is the hostname Railway issued for your service (the one your domain's DNS points at), never the public domain itself, or the load balancer loops back on itself.
 
-`terraform apply` moves the domain behind the load balancer immediately. to rehearse, set `lb_host` to a throwaway hostname first, and delete that load balancer afterwards.
+`terraform apply` moves the domain behind the load balancer immediately. to rehearse, set `lb_host` to a throwaway hostname first, and delete that load balancer afterward.
 
 <Callout type="warning" title={"keep health checks to one region"}>
 
@@ -215,9 +215,11 @@ also add the standby's hostname to Firebase's authorized domains, or sign-in bre
 
 ---
 
-## the swoop signalling worker
+<span id="the-swoop-signalling-worker" />
 
-[swoop](/docs/dashboard/swoop) needs a signalling worker beside the web app: a Cloudflare Worker with one Durable Object per machine, in `infra/swoop-signal`. it relays connection offers between a browser and a machine and rings a machine's doorbell when the API asks; every authorization decision is made by the API before it mints a token. a deployment that never turns swoop on can skip it.
+## the swoop signaling worker
+
+[swoop](/docs/dashboard/swoop) needs a signaling worker beside the web app: a Cloudflare Worker with one Durable Object per machine, in `infra/swoop-signal`. it relays connection offers between a browser and a machine and rings a machine's doorbell when the API asks; every authorization decision is made by the API before it mints a token. a deployment that never turns swoop on can skip it.
 
 ### environments
 
@@ -258,7 +260,7 @@ each `secret put` prompts for its value; never pass a key as an argument. set th
 
 ### deploying changes
 
-`.github/workflows/swoop-signal-deploy.yml` runs the worker's test suite on every pull request that touches `infra/swoop-signal`, deploys `-e dev` on a push to `dev`, and checks `/health` afterwards. a push to `main` deploys nothing: production is a deliberate dispatch, `gh workflow run swoop-signal-deploy.yml --ref main -f environment=prod`. the workflow needs the repository secrets `CLOUDFLARE_API_TOKEN` (Workers Scripts edit on the account, Workers Routes edit on the zone) and `CLOUDFLARE_ACCOUNT_ID`, and the repository variables `SWOOP_SIGNAL_DEV_URL` and `SWOOP_SIGNAL_PROD_URL` for the health check. it never reads or writes the worker's own secrets, and a redeploy keeps them.
+`.github/workflows/swoop-signal-deploy.yml` runs the worker's test suite on every pull request that touches `infra/swoop-signal`, deploys `-e dev` on a push to `dev`, and checks `/health` afterward. a push to `main` deploys nothing: production is a deliberate dispatch, `gh workflow run swoop-signal-deploy.yml --ref main -f environment=prod`. the workflow needs the repository secrets `CLOUDFLARE_API_TOKEN` (Workers Scripts edit on the account, Workers Routes edit on the zone) and `CLOUDFLARE_ACCOUNT_ID`, and the repository variables `SWOOP_SIGNAL_DEV_URL` and `SWOOP_SIGNAL_PROD_URL` for the health check. it never reads or writes the worker's own secrets, and a redeploy keeps them.
 
 `infra/swoop-signal/README.md` covers the routes, limits, the full rotation runbook and rollback.
 
@@ -461,7 +463,7 @@ owlette deploys from two branches:
 | `dev` | development: Railway service `owlette-dev` | `dev.owlette.app` |
 | `main` | production: Railway service `owlette-prod`, with the Vercel standby behind the load balancer | `owlette.app` |
 
-give each environment its own service, its own environment variables, its own scheduled jobs and its own Firebase project. a push to either branch deploys the web app and the docs, and a push to `dev` that touches `infra/swoop-signal` also deploys the dev signalling worker. nothing else deploys on a push: Firestore rules and indexes, Storage rules, Cloud Functions, the production signalling worker and the scheduler's jobs are each a separate step, covered in [Firebase setup](/docs/setup/firebase), [Firestore rules](/docs/setup/firestore-rules), above, and `infra/swoop-signal/README.md`.
+give each environment its own service, its own environment variables, its own scheduled jobs and its own Firebase project. a push to either branch deploys the web app and the docs, and a push to `dev` that touches `infra/swoop-signal` also deploys the dev signaling worker. nothing else deploys on a push: Firestore rules and indexes, Storage rules, Cloud Functions, the production signaling worker and the scheduler's jobs are each a separate step, covered in [Firebase setup](/docs/setup/firebase), [Firestore rules](/docs/setup/firestore-rules), above, and `infra/swoop-signal/README.md`.
 
 ---
 

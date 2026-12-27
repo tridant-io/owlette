@@ -37,7 +37,7 @@ TUESDAY_0900 = datetime.datetime(2026, 10, 27, 9, 0)
 MONDAY_END = int(MONDAY_1700.timestamp())
 ASKED = int(MONDAY_1030.timestamp())
 BOOTED_BEFORE = int(datetime.datetime(2026, 10, 26, 7, 0).timestamp())
-HELD_NOTICE = 'owlette: restart held until active hours ended — cancellable from dashboard'
+HELD_NOTICE = 'owlette: restart held until active hours ended — cancelable from dashboard'
 
 
 @pytest.fixture(autouse=True)
@@ -292,7 +292,7 @@ def test_a_scheduled_fire_keeps_the_schedules_words(machine, os_verbs, monkeypat
 
     service._fire_scheduled_reboot(reboot_state.read_state(), 'entry-12345678', due)
 
-    assert os_verbs.notices == ['Owlette scheduled reboot — cancellable from dashboard']
+    assert os_verbs.notices == ['Owlette scheduled reboot — cancelable from dashboard']
     assert client.actions() == ['scheduled_reboot_announced']
 
     def refuse(delay, message=None):

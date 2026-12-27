@@ -1,6 +1,6 @@
 ---
 title: "deployments"
-description: "install Windows software on one machine or many from the deploy page. owlette pins the installer's SHA-256, sends every machine an install, and tracks each one to completed, failed or cancelled, with retry, cancel and uninstall."
+description: "install Windows software on one machine or many from the deploy page. owlette pins the installer's SHA-256, sends every machine an install, and tracks each one to completed, failed or canceled, with retry, cancel and uninstall."
 keywords: ["install software", "push installer", "remote install", "silent install", "msi", "exe", "software rollout", "checksum", "sha256 mismatch", "deployment stuck", "retry install", "uninstall", "deployment template", "mac", "linux", "kiosk software update", "active hours", "install refused", "deploy anyway", "daytime install"]
 ---
 
@@ -8,7 +8,7 @@ the **deploy** page (`/deployments`) installs software across a site's machines.
 
 **deployments run on Windows only.** the dashboard lets you pick a Mac or Linux machine as a target, but its agent cannot run the installer: it downloads and checks the file, then fails the target with "Error: No interactive user session available for installation. A user must be logged in." it closes nothing; an agent older than 4.2.0 closes the processes you chose first. see [platform support](/docs/reference/platform-support#software).
 
-creating, retrying, cancelling, uninstalling and deleting need a site owner or admin.
+creating, retrying, canceling, uninstalling and deleting need a site owner or admin.
 
 ![deployments list](/docs-screens/deployments.png)
 
@@ -102,7 +102,7 @@ the page header counts **total**, **in progress** and **templates**. times follo
 | `installing` | the installer is running; progress may show |
 | `completed` | the installer succeeded, and the verify path exists if one was set. exit code 3010 counts as success and says a reboot is required |
 | `failed` | something stopped it; the error is on the target line |
-| `cancelled` | a cancel reached this target |
+| `canceled` | a cancel reached this target |
 | `uninstalling` / `uninstalled` | an uninstall tied to this deployment is running, or finished. see [uninstalling](#uninstalling) |
 
 ### overall status
@@ -110,12 +110,12 @@ the page header counts **total**, **in progress** and **templates**. times follo
 | status | when |
 |---|---|
 | `in_progress` | at least one target has not finished. a new deployment shows it almost at once |
-| `completed`, `failed`, `cancelled`, `uninstalled` | every target ended in that state |
-| `partial` | any mix of finished states: completed with failed, completed with cancelled, failed with cancelled |
+| `completed`, `failed`, `canceled`, `uninstalled` | every target ended in that state |
+| `partial` | any mix of finished states: completed with failed, completed with canceled, failed with canceled |
 | `uninstalling` | set by the API's deployment uninstall until its targets report |
 | `pending` | only for the moment the record is being written |
 
-one exception: when a cancel is what finishes the last targets, a mix of failed and cancelled with nothing completed reads `failed` rather than `partial`.
+one exception: when a cancel is what finishes the last targets, a mix of failed and canceled with nothing completed reads `failed` rather than `partial`.
 
 ### how an install runs
 
@@ -143,9 +143,11 @@ a retry does not carry the deployment's active-hours reason over: it asks its ow
 
 ---
 
-## cancelling
+<span id="cancelling" />
 
-the × on a target that is `pending`, `closing_processes` or `downloading` cancels **that machine only**, and asks for no confirm. the other machines in the deployment carry on. the target is marked `cancelled` at once.
+## canceling
+
+the × on a target that is `pending`, `closing_processes` or `downloading` cancels **that machine only**, and asks for no confirm. the other machines in the deployment carry on. the target is marked `canceled` at once.
 
 what the cancel does on the machine depends on how far the install has got:
 
@@ -156,9 +158,9 @@ what the cancel does on the machine depends on how far the install has got:
 
 the first three write `deployment_cancelled` to [activity logs](/docs/dashboard/activity-logs#deployments), unless the install was removed before the machine picked it up.
 
-an agent older than 4.2.0 only skips an install it has not picked up, and an online machine picks one up within seconds. after that it carries on to the end although the target says `cancelled`, closing the processes you chose on the way, and the line then shows that install's result.
+an agent older than 4.2.0 only skips an install it has not picked up, and an online machine picks one up within seconds. after that it carries on to the end although the target says `canceled`, closing the processes you chose on the way, and the line then shows that install's result.
 
-a target that is `installing` or finished cannot be cancelled, and has no ×. a machine that started installing while the click was on its way is not cancelled: the server refuses with `409 no_cancellable_targets`, and the page says the machine has already started installing or finished.
+a target that is `installing` or finished cannot be canceled, and has no ×. a machine that started installing while the click was on its way is not canceled: the server refuses with `409 no_cancellable_targets`, and the page says the machine has already started installing or finished.
 
 ---
 
@@ -174,7 +176,7 @@ owlette sends one uninstall per machine, by program name, and looks the program 
 
 | platform | what happens |
 |---|---|
-| Windows | the program's own uninstaller runs silently, for up to 20 minutes. if it still appears in the registry afterwards, the result says a reboot may be needed |
+| Windows | the program's own uninstaller runs silently, for up to 20 minutes. if it still appears in the registry afterward, the result says a reboot may be needed |
 | macOS | the agent quits the application and removes its bundle, only for an application bundle the machine's software list shows (type `APP`) |
 | Linux | the uninstall fails |
 
@@ -186,7 +188,7 @@ on a machine whose install in this deployment has finished, the uninstall is tie
 
 **delete record**, in the row's menu, removes the record after a confirm. it does not uninstall anything.
 
-the API deletes only a record that is `completed`, `failed`, `partial`, `cancelled` or `uninstalled`, with no target still `pending`, `closing_processes`, `downloading` or `installing`. otherwise it refuses with `409 deployment_in_flight`, and the page shows the reason.
+the API deletes only a record that is `completed`, `failed`, `partial`, `canceled` or `uninstalled`, with no target still `pending`, `closing_processes`, `downloading` or `installing`. otherwise it refuses with `409 deployment_in_flight`, and the page shows the reason.
 
 ---
 
@@ -217,13 +219,15 @@ the file the machine downloaded is not the one that was hashed. a URL that alway
 
 a target whose agent stops reporting, because it went offline or restarted mid-install, is failed by the server: after 15 minutes still `pending`, or 30 minutes `downloading` or `installing`, counted from the deployment's creation or its last retry. its line then starts `Timed out:`, and it can be retried. a machine that was only offline keeps the install queued and runs it when it reconnects; its line turns `completed` if that succeeds. a target held in `closing_processes` is not timed out.
 
-### the deployment cannot be cancelled
+<span id="the-deployment-cannot-be-cancelled" />
+
+### the deployment cannot be canceled
 
 the cancel only reaches targets still `pending`, `closing_processes` or `downloading`. once a target is installing or finished, there is nothing to cancel on it: use **retry failed** for failures, or **uninstall software** to remove a finished install.
 
 ### the record cannot be deleted
 
-wait until every target has finished, or cancel what can be cancelled. deleting never uninstalls; use **uninstall software** first when the program should go.
+wait until every target has finished, or cancel what can be canceled. deleting never uninstalls; use **uninstall software** first when the program should go.
 
 ---
 

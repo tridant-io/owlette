@@ -340,7 +340,7 @@ describe.each([
 describe('owlette machine reboot --after-active-hours', () => {
   const ARGS = ['machine', 'reboot', 'm-1', '--site', 'site-1', '--after-active-hours'];
 
-  it('checks the machine honours it, then sends params.when', async () => {
+  it('checks the machine honors it, then sends params.when', async () => {
     const calls = powerStub(finished({ status: 'completed' }));
     const stdout = captureStream(process.stdout);
     const program = buildProgram();
@@ -403,7 +403,7 @@ describe('owlette machine reboot --after-active-hours', () => {
     await program.parseAsync(ARGS, { from: 'user' });
 
     expect(calls[1]!.url).toBe(COMMANDS_URL);
-    expect(stderr.join('')).toContain('could not check that machine m-1 honours --after-active-hours');
+    expect(stderr.join('')).toContain('could not check that machine m-1 honors --after-active-hours');
     // the API is the backstop, so going ahead is safe.
     expect(stderr.join('')).toContain('the API refuses it if the machine cannot hold the restart');
     expect(process.exitCode).toBe(0);

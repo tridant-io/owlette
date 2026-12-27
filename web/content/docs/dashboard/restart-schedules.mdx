@@ -73,7 +73,7 @@ the agent checks its schedule every 30 seconds against the machine's local clock
 
 1. the agent records the attempt locally, then announces it to the dashboard.
 2. after a short pause so the dashboard can catch up, it asks the OS to restart in one minute: `shutdown /r /t 60` on Windows, `shutdown -r +1` on macOS and Linux.
-3. the machine card shows a **one-minute countdown** with a cancel button. cancelling stops the OS restart — `shutdown /a` on Windows, `shutdown -c` on Linux, ending the scheduled `shutdown` on macOS — and clears the attempt. see [reboot countdown & cancel](/docs/dashboard/machine-monitoring#reboot-countdown--cancel).
+3. the machine card shows a **one-minute countdown** with a cancel button. canceling stops the OS restart — `shutdown /a` on Windows, `shutdown -c` on Linux, ending the scheduled `shutdown` on macOS — and clears the attempt. see [reboot countdown & cancel](/docs/dashboard/machine-monitoring#reboot-countdown--cancel).
 
 the rules that keep this predictable:
 
@@ -98,7 +98,7 @@ these outcomes reach [activity logs](/docs/dashboard/activity-logs), filterable 
 | `scheduled_reboot_missed` | warning | due, but noticed more than five minutes late — skipped for the day |
 | `scheduled_reboot_failed` | error | the OS refused the restart, or the attempt was interrupted; not retried |
 
-a cancel from the dashboard during the countdown is logged as `command_executed` — *pending reboot/shutdown cancelled from dashboard* — not as `scheduled_reboot_cancelled`. the activity log shows each row's action with underscores as spaces, so `scheduled_reboot_success` reads *scheduled reboot success*.
+a cancel from the dashboard during the countdown is logged as `command_executed` — *pending reboot/shutdown canceled from dashboard* — not as `scheduled_reboot_cancelled`. the activity log shows each row's action with underscores as spaces, so `scheduled_reboot_success` reads *scheduled reboot success*.
 
 ---
 

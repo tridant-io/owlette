@@ -420,7 +420,7 @@ fn cancel_seam_run(runs: &Runs, run: &str) -> Result<Option<bool>, String> {
     .name("owlette-seam-cancel".into())
     .spawn(|| {
       match Seam::new(paths::data_root()).ask(Verb::CancelPair, None, &mut |_| {}) {
-        Ok(terminal) if !seam::is_error(&terminal) => log::info!("pairing cancelled"),
+        Ok(terminal) if !seam::is_error(&terminal) => log::info!("pairing canceled"),
         Ok(terminal) => log::warn!("could not cancel the pairing: {}", seam::error_message(&terminal)),
         Err(error) => log::warn!("could not cancel the pairing: {error}"),
       }

@@ -2102,7 +2102,7 @@ class TestRequestSeam:
         child.terminate.assert_called_once()
         assert rows[0]['outcome'] == 'executed'
         assert self._answer(seam, 'pair')[-1] == {
-            'event': 'error', 'value': 'pairing was cancelled'}
+            'event': 'error', 'value': 'pairing was canceled'}
         assert self._answer(seam, 'cancel') == [
             {'event': 'done', 'value': {'cancelled': True}}]
 

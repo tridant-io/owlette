@@ -87,7 +87,7 @@ the target picker is a checkbox menu over the site's machines that your access c
 - the menu stays open while you tick, so a set takes one visit. the trigger shows the target — `all machines`, `kiosk-01`, `kiosk-01, kiosk-02`, or `kiosk-01, kiosk-02 +3` — and, in brackets, how many of those machines are online.
 - each row carries its status as text: *offline*, *hoot off*, or both.
 
-**changing the ticks continues the conversation.** the chat keeps its ID and its full history, and the next turn goes to whatever is ticked when you send it — so a chat can follow a problem from one machine to its neighbours. changing the **site** starts a new conversation: a chat belongs to one site.
+**changing the ticks continues the conversation.** the chat keeps its ID and its full history, and the next turn goes to whatever is ticked when you send it — so a chat can follow a problem from one machine to its neighbors. changing the **site** starts a new conversation: a chat belongs to one site.
 
 the selection is stored on the conversation and remembered per site across your devices, so reopening an old chat restores the machines it was talking to. if a saved target cannot be read, hoot asks you to *pick machines for this chat* and refuses to send until you do — it never falls back to every machine.
 
@@ -182,7 +182,7 @@ the width and whether the list is open are remembered per device, like the colla
 a hoot turn — the model's reasoning plus any tool calls it makes — runs on the server, decoupled from your browser connection. a turn keeps running, and its results still land in the chat, if your connection drops, you close the tab, or you reload the page mid-turn. when you come back, the dashboard reattaches to the turn in flight and streams it live from where it left off. long-running tools (for example `sfc /scannow`, DISM, or a multi-minute script) survive the same interruptions.
 
 - **stop a turn** — the stop control halts the whole turn server-side, not just your local view. the model loop stops and no further tool calls are made.
-- **cancel a running tool** — while a tool call is executing, its card shows a **cancel** control. cancelling ends the work on the machine — for the shell tools (`run_command`, `run_powershell`, `execute_script`) it kills the process tree within a few seconds — and the card resolves to "cancelled by user". when a turn targets more than one machine, one cancel reaches every machine the call fanned out to.
+- **cancel a running tool** — while a tool call is executing, its card shows a **cancel** control. canceling ends the work on the machine — for the shell tools (`run_command`, `run_powershell`, `execute_script`) it kills the process tree within a few seconds — and the card resolves to "canceled by user". when a turn targets more than one machine, one cancel reaches every machine the call fanned out to.
 - **interrupted tool calls self-heal** — if a tool's result is lost mid-stream, hoot repairs it into an honest error (or recovers it from the machine's completed-command record), so the conversation always continues. sending a new message while a tool is still running does not break the chat.
 
 ## approving privileged (tier-3) actions
@@ -256,7 +256,7 @@ on Windows, from owlette 4.1.21, the agent refuses a reboot, a shutdown or a dep
 
 a conversation you started can be published as a read-only web page. the **share conversation** control in the chat header opens a dialog that previews the finished page, then creates a link to it at `/share/{token}`.
 
-a share is a **snapshot**, not a live view. it is frozen when the link is created, so messages you send afterwards never appear in a link that already exists — to publish more of a conversation, create a new link. a conversation can be shared once it has messages and nothing is running.
+a share is a **snapshot**, not a live view. it is frozen when the link is created, so messages you send afterward never appear in a link that already exists — to publish more of a conversation, create a new link. a conversation can be shared once it has messages and nothing is running.
 
 ### what a reader sees
 
@@ -426,9 +426,9 @@ a custom directive can be set in Firestore at `sites/{siteId}/settings/cortex`, 
 - every key belongs to one person. chat spends the signed-in user's key; a talon spends its creator's, re-checked against site access on every run; autonomous mode spends the site owner's.
 - tier-3 tools are governed by the per-site approval setting (on by default): while it is on, they need an explicit in-chat approve or deny before running.
 - an approval is bound to the turn that requested it and runs only on that turn's machines. an approval a later turn has made stale is refused, never re-aimed at a target nobody reviewed.
-- an active-hours override needs a person's approval in a single-machine dashboard chat. the server records a hash of the call when it raises the card and honours the override only on that exact call; the agent then logs who approved it and why.
+- an active-hours override needs a person's approval in a single-machine dashboard chat. the server records a hash of the call when it raises the card and honors the override only on that exact call; the agent then logs who approved it and why.
 - the machines a turn may reach are resolved on the server from IDs that must belong to the verified site; a request can only narrow that set, never widen it, and an unreadable stored target sends nothing at all.
-- server-side hoot checks site access before every chat request, and sending, stopping or cancelling a turn verifies the caller owns the conversation.
+- server-side hoot checks site access before every chat request, and sending, stopping or canceling a turn verifies the caller owns the conversation.
 - members and chat-scoped API keys are capped at read-only tools, and a follow-up they schedule fires under the same cap.
 - agent-routed tool calls are delivered through Firestore command documents and return through completed-command records. server-side tools run in the web process and write their own records or config changes.
 - the autonomous endpoint takes `x-cortex-secret` and is not a public user-session endpoint.

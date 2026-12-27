@@ -269,7 +269,7 @@ def _log_unrecognised_platform(source, value):
     if (source, value) in _unrecognised_platform_logged:
         return
     _unrecognised_platform_logged.add((source, value))
-    logging.warning(f"Unrecognised {source} '{value}' — reporting it verbatim")
+    logging.warning(f"Unrecognized {source} '{value}' — reporting it verbatim")
 
 
 def get_os_family_arch():

@@ -311,7 +311,7 @@ probe deliveries send the same four headers plus `User-Agent: roost-probe/1.0`; 
 
 ## delivery guarantees
 
-- **queueing.** when an event happens, one delivery is queued for each matching subscription that is neither paused nor deleted. a dispatcher runs once a minute and sends up to 200 due deliveries per run.
+- **queuing.** when an event happens, one delivery is queued for each matching subscription that is neither paused nor deleted. a dispatcher runs once a minute and sends up to 200 due deliveries per run.
 - **at-least-once.** a delivery can arrive more than once, for example when your receiver processes it but times out before answering. deduplicate on `Roost-Delivery`.
 - **response handling.** your receiver has 10 seconds to answer; a slower answer counts as a network error. redirects are not followed, so point the subscription at the final URL. `2xx` is success. network errors, timeouts, `408`, `425`, `429` and `5xx` are retried. any other status, a `3xx` included, fails the delivery at once, with `lastError: "http_<status>"`.
 - **the URL at send time.** every attempt checks the URL again, by the rules for [create](#create). one that no longer passes fails the delivery at once, with `lastError: "url_refused_<code>"`, `private_ip` for example; one whose host does not resolve is retried like a network error.

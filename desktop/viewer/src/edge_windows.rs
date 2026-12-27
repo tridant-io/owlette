@@ -31,7 +31,7 @@ pub fn paint(window: &Window, theme: Theme) {
   let hwnd = match window.hwnd() {
     Ok(hwnd) => hwnd,
     Err(error) => {
-      log::warn!("could not colour the edge of {}: {error}", window.label());
+      log::warn!("could not color the edge of {}: {error}", window.label());
       return;
     }
   };

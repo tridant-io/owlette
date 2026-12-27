@@ -121,7 +121,7 @@ const LINK_FAILURES = new Map([
     'subject_linked_elsewhere',
     'this owlette account is already linked to another tridant account. contact support to move it.',
   ],
-  ['access_denied', 'the tridant sign-in was cancelled, so nothing was linked.'],
+  ['access_denied', 'the tridant sign-in was canceled, so nothing was linked.'],
   ['state_missing', EXPIRED],
   ['state_mismatch', EXPIRED],
   [

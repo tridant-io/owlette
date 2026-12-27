@@ -109,7 +109,7 @@ function cancelDeploymentErrorToResponse(
 
   return problem({
     type: ProblemType.Conflict,
-    title: 'no cancellable targets',
+    title: 'no cancelable targets',
     status: 409,
     detail: result.message,
     instance: `/api/sites/${siteId}/deployments/${deploymentId}/cancel`,

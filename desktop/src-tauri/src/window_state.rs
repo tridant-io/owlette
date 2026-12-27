@@ -547,7 +547,7 @@ fn paint_border(window: &WebviewWindow, color: Color) {
   let hwnd = match window.hwnd() {
     Ok(hwnd) => hwnd,
     Err(error) => {
-      log::warn!("could not colour the window edge: {error}");
+      log::warn!("could not color the window edge: {error}");
       return;
     }
   };
@@ -620,11 +620,11 @@ pub fn restore(app: &AppHandle) -> LayoutState {
   // origin would leave a restored window off-centre — or off-screen on a display
   // that has since shrunk. Re-centring is the whole restore.
   if let Err(error) = window.center() {
-    log::warn!("could not centre the window: {error}");
+    log::warn!("could not center the window: {error}");
   }
   if saved.maximized {
     if let Err(error) = window.maximize() {
-      log::warn!("could not restore the maximised window: {error}");
+      log::warn!("could not restore the maximized window: {error}");
     }
   }
 

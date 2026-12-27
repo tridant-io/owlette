@@ -41,8 +41,8 @@ function CancellingPill({ fill }: { fill: string }) {
     <Badge
       role="img"
       className={cn('text-xs select-none px-1.5', fill)}
-      title="cancelling"
-      aria-label="cancelling"
+      title="canceling"
+      aria-label="canceling"
     >
       <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
     </Badge>

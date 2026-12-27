@@ -125,7 +125,7 @@ fn run(latest: &Mailbox, writes: &Receiver<Payload>, stopped: &Receiver<()>) {
     let reads = may_read(behaviour);
     if reads {
         ::log::info!(
-            "swoop: the pasteboard is read on a change, its access behaviour is {}",
+            "swoop: the pasteboard is read on a change, its access behavior is {}",
             describe(behaviour)
         );
     } else {
@@ -476,7 +476,7 @@ mod hardware {
         let behaviour = access_behaviour(&pasteboard);
         let reads = may_read(behaviour);
         println!(
-            "pasteboard access behaviour: {} ({:?}), content reads: {}",
+            "pasteboard access behavior: {} ({:?}), content reads: {}",
             describe(behaviour),
             behaviour.map(|b| b.0),
             if reads { "on" } else { "off" }

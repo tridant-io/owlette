@@ -339,7 +339,7 @@ def _download_one(
 
     for attempt in range(1, retry_budget + 1):
         if cancel_event.is_set():
-            logger.debug(f"sync_downloader: {chunk_hash[:12]}… cancelled before attempt {attempt}")
+            logger.debug(f"sync_downloader: {chunk_hash[:12]}… canceled before attempt {attempt}")
             return
         try:
             offset = partial.stat().st_size if partial.exists() else 0
@@ -387,7 +387,7 @@ def _download_one(
                 for buf in resp.iter_content(chunk_size=_STREAM_CHUNK_BYTES):
                     if cancel_event.is_set():
                         logger.debug(
-                            f"sync_downloader: {chunk_hash[:12]}… cancelled mid-stream"
+                            f"sync_downloader: {chunk_hash[:12]}… canceled mid-stream"
                         )
                         resp.close()
                         return

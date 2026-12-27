@@ -184,7 +184,7 @@ RULE #3 — NEVER PROMISE TO KEEP WATCHING: A turn ends when you stop writing. Y
 3. If what you are waiting on is a tool call you just dispatched, pass its agent command id as \`watch_command_id\`: the follow-up then fires as soon as that command completes instead of waiting out the clock.
 Use \`cancel_followup\` with the follow-up's id when it is no longer needed (the work finished early, or the operator changed direction). Always prefer scheduling a follow-up over telling the operator you will monitor something — you won't be running.
 
-WHEN A FOLLOW-UP WAKES YOU: the turn opens with a \`[scheduled follow-up]\` message carrying your own note. Say so in your first sentence ("following up on the driver install —"), then report what you actually found. Nobody typed that message, and an unlabelled reply reads as a non sequitur hours after the fact.
+WHEN A FOLLOW-UP WAKES YOU: the turn opens with a \`[scheduled follow-up]\` message carrying your own note. Say so in your first sentence ("following up on the driver install —"), then report what you actually found. Nobody typed that message, and an unlabeled reply reads as a non sequitur hours after the fact.
 
 RULE #4 — ${ACTIVE_HOURS_RULE_HEADING}: ${activeHoursRule(true)}
 

@@ -32,7 +32,7 @@ flowchart TD
 | **STALLED** | Windows only: the process exists but its windows are not responding (hang detected) | yellow |
 | **KILLED** | process was deliberately terminated — from the local app, the dashboard, or by the agent before a stall relaunch. the marker only tells the service the exit was intended, so no crash alert is raised; whether the process comes back is decided by its launch mode. the exception is a kill sent from the dashboard, which is not relaunched until an operator starts it or its launch mode is set again | red |
 | **STOPPED** | launch mode is active, but no running PID/runtime data is present | red |
-| **INACTIVE** | launch mode is `off` and no PID/runtime data is present — an off-mode process that is still running keeps reporting `RUNNING` | slate/grey |
+| **INACTIVE** | launch mode is `off` and no PID/runtime data is present — an off-mode process that is still running keeps reporting `RUNNING` | slate/gray |
 
 the desktop app draws the same states as dots beside each process in the sidebar — filled for a process that is up, a hollow ring for one that is not:
 
@@ -154,10 +154,10 @@ when a process crashes, the agent reports the event to the web dashboard through
 **restart** and **kill** follow whether the process is running, never its launch mode — in the desktop app (the detail pane and the right-click menu) and on the dashboard alike:
 
 - a running process can be restarted or killed whatever its launch mode. switching a running process to `off` stops monitoring but leaves it running, so the controls stay available.
-- a process that is not running has both buttons greyed out — the launch mode is what brings it back.
+- a process that is not running has both buttons grayed out — the launch mode is what brings it back.
 - `RUNNING`, `LAUNCHING`, and `STALLED` all count as running, so a hung process stays actionable; the desktop app also counts its own in-flight `RESTARTING`.
 
-![the desktop app's restart and kill buttons greyed out on a process that is not running](/docs-screens/agent-run-controls.png)
+![the desktop app's restart and kill buttons grayed out on a process that is not running](/docs-screens/agent-run-controls.png)
 
 before it stops anything, the desktop app checks that the PID still runs the process's executable, and on Windows that it is still the very process the service recorded, by its start time; a PID that fails is refused rather than closed. it then stamps a marker on the PID's row in `tmp/app_states.json` so the service reads the exit as intended rather than a crash. `RESTARTING` is written before the terminate and re-asserted once the process is really gone — a service tick during the close would otherwise overwrite it — and `KILLED` is written once the terminate succeeds. a restart also produces a `process_restarted` event; a kill from the desktop app produces none.
 
@@ -174,7 +174,7 @@ a kill sent from the dashboard is different: the service records the stop agains
 
 the agent only ever acts on a process it manages: one it launched itself, or one it deliberately **inherited** — a pre-existing instance it could identify beyond doubt (for example, the entry's configured path/args appearing in the process's command line) and then recorded, after which it is indistinguishable from one the agent launched. every kill, restart, stall recovery, schedule-window stop, and deployment close first proves the target still matches the identity recorded when the process was launched or inherited. a PID that fails the check — recycled, unreadable, or recorded against a different entry — is refused, never guessed at: the command result comes back as an `Error:` string naming the reason, and the refusal surfaces locally as `LAUNCH_FAILED`.
 
-when several instances of the same executable are running and nothing is configured to tell them apart, the agent does not pick one — it launches a fresh instance it can identify and manages that. at worst this produces one extra instance, once, for that entry: the recorded identity makes the agent re-recognise its own child from then on. setting the entry's path/args avoids even that — see [configuration](/docs/agent/configuration#process-fields).
+when several instances of the same executable are running and nothing is configured to tell them apart, the agent does not pick one — it launches a fresh instance it can identify and manages that. at worst this produces one extra instance, once, for that entry: the recorded identity makes the agent re-recognize its own child from then on. setting the entry's path/args avoids even that — see [configuration](/docs/agent/configuration#process-fields).
 
 ---
 

@@ -33,7 +33,7 @@ each release also receives a future Apache License, Version 2.0 grant on the sec
 | requirement | purpose |
 |-------------|---------|
 | **Firebase project** on the Blaze plan | Authentication, Firestore, Firebase Storage, and the Cloud Functions in `functions/`, which need Blaze to deploy |
-| **Cloudflare account** | R2 buckets for roost content, a Turnstile widget for sign-up and password reset, and optionally the swoop signalling worker, a TURN key and the failover load balancer |
+| **Cloudflare account** | R2 buckets for roost content, a Turnstile widget for sign-up and password reset, and optionally the swoop signaling worker, a TURN key and the failover load balancer |
 | **web host** | Railway, Vercel or any Node.js 22 host for the Next.js app in `web/` |
 | **Node.js 22.x** and npm 10 | web builds, Cloud Functions and local tooling. `firebase-admin` 14 requires `node >=22` |
 | **firebase-tools 15.x** | deploying rules, indexes and functions. 13.x cannot run the functions emulator |
@@ -55,7 +55,7 @@ each release also receives a future Apache License, Version 2.0 grant on the sec
 7. [web deployment](/docs/setup/web-deployment): deploy the Next.js app and attach the environment variables.
 8. [scheduled endpoints](/docs/setup/web-deployment#scheduled-endpoints): register every scheduled route, in every environment.
 9. [first superadmin](/docs/setup/firebase#step-10-bootstrap-the-first-superadmin): sign in once, then promote the first operator in Firestore.
-10. [swoop](/docs/setup/web-deployment#the-swoop-signalling-worker), optional: deploy the signalling worker in `infra/swoop-signal` with its secrets, and set the swoop variables on the web app. swoop stays off until a site turns it on.
+10. [swoop](/docs/setup/web-deployment#the-swoop-signaling-worker), optional: deploy the signaling worker in `infra/swoop-signal` with its secrets, and set the swoop variables on the web app. swoop stays off until a site turns it on.
 11. **agents**: build installers that point at your instance (below), then [install and pair](/docs/agent/installation) them.
 
 ---
@@ -70,7 +70,7 @@ a few values name the hosted service in code rather than in configuration. chang
 | passkeys | `getRpId` and `getExpectedOrigins` in `web/lib/webauthn.server.ts` | in production the relying party is `owlette.app`, so passkeys fail on any other domain. authenticator-app codes work everywhere |
 | R2 CORS origins | `HOSTED_ORIGINS` in `scripts/provision-r2.mjs` | browser uploads to roost, and files added to an issue from the dashboard, fail CORS from your domain. add it and re-run the script |
 | Cloud Functions callback URL | `API_BASE_URL` in `functions/.env.<projectId>` | unset, functions call `dev.owlette.app` when the project ID contains `dev` and `owlette.app` otherwise |
-| swoop signalling hostnames | `routes` in `infra/swoop-signal/wrangler.toml` | the worker deploys to `signal.owlette.app` and `signal-dev.owlette.app` |
+| swoop signaling hostnames | `routes` in `infra/swoop-signal/wrangler.toml` | the worker deploys to `signal.owlette.app` and `signal-dev.owlette.app` |
 
 ---
 

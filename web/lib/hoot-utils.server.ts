@@ -988,7 +988,7 @@ export async function executeToolOnAgent(
       } catch {
         // Best effort cleanup
       }
-      return { error: 'cancelled by user' };
+      return { error: 'canceled by user' };
     }
 
     await new Promise((resolve) => setTimeout(resolve, COMMAND_POLL_INTERVAL_MS));
@@ -1014,7 +1014,7 @@ export async function executeToolOnAgent(
       // /api/hoot/cancel-tool writes a terminal `cancelled` entry; surface it as
       // an error so the model reacts instead of returning undefined.
       if (cmdResult.status === 'cancelled') {
-        return { error: cmdResult.error || 'cancelled by user' };
+        return { error: cmdResult.error || 'canceled by user' };
       }
 
       const result = cmdResult.result;
@@ -1099,7 +1099,7 @@ export async function executeExistingCommand(
       } catch {
         // Best effort cleanup
       }
-      return { error: 'cancelled by user' };
+      return { error: 'canceled by user' };
     }
 
     await new Promise((resolve) => setTimeout(resolve, COMMAND_POLL_INTERVAL_MS));
@@ -2172,7 +2172,7 @@ const CANCEL_FOLLOWUP_FAILURES: Record<
   },
   not_scheduled: {
     error: 'followup_not_scheduled',
-    detail: 'that follow-up already fired or was cancelled — there is nothing left to cancel.',
+    detail: 'that follow-up already fired or was canceled — there is nothing left to cancel.',
     status: 409,
   },
 };
@@ -2203,7 +2203,7 @@ async function executeCancelFollowupTool(
       return {
         ok: true,
         followup_id: followupId,
-        message: `cancelled follow-up ${followupId}.`,
+        message: `canceled follow-up ${followupId}.`,
       };
     }
     return { ok: false, followup_id: followupId, ...CANCEL_FOLLOWUP_FAILURES[outcome] };

@@ -160,7 +160,7 @@ export function registerRollbackCommand(program: Command): void {
               JSON.stringify({ action: 'cancelled', roost, target: targetRef, diff }, null, 2) + '\n',
             );
           } else {
-            process.stdout.write('rollback cancelled\n');
+            process.stdout.write('rollback canceled\n');
           }
           return;
         }

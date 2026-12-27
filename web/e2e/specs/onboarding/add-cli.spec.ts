@@ -55,11 +55,12 @@ test.describe('CLI device authorization', () => {
     const deviceCode = await seedCliDeviceCode(code, 'e2e-cli-device-code');
 
     await page.goto(`/cli/authorize?code=${code}`);
-    await expect(page.getByRole('heading', { name: /authorise cli/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /authorize cli/i })).toBeVisible();
+    await expect(page.getByText(/fine-grained scope customization/)).toBeVisible();
     await page.getByLabel(/key name/i).fill('e2e cli');
     await page.getByLabel(/ttl \(days\)/i).fill('7');
-    await page.getByRole('button', { name: /^authorise$/i }).click();
-    await expect(page.getByText('cli authorised', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: /^authorize$/i }).click();
+    await expect(page.getByText('cli authorized', { exact: true })).toBeVisible();
 
     const db = getAdminDb();
     const handoff = await db.collection('cli_device_codes').doc(code).get();

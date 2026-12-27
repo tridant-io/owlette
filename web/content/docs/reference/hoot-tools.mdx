@@ -409,7 +409,7 @@ cancel a scheduled follow-up before it fires, when the thing it was going to che
 |-----------|------|----------|-------------|
 | `followup_id` | string | **yes** | the ID returned by `schedule_followup`. never guessed |
 
-ownership is enforced inside the store transaction (the Admin SDK bypasses `firestore.rules`, so that is the only gate every caller passes through): only the user who scheduled a follow-up can cancel it, and only while it is still `scheduled`. failures are `followup_not_found` (404), `followup_forbidden` (403, it belongs to another user), and `followup_not_scheduled` (409, it already fired or was cancelled — a cancel that loses the race with the sweep's claim lands here). like `schedule_followup`, it is unavailable to unattended hoot and withheld from the public conversations API.
+ownership is enforced inside the store transaction (the Admin SDK bypasses `firestore.rules`, so that is the only gate every caller passes through): only the user who scheduled a follow-up can cancel it, and only while it is still `scheduled`. failures are `followup_not_found` (404), `followup_forbidden` (403, it belongs to another user), and `followup_not_scheduled` (409, it already fired or was canceled — a cancel that loses the race with the sweep's claim lands here). like `schedule_followup`, it is unavailable to unattended hoot and withheld from the public conversations API.
 
 ---
 
@@ -631,7 +631,7 @@ owlette never sets `NoAutoRebootWithLoggedOnUsers`. Microsoft lists it under leg
 | `override_active_hours` | boolean | no | for `set_active_hours` and `limit_auto_restart`: allow new hours that leave the machine outside its active hours now. needs approval |
 | `reason` | string | with `override_active_hours` | the operator's reason, 500 characters or fewer |
 
-**`get_status` returns**: `active_hours` (`{ start, end, source }`), `inside_active_hours_now` and `machine_local_time`; `automatic_updates` (`AUOptions`, `NoAutoUpdate`, `ScheduledInstall*`, `NoAutoRebootWithLoggedOnUsers`, `AlwaysAutoRebootAtScheduledTime`); `restart_deadlines`, each with where it is set and whether it still forces a restart, which a deadline does once it passes, active hours or not; `mdm_conflict` (`MDMWinsOverGP`, `IgnoreWindowsUpdateGroupPolicies`); `pause`, the Settings pause in force: `paused` is true while the six pause values (`pause_values`) are all set and their end (`PauseUpdatesExpiryTime`) is still ahead, `windows_status` is Windows' own pause status, `windows_confirmed` whether it agrees with `paused` yet, and `policy_pause` any policy pause. Windows' status lags the six values by up to its next update check; while the two disagree, a `note` says so, or names the group policy that decides instead; `update_restart_pending`, from the `RebootRequired` key and the update agent's own answer, apart from `file_renames_pending`; and `warnings`, naming anything that can still force a restart or keep Windows from honouring owlette's values. the older keys are still there: `active_hours_start`, `active_hours_end`, `scheduled_install_day`, `scheduled_install_time`, `auto_restart_deadline_days`, `feature_update_deferral_days`, `quality_update_deferral_days`.
+**`get_status` returns**: `active_hours` (`{ start, end, source }`), `inside_active_hours_now` and `machine_local_time`; `automatic_updates` (`AUOptions`, `NoAutoUpdate`, `ScheduledInstall*`, `NoAutoRebootWithLoggedOnUsers`, `AlwaysAutoRebootAtScheduledTime`); `restart_deadlines`, each with where it is set and whether it still forces a restart, which a deadline does once it passes, active hours or not; `mdm_conflict` (`MDMWinsOverGP`, `IgnoreWindowsUpdateGroupPolicies`); `pause`, the Settings pause in force: `paused` is true while the six pause values (`pause_values`) are all set and their end (`PauseUpdatesExpiryTime`) is still ahead, `windows_status` is Windows' own pause status, `windows_confirmed` whether it agrees with `paused` yet, and `policy_pause` any policy pause. Windows' status lags the six values by up to its next update check; while the two disagree, a `note` says so, or names the group policy that decides instead; `update_restart_pending`, from the `RebootRequired` key and the update agent's own answer, apart from `file_renames_pending`; and `warnings`, naming anything that can still force a restart or keep Windows from honoring owlette's values. the older keys are still there: `active_hours_start`, `active_hours_end`, `scheduled_install_day`, `scheduled_install_time`, `auto_restart_deadline_days`, `feature_update_deferral_days`, `quality_update_deferral_days`.
 
 ---
 
@@ -795,7 +795,7 @@ a field left out keeps its current value, and an entry has to name at least one.
 **what the machine does**
 
 1. checks every entry against the display's own mode list. one entry that fails refuses the whole call before anything changes. a `scale_pct` that comes with a new resolution is the exception: its range is only known once the resolution is in place, so it is checked at step 4.
-2. applies the whole batch in one call to Windows, without saving it. a size change also places the neighbouring displays, packed edge to edge as the Settings app packs them.
+2. applies the whole batch in one call to Windows, without saving it. a size change also places the neighboring displays, packed edge to edge as the Settings app packs them.
 3. waits for the configuration to settle, then checks that every display reports the mode asked for, that every display sits where it was placed, and that the displays not named are as they were.
 4. sets each `scale_pct`, and reads it back.
 5. saves the configuration and stores it as the machine's [stored layout](/docs/dashboard/displays), so [auto-restore](/docs/dashboard/displays#auto-restore) keeps the change instead of undoing it.
@@ -806,7 +806,7 @@ a change is made the way picking a resolution in Windows' Settings app makes it:
 
 the machine cannot tell that a panel shows "no signal": Windows reports a mode as set whether or not the panel can show it. the mode list is the protection, which is why a mode a display does not list is always refused.
 
-**the stored layout.** a display the call named is stored as it reads back afterwards, not as it was asked for. every other stored display keeps its stored mode, and takes a new position only when the change moved it. with no layout stored yet, the whole arrangement is stored and auto-restore is left off, as storing one from the dashboard leaves it. `capturedBy` is who queued the call, as the audit log names them: `apiKey:<keyId>` or `user:<uid>` through the API, `machine:<machineId>` through hoot mcp, `cortex:user_<uid>` from a hoot chat, and `system:<name>` from a talon or a follow-up. nothing is stored when the change did not take, and a first layout is not stored while two displays mirror each other. when the machine could not reach the cloud, the layout is saved on the machine and synced later. `layoutNote` says which.
+**the stored layout.** a display the call named is stored as it reads back afterward, not as it was asked for. every other stored display keeps its stored mode, and takes a new position only when the change moved it. with no layout stored yet, the whole arrangement is stored and auto-restore is left off, as storing one from the dashboard leaves it. `capturedBy` is who queued the call, as the audit log names them: `apiKey:<keyId>` or `user:<uid>` through the API, `machine:<machineId>` through hoot mcp, `cortex:user_<uid>` from a hoot chat, and `system:<name>` from a talon or a follow-up. nothing is stored when the change did not take, and a first layout is not stored while two displays mirror each other. when the machine could not reach the cloud, the layout is saved on the machine and synced later. `layoutNote` says which.
 
 **on macOS.** the contract is the same and the mechanics are macOS's own:
 
@@ -836,7 +836,7 @@ a refusal answers `error` with a `message`, and `displayId` when one display is 
 | `display_asleep` | macOS. the display is asleep |
 | `display_enumeration_failed` | macOS. nobody is signed in at the console, or macOS did not list its displays |
 | `hdr_active` | the display has HDR on, and its resolution and refresh rate are not changed while it is |
-| `layout_ambiguous` | a size change would move the neighbours, and the displays are neither one row nor one column |
+| `layout_ambiguous` | a size change would move the neighbors, and the displays are neither one row nor one column |
 | `mosaic_active` | NVIDIA Mosaic is on |
 | `apply_in_progress`, `display_cooldown` | a restore is waiting for **keep**, or a call changed the displays in the last 10 seconds. a refusal that changed nothing starts no wait |
 | `verify_failed` | a display came up in another mode, or Windows moved one somewhere else. put back |
@@ -859,7 +859,7 @@ each asks the machine and waits up to 45 seconds. the answer comes back as `data
 
 the `PUT` holds the request until the machine answers, so give the client a timeout above 45 seconds. a retry sent while the first request is still open is a second change, which the machine refuses with `apply_in_progress` or `display_cooldown`; read the displays to see where the first one ended. polling a `202` takes a `read` scope on the machine.
 
-rotation, position and which display is primary are not set by this tool; the stored layout and **restore** in the displays panel set those. a caller that stops waiting has not cancelled the change: read the layout to see where it ended.
+rotation, position and which display is primary are not set by this tool; the stored layout and **restore** in the displays panel set those. a caller that stops waiting has not canceled the change: read the layout to see where it ended.
 
 ---
 
@@ -954,7 +954,7 @@ the command is split into arguments and run directly, so shell operators (`&&`, 
 - **Windows**: `ipconfig`, `systeminfo`, `hostname`, `whoami`, `tasklist`, `netstat`, `ping`, `tracert`, `nslookup`, `dir`, `type`, `echo`, `set`, `ver`, `wmic`, `sc`, `net`, `reg`, `nvidia-smi`, `dxdiag`
 - **macOS and Linux**: `hostname`, `whoami`, `id`, `uname`, `uptime`, `date`, `sw_vers`, `ls`, `cat`, `echo`, `df`, `du`, `free`, `ps`, `lsof`, `ip`, `ifconfig`, `netstat`, `ss`, `ping`, `traceroute`, `dig`, `nslookup`, `host`, `systemctl`, `journalctl`, `launchctl`, `system_profiler`, `lsb_release`, `lspci`, `lscpu`, `lsblk`, `dmesg`, `nvidia-smi`
 
-`config.mcp.allowed_commands` on the machine replaces the platform's list. a running command can be **cancelled** from its tool card, which kills the process tree on the machine.
+`config.mcp.allowed_commands` on the machine replaces the platform's list. a running command can be **canceled** from its tool card, which kills the process tree on the machine.
 
 ---
 
@@ -969,7 +969,7 @@ the command is split into arguments and run directly, so shell operators (`&&`, 
 
 **returns**: stdout, stderr, exit code.
 
-no command restrictions: every call is audit-logged to the site events feed and the local `[MCP-AUDIT]` log. fixed 25-second timeout; for long-running work use `execute_script`. a running command can be **cancelled** from its tool card, which kills the process tree on the machine.
+no command restrictions: every call is audit-logged to the site events feed and the local `[MCP-AUDIT]` log. fixed 25-second timeout; for long-running work use `execute_script`. a running command can be **canceled** from its tool card, which kills the process tree on the machine.
 
 ---
 
@@ -1038,7 +1038,7 @@ list a directory with file sizes and modification dates, folders first. returns 
 
 **returns**: stdout, stderr, exit code.
 
-timeouts are capped at **3300 seconds (55 minutes)** so a result stays retrievable. for a job that runs longer, launch the work detached (e.g. a background job or scheduled task) and check back in a follow-up turn rather than blocking the tool call. a running `execute_script` can be **cancelled** from its tool card: the process tree is killed within a few seconds and the card resolves to "cancelled by user".
+timeouts are capped at **3300 seconds (55 minutes)** so a result stays retrievable. for a job that runs longer, launch the work detached (e.g. a background job or scheduled task) and check back in a follow-up turn rather than blocking the tool call. a running `execute_script` can be **canceled** from its tool card: the process tree is killed within a few seconds and the card resolves to "canceled by user".
 
 ---
 
@@ -1050,7 +1050,7 @@ deploy and install software on the machine through the full deployment pipeline:
 
 **requires confirmation before it runs.** hoot summarizes the deployment plan (software, version, install path, parallel install, processes to close) and waits for explicit approval.
 
-**pins the installer's checksum first.** agents refuse an install without a SHA-256 checksum. a deployment of a preset's own installer uses the preset's checksum; any other installer URL, a TouchDesigner build chosen by `version` included, is downloaded and hashed by the server before anything is queued, under the same limits as the [deployments](/docs/dashboard/deployments) dialog: 10 GiB and 270 seconds. a large installer can take a few minutes. stopping the turn from the chat during the download queues nothing: hoot checks the turn is still running right before it queues, so only a stop that lands in the instant between that check and the queueing lets the deployment through, and it then shows on the deployments page. if that check cannot reach the database, nothing is queued and hoot says so. if the checksum cannot be computed, hoot gets an error and nothing is deployed and no process is closed; deploy that installer from the deployments page, where the checksum can be entered by hand.
+**pins the installer's checksum first.** agents refuse an install without a SHA-256 checksum. a deployment of a preset's own installer uses the preset's checksum; any other installer URL, a TouchDesigner build chosen by `version` included, is downloaded and hashed by the server before anything is queued, under the same limits as the [deployments](/docs/dashboard/deployments) dialog: 10 GiB and 270 seconds. a large installer can take a few minutes. stopping the turn from the chat during the download queues nothing: hoot checks the turn is still running right before it queues, so only a stop that lands in the instant between that check and the queuing lets the deployment through, and it then shows on the deployments page. if that check cannot reach the database, nothing is queued and hoot says so. if the checksum cannot be computed, hoot gets an error and nothing is deployed and no process is closed; deploy that installer from the deployments page, where the checksum can be entered by hand.
 
 **active hours.** on Windows the agent refuses the install while the machine is inside its active hours, before it closes anything, and the [deployments](/docs/dashboard/deployments) page shows the refusal on that target. hoot says so before it deploys. `override_active_hours` installs anyway, on one machine, after approval (see [overriding active hours](#overriding-active-hours)).
 
@@ -1079,7 +1079,7 @@ deploy and install software on the machine through the full deployment pipeline:
 
 ### reboot_machine
 
-reboot the machine after a one-minute countdown, cancellable from the dashboard or with `cancel_reboot` until it fires. the countdown is a minute on every platform, because macOS and Linux schedule a shutdown in whole minutes.
+reboot the machine after a one-minute countdown, cancelable from the dashboard or with `cancel_reboot` until it fires. the countdown is a minute on every platform, because macOS and Linux schedule a shutdown in whole minutes.
 
 on Windows the agent refuses it while the machine is inside its active hours. `when: "after_active_hours"` holds the reboot until they end instead, needs no approval beyond the tool's own, and is what hoot is told to prefer; outside active hours it reboots now. hoot sends it only to a machine whose agent can hold it, Windows on owlette 4.1.21 or later; elsewhere it refuses with `held_restart_unsupported` and sends nothing (see [overriding active hours](#overriding-active-hours)). see [a held reboot](/docs/reference/agent-commands#a-held-reboot).
 
@@ -1153,7 +1153,7 @@ LLM decides to call a tool
         +-- the turn runner polls for the result (bounded by the tool's own timeout)
 ```
 
-the turn runs server-side, **detached from the browser connection**: it keeps running and its results still land in the chat if the connection drops or the page reloads, and the client reattaches to stream it. long-running shell tools (`run_command`, `run_powershell`, `execute_script`) can be **cancelled** from their tool card mid-flight: the agent kills the process tree and the card resolves to "cancelled by user". the whole turn can be **stopped** server-side from the chat.
+the turn runs server-side, **detached from the browser connection**: it keeps running and its results still land in the chat if the connection drops or the page reloads, and the client reattaches to stream it. long-running shell tools (`run_command`, `run_powershell`, `execute_script`) can be **canceled** from their tool card mid-flight: the agent kills the process tree and the card resolves to "canceled by user". the whole turn can be **stopped** server-side from the chat.
 
 ### parameter checks
 

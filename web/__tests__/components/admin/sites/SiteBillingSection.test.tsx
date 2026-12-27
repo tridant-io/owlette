@@ -856,7 +856,7 @@ describe('the return from linking a tridant account', () => {
     show();
 
     expect(within(panel()).getByTestId('link-failed')).toHaveTextContent(
-      'the tridant sign-in was cancelled, so nothing was linked.',
+      'the tridant sign-in was canceled, so nothing was linked.',
     );
     expect(toast.success).not.toHaveBeenCalled();
     expect(mockReplace).toHaveBeenCalledWith('/admin/sites/site-a?section=billing', { scroll: false });

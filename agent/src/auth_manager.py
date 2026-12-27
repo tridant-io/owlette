@@ -272,7 +272,7 @@ class AuthManager:
 
         while time.time() - start_time < timeout:
             if _cancelled():
-                logger.info("Device code polling cancelled by caller")
+                logger.info("Device code polling canceled by caller")
                 return False
             try:
                 response = requests.post(

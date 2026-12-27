@@ -27,7 +27,7 @@ open **settings → api keys** (`/settings/api-keys`), choose **create key**, an
 | expiration | 30 or 90 days |
 | scopes | `site=<your-site-id>:read`, `machine=*:read`, `machine=*:write` |
 
-`machine=*` keeps the first run simple, because you may not know the machine ID until you list inventory. afterwards, [edit the key](/docs/api/authentication#editing-key-scopes) down to `machine=<machine-id>:read` and `machine=<machine-id>:write`.
+`machine=*` keeps the first run simple, because you may not know the machine ID until you list inventory. afterward, [edit the key](/docs/api/authentication#editing-key-scopes) down to `machine=<machine-id>:read` and `machine=<machine-id>:write`.
 
 copy the raw key immediately — owlette shows it once.
 
@@ -128,7 +128,7 @@ the response is `202 Accepted`:
 }
 ```
 
-sending the same `Idempotency-Key` with the same body replays this response instead of queueing a second screenshot. the same key with a different body is `422 idempotency_key_mismatch`.
+sending the same `Idempotency-Key` with the same body replays this response instead of queuing a second screenshot. the same key with a different body is `422 idempotency_key_mismatch`.
 
 ## 7. poll the result
 

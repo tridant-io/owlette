@@ -32,7 +32,7 @@ export const ASK_HOOT_TOOL = 'ask_hoot';
 /** started and read in `task.server.ts`: it names several machines or none, and runs for minutes. */
 const askHootTool: McpToolDefinition = {
   name: ASK_HOOT_TOOL,
-  description: 'Hand hoot, owlette\'s assistant, a task in plain words and get its written answer back. hoot works on the machines you name, or on every machine you may act on, with its own tools: it can look and make bounded changes, and nothing that needs a person to approve it. Use it for work that takes several steps or judgement, and call a tool directly for one known action. A task can take a few minutes, and you may start a few an hour, one at a time.',
+  description: 'Hand hoot, owlette\'s assistant, a task in plain words and get its written answer back. hoot works on the machines you name, or on every machine you may act on, with its own tools: it can look and make bounded changes, and nothing that needs a person to approve it. Use it for work that takes several steps or judgment, and call a tool directly for one known action. A task can take a few minutes, and you may start a few an hour, one at a time.',
   tier: 2,
   parameters: {
     type: 'object',

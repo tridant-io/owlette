@@ -244,7 +244,7 @@ function Verify2FAContent() {
     } catch (error) {
       // Cancel/timeout is a user action, not a fault — don't surface the raw DOMException.
       if (error instanceof Error && error.name === 'NotAllowedError') {
-        toast.error('passkey prompt was cancelled');
+        toast.error('passkey prompt was canceled');
       } else {
         console.error('Error verifying passkey step-up:', error);
         toast.error('passkey verification failed');

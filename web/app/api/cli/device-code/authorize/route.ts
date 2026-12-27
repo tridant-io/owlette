@@ -216,9 +216,9 @@ export const POST = withRateLimit(
               ok: false,
               response: problem({
                 type: ProblemType.Conflict,
-                title: 'pairing phrase already authorised',
+                title: 'pairing phrase already authorized',
                 status: 409,
-                detail: 'pairing phrase has already been authorised',
+                detail: 'pairing phrase has already been authorized',
                 code: 'pairing_phrase_already_authorized',
               }),
             };
