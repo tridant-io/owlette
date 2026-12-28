@@ -4,6 +4,8 @@
 <dict>
   <key>CFBundleIconName</key>
   <string>AppIcon</string>
+  <key>LSUIElement</key>
+  <true/>
   <key>NSLocalNetworkUsageDescription</key>
   <string>owlette connects directly to viewers on your network during a swoop session.</string>
 </dict>

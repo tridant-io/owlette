@@ -651,13 +651,14 @@ def _proc_cpu_name():
                 return value.strip()
     return ''
 
-# Temperature read suppression. A timed-out read (hung driver bind or CLR
-# load) leaks its worker thread — the watchdog can't kill it — so a persistent
-# hang would leak one per metrics tick. Latch a cooldown after any timeout.
-# CPU + GPU share the latch (same LHM Computer); GPU falls through to pynvml
+# Temperature read suppression. The watchdog can't kill a timed-out read (hung
+# driver bind or CLR load), so latch a cooldown after any timeout, and start no
+# other read while that one is still stuck: it holds temp_sensors' lock.
+# CPU + GPU share both (same LHM Computer); GPU falls through to pynvml
 # meanwhile. Monotonic: immune to wall-clock changes.
 _TEMP_TIMEOUT_COOLDOWN_S = 600
 _temp_suppressed_until = 0.0
+_temp_stuck_reader = None
 
 
 def _temp_read_with_timeout(label: str, fn, timeout: float = 3.0):
@@ -667,33 +668,38 @@ def _temp_read_with_timeout(label: str, fn, timeout: float = 3.0):
     first use. try/except catches a *failed* load but not a *hung* one, and
     these reads sit on service startup (firebase_client.start ->
     get_system_metrics) and the heartbeat thread. Bound it so a hung load
-    degrades to None. Mirrors _wmi_logical_disk_with_timeout. A timeout
-    latches _TEMP_TIMEOUT_COOLDOWN_S so a persistent hang doesn't spawn a
-    leaked worker per call.
+    degrades to None.
     """
-    global _temp_suppressed_until
+    global _temp_suppressed_until, _temp_stuck_reader
     now = time.monotonic()
     if now < _temp_suppressed_until:
         return None
-    pool = ThreadPoolExecutor(max_workers=1)
-    try:
-        future = pool.submit(fn)
+    if _temp_stuck_reader is not None and _temp_stuck_reader.is_alive():
+        return None
+
+    result = []
+
+    def read():
         try:
-            return future.result(timeout=timeout)
-        except FuturesTimeoutError:
-            _temp_suppressed_until = now + _TEMP_TIMEOUT_COOLDOWN_S
-            logging.warning(
-                f"[TEMP] {label} timed out after {timeout}s — PawnIO driver or CLR "
-                f"load may be blocked; suppressing sensor reads for {_TEMP_TIMEOUT_COOLDOWN_S}s"
-            )
-            return None
+            result.append(fn())
         except Exception as e:
             logging.debug(f"[TEMP] {label} error: {e}")
-            return None
-    finally:
-        # wait=False: the default `with`-shutdown(wait=True) would deadlock on
-        # the very hang this watchdog exists to survive.
-        pool.shutdown(wait=False, cancel_futures=True)
+
+    # a daemon thread, not a ThreadPoolExecutor: python waits for an executor's
+    # worker at exit, so one hung read kept the agent alive until the host
+    # killed it (INF-NYC-1, 2026-12-24).
+    reader = threading.Thread(target=read, name='temp-sensor-read', daemon=True)
+    reader.start()
+    reader.join(timeout)
+    if reader.is_alive():
+        _temp_stuck_reader = reader
+        _temp_suppressed_until = now + _TEMP_TIMEOUT_COOLDOWN_S
+        logging.warning(
+            f"[TEMP] {label} timed out after {timeout}s — PawnIO driver or CLR "
+            f"load may be blocked; no sensor reads for {_TEMP_TIMEOUT_COOLDOWN_S}s, "
+            f"nor until this one returns"
+        )
+    return result[0] if result else None
 
 
 def get_cpu_temperature():

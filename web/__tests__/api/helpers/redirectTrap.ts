@@ -37,10 +37,18 @@ export async function startRedirectTrap(): Promise<RedirectTrap> {
   };
 }
 
-function listen(server: http.Server): Promise<AddressInfo> {
-  return new Promise((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve(server.address() as AddressInfo));
-  });
+// the ports past 1023 that fetch refuses as "bad port"; the system can hand one out
+const PORTS_FETCH_REFUSES = new Set([
+  1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669,
+  6679, 6697, 10080,
+]);
+
+async function listen(server: http.Server): Promise<AddressInfo> {
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address() as AddressInfo;
+  if (!PORTS_FETCH_REFUSES.has(address.port)) return address;
+  await stop(server);
+  return listen(server);
 }
 
 function stop(server: http.Server): Promise<void> {

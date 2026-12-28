@@ -16,10 +16,13 @@ import contextlib
 import json
 import logging
 import os
+import plistlib
+import signal
 import stat
 import sys
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -3104,6 +3107,64 @@ class TestSiteChangeNeedsAnAdministrator:
         assert self._run(verb)['outcome'] == 'executed'
 
 
+class TestStopFromTheApp:
+    """Quitting owlette on a Mac ends the daemon too, and it stays down until
+    owlette is opened: launchd reads the file, so nothing of ours keeps running."""
+
+    @pytest.fixture
+    def mac(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('OWLETTE_DATA_ROOT', str(tmp_path))
+        (tmp_path / 'ipc').mkdir()
+        state = SimpleNamespace(stopped=tmp_path / 'ipc' / 'stopped', order=[], replies=[])
+        monkeypatch.setattr(configure_site.sys, 'platform', 'darwin')
+        monkeypatch.setattr(configure_site, '_audit',
+                            lambda verb, outcome, detail, uid: {'verb': verb, 'outcome': outcome})
+
+        def reply(path, *events):
+            state.replies += events
+            state.order.append('answered')
+
+        monkeypatch.setattr(configure_site, '_write_reply', reply)
+        monkeypatch.setattr(
+            configure_site.os, 'kill',
+            lambda pid, signum: state.order.append(
+                (pid, signum, state.stopped.exists())))
+        return state
+
+    def _run(self):
+        return configure_site._execute_request(
+            {'verb': 'stop', 'server': None, 'report': None}, 'reply', 501, None)
+
+    def test_the_app_is_answered_and_the_daemon_ends_with_the_file_in_place(self, mac):
+        assert self._run() == {'verb': 'stop', 'outcome': 'executed'}
+        assert [event for event, _ in mac.replies] == ['status', 'done']
+        assert mac.order == ['answered', (os.getpid(), signal.SIGTERM, True)]
+
+    def test_a_file_that_cannot_be_written_leaves_the_daemon_running(self, mac):
+        # launchd would start the daemon straight back up, so ending it is no stop
+        mac.stopped.mkdir()
+
+        assert self._run()['outcome'] == 'failed'
+        assert [event for event, _ in mac.replies] == ['error']
+        assert mac.order == ['answered']
+
+    def test_a_daemon_that_starts_takes_the_file_away(self, mac):
+        # at boot launchd starts it whatever the file says
+        mac.stopped.touch()
+        configure_site.clear_stopped()
+        assert not mac.stopped.exists()
+        configure_site.clear_stopped()
+
+    def test_launchd_watches_the_same_file(self):
+        plist = (Path(__file__).parents[2] / 'packaging' / 'macos'
+                 / 'app.owlette.agent.plist')
+        with open(plist, 'rb') as f:
+            job = plistlib.load(f)
+        assert job['KeepAlive'] == {'PathState': {
+            f'/Library/Application Support/Owlette/{configure_site.STOPPED_PATH}': False}}
+        assert job['RunAtLoad'] is True
+
+
 class TestRequesterIsAdmin:
     """Root, or an account in the group that holds sudo on this OS family."""
 
@@ -3160,7 +3221,7 @@ class TestRequestSeamVerbs:
         rather than a drift."""
         assert set(configure_site.REQUEST_VERBS) == {
             'pair', 'cancel_pair', 'restart', 'reboot', 'leave', 'dismiss_reboot',
-            'hoot_off', 'report_issue'}
+            'hoot_off', 'report_issue', 'stop'}
 
     @pytest.mark.skipif(sys.platform != 'win32',
                         reason='the Windows half of the seam gate')

@@ -13,6 +13,7 @@ pub mod budget;
 pub mod framing;
 pub mod governor;
 pub mod ice_policy;
+pub mod lanes;
 pub mod pacer;
 pub mod rtc;
 pub mod stun;

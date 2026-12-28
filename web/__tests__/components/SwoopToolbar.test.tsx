@@ -16,7 +16,7 @@ import type { SwoopBarFold } from '@/hooks/useSwoopBarFold';
 import { tintOf } from '@/components/swoop/SwoopPresence';
 import { ACTIVITY_CLICK_MS, ACTIVITY_MOVE_MS, attach as attachActivity } from '@/lib/swoop/activity';
 import type { SwoopBarPosition } from '@/lib/swoop/barPosition';
-import { swoopClipboard } from '@/lib/swoop/clipboard';
+import { swoopClipboard, type SwoopClipboardStore } from '@/lib/swoop/clipboard';
 import type { SwoopSession } from '@/lib/swoop/features';
 import { attach as attachPresence } from '@/lib/swoop/presence';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -242,12 +242,35 @@ describe('SwoopToolbar', () => {
     expect(screen.getByTestId('session-badge')).toHaveTextContent('reconnecting in 7 s');
   });
 
+  const clipboardStore = (said: Partial<SwoopClipboardStore>): SwoopClipboardStore => ({
+    subscribe: () => () => {},
+    get: () => true,
+    held: () => false,
+    paste: () => null,
+    ...said,
+  });
+
+  it('says how far a slow paste is, and that a failed one pasted nothing', () => {
+    const slow = { percent: 42 };
+    jest.mocked(swoopClipboard).mockReturnValue(clipboardStore({ paste: () => slow }));
+    renderBar('connected');
+    expect(screen.getByTestId('paste-progress')).toHaveTextContent('pasting 42%');
+    expect(screen.queryByTestId('paste-failed-notice')).toBeNull();
+    cleanup();
+
+    const failed = { failed: 'the paste did not reach the machine.' };
+    jest.mocked(swoopClipboard).mockReturnValue(clipboardStore({ paste: () => failed }));
+    renderBar('connected');
+    expect(screen.queryByTestId('paste-progress')).toBeNull();
+    expect(screen.getByTestId('paste-failed-notice')).toHaveAccessibleName('the paste did not reach the machine.');
+  });
+
   it('says so when the browser held back a copy from the machine, and only then', () => {
     renderBar('connected');
     expect(screen.queryByTestId('clipboard-held-notice')).toBeNull();
     cleanup();
 
-    jest.mocked(swoopClipboard).mockReturnValue({ subscribe: () => () => {}, get: () => true, held: () => true });
+    jest.mocked(swoopClipboard).mockReturnValue(clipboardStore({ held: () => true }));
     renderBar('connected');
     expect(screen.getByRole('button', { name: /allow clipboard access for this site/ })).toBe(
       screen.getByTestId('clipboard-held-notice'),
@@ -259,7 +282,7 @@ describe('SwoopToolbar', () => {
 
   /** the bar with the held copy's notice up, along the top or down `position`'s side: the notice, checked as an icon. */
   const renderHeldNotice = (position: SwoopBarPosition = 'top') => {
-    jest.mocked(swoopClipboard).mockReturnValue({ subscribe: () => () => {}, get: () => true, held: () => true });
+    jest.mocked(swoopClipboard).mockReturnValue(clipboardStore({ held: () => true }));
     render(
       <TooltipProvider delayDuration={0}>
         <SwoopToolbar
@@ -319,7 +342,7 @@ describe('SwoopToolbar', () => {
     expect(popover).toHaveTextContent(notice.getAttribute('aria-label')!);
   });
 
-  it('badges a poor connection from the measured round trip, and only then', () => {
+  it('badges a poor connection from the measured round trip, and only when it is really bad', () => {
     const stats = (rttUs: number): SwoopStats => ({
       signal: 'open',
       presenter: null,
@@ -364,7 +387,10 @@ describe('SwoopToolbar', () => {
     );
     const { rerender } = render(bar(20_000));
     expect(screen.queryByTestId('session-badge')).toBeNull();
-    rerender(bar(400_000));
+    // europe to the us west coast, measured 2026-12-28: 191 to 310 ms
+    rerender(bar(310_000));
+    expect(screen.queryByTestId('session-badge')).toBeNull();
+    rerender(bar(600_000));
     expect(screen.getByTestId('session-badge')).toHaveTextContent('poor connection');
   });
 
@@ -379,7 +405,7 @@ describe('SwoopToolbar', () => {
           stats={
             {
               signal: 'open',
-              feedback: { rttUs: 400_000 },
+              feedback: { rttUs: 600_000 },
               linkUp: false,
               stall: { recovery: 'none', episodes: 0, kind: null },
             } as unknown as SwoopStats
@@ -404,16 +430,16 @@ describe('connectionIsPoor', () => {
       stall: { recovery: 'none', episodes: 0, kind: null },
     }) as unknown as SwoopStats;
 
-  it('is poor past 150 ms of round trip or 100 ms of delay rise, and not at them', () => {
-    expect(connectionIsPoor(stats({ rttUs: 150_000 }))).toBe(false);
-    expect(connectionIsPoor(stats({ rttUs: 150_001 }))).toBe(true);
-    expect(connectionIsPoor(stats({ delayRiseUs: 100_000 }))).toBe(false);
-    expect(connectionIsPoor(stats({ delayRiseUs: 100_001 }))).toBe(true);
+  it('is poor past half a second of round trip or of delay rise, and not at them', () => {
+    expect(connectionIsPoor(stats({ rttUs: 500_000 }))).toBe(false);
+    expect(connectionIsPoor(stats({ rttUs: 500_001 }))).toBe(true);
+    expect(connectionIsPoor(stats({ delayRiseUs: 500_000 }))).toBe(false);
+    expect(connectionIsPoor(stats({ delayRiseUs: 500_001 }))).toBe(true);
   });
 
-  it('is poor while the signal reconnects or the link is down, whatever the round trip', () => {
-    expect(connectionIsPoor(stats({ signal: 'reconnecting' }))).toBe(true);
+  it('is poor while the link is down, and not while only the server link reconnects', () => {
     expect(connectionIsPoor(stats({ linkUp: false }))).toBe(true);
+    expect(connectionIsPoor(stats({ signal: 'reconnecting' }))).toBe(false);
   });
 
   it('is fine with nothing measured yet', () => {
@@ -567,7 +593,7 @@ describe('SwoopToolbar badge coming and going', () => {
   it('fades the pill in when it comes, and moves it only where motion is welcome', () => {
     const { rerender } = render(bar(20_000));
     expect(screen.queryByTestId('session-badge')).toBeNull();
-    rerender(bar(400_000));
+    rerender(bar(600_000));
     const pill = screen.getByTestId('session-badge');
     expect(pill).toHaveAttribute('data-state', 'open');
     // with reduced motion it never moves: its settle is motion-safe
@@ -577,7 +603,7 @@ describe('SwoopToolbar badge coming and going', () => {
   });
 
   it('keeps the pill through its fade out, saying what it said, then lets it go', () => {
-    const { rerender } = render(bar(400_000));
+    const { rerender } = render(bar(600_000));
     rerender(bar(20_000));
     const pill = screen.getByTestId('session-badge');
     expect(pill).toHaveAttribute('data-state', 'closed');
@@ -590,9 +616,9 @@ describe('SwoopToolbar badge coming and going', () => {
   });
 
   it('changes only its words when it has something else to say', () => {
-    const { rerender } = render(bar(400_000));
+    const { rerender } = render(bar(600_000));
     const pill = screen.getByTestId('session-badge');
-    rerender(bar(400_000, false));
+    rerender(bar(600_000, false));
     expect(screen.getByTestId('session-badge')).toBe(pill);
     expect(pill).toHaveTextContent('connection lost');
     expect(pill).toHaveAttribute('data-state', 'open');

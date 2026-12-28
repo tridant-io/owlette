@@ -441,6 +441,7 @@ export class SwoopPeer {
   private answerTimer: ReturnType<typeof setTimeout> | null = null;
   /** the signalling socket is open, so an answer can come back; see `signalOpen`. */
   private signalingOpen = true;
+  private readonly factory: RtcPeerConnectionFactory;
   private readonly noPathMs: number;
   /** armed once, by the first answer; see `NO_PATH_MS`. */
   private noPathTimer: ReturnType<typeof setTimeout> | null = null;
@@ -461,8 +462,8 @@ export class SwoopPeer {
     this.directServers = direct;
     this.relayServers = relay;
 
-    const factory = options.factory ?? defaultFactory();
-    this.pc = new factory({
+    this.factory = options.factory ?? defaultFactory();
+    this.pc = new this.factory({
       certificates: [options.identity.certificate],
       // stage 1 is peer-to-peer plus whatever relay the host itself holds; the
       // browser's own allocation is stage 2 and costs egress we are billed for.
@@ -492,6 +493,18 @@ export class SwoopPeer {
 
   channel(label: SwoopChannel): RTCDataChannel | null {
     return this.channels.get(label) ?? null;
+  }
+
+  /**
+   * one more connection that can reach the machine directly, for a large clip
+   * (`clipLanes.ts`). the caller owns it. never the relay: sixteen allocations
+   * for a paste are egress we are billed for.
+   */
+  lane(): RTCPeerConnection {
+    return new this.factory({
+      certificates: [this.options.identity.certificate],
+      iceServers: this.directServers,
+    });
   }
 
   /** whether the path under the channels is up: ice connected or completed. */

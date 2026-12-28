@@ -468,12 +468,8 @@ def spawn(exe_path, log_dir=None, *, sid=None):
         si.hStdInput = stdin_r
         si.hStdOutput = stdout_w
         si.hStdError = stderr_h
-        try:
-            si.lpAttributeList = {'handle_list': list(child_handles)}
-        except Exception as e:
-            # older pywin32 has no PROC_THREAD_ATTRIBUTE_HANDLE_LIST; the three
-            # handles above are already the only inheritable ones we hold.
-            logger.warning('swoop: handle list unavailable, relying on flags: %s', e)
+        # pywin32 has no PROC_THREAD_ATTRIBUTE_HANDLE_LIST; the three handles
+        # above are the only inheritable ones we hold.
 
         flags = (
             win32con.CREATE_SUSPENDED

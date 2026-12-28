@@ -178,6 +178,15 @@ impl Feature for ClipboardFeature {
         }
     }
 
+    fn on_clip(&mut self, clip: &Payload) {
+        if clip.bytes.len() as u64 > CLIPBOARD_AUDIT_BYTES {
+            self.audit(HostEventKind::ClipboardAudit, AUDIT_TO_HOST);
+        }
+        if let Some(listener) = self.listener.as_ref() {
+            listener.write(clip.clone());
+        }
+    }
+
     fn poll(&mut self, _now: Instant, out: &mut Outbox) {
         self.collect_updates();
         // Requests first: a transfer's audit row should not wait behind the
@@ -557,6 +566,18 @@ mod tests {
             "once per viewer, not once per message"
         );
         assert_eq!(feature.audits[0].0, HostEventKind::InputNotPermitted);
+    }
+
+    #[test]
+    fn a_clip_off_the_lanes_is_audited_like_any_other() {
+        let mut feature = ClipboardFeature::default();
+        feature.on_clip(&Payload::png(vec![0; CLIPBOARD_AUDIT_BYTES as usize]));
+        assert!(feature.audits.is_empty());
+        feature.on_clip(&Payload::png(vec![0; CLIPBOARD_AUDIT_BYTES as usize + 1]));
+        assert_eq!(
+            feature.audits,
+            [(HostEventKind::ClipboardAudit, AUDIT_TO_HOST)]
+        );
     }
 
     #[test]

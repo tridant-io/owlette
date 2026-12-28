@@ -3,8 +3,8 @@ import {
   BAR_POSITION_SCRIPT,
   applyBarPosition,
   autoPosition,
-  clearPictureAspect,
   currentBarPosition,
+  dropPicture,
   readBarChoice,
   setBarChoice,
   setBarHeld,
@@ -116,7 +116,7 @@ describe('auto', () => {
   afterEach(() => {
     localStorage.clear();
     delete document.documentElement.dataset.swoopBar;
-    setPictureAspect(16, 9);
+    dropPicture('a');
   });
 
   it('takes the side whose picture is taller, and the top on a phone', () => {
@@ -152,18 +152,79 @@ describe('auto', () => {
     applyBarPosition();
     expect(mark()).toBeUndefined();
 
-    setPictureAspect(1024, 768);
+    setPictureAspect('a', 1024, 768);
     expect(mark()).toBe('left');
   });
 
   it('goes back to the common shape when there is no picture to go by', () => {
     windowSize(1500, 1000);
     setBarChoice('auto');
-    setPictureAspect(1024, 768);
+    setPictureAspect('a', 1024, 768);
     expect(mark()).toBe('left');
 
-    clearPictureAspect();
+    dropPicture('a');
     expect(mark()).toBeUndefined();
+  });
+});
+
+describe('auto with several sessions open', () => {
+  // the owner's window: a 16:9 machine picks the top, a 16:10 one the side
+  const WIDE = [1920, 1080] as const;
+  const TALL = [1920, 1200] as const;
+  beforeEach(() => windowSize(1000, 600));
+  afterEach(() => {
+    for (const key of ['a', 'b', 'c', 'd']) dropPicture(key);
+    localStorage.clear();
+    delete document.documentElement.dataset.swoopBar;
+    windowSize(1024, 768);
+  });
+
+  it('goes where most of them pick', () => {
+    setPictureAspect('a', ...WIDE);
+    setPictureAspect('b', ...TALL);
+    setPictureAspect('c', ...TALL);
+    expect(currentBarPosition()).toBe('left');
+    setPictureAspect('d', ...WIDE);
+    setPictureAspect('b', ...WIDE);
+    expect(currentBarPosition()).toBe('top');
+  });
+
+  it.each([
+    ['top', WIDE, TALL],
+    ['left', TALL, WIDE],
+  ])('stays at the %s while they are split evenly, whichever way it got there', (place, first, second) => {
+    setPictureAspect('a', ...first);
+    expect(currentBarPosition()).toBe(place);
+    const onChange = jest.fn();
+    const unsubscribe = subscribeBarPosition(onChange);
+    setPictureAspect('b', ...second);
+    // the main menu in front and back again
+    setBarHeld(true);
+    setBarHeld(false);
+    expect(currentBarPosition()).toBe(place);
+    setPictureAspect('c', ...second);
+    expect(currentBarPosition()).not.toBe(place);
+    // the third goes, and the split is even again: it stays where the three had it
+    dropPicture('c');
+    expect(currentBarPosition()).not.toBe(place);
+    unsubscribe();
+  });
+
+  it('still follows the window, and leaves a chosen edge alone', () => {
+    setPictureAspect('a', ...WIDE);
+    setPictureAspect('b', ...TALL);
+    // here both pick the side
+    windowSize(1600, 900);
+    applyBarPosition();
+    expect(currentBarPosition()).toBe('left');
+    // and here both the top
+    windowSize(1000, 900);
+    applyBarPosition();
+    expect(currentBarPosition()).toBe('top');
+
+    setBarChoice('right');
+    setPictureAspect('c', ...TALL);
+    expect(currentBarPosition()).toBe('right');
   });
 });
 

@@ -310,9 +310,8 @@ function TabsHost({ platform, children }: { platform: ViewerAppPlatform; childre
   const position = useSyncExternalStore(subscribeBarPosition, currentBarPosition, barOnTop);
   const { fold, menuInBar } = useSwoopBarFold({ tabs: tabs.length, platform, position });
 
-  // the main menu has no side layout. let go after a view's own layout effect has marked its
-  // picture's shape, so the bar goes straight to that tab's side. never while unrouted: the
-  // boot script's mark stands until a session address has its tab
+  // the main menu has no side layout. never while unrouted: the boot script's mark stands until
+  // a session address has its tab
   const held = routed && front === null;
   const holding = useRef(false);
   useLayoutEffect(() => {

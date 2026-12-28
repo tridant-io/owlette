@@ -40,6 +40,7 @@ import logging
 import os
 import secrets
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -1563,8 +1564,12 @@ REQUEST_RATE_LIMIT_SECONDS = 300
 
 # `report_issue` has no window of its own: the web route rate-limits reports.
 REQUEST_VERBS = ('pair', 'cancel_pair', 'restart', 'reboot', 'leave', 'dismiss_reboot',
-                 'hoot_off', 'report_issue')
+                 'hoot_off', 'report_issue', 'stop')
 _RATE_LIMITED_VERBS = frozenset({'restart', 'reboot'})
+# While this is there, launchd leaves the daemon stopped (KeepAlive's PathState in
+# packaging/macos/app.owlette.agent.plist), so a quit leaves nothing of ours
+# running. The app takes it away as it opens, which is what starts the daemon.
+STOPPED_PATH = 'ipc/stopped'
 # The verbs that move a machine between sites.
 _SITE_CHANGE_VERBS = ('pair', 'leave')
 # What holds administrator rights: macOS's admin, Debian's sudo, Red Hat's wheel.
@@ -1695,6 +1700,8 @@ def _accept_request(path: str, reply_path: str, owner_uid, nonce: str) -> Option
     if verb not in REQUEST_VERBS:
         return _refuse(
             path, reply_path, f'asks for {verb!r}, which the daemon does not execute')
+    if verb == 'stop' and sys.platform != 'darwin':
+        return _refuse(path, reply_path, 'asks for a stop, which systemctl does here')
     # The server becomes an argv token, so it is matched against the two there
     # are rather than passed through.
     server = payload.get('server')
@@ -1907,6 +1914,11 @@ def _execute_request(request: dict, reply_path: str, uid: int, cloud_detached) -
                 # Reaching this line at all means the restart did not happen.
                 _write_reply(reply_path, ('error', 'owlette could not restart the service'))
                 return _audit(verb, 'failed', 'the service did not restart', uid)
+        elif verb == 'stop':
+            _mark_stopped()
+            _write_reply(reply_path, ('status', 'stopping the service'),
+                         ('done', {'stopping': True}))
+            os.kill(os.getpid(), signal.SIGTERM)
         elif verb == 'reboot':
             _write_reply(reply_path, ('status', 'restarting this machine'))
             _record_reboot_intent()
@@ -1932,6 +1944,27 @@ def _execute_request(request: dict, reply_path: str, uid: int, cloud_detached) -
         _write_reply(reply_path, ('error', f'owlette could not {verb}: {e}'))
         return _audit(verb, 'failed', str(e), uid)
     return row
+
+
+def _mark_stopped() -> None:
+    """Created, never written through what is already there: `ipc/` is
+    group-writable, and a link planted under the name would aim root at any file."""
+    path = shared_utils.get_data_path(STOPPED_PATH)
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+
+
+def clear_stopped() -> None:
+    """A daemon that starts is wanted: at boot launchd starts it whatever the file says."""
+    try:
+        os.unlink(shared_utils.get_data_path(STOPPED_PATH))
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        logging.warning(f"Could not clear {STOPPED_PATH}: {e}")
 
 
 def _site_change_refused(uid: int) -> bool:

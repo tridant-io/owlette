@@ -1,6 +1,6 @@
 [package]
 name = "owlette-desktop"
-version = "4.2.17"
+version = "4.2.20"
 description = "owlette desktop app"
 authors = ["Tridant Inc."]
 license = "FSL-1.1-Apache-2.0"
@@ -60,14 +60,15 @@ libc = "0.2"
 notify-rust = "4"
 zbus = "5"
 
-# appkit, for the one thing tauri does not expose: the toolbar that gives a
-# window the macos 26 corner radius (mac_window.rs). both crates are already in
-# the lock file through tauri; the features name the classes this crate uses.
+# appkit, for the two things tauri does not expose: the toolbar that gives a
+# window the macos 26 corner radius (mac_window.rs) and the question before a
+# quit (mac_quit.rs). both crates are already in the lock file through tauri;
+# the features name the classes this crate uses.
 # NSString also names the IOKit power assertions (awake.rs).
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSToolbar", "NSWindow", "NSResponder"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSString"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSToolbar", "NSWindow", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSAppleEventDescriptor", "NSAppleEventManager", "NSString"] }
 
 # the scm, the named mutex and WM_CLOSE are windows; the other two desktops do
 # not build these at all (tri-platform task 4.1).

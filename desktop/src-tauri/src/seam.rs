@@ -54,6 +54,8 @@ pub enum Verb {
   DismissReboot,
   HootOff,
   ReportIssue,
+  /// macOS only: linux stops its unit through systemctl.
+  Stop,
 }
 
 impl Verb {
@@ -67,6 +69,7 @@ impl Verb {
       Verb::DismissReboot => "dismiss_reboot",
       Verb::HootOff => "hoot_off",
       Verb::ReportIssue => "report_issue",
+      Verb::Stop => "stop",
     }
   }
 
@@ -82,7 +85,7 @@ impl Verb {
       Verb::ReportIssue => Duration::from_secs(1800),
       Verb::Leave => Duration::from_secs(180),
       Verb::DismissReboot => Duration::from_secs(90),
-      Verb::CancelPair | Verb::Restart | Verb::Reboot | Verb::HootOff => Duration::from_secs(30),
+      Verb::CancelPair | Verb::Restart | Verb::Reboot | Verb::HootOff | Verb::Stop => Duration::from_secs(30),
     }
   }
 }
@@ -589,13 +592,14 @@ mod tests {
       Verb::DismissReboot,
       Verb::HootOff,
       Verb::ReportIssue,
+      Verb::Stop,
     ]
     .iter()
     .map(|verb| verb.name())
     .collect();
     assert_eq!(
       names,
-      ["pair", "cancel_pair", "restart", "reboot", "leave", "dismiss_reboot", "hoot_off", "report_issue"]
+      ["pair", "cancel_pair", "restart", "reboot", "leave", "dismiss_reboot", "hoot_off", "report_issue", "stop"]
     );
   }
 }

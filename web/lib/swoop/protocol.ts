@@ -877,7 +877,12 @@ export type ControlMessage =
       protocolVersion: number;
       /** whether the host reads its own clipboard; an older host's silence means true. */
       clipboardReads: boolean;
+      /** whether the host takes a large clip over lanes (`clipLanes.ts`); an older host's silence means false. */
+      clipLanes: boolean;
     }
+  | { t: 'lane-offer'; lane: number; sdp: string }
+  | { t: 'lane-answer'; lane: number; sdp: string }
+  | { t: 'clip-done'; seq: number; ok: boolean }
   | { t: 'sas-result'; ok: boolean }
   | { t: 'lease-ok'; expiresAt: number }
   | { t: 'ended'; reason: string };
@@ -887,7 +892,7 @@ export type ControlChannelMessage = ControlMessage | ClipboardMessage;
 
 /** viewer→host control types the host gates on `ctl`. quality is per viewer
  *  and allowed for watchers; display is shared state and is not. */
-const CTL_GATED_CONTROL = ['display', 'sas'];
+const CTL_GATED_CONTROL = ['display', 'sas', 'lane-offer'];
 
 function decodeClipboard(o: JsonObject, viewer?: ViewerContext): SwoopResult<ClipboardMessage> {
   const dir = str(o, 'dir');
@@ -974,6 +979,7 @@ export function decodeControlMessage(
       const streamerEpoch = int(o, 'streamerEpoch');
       const protocolVersion = int(o, 'protocolVersion');
       const clipboardReads = bool(o, 'clipboardReads') ?? true;
+      const clipLanes = bool(o, 'clipLanes') ?? false;
       const rawDisplays = o.displays;
       if (
         codec === undefined ||
@@ -1007,7 +1013,21 @@ export function decodeControlMessage(
         streamerEpoch,
         protocolVersion,
         clipboardReads,
+        clipLanes,
       });
+    }
+    case 'lane-offer':
+    case 'lane-answer': {
+      const lane = int(o, 'lane');
+      const sdp = str(o, 'sdp');
+      if (lane === undefined || sdp === undefined) return reject('malformed_message', t);
+      return accept({ t, lane, sdp });
+    }
+    case 'clip-done': {
+      const seq = int(o, 'seq');
+      const ok = bool(o, 'ok');
+      if (seq === undefined || ok === undefined) return reject('malformed_message', 'clip-done');
+      return accept({ t: 'clip-done', seq, ok });
     }
     case 'sas-result': {
       const ok = bool(o, 'ok');

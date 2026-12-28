@@ -53,6 +53,7 @@
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import {
+  ClipboardPaste,
   Ellipsis,
   Eye,
   Gauge,
@@ -106,19 +107,23 @@ const mouseFree = (): boolean => false;
 const canFullscreen = (): boolean => typeof Element.prototype.requestFullscreen === 'function';
 const fullscreenOnServer = (): boolean => true;
 
-/** an app-level round trip above this, or a delay rise above it, is a poor connection. */
-const POOR_RTT_US = 150_000;
-const POOR_DELAY_RISE_US = 100_000;
+/**
+ * a round trip above this, or frames this much later than the path's best, is a poor
+ * connection. half a second is lag nobody can work through; an ocean is not. 150 ms badged
+ * every session from europe to the us west coast (191 to 310 ms: 2026-12-28).
+ */
+const POOR_LAG_US = 500_000;
 
 /**
  * whether a connected session's link is lost or poor: the badge's test, and a
- * session tab's warning.
+ * session tab's warning. the server's own link reconnecting is neither: the
+ * picture and the keys do not go through it.
  */
 export function connectionIsPoor(stats: SwoopStats | null | undefined): boolean {
   if (!stats) return false;
-  if (!stats.linkUp || stats.signal === 'reconnecting') return true;
+  if (!stats.linkUp) return true;
   const feedback = stats.feedback;
-  return !!feedback && ((feedback.rttUs ?? 0) > POOR_RTT_US || (feedback.delayRiseUs ?? 0) > POOR_DELAY_RISE_US);
+  return !!feedback && ((feedback.rttUs ?? 0) > POOR_LAG_US || (feedback.delayRiseUs ?? 0) > POOR_LAG_US);
 }
 
 /**
@@ -145,6 +150,7 @@ function badgeFor(
 /** before attach, and on the server: nothing to say. */
 const hostReadsUnknown = (): boolean => true;
 const nothingHeld = (): boolean => false;
+const nothingPasted = (): null => null;
 
 /** vertical text on a side bar, turned so it reads toward the picture. */
 export const VERTICAL = 'md:bar-side:[writing-mode:vertical-rl] md:bar-left:rotate-180';
@@ -511,6 +517,11 @@ export function SwoopToolbar({
     clipboard ? clipboard.get : hostReadsUnknown,
     hostReadsUnknown,
   );
+  const paste = useSyncExternalStore(
+    clipboard ? clipboard.subscribe : subscribeNever,
+    clipboard ? clipboard.paste : nothingPasted,
+    nothingPasted,
+  );
   const clipboardHeld = useSyncExternalStore(
     clipboard ? clipboard.subscribe : subscribeNever,
     clipboard ? clipboard.held : nothingHeld,
@@ -751,6 +762,17 @@ export function SwoopToolbar({
             testId="clipboard-held-notice"
           />
         )}
+        {paste && 'percent' in paste && (
+          <Badge
+            variant="outline"
+            data-testid="paste-progress"
+            className={cn('shrink-0 tabular-nums', VERTICAL)}
+          >
+            <ClipboardPaste aria-hidden />
+            <span className="max-md:sr-only">pasting</span> {paste.percent}%
+          </Badge>
+        )}
+        {paste && 'failed' in paste && <Notice text={paste.failed} testId="paste-failed-notice" />}
 
         {!controlsFolded ? (
           <div className="ml-auto flex items-center gap-1 md:bar-side:ml-0 md:bar-side:mt-auto md:bar-side:flex-col">

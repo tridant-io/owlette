@@ -8,6 +8,8 @@ mod issue_attachments;
 mod jobrunner;
 mod json_io;
 #[cfg(target_os = "macos")]
+mod mac_quit;
+#[cfg(target_os = "macos")]
 mod mac_window;
 #[cfg(target_os = "macos")]
 mod menu_bar_position;
@@ -66,7 +68,8 @@ struct SecondInstance {
 struct Watchers(Mutex<Option<watchers::WatchHandle>>);
 
 pub fn run() {
-  tauri::Builder::default()
+  #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+  let mut app = tauri::Builder::default()
     // First: plugins init in registration order, and this one must claim the instance lock.
     .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
       // Relaunch without `--tray` = operator asking for the window; with `--tray` = the
@@ -159,11 +162,16 @@ pub fn run() {
       }
       app.handle().plugin(logger.build())?;
 
-      // A menubar app: no Dock icon until the window is opened (owner ruling,
-      // 2026-09-25). `show_main_window` / `hide_main_window` switch the policy
-      // with the window, so the icon comes and goes with it.
       #[cfg(target_os = "macos")]
-      app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+      mac_quit::install(app.handle());
+
+      // Opening owlette starts what quitting it stopped.
+      #[cfg(target_os = "macos")]
+      std::thread::spawn(|| match service_ctl::start(false) {
+        Ok(outcome) if outcome.method == "noop" => {}
+        Ok(outcome) => log::info!("service start issued ({})", outcome.method),
+        Err(error) => log::warn!("{error}"),
+      });
 
       let root = paths::data_root();
 
@@ -261,30 +269,43 @@ pub fn run() {
       }
     })
     .build(tauri::generate_context!())
-    .expect("error while building tauri application")
-    .run(|app, event| match event {
-      // Tauri exits when the last window closes; we hide instead, so this only fires if
-      // something else closed it — keep the tray alive. An explicit `app.exit(code)` wins.
-      RunEvent::ExitRequested { code, api, .. } if code.is_none() => api.prevent_exit(),
-      RunEvent::Exit => {
-        // Tray "exit" quits without a close request, so save here too. Both paths write the
-        // same tracked geometry — twice costs a file write, not a wrong one.
-        if let Some(layout) = app.try_state::<window_state::LayoutState>() {
-          layout.persist();
-        }
-        // Stop the tray monitor and watchers before teardown, then drop both pid markers so
-        // the service stops treating the UI as open.
-        tray::shutdown(app);
-        if let Some(runs) = app.try_state::<agent_cli::Runs>() {
-          agent_cli::cancel_all(&runs);
-        }
-        if let Some(watchers) = app.try_state::<Watchers>() {
-          if let Ok(mut handle) = watchers.0.lock() {
-            drop(handle.take());
-          }
-        }
-        tray::clear_pid_markers();
+    .expect("error while building tauri application");
+
+  // A menubar app: no Dock icon until the window is opened (owner ruling,
+  // 2026-09-25). `show_main_window` / `hide_main_window` switch the policy
+  // with the window, so the icon comes and goes with it. Set before the run
+  // loop, with LSUIElement in Info.plist: setup runs once the app has launched,
+  // and until then a login or an update flashed an icon in the Dock.
+  #[cfg(target_os = "macos")]
+  app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+  app.run(|app, event| match event {
+    // A Dock click, or an open from Finder or Spotlight, while the app already runs:
+    // macOS starts no second process for it, so the single-instance handler never hears.
+    #[cfg(target_os = "macos")]
+    RunEvent::Reopen { .. } => tray::show_main_window(app),
+    // Tauri exits when the last window closes; we hide instead, so this only fires if
+    // something else closed it — keep the tray alive. An explicit `app.exit(code)` wins.
+    RunEvent::ExitRequested { code, api, .. } if code.is_none() => api.prevent_exit(),
+    RunEvent::Exit => {
+      // Tray "exit" quits without a close request, so save here too. Both paths write the
+      // same tracked geometry — twice costs a file write, not a wrong one.
+      if let Some(layout) = app.try_state::<window_state::LayoutState>() {
+        layout.persist();
       }
-      _ => {}
-    });
+      // Stop the tray monitor and watchers before teardown, then drop both pid markers so
+      // the service stops treating the UI as open.
+      tray::shutdown(app);
+      if let Some(runs) = app.try_state::<agent_cli::Runs>() {
+        agent_cli::cancel_all(&runs);
+      }
+      if let Some(watchers) = app.try_state::<Watchers>() {
+        if let Ok(mut handle) = watchers.0.lock() {
+          drop(handle.take());
+        }
+      }
+      tray::clear_pid_markers();
+    }
+    _ => {}
+  });
 }

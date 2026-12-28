@@ -3,11 +3,13 @@
  *
  * clipboard traffic rides `swoop-control`, not a channel of its own: the
  * transport caps buffering at 128 KiB across all channels, so five channels is
- * one pacing budget. only a viewer whose verified jwt carries `ctl` may push to
- * the host, and the host is what enforces that — `session.ctl` here only stops
- * a watcher generating denials nobody can act on.
+ * one pacing budget. a large clip for a host that takes them goes over lanes
+ * instead, which are connections of their own (`clipLanes.ts`). only a viewer
+ * whose verified jwt carries `ctl` may push to the host, and the host is what
+ * enforces that — `session.ctl` here only stops a watcher generating denials
+ * nobody can act on.
  *
- * four things about this file are not obvious:
+ * five things about this file are not obvious:
  *
  * 1. **the clip comes from the `paste` event the real keystroke fires.** a
  *    capture-phase keydown on the window takes ctrl+v away from `input.ts`,
@@ -32,8 +34,12 @@
  *    16 MiB send buffer and hold the lease and keyframe requests that share
  *    `swoop-control` behind it. so chunks wait while more than 1 MiB is queued,
  *    and the held paste keystroke waits until the whole clip has left.
+ * 5. **a clip that did not get there takes its keystroke with it.** the host
+ *    still holds whatever it had before, and a ctrl+v would paste that without
+ *    a word. the bar says the paste failed instead.
  */
 
+import { createClipLanes, type ClipLanes } from '@/lib/swoop/clipLanes';
 import type { SwoopDetach, SwoopSession } from '@/lib/swoop/features';
 import {
   CLIPBOARD_MAX_CHUNK_BYTES,
@@ -55,6 +61,15 @@ const SEND_LOW_WATER_BYTES = 256 * 1024;
  * dead to carry the rest, and the transfer is given up.
  */
 const DRAIN_TIMEOUT_MS = 30_000;
+
+/** a clip over this goes by lanes where the host takes them; under it, opening them would take longer than the clip. */
+const LANES_FROM_BYTES = 64 * 1024;
+
+/** how long a paste may take before the bar says it is on its way. */
+const SLOW_PASTE_MS = 500;
+
+const TOO_BIG = 'that is too big to paste: 15 MB for an image and 256 KB for text is the most.';
+const NOT_ARRIVED = 'the paste did not reach the machine, so nothing was pasted. try again.';
 
 type ClipFormat = 'text' | 'png';
 
@@ -101,12 +116,16 @@ function isPasteKey(event: KeyboardEvent): boolean {
   return event.code === 'Insert' && event.shiftKey;
 }
 
+/** a paste the bar has something to say about: one still on its way, or the last one, if it failed. */
+export type SwoopPaste = { readonly percent: number } | { readonly failed: string };
+
 export interface SwoopClipboardStore {
   subscribe(listener: () => void): () => void;
   /** whether the machine reads its own clipboard: true until `hello-host` says otherwise. */
   get(): boolean;
   /** whether the browser refused the machine's newest copy, which now waits for a gesture. */
   held(): boolean;
+  paste(): SwoopPaste | null;
 }
 
 const stores = new WeakMap<SwoopSession, SwoopClipboardStore>();
@@ -125,6 +144,7 @@ export function attach(session: SwoopSession): SwoopDetach {
   let hostReads = true;
   // and what the browser did with the machine's newest copy, for the other one.
   let refused = false;
+  let paste: SwoopPaste | null = null;
   const listeners = new Set<() => void>();
   const store: SwoopClipboardStore = {
     subscribe(listener) {
@@ -135,16 +155,22 @@ export function attach(session: SwoopSession): SwoopDetach {
     },
     get: () => hostReads,
     held: () => refused,
+    paste: () => paste,
+  };
+  const setPaste = (next: SwoopPaste | null): void => {
+    paste = next;
+    for (const listener of listeners) listener();
   };
 
   let detached = false;
   let seq = 0;
+  /** null for a host that takes none, and from the first time none would open. */
+  let lanes: ClipLanes | null = null;
   let inbound: Inbound | null = null;
   /** the newest host clipboard the browser has not accepted yet. */
   let pendingWrite: ClipPayload | null = null;
-  /** the last clip the host was sent, and the last it sent: what it holds already. */
-  let lastPushed: ClipPayload | null = null;
-  let lastReceived: ClipPayload | null = null;
+  /** the last clip to cross, either way: what the host holds already. null when one may or may not have got there. */
+  let onHost: ClipPayload | null = null;
   let waiting = false;
   /** a paste keystroke is held for the `paste` its default fires; this ends the wait. */
   let pasteWait: number | null = null;
@@ -180,22 +206,25 @@ export function attach(session: SwoopSession): SwoopDetach {
       channel.addEventListener('close', onClose);
     });
 
-  const transfer = async (payload: ClipPayload): Promise<void> => {
-    if (payload.bytes.length === 0 || payload.bytes.length > capFor(payload.fmt)) return;
+  /** `clip` on `swoop-control`, in base64 chunks: true once all of it has left this side. */
+  const sendOnControl = async (
+    payload: ClipPayload,
+    id: number,
+    onProgress: (share: number) => void,
+  ): Promise<boolean> => {
     const channel = session.peer.channel('swoop-control');
-    if (!channel) return;
-    seq += 1;
-    const id = seq;
+    if (!channel) return false;
     const chunks = Math.max(1, Math.ceil(payload.bytes.length / CLIPBOARD_MAX_CHUNK_BYTES));
     for (let chunk = 0; chunk < chunks; chunk += 1) {
-      if (detached) return;
+      if (detached) return false;
       // paced by the channel's own buffer: a 4k screenshot handed over at once
       // sits whole in it, past chrome's 16 MiB limit, and the lease and keyframe
       // requests that share the channel wait behind it.
       if (channel.bufferedAmount > SEND_HIGH_WATER_BYTES && !(await drainedTo(channel, SEND_LOW_WATER_BYTES))) {
-        return;
+        return false;
       }
       const start = chunk * CLIPBOARD_MAX_CHUNK_BYTES;
+      onProgress(Math.max(0, start - channel.bufferedAmount) / payload.bytes.length);
       session.send(
         'swoop-control',
         encodeControlMessage({
@@ -210,32 +239,68 @@ export function attach(session: SwoopSession): SwoopDetach {
         }),
       );
     }
-    lastPushed = payload;
     // the keystroke that pastes this rides another channel, so the clip leaves
     // this side entirely before the keystroke is let go.
-    await drainedTo(channel, 0);
+    return drainedTo(channel, 0);
+  };
+
+  /** true once the host has the clip, or will by the time a keystroke sent now reaches it. */
+  const transfer = async (payload: ClipPayload): Promise<boolean> => {
+    if (detached || payload.bytes.length === 0) return false;
+    if (payload.bytes.length > capFor(payload.fmt)) {
+      setPaste({ failed: TOO_BIG });
+      return false;
+    }
+    setPaste(null);
+    seq += 1;
+    let percent = 0;
+    let slow = false;
+    const timer = view.setTimeout(() => {
+      slow = true;
+      setPaste({ percent });
+    }, SLOW_PASTE_MS);
+    const onProgress = (share: number): void => {
+      const now = Math.floor(share * 100);
+      if (now === percent) return;
+      percent = now;
+      if (slow) setPaste({ percent });
+    };
+
+    let sent = false;
+    try {
+      let overLanes: Awaited<ReturnType<ClipLanes['send']>> = 'unreachable';
+      if (lanes && payload.bytes.length > LANES_FROM_BYTES) {
+        overLanes = await lanes.send({ seq, ...payload }, onProgress);
+        if (overLanes === 'unreachable') lanes = null;
+      }
+      sent =
+        overLanes === 'unreachable' ? await sendOnControl(payload, seq, onProgress) : overLanes === 'sent';
+    } finally {
+      view.clearTimeout(timer);
+      if (!detached) setPaste(sent ? null : { failed: NOT_ARRIVED });
+    }
+    onHost = sent ? payload : null;
+    return sent;
   };
 
   // one transfer at a time: interleaved, two are two corrupt pastes; queued,
   // the later clipboard still lands last. one that throws must not take every
   // later paste down with it.
-  let sending: Promise<void> = Promise.resolve();
-  const sendPayload = (payload: ClipPayload): Promise<void> => {
-    sending = sending.then(() => transfer(payload)).catch(() => undefined);
+  let sending: Promise<boolean> = Promise.resolve(true);
+  const sendPayload = (payload: ClipPayload): Promise<boolean> => {
+    sending = sending.then(() => transfer(payload)).catch(() => false);
     return sending;
   };
-
-  const same = (a: ClipPayload | null, b: ClipPayload): boolean =>
-    a !== null &&
-    a.fmt === b.fmt &&
-    a.bytes.length === b.bytes.length &&
-    a.bytes.every((byte, at) => byte === b.bytes[at]);
 
   // a clip the host holds already is not pushed again. a mac whose pasteboard
   // owlette may not read never sends its copies here, so pushing this side's
   // stale clipboard before every paste would paste over the copy just made
   // there; the keystroke alone pastes what the host has.
-  const hostHas = (clip: ClipPayload): boolean => same(lastPushed, clip) || same(lastReceived, clip);
+  const hostHas = ({ fmt, bytes }: ClipPayload): boolean =>
+    onHost !== null &&
+    onHost.fmt === fmt &&
+    onHost.bytes.length === bytes.length &&
+    onHost.bytes.every((byte, at) => byte === bytes[at]);
 
   // the clipboard as the browser hands it to a paste, read inside the event,
   // which is the only place it can be read without asking. an image is
@@ -253,8 +318,10 @@ export function attach(session: SwoopSession): SwoopDetach {
     return Promise.resolve(text ? { fmt: 'text', bytes: new TextEncoder().encode(text) } : null);
   };
 
-  const forwardHeld = (): void => {
-    const queued = held;
+  // with no clip at the host to paste, only the releases go: the keys typed
+  // after a paste were typed for what it would have put there.
+  const forwardHeld = (pasted: boolean): void => {
+    const queued = pasted ? held : held.filter((event) => event.type === 'keyup');
     held = [];
     if (detached) return;
     for (const event of queued) {
@@ -272,6 +339,9 @@ export function attach(session: SwoopSession): SwoopDetach {
       replayed.add(replay);
       stage.dispatchEvent(replay);
     }
+    // the window lost focus while they waited, and their keyups with it: the
+    // blur that released everything then has to release these too.
+    if (!stage.ownerDocument.hasFocus()) view.dispatchEvent(new FocusEvent('blur'));
   };
 
   const onKeyCapture = (event: KeyboardEvent): void => {
@@ -306,10 +376,10 @@ export function attach(session: SwoopSession): SwoopDetach {
     view.clearTimeout(pasteWait);
     pasteWait = null;
     void (payload ?? Promise.resolve(null))
-      .then((clip) => (clip && !hostHas(clip) ? sendPayload(clip) : undefined))
-      .then(() => {
+      .then((clip) => (clip && !hostHas(clip) ? sendPayload(clip) : true))
+      .then((pasted) => {
         waiting = false;
-        forwardHeld();
+        forwardHeld(pasted);
       });
   };
 
@@ -393,8 +463,17 @@ export function attach(session: SwoopSession): SwoopDetach {
         hostReads = decoded.value.clipboardReads;
         for (const listener of listeners) listener();
       }
+      if (decoded.value.clipLanes) {
+        lanes ??= createClipLanes({
+          connect: () => session.peer.lane(),
+          offer: (lane, sdp) =>
+            void session.send('swoop-control', encodeControlMessage({ t: 'lane-offer', lane, sdp })),
+        });
+      }
       return;
     }
+    if (decoded.value.t === 'lane-answer') lanes?.answered(decoded.value.lane, decoded.value.sdp);
+    if (decoded.value.t === 'clip-done') lanes?.done(decoded.value.seq, decoded.value.ok);
     if (decoded.value.t !== 'clip') return;
     const clip = decoded.value;
     if (clip.dir !== 'to-viewer') return;
@@ -441,7 +520,7 @@ export function attach(session: SwoopSession): SwoopDetach {
       at += part.length;
     }
     const received: ClipPayload = { fmt: transfer.fmt, bytes: whole };
-    lastReceived = received;
+    onHost = received;
     // a session behind another tab drops it: held for later, it would land
     // long stale on a tab switch.
     if (!session.isActive()) return;
@@ -474,6 +553,7 @@ export function attach(session: SwoopSession): SwoopDetach {
     if (pasteWait !== null) view.clearTimeout(pasteWait);
     pasteWait = null;
     held = [];
+    lanes?.close();
     inbound = null;
     pendingWrite = null;
   };

@@ -1039,6 +1039,16 @@ describe('releases', () => {
       expect(edges(h)).toEqual(['ControlLeft:down', 'ControlLeft:up', 'KeyA:down']);
     });
 
+    it('goes down again for a key typed under it, as a paste that waited for its clip is', () => {
+      const h = harness({ viewerIsMac: true });
+      h.target.dispatchEvent(keyEvent('keydown', 'MetaLeft'));
+      keptKeyup('MetaLeft');
+      h.target.dispatchEvent(pointerEvent('pointermove', { clientX: 50, clientY: 50 }));
+      expect(edges(h)).toEqual(['ControlLeft:down', 'ControlLeft:up']);
+      h.target.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyV', metaKey: true }));
+      expect(edges(h).slice(2).filter((edge) => edge !== 'm')).toEqual(['ControlLeft:down', 'KeyV:down']);
+    });
+
     it('is released before a click, which would otherwise go as ctrl+click', () => {
       const h = harness();
       h.target.dispatchEvent(keyEvent('keydown', 'ControlLeft'));

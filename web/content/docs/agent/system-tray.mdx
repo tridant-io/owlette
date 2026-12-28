@@ -14,7 +14,7 @@ keywords: ["tray icon", "menu bar", "menubar", "notification area", "top bar", "
 | macOS | the menu bar. on first run it sits at the menu bar's right end, clear of the notch | a click opens the menu; **open owlette** in it opens the window |
 | Linux | the top bar, through Ubuntu's AppIndicator support | a click opens the menu; **open owlette** in it opens the window |
 
-on macOS owlette is a menu-bar app: it shows a Dock icon only while its window is open, and the Dock icon goes when you close the window.
+on macOS owlette is a menu-bar app: it shows a Dock icon only while its window is open, and the Dock icon goes when you close the window. clicking an owlette icon you keep in the Dock opens the window. quitting it, from the Dock or with cmd+q, asks first, as [exit](#exit) does.
 
 ---
 
@@ -57,7 +57,7 @@ the rows above the separator are read-only status, apart from the swoop kill on 
 | **open owlette** | open the desktop app's window |
 | **restart service** | restart the service without an administrator prompt — see [restart service](#restart-service) |
 | **start on login** | whether the desktop app starts with this account's session — see [start on login](#start-on-login) |
-| **exit** | quit the app, and on Windows and Linux stop the service first — see [exit](#exit) |
+| **exit** | stop the service and quit the app — see [exit](#exit) |
 
 ### restart service
 
@@ -84,7 +84,7 @@ the tick is re-read every 30 seconds, so a change made outside owlette shows wit
 | platform | what exit does |
 |----------|----------------|
 | Windows | stops `OwletteService`, which raises a UAC prompt, then quits the app — closing the window and removing the icon. declining the prompt leaves the service running, and it relaunches the tray within 30 seconds |
-| macOS | quits the app only. the service belongs to launchd and keeps running, and launchd leaves the app closed until the next login. open **owlette** from Applications to bring it back sooner |
+| macOS | asks, then stops everything: the service, owlette swoop and the app, with no password. your processes keep running but are no longer managed, and the machine shows offline. open **owlette** from Applications to start it all again; the next login does so too |
 | Linux | stops `owlette-agent` — no prompt, under the polkit rule — then quits the app. nothing is supervised until someone starts the service again or the machine reboots, and the app stays closed until the next login |
 
 ---

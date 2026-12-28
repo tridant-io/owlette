@@ -131,7 +131,7 @@ const bridgeCalls = (page: Page) => page.evaluate(() => (window as unknown as { 
 const pageStates = async (page: Page) => (await bridgeCalls(page)).filter((call) => call.startsWith('swoop_page_state'));
 
 /** where the bar sits from the first paint. 1600x900 would put an unchosen bar on the left. */
-const barAt = (page: Page, position: 'top' | 'left') =>
+const barAt = (page: Page, position: 'auto' | 'top' | 'left') =>
   page.addInitScript(([key, p]) => localStorage.setItem(key, p), [BAR_KEY, position] as const);
 
 /** signs in inside the app with a code just passed, and lands on the main menu with no tab open. */
@@ -190,7 +190,7 @@ const nearHostColour = (pixel: [number, number, number]): boolean =>
   pixel.every((channel, i) => Math.abs(channel - HOST_COLOUR[i]) <= 30);
 
 /** the host's picture in a tab's view, playing and moving, whether the tab is in front or not. */
-async function expectPicture(view: Locator): Promise<void> {
+async function expectPicture(view: Locator, size = '640x360'): Promise<void> {
   await expect
     .poll(
       async () => {
@@ -199,7 +199,7 @@ async function expectPicture(view: Locator): Promise<void> {
       },
       { timeout: 30_000 },
     )
-    .toEqual({ playing: true, size: '640x360', colour: true });
+    .toEqual({ playing: true, size, colour: true });
   const frames = (await presentedPicture(view)).frames;
   await expect.poll(async () => (await presentedPicture(view)).frames).toBeGreaterThan(frames);
 }
@@ -350,6 +350,51 @@ test.describe('session tabs inside owlette swoop', () => {
       expect([...hostA.problems, ...hostB.problems]).toEqual([]);
     } finally {
       await stopHosts([hostA, hostB]);
+    }
+  });
+
+  // the owner's report, 2026-12-28: a 16:9 machine put the bar on top, the 16:10 one beside it
+  // put it down the side, and every switch between them moved it
+  test('with the bar on auto it takes the place most open machines pick, and no tab switch moves it', async ({ page, browser }) => {
+    await barAt(page, 'auto');
+    await page.setViewportSize({ width: 1000, height: 600 });
+    const size = { width: 640, height: 400 };
+    const wide = await FakeSwoopHost.start({ browser, viewer: page, siteId: SITE_ID, machineId: A });
+    const tall = await FakeSwoopHost.start({ browser, viewer: page, siteId: SITE_ID, machineId: B, size });
+    const tallToo = await FakeSwoopHost.start({ browser, viewer: page, siteId: SITE_ID, machineId: C, size });
+    try {
+      await signIn(page, await seedOperator('still'));
+      const barBox = async () => {
+        await settle(page);
+        return frontView(page).getByTestId('session-bar').boundingBox();
+      };
+      const switchThrough = async (machines: readonly string[]) => {
+        const place = await barBox();
+        for (const machine of machines) {
+          await tabButton(page, machine).click();
+          await expect(frontView(page)).toHaveAttribute('data-key', keyOf(machine));
+          expect(await barBox()).toEqual(place);
+        }
+      };
+      await openFromMenu(page, A);
+      await expectPicture(viewOf(page, A));
+      const onTop = await barBox();
+      expect(onTop!.width).toBe(1000);
+
+      // one of each: it stays where it was
+      await openAnother(page, B);
+      await expectPicture(viewOf(page, B), '640x400');
+      expect(await barBox()).toEqual(onTop);
+      await switchThrough([A, B, A]);
+
+      // two against one: down the side, for the odd one out as well
+      await openAnother(page, C);
+      await expectPicture(viewOf(page, C), '640x400');
+      const beside = await barBox();
+      expect(beside!.height).toBe(600);
+      await switchThrough([A, B, C, A]);
+    } finally {
+      await stopHosts([wide, tall, tallToo]);
     }
   });
 
@@ -1018,8 +1063,8 @@ for (const [platform, userAgent] of [
         await seat(hostA);
         await seat(hostB);
         await tabButton(page, A).click();
-        // A poor: its room goes, its picture runs on; B ended by its machine; C connecting, no host
-        hostA.roomDown();
+        // A poor: its answers take 700 ms; B ended by its machine; C connecting, no host
+        await hostA.answerPings(700);
         expect(await apiCall(page, 'POST', `/api/sites/${SITE_ID}/machines/${B}/swoop/kill`, {})).toBe(200);
         await expect(tabOf(page, B)).toHaveAttribute('data-phase', 'ended', { timeout: 20_000 });
         await expect(tabButton(page, A)).toHaveAttribute('title', `${A} · poor connection`, { timeout: 20_000 });

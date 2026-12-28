@@ -4,13 +4,16 @@
 
 import { TextDecoder, TextEncoder } from 'node:util';
 
-import { attach, swoopClipboard } from '@/lib/swoop/clipboard';
+import { attach, swoopClipboard, type SwoopPaste } from '@/lib/swoop/clipboard';
+import { createClipLanes, type LaneClip, type LaneResult } from '@/lib/swoop/clipLanes';
 import type { SwoopSession } from '@/lib/swoop/features';
 import {
   encodeControlMessage,
   type ClipboardMessage,
   type ControlChannelMessage,
 } from '@/lib/swoop/protocol';
+
+jest.mock('@/lib/swoop/clipLanes', () => ({ createClipLanes: jest.fn() }));
 
 // jsdom ships neither, and clipboard.ts uses both the way every browser has
 // them.
@@ -136,6 +139,8 @@ const toHost = (data: string): ClipboardMessage => ({
   data: btoa(data),
 });
 
+const paste = (h: Harness): SwoopPaste | null => swoopClipboard(h.session)!.paste();
+
 const detaches: Harness[] = [];
 afterEach(() => {
   while (detaches.length > 0) detaches.pop()?.detach();
@@ -215,6 +220,19 @@ describe('paste interception', () => {
     await flush();
     expect(h.sent).toHaveLength(2);
     expect(atob((JSON.parse(h.sent[1]) as ClipboardMessage).data)).toBe('twice');
+  });
+
+  it('pushes a clip again once the host has copied something else over it', async () => {
+    const h = attached();
+    pasteWith(h, { text: 'mine' });
+    await flush();
+    h.deliver(toHost('copied on the host'));
+    await flush();
+
+    pasteWith(h, { text: 'mine' });
+    await flush();
+    expect(h.sent).toHaveLength(2);
+    expect(h.order).toEqual(['clip', 'key', 'clip', 'key']);
   });
 
   it('never reads the clipboard itself, so no permission prompt stands in the way', async () => {
@@ -354,19 +372,27 @@ describe('pacing', () => {
     expect(h.forwarded.map((event) => event.code)).toEqual(['KeyV']);
   });
 
-  it('gives up on a clip whose channel never drains, and lets the paste go anyway', async () => {
+  it('gives up on a clip whose channel never drains, and pastes nothing rather than what was there before', async () => {
     jest.useFakeTimers();
     try {
       const h = attached({ buffering: true });
 
       pasteWith(h, { image: new Uint8Array(3 * 1024 * 1024) });
+      h.stage.dispatchEvent(key('KeyV', 'keyup', { key: 'v', ctrlKey: true }));
+      h.stage.dispatchEvent(key('ControlLeft', 'keyup', { key: 'Control' }));
+      h.stage.dispatchEvent(key('Enter'));
       await jest.advanceTimersByTimeAsync(0);
       const sentBefore = h.sent.length;
       expect(h.forwarded).toHaveLength(0);
 
       await jest.advanceTimersByTimeAsync(30_000);
       expect(h.sent.length).toBe(sentBefore);
-      expect(h.forwarded.map((event) => event.code)).toEqual(['KeyV']);
+      // the releases still go, or the host holds the ctrl for good
+      expect(h.forwarded.map((event) => `${event.code}:${event.type}`)).toEqual([
+        'KeyV:keyup',
+        'ControlLeft:keyup',
+      ]);
+      expect(paste(h)).toEqual({ failed: expect.stringMatching(/did not reach the machine/) });
     } finally {
       jest.useRealTimers();
     }
@@ -388,6 +414,151 @@ describe('pacing', () => {
     const sequences = h.sent.map((payload) => (JSON.parse(payload) as ClipboardMessage).seq);
     expect(sequences).toEqual([...Array(Math.ceil(image.length / CHUNK)).fill(1), 2]);
     expect(atob((JSON.parse(h.sent.at(-1)!) as ClipboardMessage).data)).toBe('pasted after');
+  });
+});
+
+describe('what the bar says of a paste', () => {
+  it('is how far a slow one is, and nothing of a quick one', async () => {
+    jest.useFakeTimers();
+    try {
+      const h = attached({ buffering: true });
+      pasteWith(h, { text: 'quick' });
+      await jest.advanceTimersByTimeAsync(400);
+      expect(paste(h)).toBeNull();
+      h.channel.drain();
+      await jest.advanceTimersByTimeAsync(0);
+
+      pasteWith(h, { image: new Uint8Array(3 * 1024 * 1024) });
+      await jest.advanceTimersByTimeAsync(600);
+      expect(paste(h)).toEqual({ percent: 0 });
+      h.channel.drain();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(paste(h)).toEqual({ percent: expect.any(Number) });
+      expect((paste(h) as { percent: number }).percent).toBeGreaterThan(10);
+
+      while (h.channel.bufferedAmount > 0) {
+        h.channel.drain();
+        await jest.advanceTimersByTimeAsync(0);
+      }
+      expect(paste(h)).toBeNull();
+      expect(h.forwarded.map((event) => event.code)).toEqual(['KeyV', 'KeyV']);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('is that an image over the cap is too big, and it is not pasted', async () => {
+    const h = attached();
+    pasteWith(h, { image: new Uint8Array(15 * 1024 * 1024 + 1) });
+    await flush();
+    expect(h.sent).toHaveLength(0);
+    expect(h.forwarded).toHaveLength(0);
+    expect(paste(h)).toEqual({ failed: expect.stringMatching(/too big/) });
+
+    pasteWith(h, { text: 'small enough' });
+    await flush();
+    expect(paste(h)).toBeNull();
+    expect(h.forwarded.map((event) => event.code)).toEqual(['KeyV']);
+  });
+});
+
+describe('a large clip to a host that takes lanes', () => {
+  const helloHost = (clipLanes?: boolean): ControlChannelMessage =>
+    ({
+      t: 'hello-host',
+      codec: 'h264',
+      width: 1920,
+      height: 1080,
+      displays: [{ index: 0, width: 1920, height: 1080, primary: true }],
+      streamerEpoch: 1,
+      protocolVersion: 1,
+      clipboardReads: true,
+      ...(clipLanes === undefined ? {} : { clipLanes }),
+    }) as ControlChannelMessage;
+
+  const makeLanes = () => {
+    const outcomes: ((result: LaneResult) => void)[] = [];
+    const made = {
+      send: jest.fn((_clip: LaneClip) => new Promise<LaneResult>((resolve) => outcomes.push(resolve))),
+      answered: jest.fn(),
+      done: jest.fn(),
+      close: jest.fn(),
+    };
+    jest.mocked(createClipLanes).mockReturnValue(made);
+    return { ...made, settle: (result: LaneResult) => outcomes.shift()?.(result) };
+  };
+
+  const image = new Uint8Array(100_000).fill(7);
+
+  it('goes over them, and its keystroke waits for them', async () => {
+    const lanes = makeLanes();
+    const h = attached();
+    h.deliver(helloHost(true));
+    pasteWith(h, { image });
+    await flush();
+    expect(lanes.send).toHaveBeenCalledWith({ seq: 1, fmt: 'png', bytes: image }, expect.any(Function));
+    expect(h.sent).toHaveLength(0);
+    expect(h.forwarded).toHaveLength(0);
+
+    lanes.settle('sent');
+    await flush();
+    expect(h.forwarded.map((event) => event.code)).toEqual(['KeyV']);
+  });
+
+  it('hands them what the host answers, and closes them with the session', () => {
+    const lanes = makeLanes();
+    const h = harness();
+    h.deliver(helloHost(true));
+    h.deliver({ t: 'lane-answer', lane: 4, sdp: 'an answer' });
+    h.deliver({ t: 'clip-done', seq: 2, ok: true });
+    expect(lanes.answered).toHaveBeenCalledWith(4, 'an answer');
+    expect(lanes.done).toHaveBeenCalledWith(2, true);
+    h.detach();
+    expect(lanes.close).toHaveBeenCalled();
+  });
+
+  it('goes on swoop-control where no lane opens, and the next one does not wait to find that out', async () => {
+    const lanes = makeLanes();
+    const h = attached();
+    h.deliver(helloHost(true));
+    pasteWith(h, { image });
+    await flush();
+    lanes.settle('unreachable');
+    await flush();
+    expect(h.sent).toHaveLength(7);
+    expect(h.forwarded.map((event) => event.code)).toEqual(['KeyV']);
+
+    pasteWith(h, { image: image.map(() => 8) });
+    await flush();
+    expect(lanes.send).toHaveBeenCalledTimes(1);
+    expect(h.sent).toHaveLength(14);
+  });
+
+  it('pastes nothing when they fail', async () => {
+    const lanes = makeLanes();
+    const h = attached();
+    h.deliver(helloHost(true));
+    pasteWith(h, { image });
+    await flush();
+    lanes.settle('failed');
+    await flush();
+    expect(h.sent).toHaveLength(0);
+    expect(h.forwarded).toHaveLength(0);
+    expect(paste(h)).toEqual({ failed: expect.any(String) });
+  });
+
+  it.each([
+    ['an older host', undefined, image],
+    ['a small clip', true, image.subarray(0, 64 * 1024)],
+  ])('is not what %s gets', async (_name, clipLanes, bytes) => {
+    const lanes = makeLanes();
+    const h = attached();
+    h.deliver(helloHost(clipLanes));
+    pasteWith(h, { image: Uint8Array.from(bytes) });
+    await flush();
+    expect(lanes.send).not.toHaveBeenCalled();
+    expect(h.sent.length).toBeGreaterThan(0);
+    expect(h.forwarded.map((event) => event.code)).toEqual(['KeyV']);
   });
 });
 

@@ -347,24 +347,49 @@ picture's size.
   up has more than 32 KiB (half its 64 KiB transport queue) waiting, so the slowest viewer slows a transfer
   instead of losing a chunk of it. the page stops above 1 MiB buffered and carries on below 256 KiB, and
   holds the paste keystroke until the last chunk has left its buffer, so the keystroke is not sent while
-  most of the clip is still queued behind it.
+  most of the clip is still queued behind it. a clip that did not get out takes its keystroke with it: the
+  host still holds the clipboard before it, and would paste that.
 - file lists are never carried. there is no file transfer in this protocol.
 - transfers above 64 KiB are reported to `POST /api/agent/swoop/events` for the audit trail, as a
   `host_event` with `kind: "clipboard_audit"`. the content never is.
+
+**lanes.** a viewer sends a clip above 64 KiB over connections of its own when `hello-host` says
+`clipLanes`. the session's channels share one congestion window, which halves at every lost packet and grows
+back by about a packet a round trip, so over an ocean a 4 MB png took 95 s at 1 % loss and input waited behind
+it. over sixteen connections it takes about 5 s, and input is not behind it at all.
+
+- `lane-offer` (`lane`, `sdp`) asks for one, requires `ctl`, and carries every candidate the page found.
+  `lane` is the page's number for it. `lane-answer` (`lane`, `sdp`) is the host's, with its host and
+  server-reflexive candidates; nothing trickles. the host leaves out a candidate whose address is a name (a
+  browser's mdns one). the two cross on `swoop-control`, between peers that have verified each other, so the
+  fingerprints in them carry no mac. a host keeps 32 a viewer, the oldest going first, and gives one up after
+  30 s without a path.
+- a lane is direct, never relayed. when none has opened in 5 s the page sends that clip and every later one
+  as `clip` on `swoop-control`.
+- each carries one channel, `swoop-clip`, reliable and **unordered**. a chunk is one binary frame, a 16-byte
+  header of four little-endian `u32`s (`seq`, `chunk`, `totalBytes`, format: 0 text, 1 png) and the 16 KiB at
+  `chunk` × 16384, the last one shorter. the caps are the same, and `totalBytes` is checked before any of it
+  is kept.
+- chunks come in any order over any lane, and may come twice. the host answers each on the lane it came by
+  with its first 8 bytes. a chunk unacknowledged for a second goes again on a free lane.
+- `clip-done` (`seq`, `ok`) says the host has set the clipboard, which is when the paste keystroke follows.
+  `ok` is false when the viewer no longer holds `ctl`. one clip crosses at a time: a chunk of a newer `seq`
+  drops an unfinished older one.
 
 ### control — `swoop-control`, both directions
 
 viewer → host: `quality` (`preset`, `maxBitrateKbps`, `maxFps` — per viewer, allowed for watchers),
 `display` (`index` — shared state, requires `ctl`), `idr`, `sas` (ctrl+alt+del, requires `ctl`),
-`mute` (`on`), `lease` (`token`, section 10).
+`mute` (`on`), `lease` (`token`, section 10), `lane-offer` (`lane`, `sdp` — requires `ctl`).
 
 host → viewer: `hello-host` (`codec`, `width`, `height`, `displays[]`, `streamerEpoch`, `protocolVersion`,
-`clipboardReads`), `sas-result` (`ok`), `lease-ok` (`expiresAt`), `ended` (`reason`), `roster` (`viewers[]`
-of `{id, name, ctl}`, `tsUs`).
+`clipboardReads`, `clipLanes`), `sas-result` (`ok`), `lease-ok` (`expiresAt`), `ended` (`reason`), `roster`
+(`viewers[]` of `{id, name, ctl}`, `tsUs`), `lane-answer` (`lane`, `sdp`), `clip-done` (`seq`, `ok`).
 
 `clipboardReads` says whether the host reads its own clipboard, so what is copied there reaches a viewer:
 false on a Mac whose pasteboard access is not *allow* (decision 17), when only the viewer's clips cross. A
-viewer takes an older host's silence as true.
+viewer takes an older host's silence as true. `clipLanes` says whether the host takes large clips over lanes
+(clipboard, above); a viewer takes silence as false.
 
 `roster` is who is connected and who holds control, sent **whole on every change** rather than as a delta —
 this channel is ordered and reliable, but a viewer that joined late has no earlier state to apply a delta to.

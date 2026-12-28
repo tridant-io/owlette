@@ -472,6 +472,22 @@ export function attachInputCapture(options: InputCaptureOptions): InputCapture {
     }
   };
 
+  /**
+   * the down for a modifier this key was typed under and the host has up: a
+   * paste's keystroke waits for its clip, and the pointer's moves meanwhile have
+   * already told the host the ctrl was let go. without it the paste types a v.
+   */
+  const pressMissing = (event: KeyboardEvent): void => {
+    if (event.getModifierState('AltGraph')) return;
+    if (MODIFIER_FLAGS.some(([, eventCodes]) => eventCodes.some((code) => code === event.code))) return;
+    for (const [flag, eventCodes] of MODIFIER_FLAGS) {
+      if (!event[flag]) continue;
+      const codes = eventCodes.map(hostCode);
+      if (codes.some((code) => code === null || heldKeys.has(code))) continue;
+      pressKey(codes[0]!);
+    }
+  };
+
   const nativeKey = (eventCode: string, down: boolean): void => {
     if (detached) return;
     const code = hostCode(eventCode);
@@ -551,7 +567,10 @@ export function attachInputCapture(options: InputCaptureOptions): InputCapture {
     if (pressMacCapsLock(event, code)) return;
     // auto-repeat is forwarded: SendInput injects discrete events, so nothing
     // on the host side repeats a held key for us.
-    if (code !== null) pressKey(code);
+    if (code !== null) {
+      pressMissing(event);
+      pressKey(code);
+    }
   };
 
   const onKeyUp = (event: KeyboardEvent): void => {

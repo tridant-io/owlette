@@ -129,6 +129,7 @@ const REFUSAL_BACKOFF_AFTER: u32 = 10;
 const SEED_TIMEOUT: Duration = Duration::from_millis(500);
 /// Pause between the elevated stop and quitting, so the operator sees a clean
 /// transition rather than the icon vanishing first.
+#[cfg(not(target_os = "macos"))]
 const EXIT_SETTLE: Duration = Duration::from_secs(2);
 
 /// What the icon shows: the three health buckets, plus `Swoop`, which is never
@@ -549,6 +550,8 @@ pub fn show_main_window(app: &AppHandle) {
     log::warn!("no main window to show");
     return;
   };
+  #[cfg(target_os = "macos")]
+  let from_hidden = !window.is_visible().unwrap_or(true);
   // The Dock icon appears with the window and leaves with it (lib.rs setup
   // starts the app as an accessory).
   #[cfg(target_os = "macos")]
@@ -569,6 +572,10 @@ pub fn show_main_window(app: &AppHandle) {
   let _ = window.unminimize();
   let _ = window.show();
   let _ = window.set_focus();
+  #[cfg(target_os = "macos")]
+  if from_hidden {
+    crate::mac_window::bring_forward(&window);
+  }
 
   match pid_file::write(&paths::data_root(), GUI_PID_REL) {
     Ok(path) => log::info!("wrote {}", path.display()),
@@ -1627,6 +1634,7 @@ fn toggle_start_on_login(app: &AppHandle) {
 /// controlled SCM stop, which needs rights this process usually lacks. We quit
 /// either way — if the operator declines the prompt, the service relaunches the
 /// tray.
+#[cfg(not(target_os = "macos"))]
 fn exit_owlette(app: &AppHandle) {
   hide_main_window(app);
 
@@ -1637,6 +1645,12 @@ fn exit_owlette(app: &AppHandle) {
 
   thread::sleep(EXIT_SETTLE);
   app.exit(0);
+}
+
+/// macOS: the same, asked first, as the Dock's quit is.
+#[cfg(target_os = "macos")]
+fn exit_owlette(app: &AppHandle) {
+  crate::mac_quit::ask(app);
 }
 
 /// Drop both pid markers. Called on `RunEvent::Exit`.

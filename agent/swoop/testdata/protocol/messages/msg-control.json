@@ -27,7 +27,8 @@
       ],
       "streamerEpoch": 1789689600000000,
       "protocolVersion": 1,
-      "clipboardReads": true
+      "clipboardReads": true,
+      "clipLanes": true
     },
     {
       "dir": "viewer-to-host",
@@ -63,6 +64,24 @@
       "dir": "host-to-viewer",
       "t": "lease-ok",
       "expiresAt": 1789689900
+    },
+    {
+      "dir": "viewer-to-host",
+      "t": "lane-offer",
+      "lane": 3,
+      "sdp": "v=0\r\n"
+    },
+    {
+      "dir": "host-to-viewer",
+      "t": "lane-answer",
+      "lane": 3,
+      "sdp": "v=0\r\n"
+    },
+    {
+      "dir": "host-to-viewer",
+      "t": "clip-done",
+      "seq": 7,
+      "ok": true
     },
     {
       "dir": "host-to-viewer",

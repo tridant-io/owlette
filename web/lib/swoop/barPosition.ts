@@ -1,6 +1,9 @@
 /**
  * where the session bar sits: on top, down the left or right edge, or `auto`,
- * which picks whichever leaves the picture bigger in this window.
+ * which picks whichever leaves the picture bigger in this window. with several
+ * sessions open it is one place for them all, the one most of them pick: two
+ * machines with screens of different shapes moved the bar on every tab switch
+ * (owner, 2026-12-28).
  *
  * a 16:9 picture in a 16:9 window is letterboxed at its sides, so a bar on top
  * costs the picture height it could have had, while a bar down one side sits
@@ -33,7 +36,10 @@ const MD_PX = 768;
 // until a picture arrives, auto assumes the common shape
 const DEFAULT_ASPECT = 16 / 9;
 
-let aspect = DEFAULT_ASPECT;
+/** the shape of each open session's picture, by its tab's key. */
+const pictures = new Map<string, number>();
+/** where auto last put the bar, which is where it stays while the open sessions are split evenly. */
+let elected: 'top' | 'left' = 'top';
 // the session tabs host holds the bar on top while the main menu is in front: it has no side layout
 let barHeld = false;
 
@@ -47,6 +53,14 @@ export function autoPosition(width: number, height: number, pictureAspect = DEFA
   const onTop = Math.min(width / pictureAspect, height - TOP_BAR_PX);
   const beside = Math.min((width - SIDE_BAR_PX) / pictureAspect, height);
   return beside > onTop ? 'left' : 'top';
+}
+
+/** the place most open sessions pick. */
+function elect(): 'top' | 'left' {
+  const shapes = pictures.size > 0 ? [...pictures.values()] : [DEFAULT_ASPECT];
+  const beside = shapes.filter((shape) => autoPosition(innerWidth, innerHeight, shape) === 'left').length;
+  if (beside * 2 !== shapes.length) elected = beside * 2 > shapes.length ? 'left' : 'top';
+  return elected;
 }
 
 /** run inline, before the page paints. anything but a stored side or top is auto. */
@@ -84,7 +98,7 @@ export function currentBarPosition(): SwoopBarPosition {
 /** mark <html> with where the bar is; true when that moved it. */
 function mark(): boolean {
   const choice = readBarChoice();
-  const position = barHeld ? 'top' : choice === 'auto' ? autoPosition(innerWidth, innerHeight, aspect) : choice;
+  const position = barHeld ? 'top' : choice === 'auto' ? elect() : choice;
   if (position === currentBarPosition()) return false;
   if (position === 'top') delete document.documentElement.dataset.swoopBar;
   else document.documentElement.dataset.swoopBar = position;
@@ -118,17 +132,16 @@ export function setBarHeld(held: boolean): void {
   applyBarPosition();
 }
 
-/** the picture's real shape, once the video knows it: auto sums with it from then on. */
-export function setPictureAspect(width: number, height: number): void {
+/** a session's picture and its real shape, once the video knows it: auto counts it from then on. */
+export function setPictureAspect(key: string, width: number, height: number): void {
   if (width <= 0 || height <= 0) return;
-  aspect = width / height;
+  pictures.set(key, width / height);
   applyBarPosition();
 }
 
-/** no picture to go by, as on a session tab brought to front before its first: the common shape again. */
-export function clearPictureAspect(): void {
-  aspect = DEFAULT_ASPECT;
-  applyBarPosition();
+/** the session is closed: auto goes by the others, or by the common shape when it was the last. */
+export function dropPicture(key: string): void {
+  if (pictures.delete(key)) applyBarPosition();
 }
 
 /**

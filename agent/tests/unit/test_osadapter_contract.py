@@ -3419,9 +3419,12 @@ import shared_utils
 counter, cycles, gap, locked = sys.argv[2], int(sys.argv[3]), float(sys.argv[4]), sys.argv[5] == 'locked'
 
 for _ in range(cycles):
-    lock = shared_utils._CrossProcessLock() if locked else None
+    # the 2 s default writes unlocked once it runs out, and a starved writer on
+    # a busy runner reached it: 399 of 400
+    lock = shared_utils._CrossProcessLock(timeout_ms=60000) if locked else None
     if lock is not None:
         lock.__enter__()
+        assert lock.acquired
     try:
         with open(counter, 'r', encoding='utf-8') as f:
             state = json.load(f)

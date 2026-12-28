@@ -120,6 +120,10 @@ if __name__ == '__main__':
             Util.initialize_results_file()
             logging.info("Initialized new app_states.json file")
 
+        if sys.platform == 'darwin':
+            import configure_site
+            configure_site.clear_stopped()
+
         logging.info(f"Config path: {shared_utils.CONFIG_PATH}")
         shared_utils.upgrade_config()
 

@@ -184,6 +184,24 @@ class TestMacProfileNoise:
 
         assert [n['id'] for n in hardware_profile._collect_nics()] == ['en0']
 
+    @pytest.mark.parametrize('macos, watched', [
+        (True, ['/', '/Volumes/Backup']),
+        (False, ['/', '/Volumes/Owlette', '/Volumes/Backup']),
+    ])
+    def test_a_read_only_volume_is_not_a_disk_to_watch_on_a_mac(self, monkeypatch, macos, watched):
+        """a mounted installer image is always 100% full, so it became the
+        primary disk and fired the low disk alert. The root stays: a Mac's is
+        the sealed system, mounted read-only. Elsewhere it is still reported:
+        linux remounts a failing disk read-only."""
+        monkeypatch.setattr(hardware_profile, '_IS_MACOS', macos)
+        monkeypatch.setattr(hardware_profile.psutil, 'disk_partitions', lambda all=False: [
+            SimpleNamespace(device='/dev/disk3s1s1', mountpoint='/', fstype='apfs', opts='ro,local,rootfs,journaled'),
+            SimpleNamespace(device='/dev/disk5s1', mountpoint='/Volumes/Owlette', fstype='hfs', opts='ro,nosuid,local'),
+            SimpleNamespace(device='/dev/disk6s1', mountpoint='/Volumes/Backup', fstype='apfs', opts='rw,local,journaled'),
+        ])
+
+        assert [d['id'] for d in hardware_profile._collect_disks()] == watched
+
     def test_off_macos_nothing_is_filtered(self, monkeypatch):
         monkeypatch.setattr(hardware_profile, '_IS_MACOS', False)
         monkeypatch.setattr(hardware_profile.psutil, 'disk_partitions', lambda all=False: _partitions(MAC_MOUNTS))
