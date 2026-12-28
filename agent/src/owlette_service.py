@@ -1,3 +1,4 @@
+import functools
 import os
 import stat
 import sys
@@ -3191,14 +3192,12 @@ class OwletteService:
 
     # ─── swoop ────────────────────────────────────────────────────────────
 
-    def _start_swoop(self):
-        """Build the swoop manager and doorbell, and start the doorbell.
+    def _build_swoop(self):
+        """Build the swoop manager and doorbell, once. Neither does anything yet.
 
-        Called from main() after the Firebase client is up, and again through
-        ``_restart_swoop`` whenever that client is rebuilt, because the
-        doorbell mints its token with the agent's credentials and only dials
-        while the machine is connected to Firestore. Everything swoop owns runs
-        on its own daemon threads — nothing here is ever on the 5s tick.
+        main() calls this before the Firebase client starts, because the client
+        takes commands from then on and a session asked for with no manager is
+        refused.
 
         The doorbell is self-supervised by design and is deliberately NOT
         registered with ConnectionManager: a Cloudflare outage must not be
@@ -3228,13 +3227,31 @@ class OwletteService:
                 on_refresh=doorbell.refresh_now,
             )
             self.swoop_doorbell = doorbell
-            doorbell.start()
-            logging.info("swoop doorbell started")
         except Exception as e:
             # Non-fatal: the agent runs without swoop, and swoop_commands
             # returns "Error: swoop_manager unavailable" until the client or
             # the service next restarts.
-            logging.warning(f"Failed to start swoop: {e}")
+            logging.warning(f"Failed to build swoop: {e}")
+
+    def _start_swoop(self):
+        """Start the doorbell, building the pair first if nothing has.
+
+        Called from main() after the Firebase client is up, and again through
+        ``_restart_swoop`` whenever that client is rebuilt, because the
+        doorbell mints its token with the agent's credentials and only dials
+        while the machine is connected to Firestore. Never before a site move
+        is confirmed: until then the new site answers a mint with a 403, which
+        the doorbell reads as swoop being off. Everything swoop owns runs on
+        its own daemon threads — nothing here is ever on the 5s tick.
+        """
+        self._build_swoop()
+        if self.swoop_doorbell is None:
+            return
+        try:
+            self.swoop_doorbell.start()
+            logging.info("swoop doorbell started")
+        except Exception as e:
+            logging.warning(f"Failed to start the swoop doorbell: {e}")
 
     def _stop_swoop(self):
         """End the streamer and stop the doorbell. Idempotent.
@@ -7568,11 +7585,14 @@ class OwletteService:
 
         def _run_scrub():
             try:
-                from sync_commands import _state_for
+                from sync_commands import _state_for, fresh_version_url
                 from sync_scrub import scrub_all_due
                 state = _state_for(self)
                 report_dir = shared_utils.get_data_path('logs/roost_scrub_reports')
-                reports = scrub_all_due(state, report_dir=report_dir)
+                reports = scrub_all_due(
+                    state, report_dir=report_dir,
+                    url_for=functools.partial(fresh_version_url, self),
+                )
                 if reports:
                     drifted = sum(1 for r in reports if not r.healthy)
                     logging.info(
@@ -9909,6 +9929,8 @@ class OwletteService:
                 self.firebase_client.connection_manager.set_restart_callback(
                     self._handle_watchdog_restart
                 )
+
+                self._build_swoop()
 
                 # Only now: Firestore already holds our config and the hash is set,
                 # so the config listener can't echo our own write back.

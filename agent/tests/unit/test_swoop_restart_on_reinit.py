@@ -7,6 +7,7 @@ request with a dead token and no doorbell until the next service restart
 client (re)start and rebuilds the pair on the client the service now has.
 """
 
+import inspect
 import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -62,7 +63,7 @@ def _service(client):
         swoop_doorbell=None,
         _swoop_shutdown=threading.Event(),
     )
-    for name in ('_start_swoop', '_stop_swoop', '_restart_swoop'):
+    for name in ('_build_swoop', '_start_swoop', '_stop_swoop', '_restart_swoop'):
         setattr(svc, name, _bind(svc, name))
     return svc
 
@@ -103,6 +104,28 @@ class TestRestartSwoop:
         assert svc.swoop_doorbell.started
         assert svc._swoop_shutdown is not old_event
         assert not svc._swoop_shutdown.is_set()
+
+    def test_a_built_pair_waits_for_the_start_to_dial(self):
+        """the manager must exist before the client takes commands: a session
+        asked for in between was refused (TEC-A4D, 2026-12-21). The doorbell
+        still waits, because a mint before a site move is confirmed is a 403."""
+        svc = _service(_client())
+
+        svc._build_swoop()
+        manager, doorbell = svc.swoop_manager, svc.swoop_doorbell
+        assert manager is not None
+        assert not doorbell.started
+
+        svc._start_swoop()
+        assert (svc.swoop_manager, svc.swoop_doorbell) == (manager, doorbell)
+        assert doorbell.started
+
+    def test_main_builds_swoop_before_the_client_takes_commands(self):
+        source = inspect.getsource(OwletteService.main)
+        steps = ['self._build_swoop()', 'self.firebase_client.start()',
+                 'site_move_commands.confirm_on_connect(', 'self._start_swoop()']
+        found = [source.index(step) for step in steps]
+        assert found == sorted(found)
 
     def test_a_first_start_only_builds(self):
         svc = _service(_client())

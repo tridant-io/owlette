@@ -311,7 +311,7 @@ class ServiceDouble:
 
     COMMAND_RATE_LIMIT_SECONDS = OwletteService.COMMAND_RATE_LIMIT_SECONDS
 
-    _BOUND = ('_start_swoop', '_stop_swoop', '_check_console_session',
+    _BOUND = ('_build_swoop', '_start_swoop', '_stop_swoop', '_check_console_session',
               'handle_firebase_command', 'graceful_shutdown')
 
     def __init__(self, firebase_client=None):

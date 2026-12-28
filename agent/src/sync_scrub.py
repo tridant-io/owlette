@@ -28,9 +28,11 @@ import re
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Iterable, List, Optional, Tuple
+from typing import Callable, Iterable, List, Optional, Tuple
 
 import shared_utils
+from destination_allowlist import _safe_expanduser
+from sync_assembler import _long_path
 from sync_downloader import _default_content_store
 from sync_version import Version, VersionFile, fetch_version, VersionError
 from sync_state import SyncState
@@ -98,6 +100,7 @@ def scrub_distribution(
     extract_root: str,
     state: SyncState,
     report_dir: Optional[str] = None,
+    url_for: Optional[Callable[[str, str, str], str]] = None,
 ) -> ScrubReport:
     """
     re-verify on-disk contents against the version; returns a ScrubReport for
@@ -105,6 +108,9 @@ def scrub_distribution(
 
     extract_root must be passed because the version doesn't carry the
     extraction destination — that lives in config + the sync_pull payload.
+
+    url_for(roost_id, version_id, stored_url) gives a url that can be fetched:
+    the stored one can't be once the local copy of the version is gone.
     """
     started = time.time()
     dist_row = state.get_distribution(distribution_id)
@@ -119,11 +125,11 @@ def scrub_distribution(
         )
 
     # Same cached version sync_assembler wrote the files from.
+    url = dist_row['version_url']
+    if url_for is not None:
+        url = url_for(dist_row['roost_id'], dist_row['version_id'], url)
     try:
-        version = fetch_version(
-            dist_row['version_url'],
-            expected_version_id=dist_row['version_id'],
-        )
+        version = fetch_version(url, expected_version_id=dist_row['version_id'])
     except VersionError as e:
         raise ValueError(
             f"could not load version {dist_row['version_id']!r} for scrub: {e}"
@@ -134,7 +140,9 @@ def scrub_distribution(
     drifts: List[FileDrift] = []
     files_checked = 0
     files_skipped = 0
-    extract_path = Path(os.path.expanduser(extract_root))
+    # resolved as the sync resolved it: under LocalSystem the stdlib's `~` is the
+    # system profile, and every file would read as missing.
+    extract_path = Path(_safe_expanduser(extract_root))
     for f in version.files:
         if f.path in failed_paths:
             files_skipped += 1
@@ -182,7 +190,7 @@ def _check_file(extract_root: Path, version_file: VersionFile) -> Optional[FileD
     manual edits — not just missing files.
     """
     target_relative = Path(*version_file.path.split('/'))
-    target = extract_root / target_relative
+    target = Path(_long_path(str(extract_root / target_relative)))
 
     if not target.exists():
         return FileDrift(
@@ -247,6 +255,7 @@ def scrub_all_due(
     state: SyncState,
     max_age_seconds: int = 30 * 24 * 3600,  # 30 days
     report_dir: Optional[str] = None,
+    url_for: Optional[Callable[[str, str, str], str]] = None,
 ) -> List[ScrubReport]:
     """
     scrub every committed distribution whose last_scrub_at is older than
@@ -265,7 +274,8 @@ def scrub_all_due(
     for row in due:
         try:
             report = scrub_distribution(
-                row['id'], row['extract_root'], state, report_dir=report_dir,
+                row['id'], row['extract_root'], state,
+                report_dir=report_dir, url_for=url_for,
             )
             reports.append(report)
             # Mark even on drift — the scrub itself succeeded. Only a

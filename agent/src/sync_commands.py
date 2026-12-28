@@ -173,6 +173,27 @@ def _substitute_legacy_default_root(extract_root: str) -> str:
     return substitute
 
 
+def fresh_version_url(service: Any, roost_id: str, version_id: str, stored_url: str) -> str:
+    """
+    a signed GET for a version body, minted now.
+
+    a stored `version_url` is either unsigned (unfetchable from a private
+    bucket) or past its 15-min TTL. falls back to it when minting fails, rather
+    than turning an API blip into a hard failure.
+    """
+    fb = getattr(service, 'firebase_client', None)
+    if fb is None or not hasattr(fb, 'get_version_download_url'):
+        return stored_url
+    try:
+        return fb.get_version_download_url(roost_id, version_id)
+    except Exception as e:
+        logger.warning(
+            f"sync_commands: failed to mint a fresh url for version {version_id} "
+            f"({type(e).__name__}: {e}); falling back to the stored url"
+        )
+        return stored_url
+
+
 # handlers
 def _handle_sync_pull(cmd_data: dict, cmd_id: str, service: Any) -> str:
     """
@@ -273,20 +294,7 @@ def _handle_sync_pull(cmd_data: dict, cmd_id: str, service: Any) -> str:
         if cancelled:
             return cancelled
 
-        # The payload's `version_url` is either unsigned (unfetchable from a
-        # private bucket) or past its 15-min TTL, so mint a fresh signed GET
-        # right before the fetch. Fall back to the payload URL if minting
-        # fails, rather than turning an API blip into a hard failure.
-        fetch_url = version_url
-        fb = getattr(service, 'firebase_client', None)
-        if fb is not None and hasattr(fb, 'get_version_download_url'):
-            try:
-                fetch_url = fb.get_version_download_url(roost_id, version_id)
-            except Exception as e:
-                logger.warning(
-                    f"sync_pull: failed to mint fresh version URL "
-                    f"({type(e).__name__}: {e}); falling back to payload URL"
-                )
+        fetch_url = fresh_version_url(service, roost_id, version_id, version_url)
 
         cancelled = _cancelled_before_distribution('version URL setup')
         if cancelled:
@@ -724,19 +732,7 @@ def _load_prior_version(
     if row is None:
         return None
     prior_id = row['version_id']
-    # The sqlite row's `version_url` came from the original sync_pull command
-    # (unsigned or long-expired), so mint fresh — that recovers even after the
-    # local version cache has been evicted.
-    prior_url = row['version_url']
-    fb = getattr(service, 'firebase_client', None)
-    if fb is not None and hasattr(fb, 'get_version_download_url'):
-        try:
-            prior_url = fb.get_version_download_url(roost_id, prior_id)
-        except Exception as e:
-            logger.warning(
-                f"sync_commands: failed to mint fresh url for prior version "
-                f"{prior_id}: {type(e).__name__}: {e}; falling back to stored url"
-            )
+    prior_url = fresh_version_url(service, roost_id, prior_id, row['version_url'])
     try:
         return fetch_version(prior_url, expected_version_id=prior_id)
     except VersionError as e:
