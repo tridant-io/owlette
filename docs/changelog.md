@@ -11,6 +11,8 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+## [4.2.19] - 2026-12-28
+
 ### changed
 
 - "poor connection" in swoop shows only past half a second of lag, not on every long-distance session.
