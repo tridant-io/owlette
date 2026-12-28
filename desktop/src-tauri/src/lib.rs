@@ -165,6 +165,14 @@ pub fn run() {
       #[cfg(target_os = "macos")]
       mac_quit::install(app.handle());
 
+      // Opening owlette starts what quitting it stopped.
+      #[cfg(target_os = "macos")]
+      std::thread::spawn(|| match service_ctl::start(false) {
+        Ok(outcome) if outcome.method == "noop" => {}
+        Ok(outcome) => log::info!("service start issued ({})", outcome.method),
+        Err(error) => log::warn!("{error}"),
+      });
+
       let root = paths::data_root();
 
       // Running agent-CLI children, so a pairing poll can be cancelled from its dialog and

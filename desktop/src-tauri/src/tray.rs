@@ -550,6 +550,8 @@ pub fn show_main_window(app: &AppHandle) {
     log::warn!("no main window to show");
     return;
   };
+  #[cfg(target_os = "macos")]
+  let from_hidden = !window.is_visible().unwrap_or(true);
   // The Dock icon appears with the window and leaves with it (lib.rs setup
   // starts the app as an accessory).
   #[cfg(target_os = "macos")]
@@ -570,6 +572,10 @@ pub fn show_main_window(app: &AppHandle) {
   let _ = window.unminimize();
   let _ = window.show();
   let _ = window.set_focus();
+  #[cfg(target_os = "macos")]
+  if from_hidden {
+    crate::mac_window::bring_forward(&window);
+  }
 
   match pid_file::write(&paths::data_root(), GUI_PID_REL) {
     Ok(path) => log::info!("wrote {}", path.display()),
@@ -1641,8 +1647,7 @@ fn exit_owlette(app: &AppHandle) {
   app.exit(0);
 }
 
-/// macOS: the agent is launchd's and this app cannot stop it, so exit takes only
-/// the app, and asks first as the Dock's quit does.
+/// macOS: the same, asked first, as the Dock's quit is.
 #[cfg(target_os = "macos")]
 fn exit_owlette(app: &AppHandle) {
   crate::mac_quit::ask(app);

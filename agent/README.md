@@ -191,7 +191,7 @@ sudo launchctl bootout system/app.owlette.agent        # stop
 sudo launchctl bootstrap system /Library/LaunchDaemons/app.owlette.agent.plist   # start after a stop
 ```
 
-The daemon carries `KeepAlive`, so launchd relaunches it if it is signaled; stopping it means `bootout`.
+launchd relaunches the daemon if it is signaled, so stopping it means `bootout`. Quitting the desktop app stops it too: the daemon writes `ipc/stopped` and ends, and launchd (`KeepAlive`'s `PathState` in the plist) leaves it down until the app, on its next start, takes the file away, or the Mac restarts.
 
 ### Linux
 

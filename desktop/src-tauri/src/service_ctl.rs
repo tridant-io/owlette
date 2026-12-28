@@ -39,6 +39,10 @@ pub const SERVICE_NAME: &str = "app.owlette.agent";
 /// so the call is bounded, and a timeout is reported as the rule missing.
 #[cfg(unix)]
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(5);
+/// macos: what a quit leaves so that launchd keeps the daemon down —
+/// `configure_site.STOPPED_PATH`.
+#[cfg(unix)]
+const STOPPED_REL: &str = "ipc/stopped";
 
 /// Age past which `service_status.json` no longer describes reality.
 pub const STATUS_STALE_AFTER: Duration = Duration::from_secs(120);
@@ -91,8 +95,9 @@ pub struct StatusFileInfo {
 #[serde(rename_all = "camelCase")]
 pub struct ServiceCommandOutcome {
   /// `scm` (issued directly), `elevated` (UAC-prompted `net` command), `noop`
-  /// (already in the requested state), `systemd` (`systemctl` on linux) or
-  /// `seam` (a restart the macos daemon carried out).
+  /// (already in the requested state), `systemd` (`systemctl` on linux), `seam`
+  /// (a restart or stop the macos daemon carried out) or `launchd` (a start
+  /// macos makes once the file a quit left is gone).
   pub method: String,
   /// [`ServiceStatus::state`] before the request. Poll [`status`] for the
   /// result — an elevated launch only means the shell accepted it.
@@ -185,16 +190,50 @@ pub fn status(status_file: &Path) -> Result<ServiceStatus, String> {
 /// linux: `systemctl start --no-block`, bounded — the polkit rule packaging
 /// ships (5.2) is what lets the kiosk user do this without a prompt, and a
 /// call that hangs past the bound is that rule missing. macos: the agent is a
-/// system launchd job the app cannot start from a user session; launchd keeps
-/// it running, said as a refusal rather than a hang.
+/// system launchd job, which launchd starts once the file a quit leaves is gone;
+/// one that is down without that file is launchd's to bring back, not this app's.
 #[cfg(unix)]
 pub fn start(_allow_elevation: bool) -> Result<ServiceCommandOutcome, String> {
+  if cfg!(target_os = "macos") {
+    return start_after_quit();
+  }
   control("start", Some("active"))
 }
 
+/// macos: a request the daemon carries out, as a restart is.
 #[cfg(unix)]
 pub fn stop() -> Result<ServiceCommandOutcome, String> {
+  if cfg!(target_os = "macos") {
+    let before = status(Path::new("/nonexistent"))?;
+    if !before.running {
+      return Ok(ServiceCommandOutcome {
+        method: "noop".to_string(),
+        state_before: before.state,
+      });
+    }
+    return ask_daemon(crate::seam::Verb::Stop);
+  }
   control("stop", Some("inactive"))
+}
+
+#[cfg(unix)]
+fn start_after_quit() -> Result<ServiceCommandOutcome, String> {
+  let before = status(Path::new("/nonexistent"))?;
+  let outcome = |method: &str| {
+    Ok(ServiceCommandOutcome {
+      method: method.to_string(),
+      state_before: before.state.clone(),
+    })
+  };
+  let stopped = crate::paths::data_root().join(STOPPED_REL);
+  match std::fs::remove_file(&stopped) {
+    Ok(()) => outcome("launchd"),
+    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+      Err(format!("could not remove {}: {error}", stopped.display()))
+    }
+    Err(_) if before.running => outcome("noop"),
+    Err(_) => Err("the owlette service is not running, and macOS has not started it again".to_string()),
+  }
 }
 
 /// linux: `systemctl restart`, which the same polkit rule allows and which
@@ -206,19 +245,19 @@ pub fn stop() -> Result<ServiceCommandOutcome, String> {
 #[cfg(unix)]
 pub fn restart() -> Result<ServiceCommandOutcome, String> {
   if cfg!(target_os = "macos") {
-    return restart_through_seam();
+    return ask_daemon(crate::seam::Verb::Restart);
   }
   control("restart", None)
 }
 
 #[cfg(unix)]
-fn restart_through_seam() -> Result<ServiceCommandOutcome, String> {
-  use crate::seam::{self, Seam, Verb};
+fn ask_daemon(verb: crate::seam::Verb) -> Result<ServiceCommandOutcome, String> {
+  use crate::seam::{self, Seam};
 
   let before = status(Path::new("/nonexistent"))
     .map(|status| status.state)
     .unwrap_or_else(|_| "unknown".to_string());
-  let terminal = Seam::new(crate::paths::data_root()).ask(Verb::Restart, None, &mut |_| {})?;
+  let terminal = Seam::new(crate::paths::data_root()).ask(verb, None, &mut |_| {})?;
   if seam::is_error(&terminal) {
     return Err(seam::error_message(&terminal));
   }
@@ -231,11 +270,6 @@ fn restart_through_seam() -> Result<ServiceCommandOutcome, String> {
 /// `already` is the state that makes the verb a no-op; a restart has none.
 #[cfg(unix)]
 fn control(verb: &str, already: Option<&str>) -> Result<ServiceCommandOutcome, String> {
-  if cfg!(target_os = "macos") {
-    return Err(format!(
-      "the owlette service on macos is run by the system, which keeps it running — this app cannot {verb} it"
-    ));
-  }
   let before = status(Path::new("/nonexistent"))?.state;
   if Some(before.as_str()) == already {
     return Ok(ServiceCommandOutcome {

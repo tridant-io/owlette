@@ -1,4 +1,5 @@
-//! Quitting asks first.
+//! Quitting asks first, and then stops everything: the service, owlette swoop
+//! and this app (owner, 2026-12-28). Opening owlette starts the service again.
 //!
 //! Cmd+Q and the Dock icon's quit both arrive as `terminate:`, which tao's
 //! delegate lets through unasked, and launchd honours a clean exit until the
@@ -8,7 +9,9 @@
 //! the run loop instead of terminating, so a confirmed quit is not asked twice.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::process::Command;
 use std::sync::OnceLock;
+use std::thread;
 
 use objc2::ffi::{class_addMethod, object_getClass};
 use objc2::rc::Retained;
@@ -18,6 +21,8 @@ use objc2_app_kit::{NSApplication, NSApplicationTerminateReply};
 use objc2_foundation::NSAppleEventManager;
 use tauri::AppHandle;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+
+use crate::{service_ctl, tray};
 
 /// `kAEQuitReason`. macOS puts it on the quit event of a log out, a restart and
 /// a shut down, none of which this app may hold up.
@@ -107,7 +112,7 @@ pub fn ask(app: &AppHandle) {
   app
     .dialog()
     .message(
-      "your processes keep running, but swoop and screenshots won't work on this Mac until you open owlette again.\n\nto put only the window away, close it.",
+      "owlette and owlette swoop stop running. your processes keep running, but are no longer managed until you open owlette again.\n\nto put only the window away, close it.",
     )
     .title("quit owlette?")
     .buttons(MessageDialogButtons::OkCancelCustom(
@@ -118,7 +123,22 @@ pub fn ask(app: &AppHandle) {
       ASKING.store(false, Ordering::Relaxed);
       if quit {
         log::info!("quit confirmed");
-        handle.exit(0);
+        thread::spawn(move || quit_everything(&handle));
       }
     });
+}
+
+/// The app goes last and goes either way, as `exit` does on the other platforms:
+/// a service that does not answer must not keep it on screen.
+fn quit_everything(app: &AppHandle) {
+  tray::hide_main_window(app);
+  // exits 1 when the viewer is not open
+  if let Err(error) = Command::new("/usr/bin/pkill").args(["-x", "owlette-swoop-viewer"]).status() {
+    log::warn!("could not close owlette swoop: {error}");
+  }
+  match service_ctl::stop() {
+    Ok(outcome) => log::info!("service stop issued ({})", outcome.method),
+    Err(error) => log::error!("could not stop the service on quit: {error}"),
+  }
+  app.exit(0);
 }

@@ -276,7 +276,7 @@ if it is stuck in `BACKOFF`:
 **macOS**:
 
 1. the app is a menu-bar app: with its window closed it shows no Dock icon. look for the owlette eye in the menu bar and choose **open owlette** from its menu, or open **owlette** from Applications.
-2. if the icon is gone, the app was quit — **exit** is honored until the next login. open **owlette** from Applications, or run `open -a owlette`.
+2. if the icon is gone, owlette was quit, and the service stopped with it: the machine shows offline and nothing is managed until the next login. open **owlette** from Applications, or run `open -a owlette`.
 3. `launchctl print gui/$(id -u)/app.owlette.desktop` shows whether the login item is loaded for this account.
 4. read the app's log (see [per-user](#per-user--the-desktop-app) above).
 
@@ -393,7 +393,7 @@ sudo launchctl bootout system/app.owlette.agent
 sudo launchctl bootstrap system /Library/LaunchDaemons/app.owlette.agent.plist
 ```
 
-`bootout` is the stop: the job is `KeepAlive`, so killing the agent's process only has launchd start it again.
+`bootout` is the stop: killing the agent's process only has launchd start it again. quitting the owlette app stops the service too, until owlette is opened again or the Mac restarts.
 
 ### Linux
 

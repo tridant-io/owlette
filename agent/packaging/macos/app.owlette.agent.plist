@@ -5,7 +5,9 @@
   is what osadapter/darwin.py controls (`app.owlette.agent`), the program is
   the bundled runtime under the data root, and KeepAlive is the supervision
   the agent's own `service_control` counts on — a stop is a bootout, a signal
-  is a relaunch. the log paths are the daemon's own stdio only; the service
+  is a relaunch. ipc/stopped is what quitting the app leaves (configure_site.py,
+  STOPPED_PATH): launchd keeps the agent running only while it is not there, and
+  starts it when the app takes it away. the log paths are the daemon's own stdio only; the service
   log proper is logs/service.log under the data root.
   ProcessType is Interactive because launchd throttles a daemon that names
   none below every app: a busy mac then starves the agent, and a swoop session
@@ -25,7 +27,13 @@
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
-  <true/>
+  <dict>
+    <key>PathState</key>
+    <dict>
+      <key>/Library/Application Support/Owlette/ipc/stopped</key>
+      <false/>
+    </dict>
+  </dict>
   <key>ThrottleInterval</key>
   <integer>5</integer>
   <key>ProcessType</key>
