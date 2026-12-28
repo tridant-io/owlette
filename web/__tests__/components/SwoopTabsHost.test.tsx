@@ -17,7 +17,7 @@ import type { SwoopSessionViewProps } from '@/components/swoop/SwoopSessionView'
 import type { SwoopOpenAsk } from '@/components/swoop/SwoopPicker';
 import { SwoopWindowCloseContext } from '@/components/swoop/SwoopWindowControls';
 import { SwoopMenuRoute, SwoopTabRoute, SwoopTabsHost } from '@/components/swoop/SwoopTabsHost';
-import { setBarHeld, steadyBar } from '@/lib/swoop/barPosition';
+import { setBarHeld } from '@/lib/swoop/barPosition';
 import type { SwoopTabStatus } from '@/lib/swoop/tabs';
 import {
   VIEWER_CLOSE_REQUEST_EVENT,
@@ -44,7 +44,6 @@ jest.mock('@/lib/swoop/viewerWindow', () => ({
 jest.mock('@/lib/swoop/barPosition', () => ({
   ...jest.requireActual('@/lib/swoop/barPosition'),
   setBarHeld: jest.fn(),
-  steadyBar: jest.fn(),
 }));
 
 // what happened to the views, in order: `end a`, `unmount a`
@@ -303,16 +302,6 @@ describe('tabs', () => {
     status('b', { phase: 'connected', poor: true });
     expect(mockRenders).toEqual(before);
     expect(tab('b')).toHaveAttribute('data-phase', 'connected');
-  });
-
-  it('the bar holds still from the second tab on, and one tab leaves it to its picture', () => {
-    const steady = steadyBar as jest.Mock;
-    steady.mockClear();
-    atMenu();
-    openFromMenu('a');
-    expect(steady).not.toHaveBeenCalled();
-    openFromMenu('b');
-    expect(steady).toHaveBeenCalled();
   });
 
   it('one fold for every bar, from the number of tabs', () => {

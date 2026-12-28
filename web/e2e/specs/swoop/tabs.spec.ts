@@ -355,32 +355,46 @@ test.describe('session tabs inside owlette swoop', () => {
 
   // the owner's report, 2026-12-28: a 16:9 machine put the bar on top, the 16:10 one beside it
   // put it down the side, and every switch between them moved it
-  test('with the bar on auto it holds still between tabs whose machines have screens of different shapes', async ({ page, browser }) => {
+  test('with the bar on auto it takes the place most open machines pick, and no tab switch moves it', async ({ page, browser }) => {
     await barAt(page, 'auto');
     await page.setViewportSize({ width: 1000, height: 600 });
+    const size = { width: 640, height: 400 };
     const wide = await FakeSwoopHost.start({ browser, viewer: page, siteId: SITE_ID, machineId: A });
-    const tall = await FakeSwoopHost.start({ browser, viewer: page, siteId: SITE_ID, machineId: B, size: { width: 640, height: 400 } });
+    const tall = await FakeSwoopHost.start({ browser, viewer: page, siteId: SITE_ID, machineId: B, size });
+    const tallToo = await FakeSwoopHost.start({ browser, viewer: page, siteId: SITE_ID, machineId: C, size });
     try {
       await signIn(page, await seedOperator('still'));
       const barBox = async () => {
         await settle(page);
         return frontView(page).getByTestId('session-bar').boundingBox();
       };
+      const switchThrough = async (machines: readonly string[]) => {
+        const place = await barBox();
+        for (const machine of machines) {
+          await tabButton(page, machine).click();
+          await expect(frontView(page)).toHaveAttribute('data-key', keyOf(machine));
+          expect(await barBox()).toEqual(place);
+        }
+      };
       await openFromMenu(page, A);
       await expectPicture(viewOf(page, A));
-      const before = await barBox();
-      expect(before!.width).toBe(1000);
+      const onTop = await barBox();
+      expect(onTop!.width).toBe(1000);
 
+      // one of each: it stays where it was
       await openAnother(page, B);
       await expectPicture(viewOf(page, B), '640x400');
-      expect(await barBox()).toEqual(before);
-      for (const machine of [A, B, A]) {
-        await tabButton(page, machine).click();
-        await expect(frontView(page)).toHaveAttribute('data-key', keyOf(machine));
-        expect(await barBox()).toEqual(before);
-      }
+      expect(await barBox()).toEqual(onTop);
+      await switchThrough([A, B, A]);
+
+      // two against one: down the side, for the odd one out as well
+      await openAnother(page, C);
+      await expectPicture(viewOf(page, C), '640x400');
+      const beside = await barBox();
+      expect(beside!.height).toBe(600);
+      await switchThrough([A, B, C, A]);
     } finally {
-      await stopHosts([wide, tall]);
+      await stopHosts([wide, tall, tallToo]);
     }
   });
 

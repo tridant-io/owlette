@@ -27,13 +27,13 @@ import { SWOOP_SETTINGS_PATH } from '@/lib/siteSettingsPath';
 import { VIEW_PARAM, type FirstDisplay } from '@/lib/swoop/pickerDisplays';
 import {
   applyBarPosition,
-  clearPictureAspect,
   currentBarPosition,
+  dropPicture,
   setPictureAspect,
   subscribeBarPosition,
   type SwoopBarPosition,
 } from '@/lib/swoop/barPosition';
-import type { SwoopTabStatus } from '@/lib/swoop/tabs';
+import { tabKey, type SwoopTabStatus } from '@/lib/swoop/tabs';
 import { useSwoopSession } from '@/hooks/useSwoopSession';
 import type { SwoopBarFold } from '@/hooks/useSwoopBarFold';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
@@ -118,28 +118,25 @@ export function SwoopSessionView({
   }, []);
   // the menus' and tooltips' side; the layout follows `data-swoop-bar`.
   const position = useSyncExternalStore(subscribeBarPosition, currentBarPosition, barOnTop);
-  // auto sums with the window and the picture, so both are watched, by the tab in front only
+  // auto sums with the window, which the tab in front watches for them all, and with every open
+  // session's picture, so each watches its own, in front or not
   useEffect(() => {
     if (!active) return;
     window.addEventListener('resize', applyBarPosition);
     return () => window.removeEventListener('resize', applyBarPosition);
   }, [active]);
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!active || !video) return;
-    const onResize = () => setPictureAspect(video.videoWidth, video.videoHeight);
-    video.addEventListener('resize', onResize);
-    return () => video.removeEventListener('resize', onResize);
-  }, [active, videoRef]);
-  // a tab brought to front marks the bar for its own picture before that commit
-  // paints, as `SwoopBarMark` does for a route; one with no picture yet gives up
-  // the shape of the tab it replaced
+  const key = tabKey(siteId, machineId);
   useLayoutEffect(() => {
-    if (!active) return;
     const video = videoRef.current;
-    if (video?.videoWidth && video.videoHeight) setPictureAspect(video.videoWidth, video.videoHeight);
-    else clearPictureAspect();
-  }, [active, videoRef]);
+    if (!video) return;
+    const onResize = () => setPictureAspect(key, video.videoWidth, video.videoHeight);
+    onResize();
+    video.addEventListener('resize', onResize);
+    return () => {
+      video.removeEventListener('resize', onResize);
+      dropPicture(key);
+    };
+  }, [key, videoRef]);
   // a disconnected session (not one counting down to a reconnect) in front
   // gives fullscreen back, in a browser and in the app alike: the bar and the
   // way on are out of reach while it holds.

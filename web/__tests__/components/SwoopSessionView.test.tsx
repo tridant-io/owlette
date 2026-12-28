@@ -13,7 +13,7 @@ import { createRef } from 'react';
 import { act, render, screen } from '@testing-library/react';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import type { SwoopSessionState, SwoopStats } from '@/hooks/useSwoopSession';
-import { applyBarPosition, clearPictureAspect, setPictureAspect } from '@/lib/swoop/barPosition';
+import { applyBarPosition, dropPicture, setPictureAspect } from '@/lib/swoop/barPosition';
 import { SwoopSessionView } from '@/components/swoop/SwoopSessionView';
 
 jest.mock('@/contexts/AuthContext', () => ({
@@ -36,7 +36,7 @@ jest.mock('@/hooks/useMachineDisplays', () => ({ useMachineDisplays: () => null 
 jest.mock('@/lib/swoop/barPosition', () => ({
   ...jest.requireActual('@/lib/swoop/barPosition'),
   applyBarPosition: jest.fn(),
-  clearPictureAspect: jest.fn(),
+  dropPicture: jest.fn(),
   setPictureAspect: jest.fn(),
 }));
 
@@ -77,7 +77,7 @@ jest.mock('@/hooks/useSwoopSession', () => ({
 
 const applyBar = applyBarPosition as jest.Mock;
 const setAspect = setPictureAspect as jest.Mock;
-const clearAspect = clearPictureAspect as jest.Mock;
+const dropped = dropPicture as jest.Mock;
 
 type ViewProps = Partial<React.ComponentProps<typeof SwoopSessionView>>;
 const view = (props: ViewProps = {}) => (
@@ -108,7 +108,7 @@ beforeEach(() => {
   mockEnd.mockClear();
   applyBar.mockClear();
   setAspect.mockClear();
-  clearAspect.mockClear();
+  dropped.mockClear();
 });
 
 it('renders the bar and the picture in one main', async () => {
@@ -158,33 +158,29 @@ describe("the bar's side and the picture's shape", () => {
     act(() => {
       video.dispatchEvent(new Event('resize'));
     });
-    expect(setAspect).toHaveBeenCalledWith(1920, 1200);
+    expect(setAspect).toHaveBeenLastCalledWith('site-1/machine-1', 1920, 1200);
   });
 
-  it('behind another tab, are left alone', async () => {
-    await open({ active: false });
+  it('behind another tab, leave the window to the tab in front, and its picture still counts', async () => {
+    const { update } = await open({ active: false });
     act(() => {
       window.dispatchEvent(new Event('resize'));
       videoOfSize(1920, 1200).dispatchEvent(new Event('resize'));
     });
     expect(applyBar).not.toHaveBeenCalled();
-    expect(setAspect).not.toHaveBeenCalled();
-    expect(clearAspect).not.toHaveBeenCalled();
-  });
+    expect(setAspect).toHaveBeenLastCalledWith('site-1/machine-1', 1920, 1200);
 
-  it("brought to front, take this tab's picture", async () => {
-    const { update } = await open({ active: false });
-    videoOfSize(1280, 1024);
-    update({ active: true });
-    expect(setAspect).toHaveBeenCalledWith(1280, 1024);
-    expect(clearAspect).not.toHaveBeenCalled();
-  });
-
-  it("brought to front before the picture has a size, give up the last tab's shape", async () => {
-    const { update } = await open({ active: false });
+    // coming to front is no news of the picture, so it moves nothing
+    setAspect.mockClear();
     update({ active: true });
     expect(setAspect).not.toHaveBeenCalled();
-    expect(clearAspect).toHaveBeenCalledTimes(1);
+    expect(dropped).not.toHaveBeenCalled();
+  });
+
+  it('a closed session no longer counts', async () => {
+    const { unmount } = await open();
+    unmount();
+    expect(dropped).toHaveBeenCalledWith('site-1/machine-1');
   });
 
   it('a tab sent behind stops following', async () => {

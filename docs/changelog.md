@@ -20,7 +20,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 - pasting a large image into a machine over a long or lossy connection takes seconds, not a minute or more, and the bar shows how far it is.
 - a paste that does not reach the machine says so, and no longer pastes what was copied before.
 - on a Mac, clicking owlette in the Dock opens its window, and quitting it asks first.
-- swoop's bar stays where it is when you switch between tabs.
+- swoop's bar no longer jumps when you switch tabs: it sits where most of your open sessions look biggest.
 
 ## [4.2.18] - 2026-12-27
 
