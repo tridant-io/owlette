@@ -11,7 +11,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
-## [4.2.19] - 2026-12-28
+## [4.2.20] - 2026-12-28
 
 ### changed
 
