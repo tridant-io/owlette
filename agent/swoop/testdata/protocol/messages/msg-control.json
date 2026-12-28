@@ -28,7 +28,7 @@
       "streamerEpoch": 1789689600000000,
       "protocolVersion": 1,
       "clipboardReads": true,
-      "clipLanes": true
+      "clipRoom": true
     },
     {
       "dir": "viewer-to-host",
@@ -67,15 +67,17 @@
     },
     {
       "dir": "viewer-to-host",
-      "t": "lane-offer",
-      "lane": 3,
-      "sdp": "v=0\r\n"
+      "t": "clip-key",
+      "seq": 7,
+      "fmt": "png",
+      "totalBytes": 4194304,
+      "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
     },
     {
       "dir": "host-to-viewer",
-      "t": "lane-answer",
-      "lane": 3,
-      "sdp": "v=0\r\n"
+      "t": "clip-got",
+      "seq": 7,
+      "bytes": 46080
     },
     {
       "dir": "host-to-viewer",

@@ -60,6 +60,7 @@ pub mod formats;
 pub mod listener;
 #[cfg(target_os = "macos")]
 pub(crate) mod mac;
+pub mod room;
 #[cfg(windows)]
 pub mod wic;
 
@@ -569,7 +570,7 @@ mod tests {
     }
 
     #[test]
-    fn a_clip_off_the_lanes_is_audited_like_any_other() {
+    fn a_clip_from_the_room_is_audited_like_any_other() {
         let mut feature = ClipboardFeature::default();
         feature.on_clip(&Payload::png(vec![0; CLIPBOARD_AUDIT_BYTES as usize]));
         assert!(feature.audits.is_empty());

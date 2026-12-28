@@ -1376,6 +1376,7 @@ export function useSwoopSession(
         presenter,
         inboundStats: async () => (await receiver?.inboundStats()) ?? null,
         send: sendOnChannel,
+        clipSocket: async () => (await signaling?.clipSocket()) ?? null,
         onChannelMessage: (label, handler) => {
           const handlers = channelHandlers.get(label) ?? new Set<(data: unknown) => void>();
           handlers.add(handler);

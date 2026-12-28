@@ -16,7 +16,7 @@ describe('golden signaling vectors', () => {
   const vectors = vectorsOfKind('signaling');
 
   it('covers every signaling vector in the manifest', () => {
-    expect(vectors.length).toBe(12);
+    expect(vectors.length).toBe(13);
   });
 
   for (const entry of vectors) {
@@ -75,6 +75,7 @@ describe('flood limits', () => {
     expect(LIMITS.messageWindowMs).toBe(10000);
     expect(LIMITS.trickleFramesPerWindow).toBe(600);
     expect(LIMITS.trickleFrameBytes).toBe(4096);
+    expect(LIMITS.clipFramesPerWindow).toBe(1200);
     expect(LIMITS.controlFramesPerWindow).toBe(40);
     expect(LIMITS.viewersPerRoom).toBe(4);
     expect(LIMITS.ringsPerWindow).toBe(10);
@@ -100,20 +101,20 @@ describe('which budget a frame pays from', () => {
 
   it('puts a real trickle candidate on the trickle budget, from either peer', () => {
     for (const role of ['viewer', 'host'] as Role[]) {
-      expect(classifyFrame(candidate(), role)).toMatchObject({ ok: true, trickle: true });
+      expect(classifyFrame(candidate(), role)).toMatchObject({ ok: true, budget: 'trickle' });
     }
   });
 
   it('leaves every other accepted type on the control budget', () => {
     expect(classifyFrame(JSON.stringify({ type: 'offer', sdp: 'v=0' }), 'viewer')).toMatchObject({
       ok: true,
-      trickle: false,
+      budget: 'control',
     });
     expect(classifyFrame(JSON.stringify({ type: 'answer', sdp: 'v=0' }), 'host')).toMatchObject({
       ok: true,
-      trickle: false,
+      budget: 'control',
     });
-    expect(classifyFrame(JSON.stringify({ type: 'bye' }), 'viewer')).toMatchObject({ ok: true, trickle: false });
+    expect(classifyFrame(JSON.stringify({ type: 'bye' }), 'viewer')).toMatchObject({ ok: true, budget: 'control' });
   });
 
   it('refuses a frame the way section 2 says, and never calls a refusal trickle', () => {
@@ -133,10 +134,16 @@ describe('which budget a frame pays from', () => {
     expect(classifyFrame(candidate(), 'doorbell')).toEqual({ ok: false, refusal: 'wrong_role' });
   });
 
+  it('puts a viewer\'s clip on its own budget, and refuses one from a host', () => {
+    const clip = JSON.stringify({ type: 'clip', seq: 1, chunk: 0, data: 'AAAA' });
+    expect(classifyFrame(clip, 'viewer')).toMatchObject({ ok: true, budget: 'clip' });
+    expect(classifyFrame(clip, 'host')).toEqual({ ok: false, refusal: 'wrong_role' });
+  });
+
   it('keeps an oversized candidate off the trickle budget while still forwarding it', () => {
     // otherwise the trickle budget would be 600 x 64 KiB rather than 600 x 4 KiB.
     const fat = candidate('x'.repeat(LIMITS.trickleFrameBytes));
     expect(fat.length).toBeGreaterThan(LIMITS.trickleFrameBytes);
-    expect(classifyFrame(fat, 'host')).toMatchObject({ ok: true, trickle: false });
+    expect(classifyFrame(fat, 'host')).toMatchObject({ ok: true, budget: 'control' });
   });
 });

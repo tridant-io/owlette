@@ -250,7 +250,7 @@ pub trait Feature: Send {
         Ok(())
     }
 
-    /// A viewer's whole clip off the lanes (`transport::lanes`), from one the
+    /// A viewer's whole clip through the room (`clipboard::room`), from one the
     /// session has just checked for `ctl`. The clipboard's.
     fn on_clip(&mut self, _clip: &Payload) {}
 
@@ -1248,6 +1248,7 @@ mod host {
     #[cfg(all(windows, feature = "testhooks"))]
     use crate::capture::testpattern::{self, PassSource as CaptureSource};
     use crate::bundle::Secret;
+    use crate::clipboard::room::RoomClip;
     use crate::signal::client::{host_ready, Effect, SignalTransport};
     use crate::signal::messages::channel::{
         self, Channel, Control as ControlMessage, Feedback, Input as InputMessage,
@@ -1264,7 +1265,6 @@ mod host {
         admit_remote, ifwatch::InterfaceWatcher, needs_lookup, Admission, DropReason, IceAction,
         IceEvent, IcePolicy, NoLookup, SystemResolver, DISCONNECTED_LIMIT,
     };
-    use crate::transport::lanes::{LaneEvent, Lanes};
     use crate::transport::rtc::{PeerConfig, PeerEvent, PeerState, RtcPeer};
     use crate::transport::budget::PathProfile;
     use crate::transport::stun;
@@ -2196,8 +2196,8 @@ mod host {
         codec: Codec,
         announced: bool,
         peer: Option<RtcPeer>,
-        /// From its first lane offer; dropped with the viewer.
-        lanes: Option<Lanes>,
+        /// The large clip crossing the room now.
+        clip: Option<RoomClip>,
         lease: FirstLease,
         /// Per viewer, because N viewers on one machine are N independent
         /// controllers. `UplinkBudget` is what stops them each probing the whole
@@ -2237,7 +2237,7 @@ mod host {
                 codec: Codec::H264,
                 announced: false,
                 peer: None,
-                lanes: None,
+                clip: None,
                 lease: FirstLease::default(),
                 governor: Governor::new(GovernorConfig::new(auto_bps)),
                 ice: IcePolicy::new(),
@@ -2348,7 +2348,6 @@ mod host {
                 }
                 self.pump_candidates();
                 self.pump_ice();
-                self.pump_lanes();
                 self.pump_features();
                 self.tick();
                 if let Some(end) = self.deadlines() {
@@ -2524,6 +2523,9 @@ mod host {
                     Effect::Candidate {
                         viewer, candidate, ..
                     } => self.admit_candidate(viewer, candidate),
+                    Effect::Clip { viewer, seq, chunk, data } => {
+                        self.on_room_clip(&viewer, seq, chunk, &data)
+                    }
                     Effect::ViewerGone { viewer, reason } => self.on_viewer_gone(&viewer, reason),
                     Effect::Denied(denial) => self.on_denial(denial),
                     Effect::RoomError { code, reaction } => {
@@ -3806,13 +3808,29 @@ mod host {
                     }
                     return false;
                 }
-                ControlMessage::LaneOffer { lane, sdp } => {
-                    self.on_lane_offer(viewer, lane, sdp);
+                ControlMessage::ClipKey { seq, fmt, total_bytes, key } => {
+                    // the room is this clip's only way in: a host that has lost
+                    // it says so, and the viewer sends the clip here instead.
+                    let clip = match RoomClip::open(seq, fmt, total_bytes, &key) {
+                        Ok(clip) => self.socket.is_open().then_some(clip),
+                        Err(refusal) => {
+                            ::log::warn!("swoop: viewer {viewer}'s clip refused, {refusal}");
+                            None
+                        }
+                    };
+                    let ready = match clip {
+                        Some(_) => ControlMessage::ClipGot { seq, bytes: 0 },
+                        None => ControlMessage::ClipDone { seq, ok: false },
+                    };
+                    if let Some(v) = self.viewer_mut(viewer) {
+                        v.clip = clip;
+                    }
+                    self.write_json(viewer, Channel::SwoopControl, &ready);
                     return false;
                 }
                 // Host → viewer types, which a viewer may not send.
                 ControlMessage::HelloHost { .. }
-                | ControlMessage::LaneAnswer { .. }
+                | ControlMessage::ClipGot { .. }
                 | ControlMessage::ClipDone { .. }
                 | ControlMessage::SasResult { .. }
                 | ControlMessage::LeaseOk { .. }
@@ -3823,53 +3841,42 @@ mod host {
             true
         }
 
-        /// One more connection for this viewer's large clips, on the interface
-        /// its own peer reaches it from.
-        fn on_lane_offer(&mut self, viewer: &str, lane: u32, sdp: String) {
-            let stun_server = self.stun_server();
+        /// One chunk of the clip this viewer announced with `clip-key`.
+        fn on_room_clip(&mut self, viewer: &str, seq: u32, chunk: u32, data: &str) {
             let Some(v) = self.viewer_mut(viewer) else {
                 return;
             };
-            let Some(ip) = v.peer.as_ref().map(|peer| peer.local_addr().ip()) else {
+            let Some(crossing) = v.clip.as_mut() else {
                 return;
             };
-            if v.lanes.as_ref().is_some_and(|lanes| lanes.offer(lane, sdp.clone())) {
-                return;
-            }
-            match Lanes::open(ip, stun_server) {
-                Ok(lanes) => {
-                    lanes.offer(lane, sdp);
-                    v.lanes = Some(lanes);
+            let clip = match crossing.accept(seq, chunk, data) {
+                Ok(None) => {
+                    let got = ControlMessage::ClipGot { seq, bytes: crossing.received() };
+                    self.write_json(viewer, Channel::SwoopControl, &got);
+                    return;
                 }
-                Err(e) => ::log::warn!("swoop: viewer {viewer} gets no lanes: {e:#}"),
-            }
-        }
-
-        /// The lanes' answers and the clips that crossed them.
-        fn pump_lanes(&mut self) {
-            for at in 0..self.viewers.len() {
-                while let Some(event) = self.viewers[at].lanes.as_ref().and_then(Lanes::poll) {
-                    let reply = match event {
-                        LaneEvent::Answer { lane, sdp } => ControlMessage::LaneAnswer { lane, sdp },
-                        LaneEvent::Clip { seq, clip } => {
-                            let viewer = self.viewers[at].id.clone();
-                            // asked again here, not only at the offer: control
-                            // may have been taken away while the clip crossed
-                            let ok = self.roster.control_granted(&viewer);
-                            if ok {
-                                for feature in self.features.iter_mut() {
-                                    feature.on_clip(&clip);
-                                }
-                                self.control_viewer = Some(viewer);
-                            } else {
-                                self.deny(&viewer, "gated_control");
-                            }
-                            ControlMessage::ClipDone { seq, ok }
-                        }
-                    };
-                    self.write_json_to(at, Channel::SwoopControl, &reply);
+                Ok(clip) => clip,
+                Err(refusal) => {
+                    ::log::warn!("swoop: viewer {viewer}'s clip refused, {refusal}");
+                    None
                 }
+            };
+            v.clip = None;
+            // asked again here, not only at the key: control may have been
+            // taken away while the clip crossed.
+            let ctl = self.roster.control_granted(viewer);
+            if !ctl {
+                self.deny(viewer, "gated_control");
             }
+            let clip = clip.filter(|_| ctl);
+            if let Some(clip) = &clip {
+                for feature in self.features.iter_mut() {
+                    feature.on_clip(clip);
+                }
+                self.control_viewer = Some(viewer.to_owned());
+            }
+            let done = ControlMessage::ClipDone { seq, ok: clip.is_some() };
+            self.write_json(viewer, Channel::SwoopControl, &done);
         }
 
         /// One §5 input message from one viewer.
@@ -4074,7 +4081,7 @@ mod host {
                 streamer_epoch: self.streamer_epoch,
                 protocol_version: crate::bundle::SWOOP_PROTOCOL_VERSION,
                 clipboard_reads: self.feature_status().clipboard.unwrap_or(true),
-                clip_lanes: true,
+                clip_room: true,
             };
             self.write_json_to(at, Channel::SwoopControl, &hello);
             // Who else is here, to the browser the host has just verified.

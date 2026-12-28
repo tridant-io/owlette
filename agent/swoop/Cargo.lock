@@ -1243,6 +1243,7 @@ dependencies = [
  "objc2-screen-capture-kit",
  "objc2-video-toolbox",
  "rand 0.10.5",
+ "ring",
  "rustls",
  "rustls-native-certs",
  "sctp-proto",

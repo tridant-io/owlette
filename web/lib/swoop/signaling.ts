@@ -57,6 +57,11 @@ const TOKEN_SKEW_MS = 2000;
 /** a bare `ping` the runtime auto-answers without waking the room. */
 const KEEPALIVE_MS = 25000;
 
+/** a clip needs a token good for this long: the room closes a socket that sends past its token. */
+const CLIP_TOKEN_MS = 40_000;
+/** how long a clip waits for the room to admit a socket. */
+const CLIP_SOCKET_MS = 5000;
+
 /** frames held while a dial is in flight. an offer plus a burst of trickle. */
 const MAX_QUEUED = 32;
 
@@ -70,6 +75,7 @@ export type SwoopSignalFatal = 'version_mismatch';
 /** the browser's `WebSocket`, narrowed to what this module uses. */
 export interface SwoopSocket {
   readyState: number;
+  readonly bufferedAmount: number;
   send(data: string): void;
   close(code?: number, reason?: string): void;
   onopen: ((event: unknown) => void) | null;
@@ -145,6 +151,9 @@ export class SwoopSignaling {
   private socket: SwoopSocket | null = null;
   private status: SwoopSignalStatus = 'idle';
   private hello: SignalHello | null = null;
+  /** the socket that hello came on, and who is waiting for one. */
+  private admitted: SwoopSocket | null = null;
+  private admittedWaiters: (() => void)[] = [];
   private tokenExpiresAtMs = 0;
   private attempt = 0;
   private authRetried = false;
@@ -219,6 +228,25 @@ export class SwoopSignaling {
     await this.redial();
   }
 
+  /**
+   * the socket for a large clip (`clipRoom.ts`), which writes to it directly:
+   * admitted, and on a token that outlasts the clip. null when the room is an
+   * older one that refuses clips, or cannot be reached.
+   */
+  async clipSocket(): Promise<SwoopSocket | null> {
+    if (this.status === 'open' && this.tokenExpiresAtMs - this.now() < CLIP_TOKEN_MS) void this.redial();
+    if (this.socket === null || this.admitted !== this.socket) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, CLIP_SOCKET_MS);
+        this.admittedWaiters.push(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    }
+    return this.socket !== null && this.admitted === this.socket && this.hello?.clips ? this.socket : null;
+  }
+
   close(code = 1000, reason = 'bye'): void {
     this.stopped = true;
     this.clearRetry();
@@ -235,6 +263,11 @@ export class SwoopSignaling {
       }
     }
     this.setStatus('closed');
+    this.releaseWaiters();
+  }
+
+  private releaseWaiters(): void {
+    for (const release of this.admittedWaiters.splice(0)) release();
   }
 
   private tokenSpent(): boolean {
@@ -376,6 +409,8 @@ export class SwoopSignaling {
         return;
       }
       this.hello = message;
+      this.admitted = this.socket;
+      this.releaseWaiters();
       this.authRetried = false;
     }
 

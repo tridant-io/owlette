@@ -289,6 +289,7 @@ export type SignalingType =
   | 'answer'
   | 'host-ready'
   | 'candidate'
+  | 'clip'
   | 'bye';
 
 /** the room stamps these on anything it forwards. */
@@ -306,6 +307,8 @@ export interface SignalHello extends Stamped {
   sid?: string | null;
   ctl: boolean;
   peers: { doorbell: number; host: number; viewer: number };
+  /** the room carries `clip` frames; an older room's silence means it refuses them. */
+  clips?: boolean;
 }
 
 export interface SignalRing extends Stamped {
@@ -359,6 +362,14 @@ export interface SignalCandidate extends Stamped {
   to?: string;
 }
 
+export interface SignalClip extends Stamped {
+  type: 'clip';
+  seq: number;
+  chunk: number;
+  /** sealed, in base64 (`clipRoom.ts`). */
+  data: string;
+}
+
 export interface SignalBye extends Stamped {
   type: 'bye';
   reason?: string;
@@ -375,6 +386,7 @@ export type SignalingMessage =
   | SignalAnswer
   | SignalHostReady
   | SignalCandidate
+  | SignalClip
   | SignalBye;
 
 /**
@@ -392,6 +404,7 @@ export const SIGNALING_SENDERS: Readonly<Record<SignalingType, readonly SwoopRol
   answer: ['host'],
   'host-ready': ['host'],
   candidate: ['viewer', 'host'],
+  clip: ['viewer'],
   bye: ['viewer', 'host'],
 };
 
@@ -452,6 +465,8 @@ export function decodeSignalingMessage(raw: unknown): SwoopResult<SignalingMessa
         ...stamp,
       };
       if ('sid' in o) msg.sid = sid ?? null;
+      const clips = bool(o, 'clips');
+      if (clips !== undefined) msg.clips = clips;
       return accept(msg);
     }
     case 'ring': {
@@ -516,6 +531,13 @@ export function decodeSignalingMessage(raw: unknown): SwoopResult<SignalingMessa
       const to = str(o, 'to');
       if (to !== undefined) msg.to = to;
       return accept(msg);
+    }
+    case 'clip': {
+      const seq = int(o, 'seq');
+      const chunk = int(o, 'chunk');
+      const data = str(o, 'data');
+      if (seq === undefined || chunk === undefined || data === undefined) return reject('malformed_message', 'clip');
+      return accept({ type: 'clip', seq, chunk, data, ...stamp });
     }
     case 'bye': {
       const msg: SignalBye = { type: 'bye', ...stamp };
@@ -877,11 +899,11 @@ export type ControlMessage =
       protocolVersion: number;
       /** whether the host reads its own clipboard; an older host's silence means true. */
       clipboardReads: boolean;
-      /** whether the host takes a large clip over lanes (`clipLanes.ts`); an older host's silence means false. */
-      clipLanes: boolean;
+      /** whether the host takes a large clip through the room (`clipRoom.ts`); an older host's silence means false. */
+      clipRoom: boolean;
     }
-  | { t: 'lane-offer'; lane: number; sdp: string }
-  | { t: 'lane-answer'; lane: number; sdp: string }
+  | { t: 'clip-key'; seq: number; fmt: ClipboardMessage['fmt']; totalBytes: number; key: string }
+  | { t: 'clip-got'; seq: number; bytes: number }
   | { t: 'clip-done'; seq: number; ok: boolean }
   | { t: 'sas-result'; ok: boolean }
   | { t: 'lease-ok'; expiresAt: number }
@@ -892,7 +914,7 @@ export type ControlChannelMessage = ControlMessage | ClipboardMessage;
 
 /** viewer→host control types the host gates on `ctl`. quality is per viewer
  *  and allowed for watchers; display is shared state and is not. */
-const CTL_GATED_CONTROL = ['display', 'sas', 'lane-offer'];
+const CTL_GATED_CONTROL = ['display', 'sas', 'clip-key'];
 
 function decodeClipboard(o: JsonObject, viewer?: ViewerContext): SwoopResult<ClipboardMessage> {
   const dir = str(o, 'dir');
@@ -979,7 +1001,7 @@ export function decodeControlMessage(
       const streamerEpoch = int(o, 'streamerEpoch');
       const protocolVersion = int(o, 'protocolVersion');
       const clipboardReads = bool(o, 'clipboardReads') ?? true;
-      const clipLanes = bool(o, 'clipLanes') ?? false;
+      const clipRoom = bool(o, 'clipRoom') ?? false;
       const rawDisplays = o.displays;
       if (
         codec === undefined ||
@@ -1013,15 +1035,24 @@ export function decodeControlMessage(
         streamerEpoch,
         protocolVersion,
         clipboardReads,
-        clipLanes,
+        clipRoom,
       });
     }
-    case 'lane-offer':
-    case 'lane-answer': {
-      const lane = int(o, 'lane');
-      const sdp = str(o, 'sdp');
-      if (lane === undefined || sdp === undefined) return reject('malformed_message', t);
-      return accept({ t, lane, sdp });
+    case 'clip-key': {
+      const seq = int(o, 'seq');
+      const fmt = str(o, 'fmt');
+      const totalBytes = int(o, 'totalBytes');
+      const key = str(o, 'key');
+      if (seq === undefined || (fmt !== 'text' && fmt !== 'png') || totalBytes === undefined || key === undefined) {
+        return reject('malformed_message', 'clip-key');
+      }
+      return accept({ t: 'clip-key', seq, fmt, totalBytes, key });
+    }
+    case 'clip-got': {
+      const seq = int(o, 'seq');
+      const bytes = int(o, 'bytes');
+      if (seq === undefined || bytes === undefined) return reject('malformed_message', 'clip-got');
+      return accept({ t: 'clip-got', seq, bytes });
     }
     case 'clip-done': {
       const seq = int(o, 'seq');

@@ -57,7 +57,7 @@ the new integer together, and old agents are refused until they upgrade.
 
 ## 2. signaling messages
 
-ten message types travel over the signaling websocket. all are json objects with a `type`. the room stamps
+eleven message types travel over the signaling websocket. all are json objects with a `type`. the room stamps
 `serverTimeMs` on everything it forwards and adds `from` and `fromRole` to anything a client sent.
 
 the room is a dumb pipe. every authorization decision was already made by the api before the token was minted;
@@ -74,6 +74,7 @@ the room only enforces who may send what, and to whom.
 | `answer` | host only | the named viewer (`to`) |
 | `host-ready` | host only | the named viewer, or all viewers when `to` is absent |
 | `candidate` | viewer or host | viewer → the host; host → the named viewer, or all viewers |
+| `clip` | viewer only, with `ctl` in its token (`not_permitted` without) | the host |
 | `bye` | viewer or host | same direction rule as `candidate` |
 
 refusals, each an `error` frame carrying a code and nothing else:
@@ -103,7 +104,8 @@ lets a viewer go (a `bye` with a `to`), that viewer's next join is announced aga
 
 fields, beyond `type`, `from`, `fromRole` and `serverTimeMs`:
 
-- `hello`: `protocolVersion`, `role`, `id`, `sid`, `ctl`, `peers {doorbell, host, viewer}`
+- `hello`: `protocolVersion`, `role`, `id`, `sid`, `ctl`, `peers {doorbell, host, viewer}`, and to a viewer
+  `clips: true`, which says this room carries `clip`. never to a host: one refuses a field it does not know
 - `ring`: `sid`, `sentAtMs` — **and nothing else**, see section 11
 - `viewer-join`: `viewer`, `sid`, `ctl`. the host ignores a repeat for a viewer it already holds, until that
   viewer leaves
@@ -113,6 +115,7 @@ fields, beyond `type`, `from`, `fromRole` and `serverTimeMs`:
   still opening its encoder or capture sends one with no `to`, 2 s after its dial and every 10 s after that,
   and the offers wait in its socket until it reads them
 - `candidate`: `candidate`, `sdpMid`, `sdpMLineIndex`, optional `to`
+- `clip`: `seq`, `chunk`, `data`, one sealed chunk of a large clip (section 5)
 - `kill`: `sid` (may be null — "kill whatever is running")
 - `bye`: optional `reason`, optional `to`. from the host, `restart` means the service is stopping to come
   back (an update, a restart) and the viewer starts its next session; `kill` is somebody's decision and the
@@ -353,43 +356,44 @@ picture's size.
 - transfers above 64 KiB are reported to `POST /api/agent/swoop/events` for the audit trail, as a
   `host_event` with `kind: "clipboard_audit"`. the content never is.
 
-**lanes.** a viewer sends a clip above 64 KiB over connections of its own when `hello-host` says
-`clipLanes`. the session's channels share one congestion window, which halves at every lost packet and grows
-back by about a packet a round trip, so over an ocean a 4 MB png took 95 s at 1 % loss and input waited behind
-it. over sixteen connections it takes about 5 s, and input is not behind it at all.
+**through the room.** the session's channels share one congestion window, which halves at every lost packet and
+grows back by about a packet a round trip: europe to portland carries about 130 KB/s, and input waits behind a
+clip. so a viewer sends one above 64 KiB as `clip` frames on its signaling socket (section 2) when the room's
+`hello` says `clips` and `hello-host` says `clipRoom`. sixteen peer connections of their own did this in 4.2.20.
+from a real Mac none of them opened and the session dropped, so nothing here opens a connection.
 
-- `lane-offer` (`lane`, `sdp`) asks for one, requires `ctl`, and carries every candidate the page found.
-  `lane` is the page's number for it. `lane-answer` (`lane`, `sdp`) is the host's, with its host and
-  server-reflexive candidates; nothing trickles. the host leaves out a candidate whose address is a name (a
-  browser's mdns one). the two cross on `swoop-control`, between peers that have verified each other, so the
-  fingerprints in them carry no mac. a host keeps 32 a viewer, the oldest going first, and gives one up after
-  30 s without a path.
-- a lane is direct, never relayed. when none has opened in 5 s the page sends that clip and every later one
-  as `clip` on `swoop-control`.
-- each carries one channel, `swoop-clip`, reliable and **unordered**. a chunk is one binary frame, a 16-byte
-  header of four little-endian `u32`s (`seq`, `chunk`, `totalBytes`, format: 0 text, 1 png) and the 16 KiB at
-  `chunk` × 16384, the last one shorter. the caps are the same, and `totalBytes` is checked before any of it
-  is kept.
-- chunks come in any order over any lane, and may come twice. the host answers each on the lane it came by
-  with its first 8 bytes. a chunk unacknowledged for a second goes again on a free lane.
-- `clip-done` (`seq`, `ok`) says the host has set the clipboard, which is when the paste keystroke follows.
-  `ok` is false when the viewer no longer holds `ctl`. one clip crosses at a time: a chunk of a newer `seq`
-  drops an unfinished older one.
+- the room must not be able to read a clipboard. `clip-key` (`seq`, `fmt`, `totalBytes`, `key`) goes to the host
+  on `swoop-control`, between peers that have verified each other, and requires `ctl`. `key` is 32 random bytes
+  in base64, made for this one clip. `totalBytes` is checked against the caps before anything is buffered.
+- the host answers `clip-got` (`seq`, `bytes`) with 0 bytes when it is ready, and again after every chunk with
+  what it holds, which is the progress the viewer shows. it answers `clip-done` with `ok` false when it refuses
+  the clip or has lost the room.
+- a chunk is 45 KiB of the clip, the last one shorter, sealed with AES-256-GCM: the nonce is 8 zero bytes and the
+  chunk's number as a big-endian `u32`, there is no associated data, and the 16-byte tag is at the end. `data` is
+  that in base64, so the frame with the room's own fields on it stays under 64 KiB. chunks come in order over
+  tcp, and one that is past the next, not the length it should be or not sealed with the key ends the clip.
+- a viewer whose socket closes under a clip, as the room closes one whose token runs out, carries on over a
+  new one from the host's last `clip-got`. the host passes over a chunk it already holds.
+- `clip-done` (`seq`, `ok`) with `ok` true says the host has set the clipboard, which is when the paste keystroke
+  follows. `ok` is false when the clip did not arrive whole or the viewer no longer holds `ctl`.
+- a clip that fails, or of which the host takes nothing more for 6 s, goes as `clip` on `swoop-control`, and so
+  does every later one of that session.
+- golden vector: `signaling/signal-clip.json`, with the key and the bytes it opens to.
 
 ### control — `swoop-control`, both directions
 
 viewer → host: `quality` (`preset`, `maxBitrateKbps`, `maxFps` — per viewer, allowed for watchers),
 `display` (`index` — shared state, requires `ctl`), `idr`, `sas` (ctrl+alt+del, requires `ctl`),
-`mute` (`on`), `lease` (`token`, section 10), `lane-offer` (`lane`, `sdp` — requires `ctl`).
+`mute` (`on`), `lease` (`token`, section 10), `clip-key` (`seq`, `fmt`, `totalBytes`, `key` — requires `ctl`).
 
 host → viewer: `hello-host` (`codec`, `width`, `height`, `displays[]`, `streamerEpoch`, `protocolVersion`,
-`clipboardReads`, `clipLanes`), `sas-result` (`ok`), `lease-ok` (`expiresAt`), `ended` (`reason`), `roster`
-(`viewers[]` of `{id, name, ctl}`, `tsUs`), `lane-answer` (`lane`, `sdp`), `clip-done` (`seq`, `ok`).
+`clipboardReads`, `clipRoom`), `sas-result` (`ok`), `lease-ok` (`expiresAt`), `ended` (`reason`), `roster`
+(`viewers[]` of `{id, name, ctl}`, `tsUs`), `clip-got` (`seq`, `bytes`), `clip-done` (`seq`, `ok`).
 
 `clipboardReads` says whether the host reads its own clipboard, so what is copied there reaches a viewer:
 false on a Mac whose pasteboard access is not *allow* (decision 17), when only the viewer's clips cross. A
-viewer takes an older host's silence as true. `clipLanes` says whether the host takes large clips over lanes
-(clipboard, above); a viewer takes silence as false.
+viewer takes an older host's silence as true. `clipRoom` says whether the host takes large clips through the
+room (clipboard, above); a viewer takes silence as false.
 
 `roster` is who is connected and who holds control, sent **whole on every change** rather than as a delta —
 this channel is ordered and reliable, but a viewer that joined late has no earlier state to apply a delta to.

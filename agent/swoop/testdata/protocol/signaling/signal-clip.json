@@ -1,0 +1,17 @@
+{
+  "sender": {
+    "role": "viewer",
+    "id": "viewer_0000000001"
+  },
+  "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+  "plain": "iVBORw0KGgogYSBjbGlw",
+  "message": {
+    "type": "clip",
+    "seq": 7,
+    "chunk": 0,
+    "data": "h+z7mbgmmbcoyYlWdEXh/2Qr934swHfpxl7AVINRXw==",
+    "from": "viewer_0000000001",
+    "fromRole": "viewer",
+    "serverTimeMs": 1789689600000
+  }
+}

@@ -26,6 +26,7 @@
 import type { SwoopPeer } from '@/lib/swoop/peer';
 import type { FirstDisplay } from '@/lib/swoop/pickerDisplays';
 import type { SwoopChannel } from '@/lib/swoop/protocol';
+import type { SwoopSocket } from '@/lib/swoop/signaling';
 import type { SwoopPresenter } from '@/lib/swoop/video/presenter';
 import type { FrameObservation } from '@/lib/swoop/video/receiver';
 import type { InboundVideoStats } from '@/lib/swoop/video/stall';
@@ -97,6 +98,8 @@ export interface SwoopSession {
    * the only binary one, and it only ever flows host→viewer.
    */
   send(label: SwoopChannel, data: string): boolean;
+  /** the signaling socket, for a large clip alone (`clipRoom.ts`); null when it can take none. */
+  clipSocket(): Promise<SwoopSocket | null>;
   /** subscribe to one channel's inbound frames. returns an unsubscribe. */
   onChannelMessage(label: SwoopChannel, handler: (data: unknown) => void): SwoopDetach;
   /** every presented frame joined to its host stamps. returns an unsubscribe. */

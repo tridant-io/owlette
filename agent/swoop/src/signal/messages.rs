@@ -87,7 +87,7 @@ pub struct Peers {
     pub viewer: u32,
 }
 
-/// The ten types. `from`, `fromRole` and `serverTimeMs` are stamped by the room
+/// The eleven types. `from`, `fromRole` and `serverTimeMs` are stamped by the room
 /// on what it forwards, so they are absent on a frame as a client sends it and
 /// present on the same frame as a peer receives it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -188,6 +188,18 @@ pub enum Message {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         server_time_ms: Option<i64>,
     },
+    /// Viewer only: one sealed chunk of a large clip (`clipboard::room`).
+    Clip {
+        seq: u32,
+        chunk: u32,
+        data: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from_role: Option<Role>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        server_time_ms: Option<i64>,
+    },
     /// Viewer or host.
     Bye {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -217,6 +229,7 @@ impl Message {
             Message::Answer { .. } => "answer",
             Message::HostReady { .. } => "host-ready",
             Message::Candidate { .. } => "candidate",
+            Message::Clip { .. } => "clip",
             Message::Bye { .. } => "bye",
         }
     }
@@ -250,7 +263,7 @@ pub fn check_send_right_for_type(sender: Role, type_name: &str) -> Result<(), Re
                 Err(Refusal::ForbiddenType)
             }
         }
-        "offer" => sender == Role::Viewer,
+        "offer" | "clip" => sender == Role::Viewer,
         "answer" | "host-ready" => sender == Role::Host,
         "candidate" | "bye" => matches!(sender, Role::Viewer | Role::Host),
         _ => return Err(Refusal::UnknownType),
@@ -458,10 +471,10 @@ pub mod channel {
             /// there reaches a viewer: false on a Mac whose pasteboard access
             /// is not *allow*. A viewer takes an older host's silence as true.
             clipboard_reads: bool,
-            /// Whether the host takes a large clip over lanes
-            /// (`transport::lanes`). A viewer takes an older host's silence as
-            /// false, and never offers it one.
-            clip_lanes: bool,
+            /// Whether the host takes a large clip through the signaling room
+            /// (`clipboard::room`). A viewer takes an older host's silence as
+            /// false, and sends it every clip as `clip`.
+            clip_room: bool,
         },
         /// viewer → host, per viewer, allowed for watchers.
         Quality { preset: String, max_bitrate_kbps: u32, max_fps: u32 },
@@ -474,14 +487,15 @@ pub mod channel {
         /// §10's silent renewal, carried through the browser so there is no
         /// server→host push path and no second verification code path.
         Lease { token: String },
-        /// viewer → host, requires `ctl`: one more connection, for its large
-        /// clips alone. `lane` is the viewer's own number for it.
-        LaneOffer { lane: u32, sdp: String },
-        /// host → viewer, the answer, every candidate in it.
-        LaneAnswer { lane: u32, sdp: String },
-        /// host → viewer: a clip that came over the lanes is on its way to the
-        /// clipboard, so the keystroke that pastes it may follow. `ok` is false
-        /// for one from a viewer whose control was taken away meanwhile.
+        /// viewer → host, requires `ctl`: a large clip is about to cross the
+        /// signaling room, sealed with this key.
+        ClipKey { seq: u32, fmt: ClipFormat, total_bytes: u64, key: String },
+        /// host → viewer: how much of that clip it holds. The first, of none,
+        /// says it is ready for the chunks.
+        ClipGot { seq: u32, bytes: u64 },
+        /// host → viewer: with `ok`, a clip that came through the room is on its
+        /// way to the clipboard, so the keystroke that pastes it may follow.
+        /// Without, it did not arrive whole or its viewer has lost control.
         ClipDone { seq: u32, ok: bool },
         SasResult { ok: bool },
         LeaseOk { expires_at: i64 },
@@ -494,7 +508,7 @@ pub mod channel {
         pub fn requires_control(&self) -> bool {
             matches!(
                 self,
-                Control::Display { .. } | Control::Sas | Control::LaneOffer { .. }
+                Control::Display { .. } | Control::Sas | Control::ClipKey { .. }
             )
         }
     }

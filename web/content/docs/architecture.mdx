@@ -172,7 +172,7 @@ firebase use
 | part | where | what it does |
 |---|---|---|
 | **streamer** | `agent/swoop`, the Rust binary `owlette-swoop` | captures the screen, encodes it, speaks WebRTC (str0m) to each browser, plays back input and syncs the clipboard. its version must equal the agent's, or the agent will not start it |
-| **signaling worker** | `infra/swoop-signal`, a Cloudflare Worker with one Durable Object room per machine | relays the WebRTC offer, answer and ICE candidates between a browser and the streamer, holds each agent's idle doorbell socket, and broadcasts kills. it verifies tokens with the public key only, and never sees media |
+| **signaling worker** | `infra/swoop-signal`, a Cloudflare Worker with one Durable Object room per machine | relays the WebRTC offer, answer and ICE candidates between a browser and the streamer, holds each agent's idle doorbell socket, broadcasts kills, and passes on a large paste encrypted with a key it never sees. it verifies tokens with the public key only, and never sees media |
 | **session routes** | `/api/sites/{siteId}/machines/{machineId}/swoop/*` | start a session, renew its lease, end it and kill it. they apply the site's policy, the step-up, and the audit trail |
 | **agent routes** | `/api/agent/swoop/bundle`, `/doorbell-token`, `/events` | hand the agent a session's bundle and its doorbell token, and take the streamer's audit events |
 | **STUN / TURN** | Cloudflare | STUN (`stun.cloudflare.com:3478`) lets each end learn its public address; Cloudflare Realtime TURN relays when no direct path exists. the API mints TURN credentials per session, for each end |

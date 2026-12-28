@@ -95,6 +95,11 @@ hmac = "=0.13.0"
 sha2 = "=0.11.3"
 hkdf = "=0.13.0"
 
+# A large clip crosses the signaling room sealed (`clipboard::room`). Already in
+# the build as rustls's provider, below, so this names it and adds nothing: it
+# moves when rustls does.
+ring = "=0.17.14"
+
 # The streamer verifies viewer JWTs itself (EdDSA), independently of the Worker,
 # using the public key delivered in the bundle.
 ed25519-dalek = "=3.0.0"

@@ -36,6 +36,7 @@ const CLIENT_SEND_RIGHTS: Readonly<Record<string, readonly Role[]>> = {
   'host-ready': ['host'],
   candidate: ['viewer', 'host'],
   bye: ['viewer', 'host'],
+  clip: ['viewer'],
 };
 
 export type SendRefusal = 'forbidden_type' | 'unknown_type' | 'wrong_role';
@@ -43,14 +44,22 @@ export type SendRefusal = 'forbidden_type' | 'unknown_type' | 'wrong_role';
 export type SendVerdict = { ok: true } | { ok: false; code: SendRefusal };
 
 /** every code the room can refuse a single frame with, PROTOCOL.md section 2. */
-export type FrameRefusal = SendRefusal | 'binary_unsupported' | 'message_too_large' | 'malformed_message';
+export type FrameRefusal =
+  | SendRefusal
+  | 'not_permitted'
+  | 'binary_unsupported'
+  | 'message_too_large'
+  | 'malformed_message';
+
+/** the room's three allowances per window, see `LIMITS`. */
+export type Budget = 'control' | 'trickle' | 'clip';
 
 /**
  * what a frame is before any of it is acted on, and — the part that matters —
- * which of the room's two budgets it pays from.
+ * which of the room's three budgets it pays from.
  */
 export type FrameVerdict =
-  | { ok: true; msg: Record<string, unknown>; trickle: boolean }
+  | { ok: true; msg: Record<string, unknown>; budget: Budget }
   | { ok: false; refusal: FrameRefusal };
 
 /** who may send what (PROTOCOL.md section 2). shape and size are checked by the caller. */
@@ -77,7 +86,7 @@ export function fansToAgentSide(role: Role): boolean {
 /**
  * the parse, section 2's send rights, and the budget split, in one pass.
  *
- * a frame is `trickle` only when it is a small `candidate` the sender is allowed
+ * a frame pays from `trickle` only when it is a small `candidate` the sender is allowed
  * to send. both halves of that are load-bearing: a refusal must not be able to
  * ride the large trickle budget, and neither must a 64 KiB frame that calls
  * itself a candidate — that is what lets the trickle budget be large without the
@@ -100,7 +109,8 @@ export function classifyFrame(message: string | ArrayBuffer, role: Role): FrameV
   const msg = parsed as Record<string, unknown>;
   const verdict = classifyClientMessage(msg.type, role);
   if (!verdict.ok) return { ok: false, refusal: verdict.code };
-  return { ok: true, msg, trickle: msg.type === 'candidate' && message.length <= LIMITS.trickleFrameBytes };
+  const trickle = msg.type === 'candidate' && message.length <= LIMITS.trickleFrameBytes;
+  return { ok: true, msg, budget: msg.type === 'clip' ? 'clip' : trickle ? 'trickle' : 'control' };
 }
 
 // flood limits. every number is here rather than scattered through the room.
@@ -130,11 +140,18 @@ export const LIMITS = {
   trickleFrameBytes: 4096,
   /**
    * 40 control frames per 10 s per connection, where control is everything that
-   * is not trickle — offer, answer, host-ready, bye, and every frame refused for
+   * is not trickle or a clip — offer, answer, host-ready, bye, and every frame refused for
    * being binary, oversize, unparseable or wrongly-roled, so garbage cannot ride
    * the trickle budget. a full room of 4 viewers costs a host ~12.
    */
   controlFramesPerWindow: 40,
+  /**
+   * 1200 clip frames per 10 s per connection: the largest clip, 15 MiB in 45 KiB
+   * chunks, is 342, and a fast upload pastes several in one window. over it the
+   * frame is dropped like a candidate is, and the page sends that clip over the
+   * session's own connection instead.
+   */
+  clipFramesPerWindow: 1200,
   /** 4 concurrent viewers per machine. more than a handful of watchers is not a swoop session. */
   viewersPerRoom: 4,
   /**
