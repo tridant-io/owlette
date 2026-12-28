@@ -22,6 +22,7 @@ const ROOM_URL = 'wss://swoop-signal.example.com/edge/v1/room/site_1/machine_1';
 
 class FakeSocket implements SwoopSocket {
   readyState = 0;
+  bufferedAmount = 0;
   readonly sent: string[] = [];
   closedWith: { code?: number; reason?: string } | null = null;
   onopen: ((event: unknown) => void) | null = null;
@@ -347,6 +348,56 @@ describe('swoop signaling', () => {
     h.signaling.send({ type: 'offer', sdp: 'v=0\r\n' });
     expect(h.sockets).toHaveLength(1);
     expect(JSON.parse(h.sockets[0].sent[0])).toMatchObject({ type: 'offer' });
+  });
+
+  describe('the socket for a large clip', () => {
+    const CLIPS = { ...HELLO, clips: true };
+
+    it('is the open one, while its token has most of its life left', async () => {
+      const h = harness();
+      await h.signaling.connect();
+      h.sockets[0].open();
+      h.sockets[0].deliver(CLIPS);
+      expect(await h.signaling.clipSocket()).toBe(h.sockets[0]);
+      expect(h.sockets).toHaveLength(1);
+    });
+
+    it('is a fresh one late in a token, once the room has admitted it', async () => {
+      const h = harness();
+      await h.signaling.connect();
+      h.sockets[0].open();
+      h.sockets[0].deliver(CLIPS);
+      h.clock.ms += 30_000;
+      const asked = h.signaling.clipSocket();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(h.sockets).toHaveLength(2);
+      h.sockets[1].open();
+      h.sockets[1].deliver(CLIPS);
+      expect(await asked).toBe(h.sockets[1]);
+    });
+
+    it('is none in a room that takes no clips, or one that does not answer', async () => {
+      const h = harness();
+      await h.signaling.connect();
+      h.sockets[0].open();
+      h.sockets[0].deliver(HELLO);
+      expect(await h.signaling.clipSocket()).toBeNull();
+
+      jest.useFakeTimers();
+      const silent = harness();
+      await silent.signaling.connect();
+      const asked = silent.signaling.clipSocket();
+      await jest.advanceTimersByTimeAsync(5000);
+      expect(await asked).toBeNull();
+    });
+
+    it('is none once the session ends, at once', async () => {
+      const h = harness();
+      await h.signaling.connect();
+      const asked = h.signaling.clipSocket();
+      h.signaling.close();
+      expect(await asked).toBeNull();
+    });
   });
 
   it('refuses to send a frame a viewer may not send', async () => {

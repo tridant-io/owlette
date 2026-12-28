@@ -723,6 +723,68 @@ function gather(generation: number): Array<Record<string, unknown>> {
   return lines.map((candidate) => ({ type: 'candidate', candidate, sdpMid: '0', sdpMLineIndex: 0 }));
 }
 
+describe('a clip', () => {
+  /** a frame as full as the page makes one: 45 KiB, encrypted, in base64. */
+  const clip = (chunk: number) => ({ type: 'clip', seq: 7, chunk, data: 'x'.repeat(61464) });
+
+  it('of 15 MB reaches the host whole and in order, and leaves the socket its control budget', async () => {
+    const machine = machineId('clip');
+    const host = await dialAgent(hostToken(machine), machine);
+    await host.waitFor('hello');
+    const viewer = await dialBrowser(viewerToken(machine), machine);
+    await viewer.waitFor('hello');
+
+    const chunks = Math.ceil((15 * 1024 * 1024) / (45 * 1024));
+    for (let chunk = 0; chunk < chunks; chunk += 1) viewer.send(clip(chunk));
+    viewer.send({ type: 'offer', sdp: 'v=0' });
+    await host.waitFor('offer');
+    expect(host.frames.filter((frame) => frame.type === 'clip').map((frame) => frame.chunk)).toEqual(
+      Array.from({ length: chunks }, (_, chunk) => chunk)
+    );
+    expect(viewer.closed).toBe(null);
+    viewer.close();
+    host.close();
+  });
+
+  it('is offered to a viewer alone: a 4.2.20 host refuses a hello with a field it does not know', async () => {
+    const machine = machineId('cliphello');
+    const host = await dialAgent(hostToken(machine), machine);
+    const viewer = await dialBrowser(viewerToken(machine), machine);
+    expect((await viewer.waitFor('hello')).clips).toBe(true);
+    expect(await host.waitFor('hello')).not.toHaveProperty('clips');
+    viewer.close();
+    host.close();
+  });
+
+  it('from a viewer that only watches is refused', async () => {
+    const machine = machineId('clipwatch');
+    const host = await dialAgent(hostToken(machine), machine);
+    await host.waitFor('hello');
+    const viewer = await dialBrowser(
+      signToken(claimsFor('viewer', { machine, viewer: 'viewer_0000000001', ctl: false })),
+      machine
+    );
+    await viewer.waitFor('hello');
+    viewer.send(clip(0));
+    expect((await viewer.waitFor('error')).code).toBe('not_permitted');
+    expect(host.frames.some((frame) => frame.type === 'clip')).toBe(false);
+    viewer.close();
+    host.close();
+  });
+
+  it('past the budget is dropped, and the socket it came on is not closed', async () => {
+    const machine = machineId('clipover');
+    const viewer = await dialBrowser(viewerToken(machine), machine);
+    await viewer.waitFor('hello');
+    for (let i = 0; i < LIMITS.clipFramesPerWindow + 50; i += 1) viewer.send({ ...clip(i), data: 'AAAA' });
+    expect((await viewer.waitFor('error')).code).toBe('rate_limited');
+    viewer.sendRaw('ping');
+    await viewer.waitFor('pong');
+    expect(viewer.closed).toBe(null);
+    viewer.close();
+  });
+});
+
 describe('flood limits', () => {
   it('does not cut a multi-homed host whose trickle re-runs on every viewer redial', async () => {
     const machine = machineId('trickle');
@@ -959,6 +1021,12 @@ describe('golden signaling vectors, on the wire', () => {
     viewer.send(candidateSent);
     expect(stripTime(await host.waitFor('candidate'))).toEqual(stripTime(candidateVector.message));
 
+    // clip: viewer -> host
+    const clipVector = readVector<{ message: Frame }>('signaling/signal-clip.json');
+    const { from: _cf, fromRole: _cr, serverTimeMs: _ct, ...clipSent } = clipVector.message;
+    viewer.send(clipSent);
+    expect(stripTime(await host.waitFor('clip'))).toEqual(stripTime(clipVector.message));
+
     // the doorbell is a notification socket: `ring` and `error` only. session
     // traffic used to reach it, and an sdp offer is over its frame limit -- so
     // it dropped the socket the next ring had to arrive on.
@@ -966,6 +1034,7 @@ describe('golden signaling vectors, on the wire', () => {
     expect(doorbell.frames.some((frame) => frame.type === 'viewer-join')).toBe(false);
     expect(doorbell.frames.some((frame) => frame.type === 'offer')).toBe(false);
     expect(doorbell.frames.some((frame) => frame.type === 'candidate')).toBe(false);
+    expect(doorbell.frames.some((frame) => frame.type === 'clip')).toBe(false);
 
     // answer: host -> the named viewer only
     const answerVector = readVector<{ message: Frame }>('signaling/signal-answer.json');

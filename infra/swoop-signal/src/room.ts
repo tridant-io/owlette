@@ -31,11 +31,12 @@ interface Identity {
   joinedAtMs: number;
   /** per-connection flood window, carried in the attachment so no timer is needed. */
   rateStartMs: number;
-  /** the window's two budgets: small `candidate` frames, and everything else. */
+  /** the window's three budgets: small `candidate` frames, `clip` frames, and everything else. */
   trickleCount: number;
+  clipCount: number;
   controlCount: number;
-  /** so a window that is dropping trickle says `rate_limited` once, not 600 times. */
-  trickleWarned?: boolean;
+  /** so a window that is dropping frames says `rate_limited` once, not 600 times. */
+  dropWarned?: boolean;
   /** the last frame this socket sent; keepalive pings are answered by the runtime and stamped separately. */
   lastSeenMs?: number;
   /** set when the peer said bye, was evicted or was killed: its close may never complete, and the flag takes it out of the count. */
@@ -243,6 +244,7 @@ export class SignalRoom implements DurableObject {
       joinedAtMs: nowMs,
       rateStartMs: nowMs,
       trickleCount: 0,
+      clipCount: 0,
       controlCount: 0,
     };
     if (JSON.stringify(identity).length > LIMITS.attachmentBytes) {
@@ -265,6 +267,8 @@ export class SignalRoom implements DurableObject {
         sid: identity.sid,
         ctl: identity.ctl,
         peers: this.peerCounts(),
+        // to a viewer alone: a host refuses a hello with a field it does not know.
+        ...(role === 'viewer' ? { clips: true } : {}),
         serverTimeMs: Date.now(),
       })
     );
@@ -402,21 +406,28 @@ export class SignalRoom implements DurableObject {
 
     // what a frame is decides what it costs, so the frame is read before it is
     // charged. a burst of `candidate` is the whole point of trickle ice and its
-    // size belongs to the machine's interface count; a burst of anything else is
-    // not, so the two get separate budgets over the one window.
+    // size belongs to the machine's interface count, and a burst of `clip` is one
+    // paste; a burst of anything else is neither, so each gets its own budget over
+    // the one window.
     const frame = classifyFrame(message, self.role);
     if (nowMs - self.rateStartMs >= LIMITS.messageWindowMs) {
       self.rateStartMs = nowMs;
       self.trickleCount = 0;
+      self.clipCount = 0;
       self.controlCount = 0;
-      self.trickleWarned = false;
+      self.dropWarned = false;
     }
-    const trickle = frame.ok && frame.trickle;
-    if (trickle) self.trickleCount += 1;
+    // the host checks `ctl` itself; here it keeps a watcher's flood off its link.
+    const refused = frame.ok && frame.budget === 'clip' && !self.ctl;
+    const budget = frame.ok && !refused ? frame.budget : 'control';
+    if (budget === 'trickle') self.trickleCount += 1;
+    else if (budget === 'clip') self.clipCount += 1;
     else self.controlCount += 1;
-    const dropping = trickle && self.trickleCount > LIMITS.trickleFramesPerWindow;
-    const warn = dropping && !self.trickleWarned;
-    if (warn) self.trickleWarned = true;
+    const dropping =
+      (budget === 'trickle' && self.trickleCount > LIMITS.trickleFramesPerWindow) ||
+      (budget === 'clip' && self.clipCount > LIMITS.clipFramesPerWindow);
+    const warn = dropping && !self.dropWarned;
+    if (warn) self.dropWarned = true;
     self.lastSeenMs = nowMs;
     socket.serializeAttachment(self);
 
@@ -425,13 +436,15 @@ export class SignalRoom implements DurableObject {
       return socket.close(CLOSE_CODES.flood, 'rate limited');
     }
     if (dropping) {
-      // over the trickle budget the frame goes, not the socket: ice survives a
-      // lost candidate and the session does not survive a lost host. the peer is
-      // told once per window, so saying so cannot itself become the flood.
+      // over either budget the frame goes, not the socket: ice survives a lost
+      // candidate, a clip has another way to go, and the session does not survive a
+      // lost host. the peer is told once per window, so saying so cannot itself
+      // become the flood.
       if (warn) this.sendError(socket, 'rate_limited');
       return;
     }
     if (!frame.ok) return this.sendError(socket, frame.refusal);
+    if (refused) return this.sendError(socket, 'not_permitted');
 
     const msg = frame.msg;
     const to = typeof msg.to === 'string' ? msg.to : undefined;

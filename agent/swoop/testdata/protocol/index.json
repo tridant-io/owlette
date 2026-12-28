@@ -143,6 +143,14 @@
       "description": "either peer; a viewer reaches the agent side, the host reaches a named viewer"
     },
     {
+      "file": "signaling/signal-clip.json",
+      "kind": "signaling",
+      "format": "json",
+      "expect": "accept",
+      "reason": "ok",
+      "description": "viewer only: one sealed chunk of a large clip, with the key and the bytes it opens to beside it"
+    },
+    {
       "file": "signaling/signal-kill.json",
       "kind": "signaling",
       "format": "json",

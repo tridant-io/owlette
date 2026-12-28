@@ -3,8 +3,8 @@
  *
  * clipboard traffic rides `swoop-control`, not a channel of its own: the
  * transport caps buffering at 128 KiB across all channels, so five channels is
- * one pacing budget. a large clip for a host that takes them goes over lanes
- * instead, which are connections of their own (`clipLanes.ts`). only a viewer
+ * one pacing budget. a large clip goes through the signaling room instead
+ * (`clipRoom.ts`) where both take it, and here when that fails. only a viewer
  * whose verified jwt carries `ctl` may push to the host, and the host is what
  * enforces that — `session.ctl` here only stops a watcher generating denials
  * nobody can act on.
@@ -39,7 +39,7 @@
  *    a word. the bar says the paste failed instead.
  */
 
-import { createClipLanes, type ClipLanes } from '@/lib/swoop/clipLanes';
+import { createClipRoom, toBase64, type ClipRoom } from '@/lib/swoop/clipRoom';
 import type { SwoopDetach, SwoopSession } from '@/lib/swoop/features';
 import {
   CLIPBOARD_MAX_CHUNK_BYTES,
@@ -62,8 +62,8 @@ const SEND_LOW_WATER_BYTES = 256 * 1024;
  */
 const DRAIN_TIMEOUT_MS = 30_000;
 
-/** a clip over this goes by lanes where the host takes them; under it, opening them would take longer than the clip. */
-const LANES_FROM_BYTES = 64 * 1024;
+/** a clip over this goes through the room; one under it is quicker sent than announced. */
+const ROOM_FROM_BYTES = 64 * 1024;
 
 /** how long a paste may take before the bar says it is on its way. */
 const SLOW_PASTE_MS = 500;
@@ -87,13 +87,6 @@ interface Inbound {
   totalBytes: number;
   parts: Uint8Array[];
   size: number;
-}
-
-/** §5's `data` is standard base64 with padding, which is what the host decodes. */
-function toBase64(bytes: Uint8Array): string {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
-  return btoa(binary);
 }
 
 function fromBase64(value: string): Uint8Array | null {
@@ -164,8 +157,8 @@ export function attach(session: SwoopSession): SwoopDetach {
 
   let detached = false;
   let seq = 0;
-  /** null for a host that takes none, and from the first time none would open. */
-  let lanes: ClipLanes | null = null;
+  /** null for a host that takes no clips that way, and from the first one that did not get there. */
+  let room: ClipRoom | null = null;
   let inbound: Inbound | null = null;
   /** the newest host clipboard the browser has not accepted yet. */
   let pendingWrite: ClipPayload | null = null;
@@ -268,13 +261,12 @@ export function attach(session: SwoopSession): SwoopDetach {
 
     let sent = false;
     try {
-      let overLanes: Awaited<ReturnType<ClipLanes['send']>> = 'unreachable';
-      if (lanes && payload.bytes.length > LANES_FROM_BYTES) {
-        overLanes = await lanes.send({ seq, ...payload }, onProgress);
-        if (overLanes === 'unreachable') lanes = null;
+      if (room && payload.bytes.length > ROOM_FROM_BYTES) {
+        // a room that throws, a browser with no `crypto.subtle` say, is one more that did not get it there
+        sent = await room.send({ seq, ...payload }, onProgress).catch(() => false);
+        if (!sent) room = null;
       }
-      sent =
-        overLanes === 'unreachable' ? await sendOnControl(payload, seq, onProgress) : overLanes === 'sent';
+      sent ||= await sendOnControl(payload, seq, onProgress);
     } finally {
       view.clearTimeout(timer);
       if (!detached) setPaste(sent ? null : { failed: NOT_ARRIVED });
@@ -463,17 +455,16 @@ export function attach(session: SwoopSession): SwoopDetach {
         hostReads = decoded.value.clipboardReads;
         for (const listener of listeners) listener();
       }
-      if (decoded.value.clipLanes) {
-        lanes ??= createClipLanes({
-          connect: () => session.peer.lane(),
-          offer: (lane, sdp) =>
-            void session.send('swoop-control', encodeControlMessage({ t: 'lane-offer', lane, sdp })),
+      if (decoded.value.clipRoom) {
+        room ??= createClipRoom({
+          socket: () => session.clipSocket(),
+          announce: (message) => void session.send('swoop-control', encodeControlMessage(message)),
         });
       }
       return;
     }
-    if (decoded.value.t === 'lane-answer') lanes?.answered(decoded.value.lane, decoded.value.sdp);
-    if (decoded.value.t === 'clip-done') lanes?.done(decoded.value.seq, decoded.value.ok);
+    if (decoded.value.t === 'clip-got') room?.got(decoded.value.seq, decoded.value.bytes);
+    if (decoded.value.t === 'clip-done') room?.done(decoded.value.seq, decoded.value.ok);
     if (decoded.value.t !== 'clip') return;
     const clip = decoded.value;
     if (clip.dir !== 'to-viewer') return;
@@ -553,7 +544,7 @@ export function attach(session: SwoopSession): SwoopDetach {
     if (pasteWait !== null) view.clearTimeout(pasteWait);
     pasteWait = null;
     held = [];
-    lanes?.close();
+    room?.close();
     inbound = null;
     pendingWrite = null;
   };

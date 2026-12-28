@@ -5,7 +5,7 @@
 import { TextDecoder, TextEncoder } from 'node:util';
 
 import { attach, swoopClipboard, type SwoopPaste } from '@/lib/swoop/clipboard';
-import { createClipLanes, type LaneClip, type LaneResult } from '@/lib/swoop/clipLanes';
+import { createClipRoom, type RoomClip } from '@/lib/swoop/clipRoom';
 import type { SwoopSession } from '@/lib/swoop/features';
 import {
   encodeControlMessage,
@@ -13,7 +13,10 @@ import {
   type ControlChannelMessage,
 } from '@/lib/swoop/protocol';
 
-jest.mock('@/lib/swoop/clipLanes', () => ({ createClipLanes: jest.fn() }));
+jest.mock('@/lib/swoop/clipRoom', () => ({
+  ...jest.requireActual('@/lib/swoop/clipRoom'),
+  createClipRoom: jest.fn(),
+}));
 
 // jsdom ships neither, and clipboard.ts uses both the way every browser has
 // them.
@@ -462,8 +465,8 @@ describe('what the bar says of a paste', () => {
   });
 });
 
-describe('a large clip to a host that takes lanes', () => {
-  const helloHost = (clipLanes?: boolean): ControlChannelMessage =>
+describe('a large clip to a host that takes it through the room', () => {
+  const helloHost = (clipRoom?: boolean): ControlChannelMessage =>
     ({
       t: 'hello-host',
       codec: 'h264',
@@ -473,90 +476,85 @@ describe('a large clip to a host that takes lanes', () => {
       streamerEpoch: 1,
       protocolVersion: 1,
       clipboardReads: true,
-      ...(clipLanes === undefined ? {} : { clipLanes }),
+      ...(clipRoom === undefined ? {} : { clipRoom }),
     }) as ControlChannelMessage;
 
-  const makeLanes = () => {
-    const outcomes: ((result: LaneResult) => void)[] = [];
+  const makeRoom = () => {
+    const outcomes: PromiseWithResolvers<boolean>[] = [];
     const made = {
-      send: jest.fn((_clip: LaneClip) => new Promise<LaneResult>((resolve) => outcomes.push(resolve))),
-      answered: jest.fn(),
+      send: jest.fn((_clip: RoomClip) => {
+        const outcome = Promise.withResolvers<boolean>();
+        outcomes.push(outcome);
+        return outcome.promise;
+      }),
+      got: jest.fn(),
       done: jest.fn(),
       close: jest.fn(),
     };
-    jest.mocked(createClipLanes).mockReturnValue(made);
-    return { ...made, settle: (result: LaneResult) => outcomes.shift()?.(result) };
+    jest.mocked(createClipRoom).mockReturnValue(made);
+    return { ...made, next: () => outcomes.shift()! };
   };
 
   const image = new Uint8Array(100_000).fill(7);
 
-  it('goes over them, and its keystroke waits for them', async () => {
-    const lanes = makeLanes();
+  it('goes through it, and its keystroke waits for the host to have it', async () => {
+    const room = makeRoom();
     const h = attached();
     h.deliver(helloHost(true));
     pasteWith(h, { image });
     await flush();
-    expect(lanes.send).toHaveBeenCalledWith({ seq: 1, fmt: 'png', bytes: image }, expect.any(Function));
+    expect(room.send).toHaveBeenCalledWith({ seq: 1, fmt: 'png', bytes: image }, expect.any(Function));
     expect(h.sent).toHaveLength(0);
     expect(h.forwarded).toHaveLength(0);
 
-    lanes.settle('sent');
+    room.next().resolve(true);
     await flush();
+    expect(h.sent).toHaveLength(0);
     expect(h.forwarded.map((event) => event.code)).toEqual(['KeyV']);
   });
 
-  it('hands them what the host answers, and closes them with the session', () => {
-    const lanes = makeLanes();
+  it('is told what the host says of it, and ends with the session', () => {
+    const room = makeRoom();
     const h = harness();
     h.deliver(helloHost(true));
-    h.deliver({ t: 'lane-answer', lane: 4, sdp: 'an answer' });
+    h.deliver({ t: 'clip-got', seq: 2, bytes: 46_080 });
     h.deliver({ t: 'clip-done', seq: 2, ok: true });
-    expect(lanes.answered).toHaveBeenCalledWith(4, 'an answer');
-    expect(lanes.done).toHaveBeenCalledWith(2, true);
+    expect(room.got).toHaveBeenCalledWith(2, 46_080);
+    expect(room.done).toHaveBeenCalledWith(2, true);
     h.detach();
-    expect(lanes.close).toHaveBeenCalled();
+    expect(room.close).toHaveBeenCalled();
   });
 
-  it('goes on swoop-control where no lane opens, and the next one does not wait to find that out', async () => {
-    const lanes = makeLanes();
+  it.each([
+    ['fails', (outcome: PromiseWithResolvers<boolean>) => outcome.resolve(false)],
+    ['throws', (outcome: PromiseWithResolvers<boolean>) => outcome.reject(new Error('no crypto'))],
+  ])('goes on swoop-control where the room %s, and the next one does not try it first', async (_name, settle) => {
+    const room = makeRoom();
     const h = attached();
     h.deliver(helloHost(true));
     pasteWith(h, { image });
     await flush();
-    lanes.settle('unreachable');
+    settle(room.next());
     await flush();
     expect(h.sent).toHaveLength(7);
     expect(h.forwarded.map((event) => event.code)).toEqual(['KeyV']);
 
     pasteWith(h, { image: image.map(() => 8) });
     await flush();
-    expect(lanes.send).toHaveBeenCalledTimes(1);
+    expect(room.send).toHaveBeenCalledTimes(1);
     expect(h.sent).toHaveLength(14);
-  });
-
-  it('pastes nothing when they fail', async () => {
-    const lanes = makeLanes();
-    const h = attached();
-    h.deliver(helloHost(true));
-    pasteWith(h, { image });
-    await flush();
-    lanes.settle('failed');
-    await flush();
-    expect(h.sent).toHaveLength(0);
-    expect(h.forwarded).toHaveLength(0);
-    expect(paste(h)).toEqual({ failed: expect.any(String) });
   });
 
   it.each([
     ['an older host', undefined, image],
     ['a small clip', true, image.subarray(0, 64 * 1024)],
-  ])('is not what %s gets', async (_name, clipLanes, bytes) => {
-    const lanes = makeLanes();
+  ])('is not how %s goes', async (_name, clipRoom, bytes) => {
+    const room = makeRoom();
     const h = attached();
-    h.deliver(helloHost(clipLanes));
+    h.deliver(helloHost(clipRoom));
     pasteWith(h, { image: Uint8Array.from(bytes) });
     await flush();
-    expect(lanes.send).not.toHaveBeenCalled();
+    expect(room.send).not.toHaveBeenCalled();
     expect(h.sent.length).toBeGreaterThan(0);
     expect(h.forwarded.map((event) => event.code)).toEqual(['KeyV']);
   });

@@ -52,6 +52,8 @@ pub enum Effect {
     /// That viewer's offer, with the fingerprint its token will be bound to.
     Offer { viewer: String, sdp: String, fingerprint: String },
     Candidate { viewer: String, candidate: String, sdp_mid: String, sdp_m_line_index: u32 },
+    /// One sealed chunk of a viewer's large clip (`clipboard::room`).
+    Clip { viewer: String, seq: u32, chunk: u32, data: String },
     ViewerGone { viewer: String, reason: LeftReason },
     /// For `POST /api/agent/swoop/events`, and from there the site's audit log.
     Denied(Denial),
@@ -237,6 +239,7 @@ impl SignalClient {
             "viewer-join" => self.on_viewer_join(raw, now),
             "offer" => self.on_offer(raw, envelope.from.as_deref()),
             "candidate" => self.on_candidate(raw, envelope.from.as_deref()),
+            "clip" => self.on_clip(raw, envelope.from),
             "bye" => self.on_bye(envelope.from.as_deref()),
             "kill" => self.on_kill(raw),
             "error" => self.on_error(envelope.code),
@@ -350,6 +353,17 @@ impl SignalClient {
             return vec![Effect::Refused(Refusal::MalformedMessage)];
         };
         vec![Effect::Candidate { viewer, candidate, sdp_mid, sdp_m_line_index }]
+    }
+
+    /// The session holds the key and knows who may send: a chunk nobody asked
+    /// for has no clip to go into there.
+    fn on_clip(&mut self, raw: &str, from: Option<String>) -> Vec<Effect> {
+        match (from, serde_json::from_str(raw)) {
+            (Some(viewer), Ok(Message::Clip { seq, chunk, data, .. })) => {
+                vec![Effect::Clip { viewer, seq, chunk, data }]
+            }
+            _ => vec![Effect::Refused(Refusal::MalformedMessage)],
+        }
     }
 
     /// Read off the envelope rather than the strict decoder on purpose. The

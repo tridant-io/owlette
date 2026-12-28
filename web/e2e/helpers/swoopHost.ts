@@ -249,8 +249,7 @@ type HostOut =
   | { kind: 'lease'; viewer: string; token: string }
   | { kind: 'input'; viewer: string; message: string }
   | { kind: 'refused'; viewer: string; reason: string }
-  | { kind: 'control'; viewer: string; message: string }
-  | { kind: 'clip'; clip: ReceivedClip };
+  | { kind: 'control'; viewer: string; message: string };
 
 /** one output in `hello-host`'s `displays[]`. */
 export interface HostDisplay {
@@ -260,9 +259,9 @@ export interface HostDisplay {
   primary: boolean;
 }
 
-/** an image that came over lanes: how many of them carried it, and the size it decoded to. */
+/** an image that came through the room: its size, and how many `inputs` had arrived before it. */
 export interface ReceivedClip {
-  lanes: number;
+  inputsBefore: number;
   width: number;
   height: number;
 }
@@ -345,8 +344,6 @@ function installHostPage([colour, out, { width, height }, detail, hello]: [
   let answerAfterMs: number | null = null;
   /** the viewers in the room when `letGo` was called. */
   const gone = new Set<string>();
-  /** the lanes' chunks of each clip, by its `seq`, and the lanes that brought them. */
-  const clips = new Map<number, { chunks: Map<number, Uint8Array<ArrayBuffer>>; lanes: Set<RTCDataChannel> }>();
   let pongs = 0;
   const send = (window as unknown as Record<string, (message: unknown) => void>)[out];
 
@@ -357,34 +354,6 @@ function installHostPage([colour, out, { width, height }, detail, hello]: [
         if (pc.iceGatheringState === 'complete') resolve();
       };
     });
-
-  /** one more connection for a viewer's large clips (PROTOCOL.md section 5), images only. */
-  const openLane = async (control: RTCDataChannel, lane: number, sdp: string): Promise<void> => {
-    const pc = new RTCPeerConnection();
-    pc.ondatachannel = ({ channel }) => {
-      channel.binaryType = 'arraybuffer';
-      channel.onmessage = ({ data }: { data: ArrayBuffer }) => {
-        const [seq, chunk, total] = new Uint32Array(data, 0, 3);
-        channel.send(data.slice(0, 8));
-        const clip = clips.get(seq) ?? { chunks: new Map(), lanes: new Set() };
-        clips.set(seq, clip);
-        if (clip.chunks.has(chunk)) return;
-        clip.chunks.set(chunk, new Uint8Array(data, 16));
-        clip.lanes.add(channel);
-        if (clip.chunks.size < Math.ceil(total / 16384)) return;
-        const parts = [...clip.chunks].sort(([a], [b]) => a - b).map(([, part]) => part);
-        void createImageBitmap(new Blob(parts, { type: 'image/png' })).then(({ width: w, height: h }) => {
-          send({ kind: 'clip', clip: { lanes: clip.lanes.size, width: w, height: h } });
-          control.send(JSON.stringify({ t: 'clip-done', seq, ok: true }));
-        });
-      };
-    };
-    await pc.setRemoteDescription({ type: 'offer', sdp });
-    const gathered = whenGathered(pc);
-    await pc.setLocalDescription(await pc.createAnswer());
-    await gathered;
-    control.send(JSON.stringify({ t: 'lane-answer', lane, sdp: pc.localDescription!.sdp }));
-  };
 
   const api: HostPageApi = {
     async answer(viewer, sdp) {
@@ -419,9 +388,8 @@ function installHostPage([colour, out, { width, height }, detail, hello]: [
         if (hello && channel.readyState === 'open') channel.send(hello);
         else if (hello) channel.addEventListener('open', () => channel.send(hello), { once: true });
         channel.onmessage = ({ data }) => {
-          const message = JSON.parse(String(data)) as { t?: string; token?: string; lane?: number; sdp?: string };
+          const message = JSON.parse(String(data)) as { t?: string; token?: string };
           if (message.t === 'lease' && message.token) send({ kind: 'lease', viewer, token: message.token });
-          else if (message.t === 'lane-offer') void openLane(channel, message.lane!, message.sdp!);
           else send({ kind: 'control', viewer, message: String(data) });
         };
       };
@@ -502,14 +470,16 @@ export class FakeSwoopHost {
   readonly inputs: ReceivedInput[] = [];
   /** every `swoop-control` message a viewer sent but its lease, in arrival order. */
   readonly controls: Record<string, unknown>[] = [];
-  /** each image pasted over lanes, with how many `inputs` had arrived before it. */
-  readonly clips: (ReceivedClip & { inputsBefore: number })[] = [];
+  /** each image pasted through the room. */
+  readonly clips: ReceivedClip[] = [];
   /** the viewer candidates the room dropped because no host was in it. */
   readonly droppedCandidates: string[] = [];
   /** the viewer candidates that reached the host. */
   readonly receivedCandidates: string[] = [];
 
   private readonly sockets = new Set<RoomSocket>();
+  /** the clip a `clip-key` announced, and what of it has come through the room. */
+  private clip: { seq: number; totalBytes: number; key: Buffer; parts: Buffer[] } | null = null;
   /** the session the host is streaming, once its command landed; null when none is. */
   private hostSid: string | null = null;
   private readonly admitted = new Set<string>();
@@ -542,7 +512,7 @@ export class FakeSwoopHost {
    * streamer back until the page has offered into the empty room, the order a
    * real first join takes: the ring spawns the streamer, and the page is faster.
    * `displays` is the roster its `hello-host` names, sent as each viewer's control channel opens.
-   * with `clipLanes` that frame says the host takes large clips over lanes, and it does.
+   * with `clipRoom` that frame says the host takes large clips through the room, and it does.
    */
   static async start(args: {
     browser: Browser;
@@ -554,7 +524,7 @@ export class FakeSwoopHost {
     lossy?: boolean;
     late?: boolean;
     displays?: readonly HostDisplay[];
-    clipLanes?: boolean;
+    clipRoom?: boolean;
   }): Promise<FakeSwoopHost> {
     const context = await args.browser.newContext();
     const hostPage = await context.newPage();
@@ -563,7 +533,7 @@ export class FakeSwoopHost {
     await hostPage.exposeFunction('swoopHostOut', (message: HostOut) => host.fromHostPage(message));
     const size = args.size ?? DEFAULT_SIZE;
     const hello =
-      args.displays || args.clipLanes
+      args.displays || args.clipRoom
         ? JSON.stringify({
             t: 'hello-host',
             codec: 'h264',
@@ -571,7 +541,7 @@ export class FakeSwoopHost {
             displays: args.displays ?? [{ index: 0, ...size, primary: true }],
             streamerEpoch: 1,
             protocolVersion: PROTOCOL_VERSION,
-            clipLanes: args.clipLanes,
+            clipRoom: args.clipRoom,
           })
         : null;
     const setup: Parameters<typeof installHostPage>[0] = [HOST_COLOUR, 'swoopHostOut', size, !!args.detail, hello];
@@ -699,6 +669,7 @@ export class FakeSwoopHost {
         sid: socket.sid,
         ctl: socket.ctl,
         peers: { doorbell: 0, host: this.hostSid ? 1 : 0, viewer: this.sockets.size },
+        clips: true,
         serverTimeMs: Date.now(),
       }),
     );
@@ -714,6 +685,10 @@ export class FakeSwoopHost {
       return;
     }
     const message = JSON.parse(raw) as { type?: string; sdp?: string } & RTCIceCandidateInit;
+    if (message.type === 'clip') {
+      this.onClip(socket.id, JSON.parse(raw) as { seq: number; chunk: number; data: string });
+      return;
+    }
     if (message.type === 'offer' || message.type === 'candidate' || message.type === 'bye') {
       // an offer into a room with no host is dropped; `host-ready` asks for it again.
       if (!this.hostSid) {
@@ -848,12 +823,14 @@ export class FakeSwoopHost {
       this.inputs.push(JSON.parse(message.message) as ReceivedInput);
       return;
     }
-    if (message.kind === 'clip') {
-      this.clips.push({ ...message.clip, inputsBefore: this.inputs.length });
-      return;
-    }
     if (message.kind === 'control') {
-      this.controls.push(JSON.parse(message.message) as Record<string, unknown>);
+      const control = JSON.parse(message.message) as Record<string, unknown>;
+      this.controls.push(control);
+      if (control.t === 'clip-key') {
+        const { seq, totalBytes, key } = control as { seq: number; totalBytes: number; key: string };
+        this.clip = { seq, totalBytes, key: Buffer.from(key, 'base64'), parts: [] };
+        this.toControl(message.viewer, { t: 'clip-got', seq, bytes: 0 });
+      }
       return;
     }
     const verdict = verifyViewerToken(message.token, {
@@ -870,10 +847,34 @@ export class FakeSwoopHost {
     }
     const { viewer, sid, uid, ctl } = verdict.claims;
     this.leases.push({ viewer, sid, uid, ctl });
-    const ok = JSON.stringify({ t: 'lease-ok', expiresAt: Date.now() + LEASE_MS });
+    this.toControl(viewer, { t: 'lease-ok', expiresAt: Date.now() + LEASE_MS });
+  }
+
+  private toControl(viewer: string, message: Record<string, unknown>): void {
+    const args = [viewer, JSON.stringify(message)] as const;
     this.enqueue(() =>
-      this.hostPage.evaluate(([v, m]) => (window as unknown as HostWindow).swoopHost.control(v, m), [viewer, ok] as const),
+      this.hostPage.evaluate(([v, m]) => (window as unknown as HostWindow).swoopHost.control(v, m), args),
     );
+  }
+
+  /** one sealed chunk of the announced clip, opened as `agent/swoop/src/clipboard/room.rs` does. */
+  private onClip(viewer: string, frame: { seq: number; chunk: number; data: string }): void {
+    const { clip } = this;
+    if (clip?.seq !== frame.seq || clip.parts.length !== frame.chunk) return;
+    const sealed = Buffer.from(frame.data, 'base64');
+    const iv = Buffer.alloc(12);
+    iv.writeUInt32BE(frame.chunk, 8);
+    const open = crypto.createDecipheriv('aes-256-gcm', clip.key, iv);
+    open.setAuthTag(sealed.subarray(-16));
+    clip.parts.push(Buffer.concat([open.update(sealed.subarray(0, -16)), open.final()]));
+    const image = Buffer.concat(clip.parts);
+    if (image.length < clip.totalBytes) {
+      this.toControl(viewer, { t: 'clip-got', seq: clip.seq, bytes: image.length });
+      return;
+    }
+    // a png's size, from its header
+    this.clips.push({ inputsBefore: this.inputs.length, width: image.readUInt32BE(16), height: image.readUInt32BE(20) });
+    this.toControl(viewer, { t: 'clip-done', seq: clip.seq, ok: true });
   }
 
   /**

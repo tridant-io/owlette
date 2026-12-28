@@ -5,8 +5,8 @@
  * a relay between the two drops a share of what the viewer sends (devtools'
  * own packet loss never reaches webrtc), the viewer types a sentence, and the
  * host's `swoop-input` messages, in the order they arrived, must spell it:
- * that order is the one a real host injects them in. a paste is the image over
- * the lanes a host offers, or as chunks to one too old to, and only then its ctrl+v.
+ * that order is the one a real host injects them in. a paste is the image through
+ * the signal room, or as chunks to a host too old for that, and only then its ctrl+v.
  */
 
 import crypto from 'crypto';
@@ -114,8 +114,8 @@ async function copyImage(page: Page): Promise<void> {
   });
 }
 
-for (const clipLanes of [true, false]) {
-  test(`a large image pasted to a host that ${clipLanes ? 'takes' : 'is too old for'} lanes is there before its ctrl+v`, async ({
+for (const clipRoom of [true, false]) {
+  test(`a large image pasted to a host that ${clipRoom ? 'takes' : 'is too old to take'} it through the room is there before its ctrl+v`, async ({
     page,
     context,
     browser,
@@ -127,7 +127,7 @@ for (const clipLanes of [true, false]) {
       siteId: SITE_ID,
       machineId: MACHINE_ID,
       displays: [{ index: 0, width: 640, height: 360, primary: true }],
-      clipLanes,
+      clipRoom,
     });
     try {
       await signIn(page);
@@ -142,11 +142,8 @@ for (const clipLanes of [true, false]) {
       await expect.poll(() => typedOnHost(host), { timeout: 30_000 }).toBe('[ControlLeft]v');
 
       const chunks = host.controls.filter((message) => message.t === 'clip');
-      if (clipLanes) {
-        expect(host.clips).toEqual([
-          { lanes: expect.any(Number), width: 480, height: 320, inputsBefore: expect.any(Number) },
-        ]);
-        expect(host.clips[0].lanes).toBeGreaterThan(1);
+      if (clipRoom) {
+        expect(host.clips).toEqual([{ inputsBefore: expect.any(Number), width: 480, height: 320 }]);
         const pasted = host.inputs.findIndex((message) => message.code === 'KeyV' && message.down);
         expect(pasted).toBeGreaterThanOrEqual(host.clips[0].inputsBefore);
         expect(chunks).toEqual([]);
