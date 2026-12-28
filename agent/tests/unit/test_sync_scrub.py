@@ -5,7 +5,7 @@ import json
 import os
 import time
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -16,6 +16,7 @@ from sync_scrub import (
     ReapReport,
     ScrubReport,
     reap_orphan_chunks,
+    scrub_all_due,
     scrub_distribution,
 )
 from sync_state import SyncState
@@ -34,7 +35,7 @@ def _mk_version_file(path: str, chunk_data_list):
     return VersionFile(path=path, size=total, chunks=chunks)
 
 
-def _setup_committed_distribution(tmp_path, files_data):
+def _setup_committed_distribution(tmp_path, files_data, extract_root=False):
     """Committed distribution + matching on-disk files + a SyncState.
 
     files_data: dict[path -> [chunk_bytes, ...]]
@@ -67,6 +68,7 @@ def _setup_committed_distribution(tmp_path, files_data):
             {'hash': c.hash, 'size': c.size}
             for f in files for c in f.chunks
         ],
+        extract_root=str(extract) if extract_root else None,
     )
     state.set_distribution_state(dist_id, 'committed')
     return state, dist_id, str(extract), version
@@ -179,6 +181,79 @@ def test_healthy_files_not_in_drift_list(tmp_path):
         assert report.files_checked == 2
         assert len(report.drifts) == 1
         assert report.drifts[0].path == 'bad.toe'
+    finally:
+        state.close()
+
+
+def test_a_due_scrub_fetches_the_version_with_a_fresh_url(tmp_path):
+    """the stored url is unsigned or expired, so once the cached version was
+    gone every hourly pass failed with a 400 (TEC-A4D, 2026-10-14 on)."""
+    state, dist_id, extract, version = _setup_committed_distribution(
+        tmp_path, {'a.toe': [b'hello world']}, extract_root=True)
+    asked = []
+
+    def url_for(roost_id, version_id, stored_url):
+        asked.append((roost_id, version_id, stored_url))
+        return 'https://r2/m.json?signed'
+
+    try:
+        with patch('sync_scrub.fetch_version', return_value=version) as fetch:
+            reports = scrub_all_due(state, report_dir=str(tmp_path / 'reports'), url_for=url_for)
+        assert asked == [('f', 'm', 'https://r2/m.json')]
+        assert fetch.call_args.args == ('https://r2/m.json?signed',)
+        assert [r.healthy for r in reports] == [True]
+        assert state.list_scrub_due(3600) == []
+    finally:
+        state.close()
+
+
+def test_the_hourly_check_asks_the_api_for_the_url(tmp_path):
+    """the wiring: the service's own dispatch, down to the client's mint."""
+    from owlette_service import OwletteService
+
+    state, dist_id, extract, version = _setup_committed_distribution(
+        tmp_path, {'a.toe': [b'hello world']}, extract_root=True)
+    service = MagicMock(_roost_scrub_thread=None)
+    service.firebase_client.get_version_download_url.return_value = 'https://r2/m.json?signed'
+
+    try:
+        with patch('sync_commands._state_for', return_value=state), \
+                patch('sync_scrub.reap_orphan_chunks'), \
+                patch('shared_utils.get_data_path', return_value=str(tmp_path / 'reports')), \
+                patch('sync_scrub.fetch_version', return_value=version) as fetch:
+            OwletteService._maybe_dispatch_roost_scrub(service)
+            service._roost_scrub_thread.join(10)
+        service.firebase_client.get_version_download_url.assert_called_once_with('f', 'm')
+        assert fetch.call_args.args == ('https://r2/m.json?signed',)
+        assert state.list_scrub_due(3600) == []
+    finally:
+        state.close()
+
+
+def test_the_users_folder_is_the_one_the_sync_wrote_to(tmp_path):
+    """the service runs as LocalSystem, whose own `~` is the system profile:
+    every file of a roost in the default folder read as missing."""
+    state, dist_id, extract, version = _setup_committed_distribution(
+        tmp_path, {'a.toe': [b'hello world']})
+    try:
+        with patch('sync_scrub.fetch_version', return_value=version), \
+                patch('destination_allowlist._privileged_home', return_value=str(tmp_path)):
+            report = scrub_distribution(
+                dist_id, '~/extract', state, report_dir=str(tmp_path / 'reports'))
+        assert report.drifts == []
+    finally:
+        state.close()
+
+
+def test_a_path_past_max_path_is_opened_the_way_the_sync_wrote_it(tmp_path):
+    """without the prefix, windows says a file past 260 characters is missing."""
+    state, dist_id, extract, version = _setup_committed_distribution(
+        tmp_path, {'a.toe': [b'hello world']})
+    try:
+        with patch('sync_scrub.fetch_version', return_value=version), \
+                patch('sync_scrub._long_path', side_effect=lambda p: p) as long_path:
+            scrub_distribution(dist_id, extract, state, report_dir=str(tmp_path / 'reports'))
+        long_path.assert_called_once_with(str(Path(extract) / 'a.toe'))
     finally:
         state.close()
 

@@ -31,6 +31,10 @@ All notable changes to owlette are documented here. The format is based on [Keep
 - swoop's key row sits right on the phone keyboard in Chrome on Android, with no gap under it.
 - coming back to swoop from another app on a phone reconnects within seconds, with no countdown.
 - in swoop on a phone, a tap, then a second touch that drags, moves a window by its title bar instead of double-clicking it.
+- a swoop session asked for while the machine's agent is still starting is no longer refused.
+- a mounted installer image on a Mac no longer sets off the low disk alert.
+- a temperature sensor that stops answering no longer holds up the agent when it stops or updates.
+- the regular check of a roost's files no longer fails every hour, and looks in the signed-in user's folder.
 
 ## [4.2.17] - 2026-12-21
 

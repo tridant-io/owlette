@@ -6,9 +6,12 @@ temp_sensors itself is mocked throughout — these tests must run on machines
 with no PawnIO driver, no admin rights, and no .NET CLR.
 """
 
+import subprocess
 import sys
+import threading
 import time
 import types
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -34,8 +37,10 @@ def _mock_temp_sensors(cpu=None, gpus=None, cpu_raises=None):
 def _reset_watchdog_latch():
     """Each test starts with the shared suppression latch clear."""
     shared_utils._temp_suppressed_until = 0.0
+    shared_utils._temp_stuck_reader = None
     yield
     shared_utils._temp_suppressed_until = 0.0
+    shared_utils._temp_stuck_reader = None
 
 
 @pytest.fixture(autouse=True)
@@ -118,6 +123,36 @@ class TestWatchdog:
         calls = []
         assert shared_utils._temp_read_with_timeout('t', lambda: calls.append(1)) is None
         assert calls == []
+
+    def test_a_read_that_never_returns_is_not_joined_by_another(self):
+        """a hung read holds temp_sensors' lock, so each later read hung on it
+        too and leaked a thread every ten minutes (INF-NYC-1, 2026-12-21)."""
+        release = threading.Event()
+        calls = []
+
+        def hang():
+            calls.append(1)
+            release.wait(30)
+
+        try:
+            assert shared_utils._temp_read_with_timeout('t', hang, timeout=0.1) is None
+            shared_utils._temp_suppressed_until = 0.0  # the cooldown ran out
+            assert shared_utils._temp_read_with_timeout('t', hang, timeout=0.1) is None
+            assert calls == [1]
+        finally:
+            release.set()
+
+        shared_utils._temp_stuck_reader.join(5)
+        assert shared_utils._temp_read_with_timeout('t', lambda: 42.0) == 42.0
+
+    def test_a_read_that_never_returns_does_not_keep_the_process_alive(self):
+        """the agent could not exit on its own, and the host had to kill it."""
+        script = (
+            "import sys, threading; sys.path.insert(0, sys.argv[1]); import shared_utils\n"
+            "assert shared_utils._temp_read_with_timeout('t', threading.Event().wait, timeout=0.1) is None\n"
+        )
+        source = str(Path(shared_utils.__file__).parent)
+        assert subprocess.run([sys.executable, '-c', script, source], timeout=30).returncode == 0
 
     def test_fast_read_passes_through(self):
         assert shared_utils._temp_read_with_timeout('t', lambda: 42.0) == 42.0

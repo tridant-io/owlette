@@ -134,6 +134,12 @@ def _collect_disks() -> list:
             continue
         if not part.fstype:
             continue
+        # nothing can fill a read-only volume, and a mounted installer image is
+        # always 100% full: it won "primary disk" and fired the low disk alert.
+        # a mac's root is the sealed system, read-only too, and stays. macos
+        # only: linux remounts a failing disk read-only, and that one must show.
+        if _IS_MACOS and 'ro' in opts.split(',') and part.mountpoint != '/':
+            continue
         if (_IS_MACOS and part.mountpoint.startswith(_MAC_HIDDEN_MOUNTS)
                 and part.mountpoint != _MAC_DATA_VOLUME):
             continue
