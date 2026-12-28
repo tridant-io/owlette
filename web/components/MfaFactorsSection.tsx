@@ -98,7 +98,7 @@ export function MfaFactorsSection({ userId, onNavigateAway }: MfaFactorsSectionP
       toast.success('verified — you can change your factors now');
     } catch (err) {
       if (err instanceof Error && err.name === 'NotAllowedError') {
-        toast.error('passkey verification was cancelled');
+        toast.error('passkey verification was canceled');
       } else {
         toast.error(err instanceof Error ? err.message : 'passkey verification failed');
       }

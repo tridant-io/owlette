@@ -222,7 +222,7 @@ test('a superadmin moves a machine, and cancels the move', async ({ page }) => {
 
   // while pending, the move button is the cancel
   await row(page, READY).getByRole('button', { name: `cancel move of ${READY}`, exact: true }).click();
-  await expect(page.getByText('move cancelled', { exact: true })).toBeVisible();
+  await expect(page.getByText('move canceled', { exact: true })).toBeVisible();
   await expect(row(page, READY).getByText(`moving to ${TARGET.name}`, { exact: true })).toHaveCount(0);
   await expect(row(page, READY).getByRole('button', { name: `move ${READY}`, exact: true })).toBeVisible();
 

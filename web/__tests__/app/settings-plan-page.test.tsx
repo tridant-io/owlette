@@ -497,7 +497,7 @@ describe('/settings/plan', () => {
       ['owner_required', "you don't own that tridant account"],
       ['id_token_not_fresh', 'more than 10 minutes old'],
       ['subject_linked_elsewhere', 'already linked to another tridant account'],
-      ['access_denied', 'the tridant sign-in was cancelled'],
+      ['access_denied', 'the tridant sign-in was canceled'],
       ['state_missing', 'the link attempt expired'],
       ['state_mismatch', 'the link attempt expired'],
       ['session_mismatch', 'a different owlette account'],

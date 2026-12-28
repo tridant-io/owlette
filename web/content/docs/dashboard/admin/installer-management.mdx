@@ -119,7 +119,7 @@ the footer's `delete N versions` deletes them one at a time through the same del
 
 ## public download button
 
-every signed-in account has a download button in the dashboard header. it offers the latest installer for the platform the browser runs on, and its menu (**choose installer platform**) lists all three with a download and a copy-link icon each. a platform the latest version has no file for is greyed out with "no installer in this version"; an Intel Mac is told "intel macs are not supported". the button reads `installer_metadata/latest` directly.
+every signed-in account has a download button in the dashboard header. it offers the latest installer for the platform the browser runs on, and its menu (**choose installer platform**) lists all three with a download and a copy-link icon each. a platform the latest version has no file for is grayed out with "no installer in this version"; an Intel Mac is told "intel macs are not supported". the button reads `installer_metadata/latest` directly.
 
 `GET /download` is the permalink, with no sign-in. it picks the file from the browser's user agent, or from `?os=windows|macos|linux`, and redirects to that file's download link. a platform the latest version lacks gets a plain-text `404`, "no `<os>` build in v`<version>`". with no latest version set it redirects to the sign-in page.
 

@@ -266,14 +266,14 @@ test.describe('a tridant link that comes back to the billing section', () => {
   const linkResult = (page: Page) => page.getByRole('region', { name: 'billing' }).getByTestId(/^link-/);
   const cleanUrl = new RegExp(`/admin/sites/${LINK_SITE.id}\\?section=billing$`);
 
-  test('says the tridant sign-in was cancelled, and keeps saying it once the url drops the result', async ({
+  test('says the tridant sign-in was canceled, and keeps saying it once the url drops the result', async ({
     page,
   }, testInfo) => {
     await signIn(page, LINKER);
     await page.goto(`${billingPath(LINK_SITE.id)}&link=failed&code=access_denied`);
 
     await expect(linkResult(page)).toHaveAttribute('data-testid', 'link-failed');
-    await expect(linkResult(page)).toHaveText('the tridant sign-in was cancelled, so nothing was linked.');
+    await expect(linkResult(page)).toHaveText('the tridant sign-in was canceled, so nothing was linked.');
     await expect(page).toHaveURL(cleanUrl);
     await expect(linkResult(page)).toBeVisible();
 

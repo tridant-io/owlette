@@ -128,7 +128,7 @@ ctrl+c shuts it down cleanly; `sudo systemctl start owlette-agent` hands the mac
 
 ### agent shows offline in dashboard
 
-**symptoms**: the machine shows offline (red or grey) despite the service running.
+**symptoms**: the machine shows offline (red or gray) despite the service running.
 
 **check**:
 
@@ -276,7 +276,7 @@ if it is stuck in `BACKOFF`:
 **macOS**:
 
 1. the app is a menu-bar app: with its window closed it shows no Dock icon. look for the owlette eye in the menu bar, and choose **open owlette** from its menu.
-2. if the icon is gone, the app was quit — **exit** is honoured until the next login. open **owlette** from Applications, or run `open -a owlette`.
+2. if the icon is gone, the app was quit — **exit** is honored until the next login. open **owlette** from Applications, or run `open -a owlette`.
 3. `launchctl print gui/$(id -u)/app.owlette.desktop` shows whether the login item is loaded for this account.
 4. read the app's log (see [per-user](#per-user--the-desktop-app) above).
 

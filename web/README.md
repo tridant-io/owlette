@@ -71,7 +71,7 @@ To reach the dev server from another device on your network, list its origin in 
 - **Rules**: `npm run test:rules` boots the Firestore emulator and runs `__tests__/rules/`.
 - **End to end**: `npm run e2e` runs Playwright against a production build on **:3100** (so it coexists with `npm run dev`) and the Firebase emulators (Auth :9099, Firestore :8080, Storage :9199). It needs JDK 21 on PATH, `npm i -g firebase-tools@15`, and Chromium once: `npx playwright install chromium --with-deps`. The HTML report lands in `e2e/.output/report/`. [`e2e/README.md`](e2e/README.md) covers fixtures, debugging and the other suites.
 
-The `playwright e2e` workflow runs the suite on pull requests and on pushes to `dev` and `main` that touch `web/`, `functions/`, the Firestore or Storage rules, the indexes, `firebase.json`, or the few files outside `web/` its tests read (`infra/cron-jobs.json`, `scripts/env-manifest.json`, swoop's protocol vectors and keymap). Every new user-facing behaviour ships with an e2e test.
+The `playwright e2e` workflow runs the suite on pull requests and on pushes to `dev` and `main` that touch `web/`, `functions/`, the Firestore or Storage rules, the indexes, `firebase.json`, or the few files outside `web/` its tests read (`infra/cron-jobs.json`, `scripts/env-manifest.json`, swoop's protocol vectors and keymap). Every new user-facing behavior ships with an e2e test.
 
 ## Layout
 

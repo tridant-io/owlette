@@ -234,7 +234,7 @@ def run_pairing_flow(api_base: str = None, environment: str = None,
             render its own phrase UI. Exceptions raised by it are swallowed.
         should_cancel: Optional predicate polled while waiting for
             authorization; when it returns True the wait is abandoned and the
-            flow returns (False, "Cancelled by user", None). The only
+            flow returns (False, "Canceled by user", None). The only
             production value is run_json_progress's status heartbeat, which
             never returns True; the desktop app cancels by killing this process.
         copy_clipboard: Copy the phrase to the Windows clipboard. True for the
@@ -286,7 +286,7 @@ def run_pairing_flow(api_base: str = None, environment: str = None,
                     print()
                     response = input("  reconfigure? (y/N): ").strip().lower()
                     if response != 'y':
-                        return (False, "User cancelled reconfiguration", None)
+                        return (False, "User canceled reconfiguration", None)
         except Exception:
             pass
 
@@ -446,7 +446,7 @@ def run_pairing_flow(api_base: str = None, environment: str = None,
             else:
                 # False only on cancellation; failure/expiry raises AuthenticationError.
                 if should_cancel and should_cancel():
-                    return (False, "Cancelled by user", None)
+                    return (False, "Canceled by user", None)
                 return (False, "Authorization failed", None)
 
     except AuthenticationError as e:
@@ -463,8 +463,8 @@ def run_pairing_flow(api_base: str = None, environment: str = None,
     except KeyboardInterrupt:
         if show_prompts:
             print()
-            print(f"  {DIM}cancelled by user{RESET}")
-        return (False, "Cancelled by user", None)
+            print(f"  {DIM}canceled by user{RESET}")
+        return (False, "Canceled by user", None)
 
     except Exception as e:
         error_msg = f"Unexpected error: {e}"
@@ -2098,8 +2098,8 @@ def _cancel_pairing() -> bool:
     except subprocess.TimeoutExpired:
         _pairing_child.kill()
         _pairing_child.wait()
-    logging.info("Pairing cancelled by the desktop app")
-    _write_reply(_pairing_reply, ('error', 'pairing was cancelled'))
+    logging.info("Pairing canceled by the desktop app")
+    _write_reply(_pairing_reply, ('error', 'pairing was canceled'))
     return True
 
 

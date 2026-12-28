@@ -436,7 +436,7 @@ impl ComGuard {
     // `CoUninitialize` in `Drop`.
     let result = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     if result.is_err() {
-      return Err(format!("could not initialise COM: {result:?}"));
+      return Err(format!("could not initialize COM: {result:?}"));
     }
     Ok(Self)
   }

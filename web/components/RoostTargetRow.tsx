@@ -95,7 +95,7 @@ function presentation(status: TargetStatus | 'stale' | 'unreported'): StatusPres
       };
     case 'cancelled':
       return {
-        label: 'cancelled',
+        label: 'canceled',
         className: 'bg-muted text-muted-foreground border-border',
         icon: Ban,
       };

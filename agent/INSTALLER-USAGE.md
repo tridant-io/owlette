@@ -229,7 +229,7 @@ Owlette-Installer-v<version>.exe /SERVER=prod
 python configure_site.py --url https://dev.owlette.app/api --server dev
 ```
 
-The agent sends its credentials to those two hosts and no others. Any other `--url` is refused before anything is sent, and any other `firebase.api_base` in `config.json` is ignored in favour of the environment's base, with a warning in the log. An agent cannot be pointed at a local web server.
+The agent sends its credentials to those two hosts and no others. Any other `--url` is refused before anything is sent, and any other `firebase.api_base` in `config.json` is ignored in favor of the environment's base, with a warning in the log. An agent cannot be pointed at a local web server.
 
 `--server` is **required** whenever `--url` is given. `--url` carries no environment of its own, so without `--server` the agent would write a production Firebase project id for a development URL. Passing `--url` alone exits with code 2.
 

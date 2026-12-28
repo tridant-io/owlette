@@ -92,7 +92,7 @@ then pair from the app: click the owlette icon in the top bar, choose **open owl
 
 **no screenshots on Linux yet.** the machine's menu still shows **screenshot**, but it fails on Linux for now: the machine refuses every capture, crash screenshots included, rather than send a black frame. it cannot host swoop either — see [platform support](/docs/reference/platform-support#screens).
 
-**Ubuntu Server, or any box without a desktop:** the service runs the same; the app's user unit is tied to the graphical session, so with no desktop it never starts and never fails. metrics, remote commands and roost work. managed processes do not start: off Windows they run as the user signed in at the desktop, and with nobody there the agent launches none. hoot works, since its tools run in the service, apart from `show_notification`, which needs the owlette app running in a desktop session; [local hoot](/docs/dashboard/hoot#local-hoot-public-conversations-api-only) runs as the signed-in user and does not start. pair with the preseed, or afterwards from a shell:
+**Ubuntu Server, or any box without a desktop:** the service runs the same; the app's user unit is tied to the graphical session, so with no desktop it never starts and never fails. metrics, remote commands and roost work. managed processes do not start: off Windows they run as the user signed in at the desktop, and with nobody there the agent launches none. hoot works, since its tools run in the service, apart from `show_notification`, which needs the owlette app running in a desktop session; [local hoot](/docs/dashboard/hoot#local-hoot-public-conversations-api-only) runs as the signed-in user and does not start. pair with the preseed, or afterward from a shell:
 
 ```bash
 cd /opt/owlette/agent/src && sudo /opt/owlette/python/bin/python3 configure_site.py --add <phrase>
@@ -227,7 +227,7 @@ to take a paired machine to another site, nobody needs to be at it, and nothing 
 
 leaving is not the mirror of joining, and it differs by platform:
 
-- **Windows:** the app stops `OwletteService` before anything is deregistered, and since it runs as the signed-in user, Windows raises an administrator prompt for that stop — decline it and the leave is cancelled with nothing on this machine changed, and the dialog offers **try again**. with the service down the machine is deregistered, then the service is started again; the dialog narrates each step and the whole sequence takes a few seconds. if the service does not come back, the dialog says so and **start service** appears in the status bar.
+- **Windows:** the app stops `OwletteService` before anything is deregistered, and since it runs as the signed-in user, Windows raises an administrator prompt for that stop — decline it and the leave is canceled with nothing on this machine changed, and the dialog offers **try again**. with the service down the machine is deregistered, then the service is started again; the dialog narrates each step and the whole sequence takes a few seconds. if the service does not come back, the dialog says so and **start service** appears in the status bar.
 - **macOS and Linux:** the service carries out the whole leave itself — it takes the machine off the dashboard, then restarts. there is no prompt, and nothing to approve, but the account signed in must be an administrator: root, or a member of `admin` (macOS), `sudo` or `wheel`. anyone else gets "only an administrator can change the site this machine belongs to", and nothing changes. the service holds pairing a machine that already belongs to a site to the same rule.
 
 the console equivalent of join, on Windows:
@@ -349,7 +349,7 @@ more in [the system tray](/docs/agent/system-tray).
 
 ## uninstallation
 
-none of these take the machine off the dashboard. to do that as well, choose **leave site** in the app first, or remove the machine afterwards from its menu on the dashboard — see [remove machine](/docs/dashboard/machine-monitoring#remove-machine).
+none of these take the machine off the dashboard. to do that as well, choose **leave site** in the app first, or remove the machine afterward from its menu on the dashboard — see [remove machine](/docs/dashboard/machine-monitoring#remove-machine).
 
 ### uninstall on Windows
 
@@ -422,11 +422,11 @@ the Windows installer is built with [Inno Setup](https://jrsoftware.org/isinfo.p
 | WebView2 runtime | Microsoft's Evergreen bootstrapper, run only on machines that lack the runtime the desktop app and owlette swoop render in (common on LTSC/IoT kiosk images) |
 | PawnIO driver | signed kernel driver LibreHardwareMonitor uses for CPU temperature sensors, installed only when absent or older than the bundled 2.2.0 (replaced the WinRing0 driver used through 3.1.0) |
 
-before anything else, every install and upgrade retracts the Windows Defender exclusions earlier versions added for the old WinRing0 driver — the PawnIO stack needs none of them, and an upgrade never runs the old uninstaller that would otherwise have cleared them. the removal, and the exclusions left in place afterwards, are appended to `C:\ProgramData\Owlette\logs\defender_setup.log`.
+before anything else, every install and upgrade retracts the Windows Defender exclusions earlier versions added for the old WinRing0 driver — the PawnIO stack needs none of them, and an upgrade never runs the old uninstaller that would otherwise have cleared them. the removal, and the exclusions left in place afterward, are appended to `C:\ProgramData\Owlette\logs\defender_setup.log`.
 
 ### the macOS package
 
-one product package with two parts: the service runtime — a standalone Python 3.11 with the agent's dependencies and source, under `/Library/Application Support/Owlette/runtime` — with its LaunchDaemon and LaunchAgent, and `owlette.app` in `/Applications`, which carries the swoop streamer inside it, with `owlette swoop.app`, the [swoop](/docs/dashboard/swoop#owlette-swoop) viewer app, beside it. both are signed and notarized. before the payload lands the package stops the running service, the app and owlette swoop; afterwards it lays out the data root, adds the console user to `_owlette`, loads both jobs and hands any preseed to the pairing flow.
+one product package with two parts: the service runtime — a standalone Python 3.11 with the agent's dependencies and source, under `/Library/Application Support/Owlette/runtime` — with its LaunchDaemon and LaunchAgent, and `owlette.app` in `/Applications`, which carries the swoop streamer inside it, with `owlette swoop.app`, the [swoop](/docs/dashboard/swoop#owlette-swoop) viewer app, beside it. both are signed and notarized. before the payload lands the package stops the running service, the app and owlette swoop; afterward it lays out the data root, adds the console user to `_owlette`, loads both jobs and hands any preseed to the pairing flow.
 
 ### the Linux package
 

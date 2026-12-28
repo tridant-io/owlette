@@ -133,7 +133,7 @@ const killHandler: SiteRouteHandler<SwoopRouteParams> = async (request, ctx, { p
       );
     }
 
-    logger.warn('[swoop/kill] kill broadcast did not land; queueing the polled command', {
+    logger.warn('[swoop/kill] kill broadcast did not land; queuing the polled command', {
       context: 'swoop/kill',
       data: { siteId, machineId, reason: broadcast.reason },
     });

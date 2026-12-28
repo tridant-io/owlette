@@ -79,7 +79,7 @@ test('admin cancels an in-flight deployment target — command dispatched + targ
 
   // cancelDeployment flips the status inside its transaction, independent of
   // any agent response — the UI catches up on the next snapshot tick.
-  await expect(targetRow.getByText('cancelled', { exact: true })).toBeVisible({ timeout: 5_000 });
+  await expect(targetRow.getByText('canceled', { exact: true })).toBeVisible({ timeout: 5_000 });
   // Cancel X is gated to active states only.
   await expect(targetRow.getByRole('button', { name: /cancel deployment to/ })).toHaveCount(0);
 
@@ -143,7 +143,7 @@ test('admin cancels one machine of a deployment — the other machine stays queu
   await expect(otherRow.getByText('pending', { exact: true })).toBeVisible();
 
   await targetRow.getByRole('button', { name: `cancel deployment to ${MACHINE_ID}` }).click();
-  await expect(targetRow.getByText('cancelled', { exact: true })).toBeVisible({ timeout: 5_000 });
+  await expect(targetRow.getByText('canceled', { exact: true })).toBeVisible({ timeout: 5_000 });
 
   await expect(otherRow.getByText('pending', { exact: true })).toBeVisible();
   await expect(otherRow.getByRole('button', { name: `cancel deployment to ${OTHER_MACHINE_ID}` })).toBeVisible();
@@ -190,7 +190,7 @@ test('an installing target has no cancel, and a cancel the server refuses says w
   await expect(
     page
       .locator('[data-sonner-toast]')
-      .filter({ hasText: `${MACHINE_ID} has already started installing or finished, so it can't be cancelled` }),
+      .filter({ hasText: `${MACHINE_ID} has already started installing or finished, so it can't be canceled` }),
   ).toBeVisible({ timeout: 5_000 });
   const targets = (await deploymentRef.get()).data()!.targets as Array<{ machineId: string; status: string }>;
   expect(targets.find((t) => t.machineId === MACHINE_ID)!.status).toBe('installing');

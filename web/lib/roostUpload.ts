@@ -243,7 +243,7 @@ export async function uploadFolder(
     );
 
     if (result.aborted) {
-      throw new RoostUploadError('upload cancelled', 'uploading');
+      throw new RoostUploadError('upload canceled', 'uploading');
     }
     if (result.failed > 0) {
       throw new RoostUploadError(

@@ -293,7 +293,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         status: 412,
         detail:
           `${missing.length} referenced chunk(s) are not present in R2. ` +
-          `upload them via /api/chunks/upload-urls before finalising.`,
+          `upload them via /api/chunks/upload-urls before finalizing.`,
         instance: `/api/roosts/${roostId}/versions`,
         missingChunks: missing.slice(0, 20),
       });

@@ -240,8 +240,8 @@ Taking one other person out of a live swoop session, which a whole-site owner or
 _Avoid_: kill (which stops every session on the machine), ban, remove (which takes someone off the site)
 
 **Doorbell**:
-The idle WebSocket each agent holds to the swoop signalling worker, through which a new session rings the machine to start its streamer.
-_Avoid_: signalling socket, push channel
+The idle WebSocket each agent holds to the swoop signaling worker, through which a new session rings the machine to start its streamer.
+_Avoid_: signaling socket, push channel
 
 **Quality ladder**:
 The streamer's ordered frame-rate caps below the viewer's chosen preset. From 4.2.0 resolution is the viewer's alone; older streamers also step resolution down after the frame rate. A rung is one step on it, and a healthy session sits on the preset's own rung.

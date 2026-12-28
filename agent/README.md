@@ -191,7 +191,7 @@ sudo launchctl bootout system/app.owlette.agent        # stop
 sudo launchctl bootstrap system /Library/LaunchDaemons/app.owlette.agent.plist   # start after a stop
 ```
 
-The daemon carries `KeepAlive`, so launchd relaunches it if it is signalled; stopping it means `bootout`.
+The daemon carries `KeepAlive`, so launchd relaunches it if it is signaled; stopping it means `bootout`.
 
 ### Linux
 

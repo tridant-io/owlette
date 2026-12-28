@@ -92,7 +92,7 @@ const ACTION_TYPE_GROUPS: { group: string | null; options: { value: string; labe
     options: [
       { value: 'deployment_completed', label: 'deployment completed' },
       { value: 'deployment_failed', label: 'deployment failed' },
-      { value: 'deployment_cancelled', label: 'deployment cancelled' },
+      { value: 'deployment_cancelled', label: 'deployment canceled' },
     ],
   },
   {
@@ -102,7 +102,7 @@ const ACTION_TYPE_GROUPS: { group: string | null; options: { value: string; labe
       { value: 'scheduled_reboot_success', label: 'scheduled restart completed' },
       { value: 'scheduled_reboot_failed', label: 'scheduled restart failed' },
       { value: 'scheduled_reboot_missed', label: 'scheduled restart missed' },
-      { value: 'scheduled_reboot_cancelled', label: 'scheduled restart cancelled' },
+      { value: 'scheduled_reboot_cancelled', label: 'scheduled restart canceled' },
       { value: 'external_reboot', label: 'external restart' },
       { value: 'unexpected_reboot', label: 'unexpected restart' },
     ],
@@ -186,11 +186,8 @@ const getLevelBadge = (level: string) => {
   }
 };
 
-const formatAction = (action: string) => {
-  return action
-    .split('_')
-    .join(' ');
-};
+const formatAction = (action: string) =>
+  action.replaceAll('_', ' ').replace(/\bcancelled\b/g, 'canceled');
 
 // While searching, load the whole set matching the server-side filters (not just the
 // visible 50). Bounded so a busy site can't trigger an unbounded read.

@@ -10,7 +10,7 @@ keywords: ["time zone", "dst", "daylight saving", "local time", "utc", "site tim
 |----------|--------|------------|------------------------------|
 | **machine** | the machine's own local timezone, as its OS reports it — on Windows, macOS and Linux alike | the agent, as `machine_timezone_iana` on the machine's Firestore document, with every heartbeat | always for restart schedules. for process launch windows too, unless the site has opted into site time |
 | **user** | the dashboard viewer's preferred IANA timezone | you, as **your timezone** in [preferences](/docs/dashboard/account-settings#preferences) (default: detected from your browser) | never — display only |
-| **site** | the site's configured timezone | set when the site is created (detected from the creator's browser, editable there) and changeable afterwards in the site's settings | process launch windows, but only once the site turns on `schedulesFollowSiteTime` (see [process schedules](#process-schedules)). talon schedules, always |
+| **site** | the site's configured timezone | set when the site is created (detected from the creator's browser, editable there) and changeable afterward in the site's settings | process launch windows, but only once the site turns on `schedulesFollowSiteTime` (see [process schedules](#process-schedules)). talon schedules, always |
 
 all three are stored as IANA identifiers (e.g. `America/New_York`, `Europe/Berlin`). there is no offset or abbreviation field — offsets are resolved from the IANA name, so DST transitions work.
 

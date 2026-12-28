@@ -1,7 +1,7 @@
 ---
 title: "environment variables"
 description: "every environment variable the owlette web dashboard reads: what each one does, whether it is required, what breaks without it, and which values must be identical on every origin that serves the same site."
-keywords: ["env vars", ".env", ".env.local", "secrets", "configuration", "railway variables", "vercel environment", "turn relay", "signalling", "turnstile", "captcha", "jwt key rotation", "plan enforcement", "tridant id", "edge secret", "network binding"]
+keywords: ["env vars", ".env", ".env.local", "secrets", "configuration", "railway variables", "vercel environment", "turn relay", "signaling", "turnstile", "captcha", "jwt key rotation", "plan enforcement", "tridant id", "edge secret", "network binding"]
 ---
 
 the canonical list of keys lives in `scripts/env-manifest.json`: names, which deployment each key belongs on, and notes, never values. `node scripts/sync-env.mjs check` compares that list with what each deployment actually holds. this page explains what the keys do.
@@ -201,11 +201,11 @@ python -c "import secrets; print(secrets.token_hex(32))"
 
 ## swoop (required for remote desktop)
 
-[swoop](/docs/dashboard/swoop) needs a signalling worker (`infra/swoop-signal`, a Cloudflare Worker you deploy yourself), an ed25519 signing key, a session master key and, for viewers behind strict routers, a Cloudflare TURN key. readers live in `web/lib/swoop/`.
+[swoop](/docs/dashboard/swoop) needs a signaling worker (`infra/swoop-signal`, a Cloudflare Worker you deploy yourself), an ed25519 signing key, a session master key and, for viewers behind strict routers, a Cloudflare TURN key. readers live in `web/lib/swoop/`.
 
 | variable | required | what it does | without it |
 |----------|:--------:|-------------|------------|
-| `SWOOP_SIGNAL_URL` | yes | the signalling worker's origin, `https://` and no path, such as `https://signal.example.com`. the server turns it into the `wss://` room URL and adds it to the page's content security policy | every session start fails `503 swoop_not_configured`, and agents cannot fetch a session or a doorbell token |
+| `SWOOP_SIGNAL_URL` | yes | the signaling worker's origin, `https://` and no path, such as `https://signal.example.com`. the server turns it into the `wss://` room URL and adds it to the page's content security policy | every session start fails `503 swoop_not_configured`, and agents cannot fetch a session or a doorbell token |
 | `SWOOP_SIGNAL_RING_SECRET` | yes | the shared secret the API sends to the worker to ring a machine's doorbell and to broadcast a kill. any string; the worker holds the same value | sessions still start, but each machine learns of a session from its polled command, 2 to 5 seconds later, and a kill falls back to a queued command |
 | `SWOOP_JWT_PRIVATE_KEY` | yes | signs viewer, host and doorbell tokens (EdDSA). a PEM PKCS8 key, or the raw 32-byte ed25519 seed in base64 or base64url | every session start and lease renewal fails with `500` |
 | `SWOOP_JWT_KID` | yes | the key ID stamped on every token, and the one the worker looks the key up by | as above |
@@ -320,7 +320,7 @@ needed only for autonomous hoot, which investigates process crashes on its own. 
 | `NEXT_PUBLIC_SENTRY_DSN` | Sentry DSN. Sentry is off when this is unset |
 | `NEXT_PUBLIC_SENTRY_ENVIRONMENT` | Sentry environment name, such as `development` or `production` |
 | `SENTRY_AUTH_TOKEN` | build-time only: uploads source maps. read by the Sentry build plugin, not by app code |
-| `SENTRY_ORG` | build-time only: the Sentry organisation slug for the upload |
+| `SENTRY_ORG` | build-time only: the Sentry organization slug for the upload |
 | `SENTRY_PROJECT` | build-time only: the Sentry project slug for the upload |
 | `SECURITY_BOUNDARY_SENTRY_METRICS` | security-boundary metrics to Sentry. `true` sends all of them, `false` none; unset sends warnings and errors only |
 

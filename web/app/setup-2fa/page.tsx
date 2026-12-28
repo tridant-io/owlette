@@ -243,7 +243,7 @@ export default function Setup2FAPage() {
       });
     } catch (error) {
       if (error instanceof Error && error.name === 'NotAllowedError') {
-        toast.error('passkey setup was cancelled');
+        toast.error('passkey setup was canceled');
       } else {
         console.error('Error registering passkey:', error);
         toast.error(error instanceof Error ? error.message : 'failed to create passkey');
@@ -300,7 +300,7 @@ export default function Setup2FAPage() {
       setStep('backup');
     } catch (error) {
       if (error instanceof Error && error.name === 'NotAllowedError') {
-        toast.error('passkey verification was cancelled');
+        toast.error('passkey verification was canceled');
       } else {
         console.error('Error creating backup codes:', error);
         toast.error(error instanceof Error ? error.message : 'failed to create backup codes');

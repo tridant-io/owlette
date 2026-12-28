@@ -61,7 +61,7 @@ function sentToast(action: PowerAction, machineName: string, options: PowerComma
     return;
   }
   toast.success(`${action} command sent to ${machineName}`, {
-    description: `it ${action === 'restart' ? 'restarts' : 'shuts down'} in ${POWER_COUNTDOWN_SECONDS} seconds unless cancelled.`,
+    description: `it ${action === 'restart' ? 'restarts' : 'shuts down'} in ${POWER_COUNTDOWN_SECONDS} seconds unless canceled.`,
   });
 }
 

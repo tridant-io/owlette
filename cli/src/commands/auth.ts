@@ -184,7 +184,7 @@ export function registerAuthCommands(program: Command): void {
             ) as unknown as PollAuthorizedResponse;
           } catch (err) {
             process.stderr.write(
-              `\nowlette: failed to decrypt authorised credentials: ${
+              `\nowlette: failed to decrypt authorized credentials: ${
                 err instanceof Error ? err.message : String(err)
               }\n`,
             );
@@ -195,7 +195,7 @@ export function registerAuthCommands(program: Command): void {
           pollRes.data = { ...pollRes.data, ...bundle };
         }
         if (pollRes.status === 200 && pollRes.data.apiKey) {
-          process.stdout.write('\nowlette: authorised — storing credential...\n');
+          process.stdout.write('\nowlette: authorized — storing credential...\n');
           const targetConfigPath = configPath ?? defaultConfigPath();
           const credentialPath = defaultCredentialPath(targetConfigPath);
           const credentialOpts: Parameters<typeof writeStoredCredential>[0] = {
@@ -246,7 +246,7 @@ export function registerAuthCommands(program: Command): void {
         process.exitCode = 1;
         return;
       }
-      process.stderr.write('\nowlette: timed out waiting for authorisation.\n');
+      process.stderr.write('\nowlette: timed out waiting for authorization.\n');
       process.exitCode = 1;
     });
 

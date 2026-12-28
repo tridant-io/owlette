@@ -27,9 +27,9 @@ the icon is a HAL 9000-inspired owl eye whose state reflects the agent's health 
 | state | Windows and Linux | macOS | what it means |
 |-------|-------------------|-------|---------------|
 | **connected** | the eye lit warm amber | the owl's eye, as a template glyph macOS tints to match the menu bar | service running and connected to the cloud — everything healthy |
-| **swoop connected** | an amber-yellow orb | the same eye glyph in flat yellow, which keeps its colour | someone is connected through [swoop](/docs/dashboard/swoop) and the screen is being captured, under every `indicator` setting, `none` included. it outranks *connection issues* and gives way to *error* |
+| **swoop connected** | an amber-yellow orb | the same eye glyph in flat yellow, which keeps its color | someone is connected through [swoop](/docs/dashboard/swoop) and the screen is being captured, under every `indicator` setting, `none` included. it outranks *connection issues* and gives way to *error* |
 | **connection issues** | the same eye dimmed almost to black | a closed eye, tinted the same way | service running but not reaching the cloud (offline, or still starting up) |
-| **error** | red, alternating with the amber eye about every 0.8 seconds | a red eye, the one state that keeps its colour, alternating with the open eye | service stopped or crashed, a health probe reports a failure while the cloud is unreachable, the service is running but has stopped publishing its status (*not responding*), or no cloud or site is configured so nothing is being monitored (*disabled*) |
+| **error** | red, alternating with the amber eye about every 0.8 seconds | a red eye, the one state that keeps its color, alternating with the open eye | service stopped or crashed, a health probe reports a failure while the cloud is unreachable, the service is running but has stopped publishing its status (*not responding*), or no cloud or site is configured so nothing is being monitored (*disabled*) |
 
 a live cloud connection outranks a failed health probe: a `network_error` recorded at boot — before the OS finished bringing the network up — does not hold the icon red once the agent connects.
 
@@ -53,7 +53,7 @@ the rows above the separator are read-only status, apart from the swoop kill on 
 | **status: &lt;cloud status&gt;** | whether the service is reaching owlette — `connected to <site>`, `disconnected from <site>`, `disabled`, `starting`, `not responding`, or a health probe's error code. a further row appears under it when a health probe has something to report |
 | **swoop: &lt;who&gt;** | only while a [swoop](/docs/dashboard/swoop) session is capturing this screen: `swoop: 3 people, 1 in control`, `swoop: 1 person in control`, or `swoop: 2 people watching` with nobody in control. it disappears when the capture stops, and the tooltip carries the same line |
 | **kill all swoop sessions on this machine** | Windows only, under the swoop row while it is there: ends every swoop session on this machine within a second, with no administrator prompt. unlike a [kill](/docs/dashboard/swoop#ending-and-killing) from the dashboard it closes no second-factor window |
-| **swoop** | open [owlette swoop](/docs/dashboard/swoop#owlette-swoop), the swoop viewer app, on the machine picker of the dashboard this machine is paired with. greyed out when owlette swoop is not installed |
+| **swoop** | open [owlette swoop](/docs/dashboard/swoop#owlette-swoop), the swoop viewer app, on the machine picker of the dashboard this machine is paired with. grayed out when owlette swoop is not installed |
 | **open owlette** | open the desktop app's window |
 | **restart service** | restart the service without an administrator prompt — see [restart service](#restart-service) |
 | **start on login** | whether the desktop app starts with this account's session — see [start on login](#start-on-login) |

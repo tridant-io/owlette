@@ -110,7 +110,7 @@ the agent does not provide a remote self-uninstall command. remote software remo
 |---------|-------------|--------------|
 | `apply_display_topology` | validate and apply a monitor layout, then arm the auto-revert watchdog | `{layout, applyId}` |
 | `ack_display_topology` | acknowledge an in-flight apply and cancel auto-revert | `{applyId}` |
-| `enumerate_display_modes` | build and upload the supported display-mode catalogue | `{}` |
+| `enumerate_display_modes` | build and upload the supported display-mode catalog | `{}` |
 | `test_display_apply` | read-only helper smoke test — query plus validate against the live layout, never an apply | `{}` |
 
 `apply_display_topology` and `ack_display_topology` also accept `apply_id` as an alias for `applyId`. the apply arms a 30-second revert watchdog: if no `ack_display_topology` carrying the same ID arrives before the deadline, the agent restores the previous configuration. `enumerate_display_modes` writes to `sites/{siteId}/machines/{machineId}/hardware/displayModes` and skips the upload when the topology signature matches the last successful one. see [displays](/docs/dashboard/displays).
@@ -125,7 +125,7 @@ the agent does not provide a remote self-uninstall command. remote software remo
 
 who may send `mcp_tool_call` through the API, and which tools, depends on the caller: see [tool tiers](/docs/api/authentication#tool-tiers). it is refused while hoot is switched off on the machine.
 
-`cancel_mcp_tool` is handled inside the agent's Firestore client rather than the service dispatch chain, and runs on the fast command lane so it can interrupt the call it targets. cancelling is idempotent — an unknown or already-finished target returns a safe error. `provision_cortex_key` defaults `provider` to `anthropic`.
+`cancel_mcp_tool` is handled inside the agent's Firestore client rather than the service dispatch chain, and runs on the fast command lane so it can interrupt the call it targets. canceling is idempotent — an unknown or already-finished target returns a safe error. `provision_cortex_key` defaults `provider` to `anthropic`.
 
 <Callout type="info" title={"hoot tool reference"}>
 
@@ -141,7 +141,7 @@ the server queues these itself; nothing else should write them.
 |---------|-------------|--------------|
 | `swoop_session_requested` | a viewer has asked for a [swoop](/docs/dashboard/swoop) session; the agent starts the streamer for it, or attaches it to the one already running | `{sid}` |
 | `swoop_kill` | end the named session, or whatever session is running when there is no `sid` | `{sid?}` |
-| `swoop_refresh` | the site turned swoop on or off; the agent updates its standing connection to the signalling room | `{}` |
+| `swoop_refresh` | the site turned swoop on or off; the agent updates its standing connection to the signaling room | `{}` |
 | `site_settings_refresh` | a site setting the agent mirrors changed: the [keep screens awake](/docs/dashboard/getting-started#keep-screens-awake) switch, or whether this machine may act on others ([hoot mcp](/docs/agent/hoot-mcp)). the agent reads its site's settings again and asks at once whether it may act | `{}` |
 
 a swoop command carries a session ID and nothing else: the pending document is readable by every member whose access covers the machine, so the session's keys and tokens never travel in it, and a swoop command with any other field is refused. all four run on the fast command lane, so a kill never waits behind an install.
@@ -304,7 +304,7 @@ manual reboot and shutdown commands do not accept configurable countdown fields.
 | macOS | `/sbin/shutdown -r +1 "owlette remote reboot requested"` | `/sbin/shutdown -h +1 "owlette remote shutdown requested"` | the agent ends the pending shutdown's own process — BSD `shutdown` has no cancel flag |
 | Linux | `shutdown -r +1 "owlette remote reboot requested"` | `shutdown -h +1 "owlette remote shutdown requested"` | `shutdown -c` |
 
-macOS and Linux count in whole minutes, so a delay is rounded up and never rests below one minute — which is what keeps a scheduled reboot cancellable. `cancel_reboot` aborts the pending countdown and clears the dashboard flags when Firestore is available.
+macOS and Linux count in whole minutes, so a delay is rounded up and never rests below one minute — which is what keeps a scheduled reboot cancelable. `cancel_reboot` aborts the pending countdown and clears the dashboard flags when Firestore is available.
 
 a reboot or shutdown the OS refuses is recorded as failed: `Error: reboot failed: …` or `Error: shutdown failed: …`.
 

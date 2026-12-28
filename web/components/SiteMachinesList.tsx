@@ -117,7 +117,7 @@ export function SiteMachinesList({ siteId, siteName, targetSites }: SiteMachines
   const handleCancelMove = async (machine: SiteMachine) => {
     try {
       await cancelMove(machine.id);
-      toast.success('move cancelled');
+      toast.success('move canceled');
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
       toast.error('could not cancel the move', { description: message });

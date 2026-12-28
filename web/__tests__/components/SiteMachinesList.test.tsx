@@ -411,7 +411,7 @@ describe('SiteMachinesList — move', () => {
     await user.click(cancel);
 
     expect(mockCancelMove).toHaveBeenCalledWith('kiosk-1');
-    expect(toast.success).toHaveBeenCalledWith('move cancelled');
+    expect(toast.success).toHaveBeenCalledWith('move canceled');
     expect(mockMoveDialog).toBeUndefined();
     expect(await screen.findByRole('button', { name: 'move lobby screen' })).toBeInTheDocument();
     expect(screen.queryByText('moving to bravo')).toBeNull();

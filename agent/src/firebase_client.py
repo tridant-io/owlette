@@ -1383,7 +1383,7 @@ class FirebaseClient:
             modes_ref.set(doc, merge=False)
             self._cached_display_modes_hash = signature
             self.logger.info(
-                f"Display modes catalogue uploaded "
+                f"Display modes catalog uploaded "
                 f"(hash={signature[:12]}, monitors={monitor_count}, modes={mode_count})"
             )
             return {
@@ -1394,7 +1394,7 @@ class FirebaseClient:
                 'signatureHash': signature,
             }
         except Exception as e:
-            self.logger.warning(f"Failed to upload display modes catalogue: {e}")
+            self.logger.warning(f"Failed to upload display modes catalog: {e}")
             return {
                 'ok': False,
                 'error': str(e),
@@ -1887,7 +1887,7 @@ class FirebaseClient:
                 # A cancelled subprocess can raise while unwinding — keep the
                 # terminal status truthful.
                 self._cancelled_commands.discard(cmd_id)
-                self._mark_command_cancelled(cmd_id, 'cancelled by user', cmd_data.get('deployment_id'), cmd_data.get('type'))
+                self._mark_command_cancelled(cmd_id, 'canceled by user', cmd_data.get('deployment_id'), cmd_data.get('type'))
             else:
                 self._mark_command_failed(cmd_id, str(e), cmd_data.get('deployment_id'), cmd_data.get('type'))
             cmd_type = cmd_data.get('type')
@@ -1922,10 +1922,10 @@ class FirebaseClient:
             # — re-assert it, don't clobber it with the dead subprocess's
             # completed/failed result.
             self._cancelled_commands.discard(cmd_id)
-            self._mark_command_cancelled(cmd_id, 'cancelled by user', deployment_id, cmd_type)
+            self._mark_command_cancelled(cmd_id, 'canceled by user', deployment_id, cmd_type)
         elif install_cancelled:
-            self.logger.info(f"Install command {cmd_id} was cancelled: {result}")
-            self._mark_command_cancelled(cmd_id, 'cancelled by user', deployment_id, cmd_type)
+            self.logger.info(f"Install command {cmd_id} was canceled: {result}")
+            self._mark_command_cancelled(cmd_id, 'canceled by user', deployment_id, cmd_type)
         elif cmd_type == 'cancel_installation':
             self._mark_command_cancelled(cmd_id, result, deployment_id, cmd_type)
         elif is_error:
@@ -1944,7 +1944,7 @@ class FirebaseClient:
             software_name = cmd_data.get('installer_name') or cmd_data.get('software_name') or cmd_type
             if install_cancelled:
                 self.log_event('deployment_cancelled', 'warning', software_name,
-                               f"Deployment {deployment_id} cancelled: {result}")
+                               f"Deployment {deployment_id} canceled: {result}")
             elif is_error:
                 self.log_event('deployment_failed', 'error', software_name,
                                f"Deployment {deployment_id} failed: {result}")
@@ -2026,14 +2026,14 @@ class FirebaseClient:
                 completed_ref.set({
                     target_id: {
                         'status': 'cancelled',
-                        'error': 'cancelled by user',
+                        'error': 'canceled by user',
                         'completedAt': SERVER_TIMESTAMP,
                     }
                 }, merge=True)
             except Exception as e:
-                self.logger.error(f"Failed to write cancelled status for command {target_id}: {e}")
+                self.logger.error(f"Failed to write canceled status for command {target_id}: {e}")
 
-        self.logger.info(f"Command {target_id} cancelled by user — process tree killed")
+        self.logger.info(f"Command {target_id} canceled by user — process tree killed")
         return json.dumps({'status': 'cancelled', 'target_command_id': target_id})
 
     def _slow_command_worker_loop(self):
@@ -2211,7 +2211,7 @@ class FirebaseClient:
     def _mark_command_cancelled(self, cmd_id: str, result: str, deployment_id: Optional[str] = None, cmd_type: Optional[str] = None):
         """Mark a command as cancelled in Firestore."""
         self._mark_command_terminal(cmd_id, 'cancelled', 'result', result, deployment_id, cmd_type,
-                                    f"Command {cmd_id} marked as cancelled")
+                                    f"Command {cmd_id} marked as canceled")
 
     def _cleanup_stale_commands(self):
         """Remove stale pending commands (>1h) and old completed commands (>24h).
@@ -2871,7 +2871,7 @@ class FirebaseClient:
                 self.logger.info(f"[ALERT] Alert sent: {event_type}")
             except Exception as e:
                 self.logger.warning(
-                    f"Failed to send alert ({event_type}); queueing for retry: {e}"
+                    f"Failed to send alert ({event_type}); queuing for retry: {e}"
                 )
                 self._enqueue_pending_alert(event_type, data)
 

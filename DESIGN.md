@@ -177,16 +177,16 @@ the personality sits in a few precise mechanics, not in decoration: a hover fill
 owlette has two themes: dark, the night shift and the brand default, and light, the same room by day. the theme follows the visitor's OS preference, and a signed-in user can pin dark or light under appearance in their profile. dark is the fallback whenever there is no signal: the server renders `<html class="dark">`, so a page with no script still opens in the dark room.
 
 **Key Characteristics:**
-- deep navy surfaces in one hue family (250), separated by lightness steps, not by colour
+- deep navy surfaces in one hue family (250), separated by lightness steps, not by color
 - signal cyan is the only interactive accent; sodium amber is the rare warm counterpoint
-- dense telemetry: 12–14px type, 36px controls, usage-coloured bars and sparklines inside rows
+- dense telemetry: 12–14px type, 36px controls, usage-colored bars and sparklines inside rows
 - Geist for everything, Geist Mono for readouts, commands and identifiers
 - all copy lowercase
 - motion is functional and directional: sweeps run left to right, pages fade in row by row from the top, and everything stops under reduced motion
 
 ## Colors
 
-a cool, near-monochrome navy console lit by one cyan signal and an occasional amber lamp. status and load colours form their own vocabulary on top.
+a cool, near-monochrome navy console lit by one cyan signal and an occasional amber lamp. status and load colors form their own vocabulary on top.
 
 ### Primary
 - **Signal Cyan** (`signal-cyan`): primary buttons, focus rings, links, selected checkmarks, the landing CTA, and inline code inside hoot answers. it means "live, interactive, yours to act on". `signal-cyan-bright` is its hover step. `signal-cyan-dim` is for quiet cyan structure such as accent grid lines and tinted borders. text on a cyan fill is `signal-cyan-ink`, never white.
@@ -218,25 +218,25 @@ the same room by day: cool paper with a faint hue-250 cast, white panels, and na
 - **Deep Signal Cyan** (`day-signal-cyan`): the light theme's signal. signal cyan itself can't carry text on white (about 2:1), so day uses a deeper cyan that clears AA as a link, on its own 10–15% tint and as a fill under white text. it keeps the one-signal meaning.
 - **Burnt Amber** (`day-amber`): sodium amber deepened to read on paper.
 - **The Lamp** (`header-glow`): the one warm light by day, a desk lamp on in a bright room. it is a soft warm pool under the page header that fades into the paper. header surfaces near it catch it through the `header-lit` utility: a short warm falloff and a bright top edge, as if the surface were faintly reflective. at night the glow is a cool lift and `header-lit` is inert.
-- **Copper Eye** (`--eye-*`): by day the owlette eye is a deep copper bead, lit from the centre out to a copper edge, with no dark band and no rim. at night it is the original mark, a light falling off into the dark.
+- **Copper Eye** (`--eye-*`): by day the owlette eye is a deep copper bead, lit from the center out to a copper edge, with no dark band and no rim. at night it is the original mark, a light falling off into the dark.
 
-status colours come from token families rather than raw palette classes: `danger`, `warning`, `success` and `info`, each with `-surface`, `-border`, `-solid` and `-solid-foreground`. charts and load bars use `--band-*` and `--series-*`. every family is defined for both themes in `web/app/globals.css`, and `web/__tests__/styles/theme-contrast.test.ts` holds both themes to WCAG AA.
+status colors come from token families rather than raw palette classes: `danger`, `warning`, `success` and `info`, each with `-surface`, `-border`, `-solid` and `-solid-foreground`. charts and load bars use `--band-*` and `--series-*`. every family is defined for both themes in `web/app/globals.css`, and `web/__tests__/styles/theme-contrast.test.ts` holds both themes to WCAG AA.
 
-`danger-bright`, `info-bright` and `series-display-bright` are hover steps, like `sodium-amber-bright`: the text colour of a highlighted menu row or select option, and of a hovered `ghost-destructive` or `row-destructive` button. at night the hover sweep lifts the surface enough that the base tones fall under AA (danger to 3.6:1 on a menu), so each step keeps its hue and is lighter. by day each one equals its base.
+`danger-bright`, `info-bright` and `series-display-bright` are hover steps, like `sodium-amber-bright`: the text color of a highlighted menu row or select option, and of a hovered `ghost-destructive` or `row-destructive` button. at night the hover sweep lifts the surface enough that the base tones fall under AA (danger to 3.6:1 on a menu), so each step keeps its hue and is lighter. by day each one equals its base.
 
 ### Status and load
 - **Online Green** (`online-green`): the online dot.
 - **Offline Red** (`offline-red`): the offline pill and the restarting / shutting-down countdown pill (which pulses).
 - **Alarm Coral** (`alarm-coral`): the themed destructive token. destructive buttons use it at 60%.
-- **Warning Yellow / Critical Red** (`warning-yellow`, `critical-red`): temperature readouts that have crossed a threshold. a normal temperature gets no colour at all.
+- **Warning Yellow / Critical Red** (`warning-yellow`, `critical-red`): temperature readouts that have crossed a threshold. a normal temperature gets no color at all.
 - **Usage bands**: a 0–100% load maps to five hues kept deliberately far apart: under 30 `band-calm-emerald`, under 50 `band-steady-violet`, under 70 `band-working-sky`, under 85 `band-strained-amber`, otherwise `band-critical-red`. the single source is `web/lib/usageColorUtils.ts`.
 
 ### Named Rules
 **The One Signal Rule.** cyan means interactive or live. don't use it for decoration, headings or illustration fills, or it stops meaning anything.
 
-**The Same Room Rule.** light is not a second brand. it is the same console in daylight: the same hue family, the same one signal, the same depth by lightness. no grey shadcn neutrals and no new accent.
+**The Same Room Rule.** light is not a second brand. it is the same console in daylight: the same hue family, the same one signal, the same depth by lightness. no gray shadcn neutrals and no new accent.
 
-**The Colour Is an Alarm Rule.** colour on a readout is reserved for crossed thresholds. normal values stay readout white, so a wall of numbers can't hide the one that matters.
+**The Color Is an Alarm Rule.** color on a readout is reserved for crossed thresholds. normal values stay readout white, so a wall of numbers can't hide the one that matters.
 
 **The One Hue Rule.** every navy surface sits at hue 250. drifting hue between near-identical darks reads as a white-balance error, not depth.
 
@@ -264,7 +264,7 @@ status colours come from token families rather than raw palette classes: `danger
 
 **The Tabular Rule.** tables and readouts use tabular figures so columns of numbers align as they update.
 
-**The Lowercase Rule.** every user-facing string is lowercase, except acronyms (CPU, GPU, API), proper nouns and user-entered strings. type hierarchy never leans on capitalisation.
+**The Lowercase Rule.** every user-facing string is lowercase, except acronyms (CPU, GPU, API), proper nouns and user-entered strings. type hierarchy never leans on capitalization.
 
 ## Layout
 
@@ -286,13 +286,13 @@ depth is tonal. surfaces step up in lightness within hue 250: page 0.145 → sun
 ### Named Rules
 **The Shadows Float Rule.** a surface at rest gets no structural shadow. shadow plus hairline ring is the signature of "this is above the page".
 
-**The Brightest Is Selected Rule.** emphasis is brightness in both themes. a hovered, open or selected row is the brightest thing in its list. by day that means resting rows sit a step down and the open one is lifted to white, never greyed.
+**The Brightest Is Selected Rule.** emphasis is brightness in both themes. a hovered, open or selected row is the brightest thing in its list. by day that means resting rows sit a step down and the open one is lifted to white, never grayed.
 
 **The No Twin Fills Rule.** never place two large flat fills a hair apart in lightness against a shared hard edge. it reads as a mistake, not depth. to get a darker region, use a vignette that fades to `--card-recessed` with no boundary line (as on the auth brand panel).
 
 ## Shapes
 
-corners are small and engineered. the base radius is 6px (`--radius: 0.375rem`). buttons, inputs and menu items use 4px (`rounded-md`), dialogs 6px, cards and machine panels 10px (`rounded-xl`). badges and status pills are fully round, and so is the online dot. borders are 1px hairlines in hairline blue everywhere. a 2px (list) or 4px (card) usage-coloured bar runs down the left edge of each telemetry cell. the scrollbars are thin and navy, with a 6px-radius thumb.
+corners are small and engineered. the base radius is 6px (`--radius: 0.375rem`). buttons, inputs and menu items use 4px (`rounded-md`), dialogs 6px, cards and machine panels 10px (`rounded-xl`). badges and status pills are fully round, and so is the online dot. borders are 1px hairlines in hairline blue everywhere. a 2px (list) or 4px (card) usage-colored bar runs down the left edge of each telemetry cell. the scrollbars are thin and navy, with a 6px-radius thumb.
 
 ## Components
 
@@ -300,11 +300,11 @@ corners are small and engineered. the base radius is 6px (`--radius: 0.375rem`).
 quiet and precise. the fill is flat at rest and wakes up with a directional sweep.
 - **Shape:** gently squared (4px). default height 36px, small 32px, large 40px, and extra small 28px for a toggle inside a segmented control. icon buttons are square at the default, small and large heights.
 - **Primary:** signal cyan fill, cyan-ink text, control type.
-- **Hover / Focus:** `.btn-sweep` draws a translucent tint across the button from left to right over 200ms (`cubic-bezier(0.4, 0, 0.2, 1)`), and on exit the tint keeps travelling right. the tint is a scrim, not a colour: blue (`oklch(0.62 0.16 250)` at 26%) in dark mode, so it brightens any base without fighting it. keyboard focus adds a faint ring on top of the sweep (see Keyboard Focus). a button that opens a menu, popover or dialog stays swept while it is open, as a sub-menu's trigger does. the header's site, page, help and user triggers are ghost buttons too. disabled sits at 50% opacity.
+- **Hover / Focus:** `.btn-sweep` draws a translucent tint across the button from left to right over 200ms (`cubic-bezier(0.4, 0, 0.2, 1)`), and on exit the tint keeps traveling right. the tint is a scrim, not a color: blue (`oklch(0.62 0.16 250)` at 26%) in dark mode, so it brightens any base without fighting it. keyboard focus adds a faint ring on top of the sweep (see Keyboard Focus). a button that opens a menu, popover or dialog stays swept while it is open, as a sub-menu's trigger does. the header's site, page, help and user triggers are ghost buttons too. disabled sits at 50% opacity.
 - **Outline:** input-navy fill with a hairline-blue border. never revert it to the old `--input` border, which is invisible on a card.
 - **Secondary / Ghost:** control-navy fill, or no fill. ghost picks up only the sweep tint, except as a toggle that is on (`aria-pressed`), which takes the accent fill.
 - **Destructive:** alarm coral at 60% with white text. `ghost-destructive` is a red glyph with no fill, for icon-only deletes.
-- **Tinted:** `outline-destructive`, `outline-accent`, `outline-warm`, `outline-warning`, `ghost-accent` and `ghost-warning` keep a red, cyan, warm or warning label on the sweep, at its hover step where the colour has one. a call site sets only its resting fill and border, never a `hover:bg-*`; a source guard (`web/__tests__/styles/no-button-hover-overrides.test.ts`) holds that.
+- **Tinted:** `outline-destructive`, `outline-accent`, `outline-warm`, `outline-warning`, `ghost-accent` and `ghost-warning` keep a red, cyan, warm or warning label on the sweep, at its hover step where the color has one. a call site sets only its resting fill and border, never a `hover:bg-*`; a source guard (`web/__tests__/styles/no-button-hover-overrides.test.ts`) holds that.
 - **Link:** opts out of the sweep and uses the highlighter link below.
 - **Icon-only:** always `IconButton` (`web/components/ui/icon-button.tsx`). its `label` is required and becomes both the accessible name and the tooltip, and it defaults to `type="button"` so it never submits a form by accident.
 
@@ -312,17 +312,17 @@ quiet and precise. the fill is flat at rest and wakes up with a directional swee
 - **Default:** keyboard focus is deliberately quiet: a 1px outline at 30% alpha (`oklch(0.5 0.15 250 / 0.3)`) at a 2px offset, buttons add a faint 1px `--ring` at 20% plus the sweep fill, inputs keep their 3px ring at 50%, and menu and listbox rows use their highlight fill. there is no strong focus ring anywhere.
 - **Launch mode toggle:** its segments draw no focus outline. owner call on 2026-11-20: outlines are for form fields. whether that reaches other buttons is still open.
 - **Dialog open:** radix's auto-focus counts as keyboard focus in chromium, even after a click, so a dialog whose first control is a button, a switch, a select or a nav row opens with that control outlined. account settings and the desktop app's dialogs focus the dialog itself instead (`onOpenAutoFocus`, with `outline-none` on the content); tab still starts at that control. a dialog that opens on a text field keeps radix's default.
-- **Clipping:** a box that scrolls or clips, flush with a control, cuts the ring off. give it an inline gutter cancelled by a negative margin (`-ml-1 px-1`, or `DialogBody`), and scroll padding (`scroll-py-1`) where tabbing scrolls a control in.
+- **Clipping:** a box that scrolls or clips, flush with a control, cuts the ring off. give it an inline gutter canceled by a negative margin (`-ml-1 px-1`, or `DialogBody`), and scroll padding (`scroll-py-1`) where tabbing scrolls a control in.
 
 **The Quiet Focus Rule.** focus stays subtle: no full-strength or inset cyan ring on any surface. owner call on 2026-10-02, after a 2px ring added for wcag 1.4.11 read as a box drawn over the ui. the quiet outline measures about 1.3:1, under that criterion's 3:1, and the trade is deliberate. reopen it only with the owner.
 
 ### Links
-- **Highlighter sweep** (`.hl-link`): links never underline. on hover a selection-style cyan fill sweeps in from left to right, and each glyph flips to navy as the edge crosses it. `.hl-link-muted` (footer) and `.hl-link-plain` (body-text rest colour) change only the palette.
+- **Highlighter sweep** (`.hl-link`): links never underline. on hover a selection-style cyan fill sweeps in from left to right, and each glyph flips to navy as the edge crosses it. `.hl-link-muted` (footer) and `.hl-link-plain` (body-text rest color) change only the palette.
 
 ### Chips / Status
 - **Status:** online is a 10px green dot with a tooltip. offline is a solid red pill. restarting and shutting down are red pills with an icon and a pulsing `mm:ss` countdown.
 - **Badges:** fully round, 12px medium, in the primary, secondary, destructive and outline variants.
-- **Metric toggles** (machine detail): small outline chips with a coloured series dot. the active chip takes a tinted fill.
+- **Metric toggles** (machine detail): small outline chips with a colored series dot. the active chip takes a tinted fill.
 
 ### Cards / Containers
 - **Corner Style:** 10px.
@@ -341,7 +341,7 @@ quiet and precise. the fill is flat at rest and wakes up with a directional swee
 - **Header:** 56px, console-navy, bottom hairline. it holds the owlette eye mark plus the word "owlette", then `/`-separated breadcrumbs in muted steel. the site and page crumbs open frosted dropdowns. the active page shows in readout white with its lucide icon. under `md` the crumbs collapse into a drawer.
 
 ### Telemetry Row (signature)
-the machine panel's metric strip, one row each for cpu, ram, disk, gpu and network. a usage-band bar runs down the left edge, a label and device name sit in muted steel, the value is bold in readout white, and units and secondary values are muted. a sparkline fills the row behind the numbers. temperatures take colour only past a threshold. the list view repeats the same anatomy per column with a 2px bar.
+the machine panel's metric strip, one row each for cpu, ram, disk, gpu and network. a usage-band bar runs down the left edge, a label and device name sit in muted steel, the value is bold in readout white, and units and secondary values are muted. a sparkline fills the row behind the numbers. temperatures take color only past a threshold. the list view repeats the same anatomy per column with a 2px bar.
 
 ### Loading (signature)
 the signature loaders: charts plot a miniature line graph on a loop (2.4s), and boot and long loads show the falling feather (two mirrored feathers on a pendulum glide, phase-locked half a cycle apart). inline actions use a small spinning loader icon.
@@ -351,17 +351,17 @@ the signature loaders: charts plot a miniature line graph on a loop (2.4s), and 
 ### Do:
 - **Do** route every interactive or live state through signal cyan, and keep it off everything else.
 - **Do** separate surfaces by lightness steps within hue 250 and hairline-blue borders.
-- **Do** colour a readout only when it crosses a threshold, using the usage bands or the warning/critical temperature colours.
+- **Do** color a readout only when it crosses a threshold, using the usage bands or the warning/critical temperature colors.
 - **Do** standardize button styling in `web/components/ui/button.tsx` variants. hover feedback comes from `.btn-sweep`, not per-instance `hover:bg-*`.
 - **Do** let a menu row or select option highlight through `.menu-sweep` alone: no flat `focus:bg-*` fill, and a tinted row's highlighted text takes its `-bright` step.
 - **Do** use `MENU_SURFACE` for any floating menu, on web and desktop alike.
-- **Do** define every new colour token in both the `:root` (light) and `.dark` blocks of `globals.css`. the contrast test fails if a dark token has no light value.
+- **Do** define every new color token in both the `:root` (light) and `.dark` blocks of `globals.css`. the contrast test fails if a dark token has no light value.
 - **Do** use `IconButton` for every icon-only control, with a lowercase label that names the action.
-- **Do** honour `prefers-reduced-motion`: every new animation needs a reduced-motion path that ends in its final state.
+- **Do** honor `prefers-reduced-motion`: every new animation needs a reduced-motion path that ends in its final state.
 - **Do** keep `desktop/src/globals.css` in step with web. the two share every token and value, and the desktop design-system test fails if a dark token has no light value.
 
 ### Don't:
-- **Don't** hardcode colours in components. use the theme tokens. existing raw Tailwind status classes (`red-600`, `green-500`, `amber-*`) are incumbent debt, not precedent.
+- **Don't** hardcode colors in components. use the theme tokens. existing raw Tailwind status classes (`red-600`, `green-500`, `amber-*`) are incumbent debt, not precedent.
 - **Don't** underline links or give them `hover:text-*`. the highlighter sweep owns link hover.
 - **Don't** put structural shadows on resting cards or panels.
 - **Don't** place two near-identical flat fills against a shared hard edge.

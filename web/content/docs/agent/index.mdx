@@ -31,7 +31,7 @@ which features each platform has is in [platform support](/docs/reference/platfo
 
 ### on Windows
 
-the service is `OwletteService`, hosted by `owlette-host.exe`, a small Rust supervisor in `C:\ProgramData\Owlette\tools\` that replaced NSSM in 3.0.0. it registers the service to start automatically at boot, relaunches the agent if it crashes (after 5 seconds, backing off to 60 seconds once five crashes land inside five minutes), and honours the agent's own exit codes: 42 (the restart flag) and 43 (the self-restart watchdog) relaunch immediately, and a clean exit 0 stops the service.
+the service is `OwletteService`, hosted by `owlette-host.exe`, a small Rust supervisor in `C:\ProgramData\Owlette\tools\` that replaced NSSM in 3.0.0. it registers the service to start automatically at boot, relaunches the agent if it crashes (after 5 seconds, backing off to 60 seconds once five crashes land inside five minutes), and honors the agent's own exit codes: 42 (the restart flag) and 43 (the self-restart watchdog) relaunch immediately, and a clean exit 0 stops the service.
 
 the service starts the desktop app itself, in the signed-in user's session, as soon as one exists, and starts it again on its next status check if it is not running.
 
@@ -39,7 +39,7 @@ the service starts the desktop app itself, in the signed-in user's session, as s
 
 the service is the LaunchDaemon `app.owlette.agent`, defined in `/Library/LaunchDaemons/app.owlette.agent.plist`. launchd starts it at boot, runs `owlette_runner.py` as root on the bundled Python under `/Library/Application Support/Owlette/runtime`, and relaunches it after any exit, at most once every 5 seconds.
 
-the desktop app, `/Applications/owlette.app`, is started by launchd at every graphical login through the LaunchAgent `/Library/LaunchAgents/app.owlette.desktop.plist`. the service never launches it. launchd starts the app again if it crashes; quitting it from its menu is honoured until the next login. if the app is still there but has stopped running, which macOS can do to it when the machine runs out of memory, the service ends it after two minutes and has launchd start it again.
+the desktop app, `/Applications/owlette.app`, is started by launchd at every graphical login through the LaunchAgent `/Library/LaunchAgents/app.owlette.desktop.plist`. the service never launches it. launchd starts the app again if it crashes; quitting it from its menu is honored until the next login. if the app is still there but has stopped running, which macOS can do to it when the machine runs out of memory, the service ends it after two minutes and has launchd start it again.
 
 ### on Linux
 
@@ -73,7 +73,7 @@ service host — Windows: tools\owlette-host.exe · macOS: launchd (app.owlette.
               │     ├── pairing_commands.py (unpair — a revoked agent token)
               │     └── path_commands.py (check_path — the process editor's path check)
               ├── swoop_manager.py (swoop streamer lifecycle)
-              │     └── swoop_doorbell.py (the signalling room's idle socket)
+              │     └── swoop_doorbell.py (the signaling room's idle socket)
               ├── fleet_session.py (hoot mcp's fleet session — Windows and macOS)
               ├── keep_awake.py (keep screens awake, and a Mac staying reachable for swoop — the service's sleep holds)
               ├── sync_scrub.py (roost integrity scrub + orphan-chunk reap — hourly check)
@@ -118,7 +118,7 @@ see the [hoot tools reference](/docs/reference/hoot-tools) for the current tool 
 3. run the startup health probe and publish it to `tmp/service_status.json`, so the tray can surface a problem before any cloud call happens
 4. construct the Firebase client (soft-fail: cloud disabled, no site, or no refresh token each leave the machine in local-only mode)
 5. on Windows, acquire the console user's token and **launch the desktop app (tray icon)** — deliberately ahead of the cloud work, so the operator sees the service starting at once. on macOS and Linux the app is already running from the login, and nothing is launched here
-6. **classify how the previous session ended** (see below), queueing a warning event that is sent once Firebase connects
+6. **classify how the previous session ended** (see below), queuing a warning event that is sent once Firebase connects
 7. start the Firebase client: sync config with Firestore, then connect
 8. recover running processes (re-adopt PIDs from the previous session)
 9. enter the main loop, which launches hoot on its first pass (if enabled)
@@ -151,7 +151,7 @@ every operator-initiated stop funnels through one shared path, and whichever tri
 1. record the stop locally as a clean external stop, before anything that can touch the network — this local record is what keeps the next startup classifier from reporting `unexpected_reboot`
 2. cap the remaining Firestore request timeouts at 3 seconds, so a stalled call cannot eat the whole shutdown window
 3. log the `agent_stopped` event
-4. stop the Firebase client — this is the write that marks the machine offline, and it stops the background threads afterwards (offline first, or the write has no transport left)
+4. stop the Firebase client — this is the write that marks the machine offline, and it stops the background threads afterward (offline first, or the write has no transport left)
 5. write the final status file saying the service is down
 
 the desktop app is deliberately left running. on Windows and Linux its footer is where the operator finds `start service` to bring the agent back; on macOS launchd brings it back on its own.

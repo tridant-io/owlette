@@ -92,7 +92,7 @@ grouped as in the **action type** filter.
 
 | action | filter label | level | when |
 |---|---|---|---|
-| `command_executed` | command executed | info, sometimes warning or error | a remote command ran on the machine; the details name it. a cancel from the dashboard during a restart countdown is logged here as "Pending reboot/shutdown cancelled from dashboard" |
+| `command_executed` | command executed | info, sometimes warning or error | a remote command ran on the machine; the details name it. a cancel from the dashboard during a restart countdown is logged here as "Pending reboot/shutdown canceled from dashboard" |
 
 ### deployments
 
@@ -102,7 +102,7 @@ one row per machine when its install, or an agent update sent with a deployment,
 |---|---|---|---|
 | `deployment_completed` | deployment completed | info | the install finished on that machine |
 | `deployment_failed` | deployment failed | error | it failed there; the details carry the agent's result |
-| `deployment_cancelled` | deployment cancelled | warning | a cancel stopped the install on that machine before its installer ran; the details say how far it had got. a target cancelled before its machine picked the install up leaves no row, and neither does any cancel on an agent older than 4.2.0 |
+| `deployment_cancelled` | deployment canceled | warning | a cancel stopped the install on that machine before its installer ran; the details say how far it had got. a target canceled before its machine picked the install up leaves no row, and neither does any cancel on an agent older than 4.2.0 |
 
 see [deployments](/docs/dashboard/deployments).
 
@@ -114,7 +114,7 @@ see [deployments](/docs/dashboard/deployments).
 | `scheduled_reboot_success` | scheduled restart completed | info | the machine came back and the agent matched it to the attempt |
 | `scheduled_reboot_failed` | scheduled restart failed | error | the OS refused it, or the attempt was interrupted |
 | `scheduled_reboot_missed` | scheduled restart missed | warning | it was noticed more than five minutes late and skipped |
-| `scheduled_reboot_cancelled` | scheduled restart cancelled | info | the schedule was edited while an attempt was pending, which dropped the attempt |
+| `scheduled_reboot_cancelled` | scheduled restart canceled | info | the schedule was edited while an attempt was pending, which dropped the attempt |
 | `external_reboot` | external restart | warning | the machine restarted outside owlette, after a clean shutdown |
 | `unexpected_reboot` | unexpected restart | warning | the machine booted with no shutdown signal before it. Windows only: on macOS and Linux such a boot is not reported |
 

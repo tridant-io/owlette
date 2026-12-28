@@ -91,7 +91,7 @@ def test_sync_pull_reuses_pending_cancel_registered_before_handler():
             FakeService(),
         )
 
-        assert result == 'sync_pull cancelled before distribution start (accepted)'
+        assert result == 'sync_pull canceled before distribution start (accepted)'
         assert key not in _setup_cancels
         assert key not in _setup_cancel_refcounts
     finally:

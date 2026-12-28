@@ -101,7 +101,7 @@ owlette chat send "$id" "which machines restarted touchdesigner in the last hour
 ```
 
 ```bash
-owlette --json chat send "$id" "summarise today's errors" | jq -r '.content'
+owlette --json chat send "$id" "summarize today's errors" | jq -r '.content'
 ```
 
 backing: `POST /api/hoot/conversations/{conversationId}` with body `{ role: "user", content }`. see [stream format](/docs/api/hoot#stream-format) for the frames.
@@ -121,7 +121,7 @@ owlette chat delete <conversationId> [--yes] [--idempotency-key <key>]
 | `--yes` | boolean | no | skip the `[y/N]` prompt; required when stdin is not a tty |
 | `--idempotency-key <key>` | string | no | `Idempotency-Key` header (default `cli-chat-delete-<uuid>`) |
 
-answering anything but `y` prints `delete cancelled` and exits `0`. deleting an already-deleted conversation succeeds and prints `was already deleted`. `--json` prints `{ "conversationId": "...", "alreadyDeleted": false }`.
+answering anything but `y` prints `delete canceled` and exits `0`. deleting an already-deleted conversation succeeds and prints `was already deleted`. `--json` prints `{ "conversationId": "...", "alreadyDeleted": false }`.
 
 ### examples
 

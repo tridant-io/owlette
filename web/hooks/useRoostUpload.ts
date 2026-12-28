@@ -223,7 +223,7 @@ export function useRoostUpload(): UseRoostUploadApi {
       setState({
         status: aborted ? 'cancelled' : 'error',
         inputs,
-        error: aborted ? 'upload cancelled' : message,
+        error: aborted ? 'upload canceled' : message,
       });
     } finally {
       if (abortRef.current === controller) {

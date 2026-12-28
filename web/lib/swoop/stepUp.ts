@@ -197,7 +197,7 @@ export async function passkeyStepUpProof(): Promise<SwoopStepUpProof> {
     // the raw DOMException is no use to anyone reading it.
     throw new SwoopStepUpError(
       error instanceof Error && error.name === 'NotAllowedError'
-        ? 'the passkey prompt was cancelled.'
+        ? 'the passkey prompt was canceled.'
         : 'the passkey prompt failed.',
     );
   }
