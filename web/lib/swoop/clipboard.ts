@@ -3,8 +3,9 @@
  *
  * clipboard traffic rides `swoop-control`, not a channel of its own: the
  * transport caps buffering at 128 KiB across all channels, so five channels is
- * one pacing budget. a large clip for a host that takes them goes over lanes
- * instead, which are connections of their own (`clipLanes.ts`). only a viewer
+ * one pacing budget. a large clip for a host that takes them can go over lanes
+ * instead, which are connections of their own (`clipLanes.ts`), in a browser
+ * that has them switched on (`LANES_KEY`). only a viewer
  * whose verified jwt carries `ctl` may push to the host, and the host is what
  * enforces that — `session.ctl` here only stops a watcher generating denials
  * nobody can act on.
@@ -64,6 +65,23 @@ const DRAIN_TIMEOUT_MS = 30_000;
 
 /** a clip over this goes by lanes where the host takes them; under it, opening them would take longer than the clip. */
 const LANES_FROM_BYTES = 64 * 1024;
+
+/**
+ * lanes are off unless this is `on` in the browser's storage, by hand. the first
+ * real pastes over them (2026-12-28, owlette swoop on a mac, europe to
+ * portland) opened none: no offer had an address in it. the session's own
+ * connection dropped at the same moment, both times. on by default once that
+ * is understood and a paste from a real mac has worked.
+ */
+const LANES_KEY = 'owlette.swoop.clipLanes';
+
+function lanesOn(): boolean {
+  try {
+    return localStorage.getItem(LANES_KEY) === 'on';
+  } catch {
+    return false;
+  }
+}
 
 /** how long a paste may take before the bar says it is on its way. */
 const SLOW_PASTE_MS = 500;
@@ -463,7 +481,7 @@ export function attach(session: SwoopSession): SwoopDetach {
         hostReads = decoded.value.clipboardReads;
         for (const listener of listeners) listener();
       }
-      if (decoded.value.clipLanes) {
+      if (decoded.value.clipLanes && lanesOn()) {
         lanes ??= createClipLanes({
           connect: () => session.peer.lane(),
           offer: (lane, sdp) =>

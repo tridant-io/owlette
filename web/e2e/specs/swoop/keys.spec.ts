@@ -129,6 +129,8 @@ for (const clipLanes of [true, false]) {
       displays: [{ index: 0, width: 640, height: 360, primary: true }],
       clipLanes,
     });
+    // off by default (`clipboard.ts`)
+    await page.addInitScript(() => localStorage.setItem('owlette.swoop.clipLanes', 'on'));
     try {
       await signIn(page);
       await page.goto(`/swoop/${SITE_ID}/${MACHINE_ID}`);

@@ -490,6 +490,21 @@ describe('a large clip to a host that takes lanes', () => {
 
   const image = new Uint8Array(100_000).fill(7);
 
+  beforeEach(() => localStorage.setItem('owlette.swoop.clipLanes', 'on'));
+  afterEach(() => localStorage.clear());
+
+  it('opens none unless this browser asks for them', async () => {
+    localStorage.clear();
+    const lanes = makeLanes();
+    const h = attached();
+    h.deliver(helloHost(true));
+    pasteWith(h, { image });
+    await flush();
+    expect(lanes.send).not.toHaveBeenCalled();
+    expect(h.sent).toHaveLength(7);
+    expect(h.forwarded.map((event) => event.code)).toEqual(['KeyV']);
+  });
+
   it('goes over them, and its keystroke waits for them', async () => {
     const lanes = makeLanes();
     const h = attached();

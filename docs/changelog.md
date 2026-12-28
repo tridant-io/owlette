@@ -19,7 +19,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ### fixed
 
-- pasting a large image into a machine over a long or lossy connection takes seconds, not a minute or more, and the bar shows how far it is.
+- swoop's bar shows how far a slow paste is.
 - a paste that does not reach the machine says so, and no longer pastes what was copied before.
 - on a Mac, clicking owlette in the Dock brings its window to the front.
 - on a Mac, quitting owlette asks first, then stops all of it: the service and owlette swoop too.
