@@ -129,6 +129,7 @@ const REFUSAL_BACKOFF_AFTER: u32 = 10;
 const SEED_TIMEOUT: Duration = Duration::from_millis(500);
 /// Pause between the elevated stop and quitting, so the operator sees a clean
 /// transition rather than the icon vanishing first.
+#[cfg(not(target_os = "macos"))]
 const EXIT_SETTLE: Duration = Duration::from_secs(2);
 
 /// What the icon shows: the three health buckets, plus `Swoop`, which is never
@@ -1627,6 +1628,7 @@ fn toggle_start_on_login(app: &AppHandle) {
 /// controlled SCM stop, which needs rights this process usually lacks. We quit
 /// either way — if the operator declines the prompt, the service relaunches the
 /// tray.
+#[cfg(not(target_os = "macos"))]
 fn exit_owlette(app: &AppHandle) {
   hide_main_window(app);
 
@@ -1637,6 +1639,13 @@ fn exit_owlette(app: &AppHandle) {
 
   thread::sleep(EXIT_SETTLE);
   app.exit(0);
+}
+
+/// macOS: the agent is launchd's and this app cannot stop it, so exit takes only
+/// the app, and asks first as the Dock's quit does.
+#[cfg(target_os = "macos")]
+fn exit_owlette(app: &AppHandle) {
+  crate::mac_quit::ask(app);
 }
 
 /// Drop both pid markers. Called on `RunEvent::Exit`.
