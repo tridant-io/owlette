@@ -11,30 +11,27 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+## [4.2.18] - 2026-12-27
+
 ### added
 
 - owlette swoop's session tabs can be dragged into another order. [more](https://owlette.app/docs/dashboard/swoop#session-tabs)
 
 ### changed
 
-- swoop says "the connection was lost" when a session runs out, not that it lost its lease.
-- swoop reconnects quickly when you come back within a few minutes, not just one.
-- the machine's sound is no longer captured while nobody is in a swoop session.
 - swoop's keys menu on a touch screen lists shortcuts by what they do, in rows sized for a finger.
-- swoop's bar has no back arrow in the browser: the dashboard is still in the tab you opened it from.
+- the machine's sound is no longer captured while nobody is in a swoop session.
+- swoop's bar has no back arrow in the browser.
 
 ### fixed
 
-- the close button on a swoop session tab stands out when you point at it.
-- swoop starts sooner on a busy Mac, and the viewer keeps waiting while a slow machine is still starting.
-- swoop no longer reconnects to a session the machine has already ended.
-- swoop's key row sits right on the phone keyboard in Chrome on Android, with no gap under it.
-- coming back to swoop from another app on a phone reconnects within seconds, with no countdown.
-- in swoop on a phone, a tap, then a second touch that drags, moves a window by its title bar instead of double-clicking it.
-- a swoop session asked for while the machine's agent is still starting is no longer refused.
+- swoop starts sooner on a busy Mac, and keeps waiting while a slow machine starts.
+- swoop on a phone reconnects within seconds when you come back from another app.
+- in swoop on a phone, a tap and then a drag moves a window by its title bar.
+- swoop's key row sits right on the phone keyboard in Chrome on Android.
 - a mounted installer image on a Mac no longer sets off the low disk alert.
-- a temperature sensor that stops answering no longer holds up the agent when it stops or updates.
-- the regular check of a roost's files no longer fails every hour, and looks in the signed-in user's folder.
+- a stuck temperature sensor no longer holds up the agent when it stops or updates.
+- and 5 smaller fixes.
 
 ## [4.2.17] - 2026-12-21
 
