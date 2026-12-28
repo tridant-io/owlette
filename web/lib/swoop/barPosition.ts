@@ -36,6 +36,9 @@ const DEFAULT_ASPECT = 16 / 9;
 let aspect = DEFAULT_ASPECT;
 // the session tabs host holds the bar on top while the main menu is in front: it has no side layout
 let barHeld = false;
+// a window that has had several tabs goes by the window alone from then on: two machines with
+// screens of different shapes moved the bar on every tab switch (owner, 2026-12-28)
+let steady = false;
 
 /**
  * where `auto` puts the bar in a window this size: the side that leaves the
@@ -84,7 +87,7 @@ export function currentBarPosition(): SwoopBarPosition {
 /** mark <html> with where the bar is; true when that moved it. */
 function mark(): boolean {
   const choice = readBarChoice();
-  const position = barHeld ? 'top' : choice === 'auto' ? autoPosition(innerWidth, innerHeight, aspect) : choice;
+  const position = barHeld ? 'top' : choice === 'auto' ? autoPosition(innerWidth, innerHeight, steady ? DEFAULT_ASPECT : aspect) : choice;
   if (position === currentBarPosition()) return false;
   if (position === 'top') delete document.documentElement.dataset.swoopBar;
   else document.documentElement.dataset.swoopBar = position;
@@ -118,7 +121,13 @@ export function setBarHeld(held: boolean): void {
   applyBarPosition();
 }
 
-/** the picture's real shape, once the video knows it: auto sums with it from then on. */
+/** from the second tab until a reload: no picture's shape moves the bar again, only the window's. */
+export function steadyBar(): void {
+  steady = true;
+  applyBarPosition();
+}
+
+/** the picture's real shape, once the video knows it: auto sums with it from then on, in a window of one tab. */
 export function setPictureAspect(width: number, height: number): void {
   if (width <= 0 || height <= 0) return;
   aspect = width / height;

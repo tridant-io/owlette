@@ -458,6 +458,10 @@ pub mod channel {
             /// there reaches a viewer: false on a Mac whose pasteboard access
             /// is not *allow*. A viewer takes an older host's silence as true.
             clipboard_reads: bool,
+            /// Whether the host takes a large clip over lanes
+            /// (`transport::lanes`). A viewer takes an older host's silence as
+            /// false, and never offers it one.
+            clip_lanes: bool,
         },
         /// viewer → host, per viewer, allowed for watchers.
         Quality { preset: String, max_bitrate_kbps: u32, max_fps: u32 },
@@ -470,6 +474,15 @@ pub mod channel {
         /// §10's silent renewal, carried through the browser so there is no
         /// server→host push path and no second verification code path.
         Lease { token: String },
+        /// viewer → host, requires `ctl`: one more connection, for its large
+        /// clips alone. `lane` is the viewer's own number for it.
+        LaneOffer { lane: u32, sdp: String },
+        /// host → viewer, the answer, every candidate in it.
+        LaneAnswer { lane: u32, sdp: String },
+        /// host → viewer: a clip that came over the lanes is on its way to the
+        /// clipboard, so the keystroke that pastes it may follow. `ok` is false
+        /// for one from a viewer whose control was taken away meanwhile.
+        ClipDone { seq: u32, ok: bool },
         SasResult { ok: bool },
         LeaseOk { expires_at: i64 },
         Ended { reason: String },
@@ -479,7 +492,10 @@ pub mod channel {
         /// Which viewer→host control messages need `ctl`. `quality` does not —
         /// a watcher may still ask for less bitrate.
         pub fn requires_control(&self) -> bool {
-            matches!(self, Control::Display { .. } | Control::Sas)
+            matches!(
+                self,
+                Control::Display { .. } | Control::Sas | Control::LaneOffer { .. }
+            )
         }
     }
 

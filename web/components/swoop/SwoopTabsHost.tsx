@@ -42,7 +42,7 @@ import { SwoopTabStrip } from '@/components/swoop/SwoopTabStrip';
 import { SwoopLeaveDialog, SwoopWindowCloseContext } from '@/components/swoop/SwoopWindowControls';
 import { useSwoopBarFold, type SwoopBarFold } from '@/hooks/useSwoopBarFold';
 import { useViewerAppPlatform } from '@/hooks/useViewerAppPlatform';
-import { currentBarPosition, setBarHeld, subscribeBarPosition, type SwoopBarPosition } from '@/lib/swoop/barPosition';
+import { currentBarPosition, setBarHeld, steadyBar, subscribeBarPosition, type SwoopBarPosition } from '@/lib/swoop/barPosition';
 import { sessionAsk, type FirstDisplay } from '@/lib/swoop/pickerDisplays';
 import type { ViewerAppPlatform } from '@/lib/swoop/viewerApp';
 import {
@@ -309,6 +309,12 @@ function TabsHost({ platform, children }: { platform: ViewerAppPlatform; childre
   const openKeys = useMemo(() => new Set(tabs.map((tab) => tab.key)), [tabs]);
   const position = useSyncExternalStore(subscribeBarPosition, currentBarPosition, barOnTop);
   const { fold, menuInBar } = useSwoopBarFold({ tabs: tabs.length, platform, position });
+
+  // before the bar is let go below, so it goes straight to where it will stay
+  const several = tabs.length > 1;
+  useLayoutEffect(() => {
+    if (several) steadyBar();
+  }, [several]);
 
   // the main menu has no side layout. let go after a view's own layout effect has marked its
   // picture's shape, so the bar goes straight to that tab's side. never while unrouted: the

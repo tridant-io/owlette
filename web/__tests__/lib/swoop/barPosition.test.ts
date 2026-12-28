@@ -167,6 +167,63 @@ describe('auto', () => {
   });
 });
 
+// last of the auto tests on purpose: a steady window stays steady until it is reloaded
+describe('auto in a window that has had several tabs', () => {
+  let steady: typeof import('@/lib/swoop/barPosition');
+  beforeEach(() => {
+    jest.isolateModules(() => {
+      steady = jest.requireActual('@/lib/swoop/barPosition');
+    });
+  });
+  afterEach(() => {
+    localStorage.clear();
+    delete document.documentElement.dataset.swoopBar;
+    windowSize(1024, 768);
+  });
+
+  it('stays where it is whichever picture is in front, and still follows the window', () => {
+    // the owner's window: a 16:9 machine in one tab, a 16:10 one in the next
+    windowSize(1000, 600);
+    steady.steadyBar();
+    const edges = [
+      [1920, 1080],
+      [1920, 1200],
+      [1024, 768],
+      [3440, 1440],
+    ].map(([width, height]) => {
+      steady.setPictureAspect(width, height);
+      return steady.currentBarPosition();
+    });
+    steady.clearPictureAspect();
+    expect([...edges, steady.currentBarPosition()]).toEqual(['top', 'top', 'top', 'top', 'top']);
+
+    windowSize(1600, 900);
+    steady.applyBarPosition();
+    expect(steady.currentBarPosition()).toBe('left');
+  });
+
+  it('moves once at most as the second tab opens, and says so', () => {
+    windowSize(1000, 600);
+    steady.setPictureAspect(1920, 1200);
+    expect(steady.currentBarPosition()).toBe('left');
+    const onChange = jest.fn();
+    const unsubscribe = steady.subscribeBarPosition(onChange);
+    steady.steadyBar();
+    steady.steadyBar();
+    expect(steady.currentBarPosition()).toBe('top');
+    expect(onChange).toHaveBeenCalledTimes(1);
+    unsubscribe();
+  });
+
+  it('leaves a chosen edge alone', () => {
+    windowSize(1000, 600);
+    steady.setBarChoice('right');
+    steady.steadyBar();
+    steady.setPictureAspect(1920, 1200);
+    expect(steady.currentBarPosition()).toBe('right');
+  });
+});
+
 describe('a bar held on top, while the main menu is in front of the session tabs', () => {
   afterEach(() => {
     setBarHeld(false);

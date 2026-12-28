@@ -1,11 +1,12 @@
 /**
- * swoop — typing over a link that loses packets, through the fake host in
- * `e2e/helpers/swoopHost.ts`.
+ * swoop — typing over a link that loses packets, and pasting a large image,
+ * through the fake host in `e2e/helpers/swoopHost.ts`.
  *
  * a relay between the two drops a share of what the viewer sends (devtools'
  * own packet loss never reaches webrtc), the viewer types a sentence, and the
  * host's `swoop-input` messages, in the order they arrived, must spell it:
- * that order is the one a real host injects them in.
+ * that order is the one a real host injects them in. a paste is the image over
+ * the lanes a host offers, or as chunks to one too old to, and only then its ctrl+v.
  */
 
 import crypto from 'crypto';
@@ -15,6 +16,7 @@ import { getAdminDb } from '../../helpers/emulator';
 import { dedicatedUser, seedDedicatedUser } from '../../helpers/coverageSeed';
 import { grantMembership, seedMachine, seedSite, type TestUser } from '../../helpers/seed';
 import { FakeSwoopHost, presentedPicture } from '../../helpers/swoopHost';
+import { unspentTotp } from '../../helpers/totp';
 
 authenticator.options = { step: 30, window: 1 };
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -57,8 +59,7 @@ async function signIn(page: Page): Promise<void> {
   await page.getByLabel(/password/i).first().fill(operator.password);
   await page.getByRole('button', { name: /sign in with email/i }).click();
   await expect(page).toHaveURL(/\/verify-2fa/, { timeout: 20_000 });
-  if (authenticator.timeRemaining() <= 5) await page.waitForTimeout((authenticator.timeRemaining() + 1) * 1000);
-  await page.getByPlaceholder('000000').fill(authenticator.generate(operatorSecret));
+  await page.getByPlaceholder('000000').fill(await unspentTotp(page, operatorSecret));
   await page.getByRole('button', { name: /^verify$/i }).click();
   await expect(page).toHaveURL(/\/dashboard/, { timeout: 20_000 });
 }
@@ -98,3 +99,64 @@ test('every key typed over a link that loses packets reaches the host, in the or
     await host.stop();
   }
 });
+
+/** a picture that does not compress, so its png is a few hundred kilobytes, on the real clipboard. */
+async function copyImage(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const canvas = new OffscreenCanvas(480, 320);
+    const context = canvas.getContext('2d')!;
+    const noise = context.createImageData(480, 320);
+    for (let at = 0; at < noise.data.length; at += 1) {
+      noise.data[at] = at % 4 === 3 ? 255 : Math.floor(Math.random() * 256);
+    }
+    context.putImageData(noise, 0, 0);
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': await canvas.convertToBlob() })]);
+  });
+}
+
+for (const clipLanes of [true, false]) {
+  test(`a large image pasted to a host that ${clipLanes ? 'takes' : 'is too old for'} lanes is there before its ctrl+v`, async ({
+    page,
+    context,
+    browser,
+  }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const host = await FakeSwoopHost.start({
+      browser,
+      viewer: page,
+      siteId: SITE_ID,
+      machineId: MACHINE_ID,
+      displays: [{ index: 0, width: 640, height: 360, primary: true }],
+      clipLanes,
+    });
+    try {
+      await signIn(page);
+      await page.goto(`/swoop/${SITE_ID}/${MACHINE_ID}`);
+      await expect(page.getByRole('button', { name: /end session/i })).toBeVisible({ timeout: 30_000 });
+      await expect.poll(async () => (await presentedPicture(page)).playing, { timeout: 30_000 }).toBe(true);
+
+      await copyImage(page);
+      host.inputs.length = 0;
+      host.controls.length = 0;
+      await page.keyboard.press('Control+KeyV');
+      await expect.poll(() => typedOnHost(host), { timeout: 30_000 }).toBe('[ControlLeft]v');
+
+      const chunks = host.controls.filter((message) => message.t === 'clip');
+      if (clipLanes) {
+        expect(host.clips).toEqual([
+          { lanes: expect.any(Number), width: 480, height: 320, inputsBefore: expect.any(Number) },
+        ]);
+        expect(host.clips[0].lanes).toBeGreaterThan(1);
+        const pasted = host.inputs.findIndex((message) => message.code === 'KeyV' && message.down);
+        expect(pasted).toBeGreaterThanOrEqual(host.clips[0].inputsBefore);
+        expect(chunks).toEqual([]);
+      } else {
+        expect(host.clips).toEqual([]);
+        expect(chunks).toHaveLength(Number(chunks[0].chunks));
+      }
+      await expect(page.getByTestId('paste-failed-notice')).toHaveCount(0);
+    } finally {
+      await host.stop();
+    }
+  });
+}

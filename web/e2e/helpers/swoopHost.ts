@@ -249,7 +249,8 @@ type HostOut =
   | { kind: 'lease'; viewer: string; token: string }
   | { kind: 'input'; viewer: string; message: string }
   | { kind: 'refused'; viewer: string; reason: string }
-  | { kind: 'control'; viewer: string; message: string };
+  | { kind: 'control'; viewer: string; message: string }
+  | { kind: 'clip'; clip: ReceivedClip };
 
 /** one output in `hello-host`'s `displays[]`. */
 export interface HostDisplay {
@@ -257,6 +258,13 @@ export interface HostDisplay {
   width: number;
   height: number;
   primary: boolean;
+}
+
+/** an image that came over lanes: how many of them carried it, and the size it decoded to. */
+export interface ReceivedClip {
+  lanes: number;
+  width: number;
+  height: number;
 }
 
 /** one `swoop-input` message as the host received it (PROTOCOL.md section 5). */
@@ -267,7 +275,7 @@ interface HostPageApi {
   candidate(viewer: string, candidate: RTCIceCandidateInit): Promise<void>;
   control(viewer: string, message: string): void;
   cursor(viewer: string, message: string): void;
-  answerPings(): void;
+  answerPings(afterMs: number): void;
   letGo(): void;
   pongs(): number;
   close(): void;
@@ -333,11 +341,50 @@ function installHostPage([colour, out, { width, height }, detail, hello]: [
   const peers = new Map<string, RTCPeerConnection>();
   const controls = new Map<string, RTCDataChannel>();
   const cursors = new Map<string, RTCDataChannel>();
-  let answering = false;
+  /** how long a pong is held, or null while no ping is answered. */
+  let answerAfterMs: number | null = null;
   /** the viewers in the room when `letGo` was called. */
   const gone = new Set<string>();
+  /** the lanes' chunks of each clip, by its `seq`, and the lanes that brought them. */
+  const clips = new Map<number, { chunks: Map<number, Uint8Array<ArrayBuffer>>; lanes: Set<RTCDataChannel> }>();
   let pongs = 0;
   const send = (window as unknown as Record<string, (message: unknown) => void>)[out];
+
+  /** asked for before the local description is set, which is what starts the gathering. */
+  const whenGathered = (pc: RTCPeerConnection): Promise<void> =>
+    new Promise((resolve) => {
+      pc.onicegatheringstatechange = () => {
+        if (pc.iceGatheringState === 'complete') resolve();
+      };
+    });
+
+  /** one more connection for a viewer's large clips (PROTOCOL.md section 5), images only. */
+  const openLane = async (control: RTCDataChannel, lane: number, sdp: string): Promise<void> => {
+    const pc = new RTCPeerConnection();
+    pc.ondatachannel = ({ channel }) => {
+      channel.binaryType = 'arraybuffer';
+      channel.onmessage = ({ data }: { data: ArrayBuffer }) => {
+        const [seq, chunk, total] = new Uint32Array(data, 0, 3);
+        channel.send(data.slice(0, 8));
+        const clip = clips.get(seq) ?? { chunks: new Map(), lanes: new Set() };
+        clips.set(seq, clip);
+        if (clip.chunks.has(chunk)) return;
+        clip.chunks.set(chunk, new Uint8Array(data, 16));
+        clip.lanes.add(channel);
+        if (clip.chunks.size < Math.ceil(total / 16384)) return;
+        const parts = [...clip.chunks].sort(([a], [b]) => a - b).map(([, part]) => part);
+        void createImageBitmap(new Blob(parts, { type: 'image/png' })).then(({ width: w, height: h }) => {
+          send({ kind: 'clip', clip: { lanes: clip.lanes.size, width: w, height: h } });
+          control.send(JSON.stringify({ t: 'clip-done', seq, ok: true }));
+        });
+      };
+    };
+    await pc.setRemoteDescription({ type: 'offer', sdp });
+    const gathered = whenGathered(pc);
+    await pc.setLocalDescription(await pc.createAnswer());
+    await gathered;
+    control.send(JSON.stringify({ t: 'lane-answer', lane, sdp: pc.localDescription!.sdp }));
+  };
 
   const api: HostPageApi = {
     async answer(viewer, sdp) {
@@ -357,9 +404,12 @@ function installHostPage([colour, out, { width, height }, detail, hello]: [
         if (channel.label === 'swoop-feedback') {
           channel.onmessage = ({ data }) => {
             const { t, id, tUs } = JSON.parse(String(data)) as { t?: string; id?: number; tUs?: number };
-            if (t !== 'ping' || !answering || gone.has(viewer)) return;
-            channel.send(JSON.stringify({ t: 'pong', id, tUs, hostUs: Math.round(performance.now() * 1000) }));
-            pongs += 1;
+            if (t !== 'ping' || answerAfterMs === null || gone.has(viewer)) return;
+            setTimeout(() => {
+              if (channel.readyState !== 'open') return;
+              channel.send(JSON.stringify({ t: 'pong', id, tUs, hostUs: Math.round(performance.now() * 1000) }));
+              pongs += 1;
+            }, answerAfterMs);
           };
           return;
         }
@@ -369,8 +419,9 @@ function installHostPage([colour, out, { width, height }, detail, hello]: [
         if (hello && channel.readyState === 'open') channel.send(hello);
         else if (hello) channel.addEventListener('open', () => channel.send(hello), { once: true });
         channel.onmessage = ({ data }) => {
-          const message = JSON.parse(String(data)) as { t?: string; token?: string };
+          const message = JSON.parse(String(data)) as { t?: string; token?: string; lane?: number; sdp?: string };
           if (message.t === 'lease' && message.token) send({ kind: 'lease', viewer, token: message.token });
+          else if (message.t === 'lane-offer') void openLane(channel, message.lane!, message.sdp!);
           else send({ kind: 'control', viewer, message: String(data) });
         };
       };
@@ -381,11 +432,7 @@ function installHostPage([colour, out, { width, height }, detail, hello]: [
       await video.sender.replaceTrack(track);
       const h264 = RTCRtpSender.getCapabilities('video')!.codecs.filter((c) => /^video\/(h264|rtx)$/i.test(c.mimeType));
       video.setCodecPreferences(h264);
-      const gathered = new Promise<void>((resolve) => {
-        pc.onicegatheringstatechange = () => {
-          if (pc.iceGatheringState === 'complete') resolve();
-        };
-      });
+      const gathered = whenGathered(pc);
       await pc.setLocalDescription(await pc.createAnswer());
       // chrome sends in the offer's codec order whatever its own answer lists,
       // so the encoding is pointed at h.264 the way the real host picks it.
@@ -403,7 +450,7 @@ function installHostPage([colour, out, { width, height }, detail, hello]: [
         parameters.degradationPreference = 'maintain-resolution';
       }
       await video.sender.setParameters(parameters);
-      if (pc.iceGatheringState !== 'complete') await gathered;
+      await gathered;
       return pc.localDescription!.sdp;
     },
     async candidate(viewer, candidate) {
@@ -417,8 +464,8 @@ function installHostPage([colour, out, { width, height }, detail, hello]: [
       const channel = cursors.get(viewer);
       if (channel?.readyState === 'open') channel.send(message);
     },
-    answerPings() {
-      answering = true;
+    answerPings(afterMs) {
+      answerAfterMs = afterMs;
     },
     letGo() {
       for (const viewer of peers.keys()) gone.add(viewer);
@@ -455,6 +502,8 @@ export class FakeSwoopHost {
   readonly inputs: ReceivedInput[] = [];
   /** every `swoop-control` message a viewer sent but its lease, in arrival order. */
   readonly controls: Record<string, unknown>[] = [];
+  /** each image pasted over lanes, with how many `inputs` had arrived before it. */
+  readonly clips: (ReceivedClip & { inputsBefore: number })[] = [];
   /** the viewer candidates the room dropped because no host was in it. */
   readonly droppedCandidates: string[] = [];
   /** the viewer candidates that reached the host. */
@@ -470,8 +519,6 @@ export class FakeSwoopHost {
   /** with `late`, the session its command asked for, held until a viewer's offer went into the empty room. */
   private heldSid: string | null = null;
   private offerDropped = false;
-  /** since `roomDown`. */
-  private roomClosed = false;
   /** the held session's start, a second after the offer went into the empty room. */
   private releaseTimer: ReturnType<typeof setTimeout> | null = null;
   /** host work in arrival order: an offer's answer before the candidates behind it. */
@@ -495,6 +542,7 @@ export class FakeSwoopHost {
    * streamer back until the page has offered into the empty room, the order a
    * real first join takes: the ring spawns the streamer, and the page is faster.
    * `displays` is the roster its `hello-host` names, sent as each viewer's control channel opens.
+   * with `clipLanes` that frame says the host takes large clips over lanes, and it does.
    */
   static async start(args: {
     browser: Browser;
@@ -506,6 +554,7 @@ export class FakeSwoopHost {
     lossy?: boolean;
     late?: boolean;
     displays?: readonly HostDisplay[];
+    clipLanes?: boolean;
   }): Promise<FakeSwoopHost> {
     const context = await args.browser.newContext();
     const hostPage = await context.newPage();
@@ -513,16 +562,18 @@ export class FakeSwoopHost {
     const host = new FakeSwoopHost(args.siteId, args.machineId, context, hostPage, link, !!args.late);
     await hostPage.exposeFunction('swoopHostOut', (message: HostOut) => host.fromHostPage(message));
     const size = args.size ?? DEFAULT_SIZE;
-    const hello = args.displays
-      ? JSON.stringify({
-          t: 'hello-host',
-          codec: 'h264',
-          ...size,
-          displays: args.displays,
-          streamerEpoch: 1,
-          protocolVersion: PROTOCOL_VERSION,
-        })
-      : null;
+    const hello =
+      args.displays || args.clipLanes
+        ? JSON.stringify({
+            t: 'hello-host',
+            codec: 'h264',
+            ...size,
+            displays: args.displays ?? [{ index: 0, ...size, primary: true }],
+            streamerEpoch: 1,
+            protocolVersion: PROTOCOL_VERSION,
+            clipLanes: args.clipLanes,
+          })
+        : null;
     const setup: Parameters<typeof installHostPage>[0] = [HOST_COLOUR, 'swoopHostOut', size, !!args.detail, hello];
     await hostPage.evaluate(installHostPage, setup);
 
@@ -559,16 +610,6 @@ export class FakeSwoopHost {
   }
 
   /**
-   * the room goes away under its viewers and turns them away from then on: their signal keeps
-   * reconnecting while the picture, peer to peer, runs on. a poor connection, as the page
-   * tells one.
-   */
-  roomDown(): void {
-    this.roomClosed = true;
-    for (const socket of this.sockets) void socket.ws.close({ code: 1011, reason: 'down' });
-  }
-
-  /**
    * the roster on `swoop-control` to each viewer whose lease it checked for the
    * session it serves, each named by its token's uid as the streamer names it.
    * a lease checked for an earlier sid is not in the room: a streamer knows its
@@ -591,9 +632,12 @@ export class FakeSwoopHost {
     );
   }
 
-  /** answer the viewers' pings from now on, as the streamer does; without it none is answered. */
-  async answerPings(): Promise<void> {
-    await this.hostPage.evaluate(() => (window as unknown as HostWindow).swoopHost.answerPings());
+  /**
+   * answer the viewers' pings from now on, as the streamer does; without it none is answered.
+   * `afterMs` holds each answer that long, so the page measures a round trip at least as long.
+   */
+  async answerPings(afterMs = 0): Promise<void> {
+    await this.hostPage.evaluate((ms) => (window as unknown as HostWindow).swoopHost.answerPings(ms), afterMs);
   }
 
   /** the pings answered so far. */
@@ -631,10 +675,6 @@ export class FakeSwoopHost {
   // ---------------------------------------------------------------- room ---
 
   private join(ws: WebSocketRoute): void {
-    if (this.roomClosed) {
-      void ws.close({ code: 1011, reason: 'down' });
-      return;
-    }
     const prefix = 'jwt.';
     const protocols = ws.protocols();
     const token = protocols.find((p) => p.startsWith(prefix))?.slice(prefix.length);
@@ -806,6 +846,10 @@ export class FakeSwoopHost {
     }
     if (message.kind === 'input') {
       this.inputs.push(JSON.parse(message.message) as ReceivedInput);
+      return;
+    }
+    if (message.kind === 'clip') {
+      this.clips.push({ ...message.clip, inputsBefore: this.inputs.length });
       return;
     }
     if (message.kind === 'control') {

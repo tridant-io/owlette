@@ -112,9 +112,9 @@ the toolbar starts with the machine's name, or the window's [session tabs](#sess
 - **quality and display**: the sliders icon, **quality** on hover; see [below](#quality)
 - **audio**: off unless you ask for it
 - **special keys**: the combinations your browser, or your own computer, will not let through
-- **bar position**: the bar along the top, down the left or right edge, or **auto**, the default, which puts it wherever the picture comes out bigger in your window and moves it when you resize. a 16:9 picture in a 16:9 window has empty space at its sides, so a side bar gives the picture the height a top bar takes. on a side the machine's name and the people in the session run vertically and the buttons stack at the bottom; a phone keeps the bar on top. the choice is kept in your browser, or in owlette swoop
+- **bar position**: the bar along the top, down the left or right edge, or **auto**, the default, which puts it wherever the picture comes out bigger in your window and moves it when you resize; in owlette swoop, once a window has had two tabs, only the window's size moves it. a 16:9 picture in a 16:9 window has empty space at its sides, so a side bar gives the picture the height a top bar takes. on a side the machine's name and the people in the session run vertically and the buttons stack at the bottom; a phone keeps the bar on top. the choice is kept in your browser, or in owlette swoop
 - **who is in the session**: a pill for each viewer sits beside the machine's name, with their first name and last initial: yours says (you), and an eye marks anyone who only watches. a second tab or window of your own is a viewer of its own, so it gets a pill too. hover one for the full name; a site owner or admin of the whole site, or a superadmin, also sees the email. click one for its menu, which shows the same; there a site owner or admin of the whole site, or a superadmin, also finds **kick** for anyone but themselves. a kick takes that person out of the session now and tells them a site admin took them out. they can rejoin: to keep someone out, change their [swoop mode](/docs/dashboard/admin/member-management#swoop-mode) in the site's members section. one streamer serves everyone on a machine and cannot drop one viewer, so a kick ends the session for everyone in it, and everyone else comes back on their own within a couple of seconds. on a phone, **kick** is in the list of people in the session. a pill's edge and pointer turn cyan while that person moves the pointer on the picture, so everyone can see who is working the machine, and your own pill fills in while you click; others' clicks light up in a later agent release. the pointer of anyone else in control is drawn on the picture in the color of their pill, with no name on it; in fullscreen, where the bar is hidden, that color is the only cue
-- **warnings**: a problem the bar can tell you about (fullscreen refused, the keyboard or the mouse not captured, the machine's clipboard not shared, a copy your browser held back) is a warning icon beside the machine's name and the people in the session; hover it, or tap it on a touch screen, to read the sentence
+- **warnings**: a problem the bar can tell you about (fullscreen refused, the keyboard or the mouse not captured, the machine's clipboard not shared, a copy your browser held back, a paste that did not get there) is a warning icon beside the machine's name and the people in the session; hover it, or tap it on a touch screen, to read the sentence
 
 outside fullscreen, every key you press while the picture has focus goes to the machine, `tab` included. press `esc` twice to hand the keyboard back to the page: focus moves to the toolbar.
 
@@ -173,7 +173,7 @@ the machine settles the codec once, when a session starts: HEVC when your browse
 
 ### clipboard
 
-the clipboard is shared both ways: copy on the machine and paste on your computer, or the reverse, with text up to 256 KB and images up to 15 MB. pasting into the machine needs control: ctrl+v (cmd+v on a Mac) in the viewer sends what you copied to the machine and pastes it there, with nothing for the browser to ask.
+the clipboard is shared both ways: copy on the machine and paste on your computer, or the reverse, with text up to 256 KB and images up to 15 MB. pasting into the machine needs control: ctrl+v (cmd+v on a Mac) in the viewer sends what you copied to the machine and pastes it there, with nothing for the browser to ask. a paste that takes longer than a moment shows how far it is in the session bar, and anything you type meanwhile waits for it. one that does not get there pastes nothing, and the bar says so.
 
 a copy made on the machine reaches your clipboard at once when you have just clicked or pressed a key in the viewer. at any other time, such as a copy made at the machine itself, the browser first asks whether the site may use the clipboard (Chrome and Brave word it as "see text and images copied to the clipboard"): choose **allow**. if you close that question, the copy waits, the session bar says so, and your next click or key press in the picture takes it. if you chose **block**, change it in the site's settings, from the icon at the left of the address bar. the browser also takes a copy only while the viewer's tab is the one in front.
 
@@ -236,7 +236,7 @@ a click on a card opens its session as a tab in the same window; choose **new wi
 
 ### session tabs
 
-each session in a window is a tab in the session bar, named after its machine, where a browser's viewer has the machine's name. **+** after the tabs shows the machine picker with the tabs still in the bar, and while the picker shows, **new session** takes the place of the **+**. hover a tab to read how its session stands: connecting, poor connection, needs a second factor or session ended.
+each session in a window is a tab in the session bar, named after its machine, where a browser's viewer has the machine's name. **+** after the tabs shows the machine picker with the tabs still in the bar, and while the picker shows, **new session** takes the place of the **+**. hover a tab to read how its session stands: connecting, poor connection (more than half a second of lag, or a connection that dropped), needs a second factor or session ended.
 
 - **the tab in front** takes your keyboard, your clipboard, sound and fullscreen. switching tabs leaves fullscreen
 - **the tabs behind stay connected**, and in this version each keeps receiving its machine's picture as the tab in front does. a copy made on a machine whose tab is behind is dropped, not kept for later. a tab behind that needs the [second factor](#the-second-factor) shows a warning and asks when you bring it to the front
@@ -393,6 +393,7 @@ in a mixed fleet, what a session can do depends on the agent of the machine you 
 | a Mac with swoop on stays awake on mains power | 4.2.6 |
 | a session carries on when a display's resolution changes, on Windows and on a Mac, and the picture and the pointer follow the new size | 4.2.11 |
 | a session wakes an asleep Windows display and keeps it on while anyone is in the session | 4.2.14 |
+| large images pasted in seconds over a long or lossy connection | 4.2.19 |
 
 ---
 

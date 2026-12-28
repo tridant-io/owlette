@@ -11,6 +11,17 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+### changed
+
+- "poor connection" in swoop shows only past half a second of lag, not on every long-distance session.
+
+### fixed
+
+- pasting a large image into a machine over a long or lossy connection takes seconds, not a minute or more, and the bar shows how far it is.
+- a paste that does not reach the machine says so, and no longer pastes what was copied before.
+- on a Mac, clicking owlette in the Dock opens its window, and quitting it asks first.
+- swoop's bar stays where it is when you switch between tabs.
+
 ## [4.2.18] - 2026-12-27
 
 ### added
