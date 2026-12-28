@@ -1954,7 +1954,7 @@ def _mark_stopped() -> None:
         os.unlink(path)
     except FileNotFoundError:
         pass
-    os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
+    os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
 
 
 def clear_stopped() -> None:
