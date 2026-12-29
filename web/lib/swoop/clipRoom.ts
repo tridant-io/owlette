@@ -1,5 +1,5 @@
 /**
- * a large clip on its way to the machine through the signaling room
+ * a large clip on its way to the machine or from it through the signaling room
  * (PROTOCOL.md section 5), in place of the session's own connection.
  *
  * everything a session sends shares one congestion window, which over an ocean
@@ -7,15 +7,20 @@
  * room is a websocket each side already holds open to somewhere near it, so a
  * clip crosses at the speed of an upload and input does not queue behind it.
  *
- * the room must not be able to read a clipboard: the key is made here for this
- * one clip and goes to the host on `swoop-control`, between peers that have
- * verified each other, and the room sees sealed chunks alone. the host says how
- * much it holds after each, and that is the progress: what a websocket has taken
- * off this side's hands says little about what has arrived.
+ * the room must not be able to read a clipboard: the sender makes a key for this
+ * one clip and it goes to the other side on `swoop-control`, between peers that
+ * have verified each other, and the room sees sealed chunks alone. the receiver
+ * says how much it holds after each, and that is the progress: what a websocket
+ * has taken off the sender's hands says little about what has arrived.
  */
 
 import type { SwoopSocket } from '@/lib/swoop/signaling';
-import { MAX_SIGNALING_BYTES, type ClipboardMessage, type ControlMessage } from '@/lib/swoop/protocol';
+import {
+  MAX_SIGNALING_BYTES,
+  type ClipboardMessage,
+  type ControlMessage,
+  type SignalClip,
+} from '@/lib/swoop/protocol';
 
 /** what one frame carries before it is sealed: 60 KiB in base64, under the room's 64 with the frame around it. */
 export const ROOM_CHUNK_BYTES = 45 * 1024;
@@ -58,11 +63,23 @@ export function toBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-/** one chunk as the room carries it. the key seals one clip, so its number is a nonce never used twice. */
-export async function sealChunk(key: CryptoKey, chunk: number, bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+export function fromBase64(value: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(value);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+/** the key seals one clip, so a chunk's number is a nonce that never seals two different ones. */
+function sealedAs(chunk: number): AesGcmParams {
   const iv = new Uint8Array(12);
   new DataView(iv.buffer).setUint32(8, chunk);
-  return toBase64(new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, bytes)));
+  return { name: 'AES-GCM', iv };
+}
+
+/** one chunk as the room carries it. */
+export async function sealChunk(key: CryptoKey, chunk: number, bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+  return toBase64(new Uint8Array(await crypto.subtle.encrypt(sealedAs(chunk), key, bytes)));
 }
 
 export function createClipRoom({ socket: openSocket, announce }: ClipRoomOptions): ClipRoom {
@@ -114,6 +131,77 @@ export function createClipRoom({ socket: openSocket, announce }: ClipRoomOptions
     },
     close() {
       closed = true;
+    },
+  };
+}
+
+export interface ClipArrival {
+  /** a `clip` frame off the room. */
+  take(frame: SignalClip): void;
+  /** says how much is here, and the host goes on from that. */
+  say(): void;
+  close(): void;
+}
+
+/**
+ * a copy the host has announced: `onWhole` once it is all here. it says when it
+ * is ready, how much it holds after each chunk, and how it ended.
+ */
+export function receiveClip(
+  { seq, totalBytes, key: raw }: Extract<ControlMessage, { t: 'clip-key' }>,
+  tell: (message: Extract<ControlMessage, { t: 'clip-got' | 'clip-done' }>) => void,
+  onWhole: (bytes: Uint8Array) => void,
+): ClipArrival {
+  const whole = new Uint8Array(totalBytes);
+  let held = 0;
+  let over = false;
+  const key = (async () => crypto.subtle.importKey('raw', fromBase64(raw), 'AES-GCM', false, ['decrypt']))();
+  /** one chunk at a time, in the order they came. */
+  let work: Promise<void> = Promise.resolve();
+  const then = (step: () => Promise<void>): void => {
+    work = work.then(async () => {
+      if (over) return;
+      try {
+        await step();
+      } catch {
+        // not sealed with the key, or a browser with no `crypto.subtle`.
+        if (over) return;
+        over = true;
+        tell({ t: 'clip-done', seq, ok: false });
+      }
+    });
+  };
+  const say = (): void => {
+    if (!over) tell({ t: 'clip-got', seq, bytes: held });
+  };
+  then(async () => {
+    await key;
+    say();
+  });
+
+  return {
+    take(frame) {
+      then(async () => {
+        // sent again, or sent while this side had no socket: the host goes back
+        // for that one once it hears what is held.
+        if (frame.seq !== seq || frame.chunk !== held / ROOM_CHUNK_BYTES) return;
+        const opened = await crypto.subtle.decrypt(sealedAs(frame.chunk), await key, fromBase64(frame.data));
+        if (over) return;
+        if (opened.byteLength !== Math.min(ROOM_CHUNK_BYTES, totalBytes - held)) throw new RangeError('clip chunk');
+        whole.set(new Uint8Array(opened), held);
+        held += opened.byteLength;
+        if (held < totalBytes) {
+          say();
+          return;
+        }
+        over = true;
+        tell({ t: 'clip-done', seq, ok: true });
+        onWhole(whole);
+      });
+    },
+    say,
+    close() {
+      over = true;
     },
   };
 }

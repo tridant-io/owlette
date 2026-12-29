@@ -3,8 +3,8 @@
  *
  * clipboard traffic rides `swoop-control`, not a channel of its own: the
  * transport caps buffering at 128 KiB across all channels, so five channels is
- * one pacing budget. a large clip goes through the signaling room instead
- * (`clipRoom.ts`) where both take it, and here when that fails. only a viewer
+ * one pacing budget. a large clip goes through the signaling room instead, both
+ * ways (`clipRoom.ts`), where both take it, and here when that fails. only a viewer
  * whose verified jwt carries `ctl` may push to the host, and the host is what
  * enforces that — `session.ctl` here only stops a watcher generating denials
  * nobody can act on.
@@ -39,7 +39,14 @@
  *    a word. the bar says the paste failed instead.
  */
 
-import { createClipRoom, toBase64, type ClipRoom } from '@/lib/swoop/clipRoom';
+import {
+  createClipRoom,
+  fromBase64,
+  receiveClip,
+  toBase64,
+  type ClipArrival,
+  type ClipRoom,
+} from '@/lib/swoop/clipRoom';
 import type { SwoopDetach, SwoopSession } from '@/lib/swoop/features';
 import {
   CLIPBOARD_MAX_CHUNK_BYTES,
@@ -47,6 +54,8 @@ import {
   CLIPBOARD_MAX_TEXT_BYTES,
   decodeControlMessage,
   encodeControlMessage,
+  type ControlMessage,
+  type SignalingMessage,
 } from '@/lib/swoop/protocol';
 
 /** how long a paste keystroke waits for the browser's `paste` before going without a clip. */
@@ -87,17 +96,6 @@ interface Inbound {
   totalBytes: number;
   parts: Uint8Array[];
   size: number;
-}
-
-function fromBase64(value: string): Uint8Array | null {
-  try {
-    const binary = atob(value);
-    const out = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i);
-    return out;
-  } catch {
-    return null;
-  }
 }
 
 const capFor = (fmt: ClipFormat): number =>
@@ -160,6 +158,11 @@ export function attach(session: SwoopSession): SwoopDetach {
   /** null for a host that takes no clips that way, and from the first one that did not get there. */
   let room: ClipRoom | null = null;
   let inbound: Inbound | null = null;
+  /** a large one on its way through the room, and whether the room on the socket carries them. */
+  let arriving: ClipArrival | null = null;
+  let roomCarries = false;
+  /** the host numbers its copies: one below this is here already, or older than one that is. */
+  let wanted = 0;
   /** the newest host clipboard the browser has not accepted yet. */
   let pendingWrite: ClipPayload | null = null;
   /** the last clip to cross, either way: what the host holds already. null when one may or may not have got there. */
@@ -445,6 +448,27 @@ export function attach(session: SwoopSession): SwoopDetach {
     applyOrHold(pendingWrite);
   };
 
+  /** false for a copy that is not news. a newer one takes the place of one on its way, whichever way that is. */
+  const begin = (id: number): boolean => {
+    if (id < wanted) return false;
+    wanted = id;
+    inbound = null;
+    arriving?.close();
+    arriving = null;
+    return true;
+  };
+
+  const received = (copy: ClipPayload): void => {
+    wanted += 1;
+    onHost = copy;
+    // a session behind another tab drops it: held for later, it would land
+    // long stale on a tab switch.
+    if (session.isActive()) applyOrHold(copy);
+  };
+
+  const tellHost = (message: ControlMessage): void =>
+    void session.send('swoop-control', encodeControlMessage(message));
+
   const receiveChunk = (data: unknown): void => {
     const decoded = decodeControlMessage(data);
     // a rejection here is ordinary: `swoop-control` carries the control traffic
@@ -456,11 +480,19 @@ export function attach(session: SwoopSession): SwoopDetach {
         for (const listener of listeners) listener();
       }
       if (decoded.value.clipRoom) {
-        room ??= createClipRoom({
-          socket: () => session.clipSocket(),
-          announce: (message) => void session.send('swoop-control', encodeControlMessage(message)),
-        });
+        room ??= createClipRoom({ socket: () => session.clipSocket(), announce: tellHost });
+        if (roomCarries) tellHost({ t: 'clip-room' });
       }
+      return;
+    }
+    if (decoded.value.t === 'clip-key') {
+      const { seq: id, fmt, totalBytes } = decoded.value;
+      if (!begin(id)) return;
+      if (totalBytes < 1 || totalBytes > capFor(fmt)) {
+        tellHost({ t: 'clip-done', seq: id, ok: false });
+        return;
+      }
+      arriving = receiveClip(decoded.value, tellHost, (bytes) => received({ fmt, bytes }));
       return;
     }
     if (decoded.value.t === 'clip-got') room?.got(decoded.value.seq, decoded.value.bytes);
@@ -469,7 +501,7 @@ export function attach(session: SwoopSession): SwoopDetach {
     const clip = decoded.value;
     if (clip.dir !== 'to-viewer') return;
 
-    if (clip.chunk === 0) {
+    if (clip.chunk === 0 && begin(clip.seq)) {
       inbound = {
         seq: clip.seq,
         fmt: clip.fmt,
@@ -492,8 +524,9 @@ export function attach(session: SwoopSession): SwoopDetach {
       inbound = null;
       return;
     }
+    // the decoder has refused a chunk that is not base64.
     const bytes = fromBase64(clip.data);
-    if (!bytes || transfer.size + bytes.length > transfer.totalBytes) {
+    if (transfer.size + bytes.length > transfer.totalBytes) {
       inbound = null;
       return;
     }
@@ -510,12 +543,15 @@ export function attach(session: SwoopSession): SwoopDetach {
       whole.set(part, at);
       at += part.length;
     }
-    const received: ClipPayload = { fmt: transfer.fmt, bytes: whole };
-    onHost = received;
-    // a session behind another tab drops it: held for later, it would land
-    // long stale on a tab switch.
-    if (!session.isActive()) return;
-    applyOrHold(received);
+    received({ fmt: transfer.fmt, bytes: whole });
+  };
+
+  const onSignal = (message: SignalingMessage): void => {
+    if (message.type === 'clip') arriving?.take(message);
+    if (message.type !== 'hello') return;
+    roomCarries = message.clips === true;
+    // a new socket, and what was on its way to the old one is gone.
+    arriving?.say();
   };
 
   view.addEventListener('keydown', onKeyCapture, true);
@@ -525,6 +561,7 @@ export function attach(session: SwoopSession): SwoopDetach {
   stage.addEventListener('paste', onPaste);
   stage.addEventListener('pointerdown', onActivation, true);
   stage.addEventListener('keydown', onActivation, true);
+  const offSignal = session.onSignal(onSignal);
   const offControl = session.onChannelMessage('swoop-control', receiveChunk);
   stores.set(session, store);
 
@@ -533,6 +570,7 @@ export function attach(session: SwoopSession): SwoopDetach {
     detached = true;
     stores.delete(session);
     listeners.clear();
+    offSignal();
     offControl();
     view.removeEventListener('keydown', onKeyCapture, true);
     view.removeEventListener('keyup', onKeyCapture, true);
@@ -545,6 +583,7 @@ export function attach(session: SwoopSession): SwoopDetach {
     pasteWait = null;
     held = [];
     room?.close();
+    arriving?.close();
     inbound = null;
     pendingWrite = null;
   };

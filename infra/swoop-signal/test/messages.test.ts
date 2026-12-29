@@ -134,10 +134,11 @@ describe('which budget a frame pays from', () => {
     expect(classifyFrame(candidate(), 'doorbell')).toEqual({ ok: false, refusal: 'wrong_role' });
   });
 
-  it('puts a viewer\'s clip on its own budget, and refuses one from a host', () => {
+  it('puts a clip on its own budget, from either end', () => {
     const clip = JSON.stringify({ type: 'clip', seq: 1, chunk: 0, data: 'AAAA' });
     expect(classifyFrame(clip, 'viewer')).toMatchObject({ ok: true, budget: 'clip' });
-    expect(classifyFrame(clip, 'host')).toEqual({ ok: false, refusal: 'wrong_role' });
+    expect(classifyFrame(clip, 'host')).toMatchObject({ ok: true, budget: 'clip' });
+    expect(classifyFrame(clip, 'doorbell')).toEqual({ ok: false, refusal: 'wrong_role' });
   });
 
   it('keeps an oversized candidate off the trickle budget while still forwarding it', () => {

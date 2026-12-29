@@ -785,6 +785,7 @@ export function useSwoopSession(
     let latestFrame: FrameObservation | null = null;
     const frameHandlers = new Set<(observation: FrameObservation) => void>();
     const channelHandlers = new Map<SwoopChannel, Set<(data: unknown) => void>>();
+    const signalHandlers = new Set<(message: SignalingMessage) => void>();
 
     const sendOnChannel = (label: SwoopChannel, data: string): boolean => {
       const channel = peer?.channel(label);
@@ -1201,6 +1202,7 @@ export function useSwoopSession(
         mintToken: () => mintViewerToken(identity.fingerprint),
         onMessage: (message: SignalingMessage) => {
           void peer?.handleSignal(message);
+          for (const handler of signalHandlers) handler(message);
         },
         onStatus: (signal: SwoopSignalStatus) => {
           if (disposed) return;
@@ -1377,6 +1379,14 @@ export function useSwoopSession(
         inboundStats: async () => (await receiver?.inboundStats()) ?? null,
         send: sendOnChannel,
         clipSocket: async () => (await signaling?.clipSocket()) ?? null,
+        onSignal: (handler) => {
+          signalHandlers.add(handler);
+          const hello = signaling?.identity;
+          if (hello) handler(hello);
+          return () => {
+            signalHandlers.delete(handler);
+          };
+        },
         onChannelMessage: (label, handler) => {
           const handlers = channelHandlers.get(label) ?? new Set<(data: unknown) => void>();
           handlers.add(handler);

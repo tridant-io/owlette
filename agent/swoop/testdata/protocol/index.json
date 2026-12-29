@@ -148,7 +148,7 @@
       "format": "json",
       "expect": "accept",
       "reason": "ok",
-      "description": "viewer only: one sealed chunk of a large clip, with the key and the bytes it opens to beside it"
+      "description": "viewer or host: one sealed chunk of a large clip, with the key and the bytes it opens to beside it"
     },
     {
       "file": "signaling/signal-kill.json",

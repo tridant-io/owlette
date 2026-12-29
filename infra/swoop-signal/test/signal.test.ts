@@ -746,6 +746,35 @@ describe('a clip', () => {
     host.close();
   });
 
+  it('of 15 MB from a host reaches every viewer whole and in order, and no one else', async () => {
+    const machine = machineId('clipcopy');
+    const doorbell = await dialAgent(doorbellToken(machine), machine);
+    await doorbell.waitFor('hello');
+    const host = await dialAgent(hostToken(machine), machine);
+    await host.waitFor('hello');
+    const viewers = [];
+    for (const viewer of ['viewer_0000000001', 'viewer_0000000002']) {
+      const socket = await dialBrowser(signToken(claimsFor('viewer', { machine, viewer, ctl: false })), machine);
+      await socket.waitFor('hello');
+      viewers.push(socket);
+    }
+
+    const chunks = Math.ceil((15 * 1024 * 1024) / (45 * 1024));
+    for (let chunk = 0; chunk < chunks; chunk += 1) host.send(clip(chunk));
+    host.send({ type: 'host-ready', sid: 'sid_0000000000000001' });
+    for (const viewer of viewers) {
+      await viewer.waitFor('host-ready');
+      expect(viewer.frames.filter((frame) => frame.type === 'clip').map((frame) => frame.chunk)).toEqual(
+        Array.from({ length: chunks }, (_, chunk) => chunk)
+      );
+      viewer.close();
+    }
+    expect(host.closed).toBe(null);
+    expect(doorbell.frames.some((frame) => frame.type === 'clip')).toBe(false);
+    host.close();
+    doorbell.close();
+  });
+
   it('is offered to a viewer alone: a 4.2.20 host refuses a hello with a field it does not know', async () => {
     const machine = machineId('cliphello');
     const host = await dialAgent(hostToken(machine), machine);

@@ -239,7 +239,7 @@ ever cause. per connection, per 10 s window:
 | budget | what pays from it | cap | over it |
 |---|---|---|---|
 | trickle | a `candidate` of 4 KiB or less that this role may send | 600 | the **frame** is dropped, the socket lives, and one `rate_limited` error frame goes out per window |
-| clip | a `clip` from a viewer whose token carries `ctl` | 1200 | the **frame** is dropped, the socket lives, and the same one `rate_limited` goes out |
+| clip | a `clip` from the host, or from a viewer whose token carries `ctl` | 1200 | the **frame** is dropped, the socket lives, and the same one `rate_limited` goes out |
 | control | everything else — `offer`, `answer`, `host-ready`, `bye`, a larger `candidate`, and every frame refused for being binary, oversize, unparseable or wrongly-roled | 40 | `rate_limited`, then close `4008` |
 
 the largest clip, 15 MiB in 45 KiB chunks, is 342 frames. the room sees only ciphertext: the key crosses on

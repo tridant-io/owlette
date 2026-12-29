@@ -17,6 +17,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import type { SwoopSession } from '@/lib/swoop/features';
 import type { SwoopPeerOptions } from '@/lib/swoop/peer';
 import type { FirstDisplay } from '@/lib/swoop/pickerDisplays';
+import type { SignalHello, SignalingMessage } from '@/lib/swoop/protocol';
 import type { SwoopSignalingOptions } from '@/lib/swoop/signaling';
 import { writeCodecChoice } from '@/lib/swoop/codecStore';
 
@@ -65,6 +66,8 @@ jest.mock('@/lib/swoop/clientCaps', () => ({
   probeClientCaps: async () => ({ codecs: ['h264'], hardware: [], playoutDelay: true, webCodecsHevc: false }),
 }));
 
+const HELLO = { type: 'hello', role: 'viewer', id: 'viewer-1', clips: true } as SignalHello;
+
 /** the fingerprints the next certificates carry, one per run; `sha-256 AA:BB` once it is empty. */
 const identities = { fingerprints: [] as string[] };
 
@@ -87,7 +90,13 @@ jest.mock('@/lib/swoop/peer', () => ({
 jest.mock('@/lib/swoop/signaling', () => ({
   createSwoopSignaling: (options: SwoopSignalingOptions) => {
     wired.signaling = options;
-    return { connect: async () => undefined, close: () => undefined, send: () => undefined, refresh: async () => undefined };
+    return {
+      identity: HELLO,
+      connect: async () => undefined,
+      close: () => undefined,
+      send: () => undefined,
+      refresh: async () => undefined,
+    };
   },
 }));
 
@@ -300,6 +309,17 @@ beforeEach(() => {
 });
 
 afterEach(() => jest.useRealTimers());
+
+it('a feature hears the room: its last hello at once, then what comes off the socket', async () => {
+  await open();
+  const heard: SignalingMessage[] = [];
+  const off = wired.session!.onSignal((message) => heard.push(message));
+  const chunk: SignalingMessage = { type: 'clip', seq: 1, chunk: 0, data: 'sealed' };
+  wired.signaling!.onMessage!(chunk);
+  off();
+  wired.signaling!.onMessage!(chunk);
+  expect(heard).toEqual([HELLO, chunk]);
+});
 
 describe('useSwoopSession — how a session ends', () => {
   it.each([

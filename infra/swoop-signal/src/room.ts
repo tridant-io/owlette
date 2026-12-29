@@ -417,8 +417,9 @@ export class SignalRoom implements DurableObject {
       self.controlCount = 0;
       self.dropWarned = false;
     }
-    // the host checks `ctl` itself; here it keeps a watcher's flood off its link.
-    const refused = frame.ok && frame.budget === 'clip' && !self.ctl;
+    // a paste is control and a copy is not. the host checks `ctl` itself; here it
+    // keeps a watcher's flood off its link.
+    const refused = frame.ok && frame.budget === 'clip' && self.role === 'viewer' && !self.ctl;
     const budget = frame.ok && !refused ? frame.budget : 'control';
     if (budget === 'trickle') self.trickleCount += 1;
     else if (budget === 'clip') self.clipCount += 1;
