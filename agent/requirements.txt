@@ -78,7 +78,7 @@ claude-agent-sdk==0.2.190
 mcp==2.3.0
 
 # Error monitoring (optional — only active when DSN configured in config.json)
-sentry-sdk==2.73.0
+sentry-sdk==3.1.0
 
 # Firebase integration - now using REST API with OAuth tokens (no Admin SDK needed)
 # firebase-admin==6.4.0  # REMOVED - replaced with REST API client
