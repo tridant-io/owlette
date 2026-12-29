@@ -36,7 +36,7 @@ const CLIENT_SEND_RIGHTS: Readonly<Record<string, readonly Role[]>> = {
   'host-ready': ['host'],
   candidate: ['viewer', 'host'],
   bye: ['viewer', 'host'],
-  clip: ['viewer'],
+  clip: ['viewer', 'host'],
 };
 
 export type SendRefusal = 'forbidden_type' | 'unknown_type' | 'wrong_role';
@@ -148,8 +148,8 @@ export const LIMITS = {
   /**
    * 1200 clip frames per 10 s per connection: the largest clip, 15 MiB in 45 KiB
    * chunks, is 342, and a fast upload pastes several in one window. over it the
-   * frame is dropped like a candidate is, and the page sends that clip over the
-   * session's own connection instead.
+   * frame is dropped like a candidate is, and that clip goes over the session's
+   * own connection instead.
    */
   clipFramesPerWindow: 1200,
   /** 4 concurrent viewers per machine. more than a handful of watchers is not a swoop session. */

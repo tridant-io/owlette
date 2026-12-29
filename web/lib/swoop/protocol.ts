@@ -404,7 +404,7 @@ export const SIGNALING_SENDERS: Readonly<Record<SignalingType, readonly SwoopRol
   answer: ['host'],
   'host-ready': ['host'],
   candidate: ['viewer', 'host'],
-  clip: ['viewer'],
+  clip: ['viewer', 'host'],
   bye: ['viewer', 'host'],
 };
 
@@ -902,6 +902,8 @@ export type ControlMessage =
       /** whether the host takes a large clip through the room (`clipRoom.ts`); an older host's silence means false. */
       clipRoom: boolean;
     }
+  /** this viewer takes a large copy through the room. */
+  | { t: 'clip-room' }
   | { t: 'clip-key'; seq: number; fmt: ClipboardMessage['fmt']; totalBytes: number; key: string }
   | { t: 'clip-got'; seq: number; bytes: number }
   | { t: 'clip-done'; seq: number; ok: boolean }
@@ -1038,6 +1040,8 @@ export function decodeControlMessage(
         clipRoom,
       });
     }
+    case 'clip-room':
+      return accept({ t: 'clip-room' });
     case 'clip-key': {
       const seq = int(o, 'seq');
       const fmt = str(o, 'fmt');

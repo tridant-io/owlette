@@ -67,6 +67,10 @@
     },
     {
       "dir": "viewer-to-host",
+      "t": "clip-room"
+    },
+    {
+      "dir": "viewer-to-host",
       "t": "clip-key",
       "seq": 7,
       "fmt": "png",

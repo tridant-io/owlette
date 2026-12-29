@@ -254,6 +254,11 @@ pub trait Feature: Send {
     /// session has just checked for `ctl`. The clipboard's.
     fn on_clip(&mut self, _clip: &Payload) {}
 
+    /// The clipboard's own [`FeatureRequest::Copy`], back to go out on
+    /// `swoop-control`: a small one, or one that somebody did not get through
+    /// the room. `seq` numbers the copies, whichever way they go.
+    fn send_copy(&mut self, _seq: u32, _copy: &Payload) {}
+
     /// The feature's turn to produce outbound records. Called once per turn of
     /// the session loop while a viewer's peer is connected; the session drains
     /// the outbox and writes it.
@@ -346,6 +351,8 @@ pub enum FeatureRequest {
         kind: HostEventKind,
         reason: Option<String>,
     },
+    /// What was just copied at the machine, for every viewer here.
+    Copy(Payload),
 }
 
 /// One outbound record from a feature.
@@ -1248,7 +1255,8 @@ mod host {
     #[cfg(all(windows, feature = "testhooks"))]
     use crate::capture::testpattern::{self, PassSource as CaptureSource};
     use crate::bundle::Secret;
-    use crate::clipboard::room::RoomClip;
+    use crate::clipboard::formats::{Payload, CLIPBOARD_AUDIT_BYTES};
+    use crate::clipboard::room::{self, RoomClip, RoomCopy};
     use crate::signal::client::{host_ready, Effect, SignalTransport};
     use crate::signal::messages::channel::{
         self, Channel, Control as ControlMessage, Feedback, Input as InputMessage,
@@ -2010,6 +2018,8 @@ mod host {
             features: Vec::new(),
             outbox: Outbox::new(w.started),
             outbox_refused_logged: 0,
+            copy: None,
+            copies: 0,
         };
 
         // The browser offers as soon as it is in the room, and the relay drops
@@ -2182,6 +2192,9 @@ mod host {
         /// the session (B4A logged "refused 9 records" every two seconds for
         /// hours after nine refusals in its first minute).
         outbox_refused_logged: u64,
+        /// The copy crossing the room now, and how many copies there have been.
+        copy: Option<RoomCopy>,
+        copies: u32,
     }
 
     /// One viewer's peer and everything that belongs to that one track.
@@ -2198,6 +2211,9 @@ mod host {
         peer: Option<RtcPeer>,
         /// The large clip crossing the room now.
         clip: Option<RoomClip>,
+        /// Whether it takes a large copy that way: it said so, and none has
+        /// failed to reach it.
+        clip_room: bool,
         lease: FirstLease,
         /// Per viewer, because N viewers on one machine are N independent
         /// controllers. `UplinkBudget` is what stops them each probing the whole
@@ -2238,6 +2254,7 @@ mod host {
                 announced: false,
                 peer: None,
                 clip: None,
+                clip_room: false,
                 lease: FirstLease::default(),
                 governor: Governor::new(GovernorConfig::new(auto_bps)),
                 ice: IcePolicy::new(),
@@ -2349,6 +2366,7 @@ mod host {
                 self.pump_candidates();
                 self.pump_ice();
                 self.pump_features();
+                self.pump_copy();
                 self.tick();
                 if let Some(end) = self.deadlines() {
                     return end;
@@ -2414,6 +2432,9 @@ mod host {
                         None => ::log::info!("swoop: room re-dialed with a fresh host token"),
                     }
                     self.token_asked_at = None;
+                    if let Some(copy) = self.copy.as_mut() {
+                        copy.resume();
+                    }
                 }
                 Err(e) => {
                     ::log::warn!("swoop: re-dial with the fresh token failed ({e}); keeping the old socket");
@@ -2788,6 +2809,9 @@ mod host {
             }
             self.roster.leave(viewer);
             self.denials.forget(viewer);
+            if let Some(copy) = self.copy.as_mut() {
+                copy.leave(viewer);
+            }
             self.settle_mute();
             // A feature's next request must not be attributed to the viewer that
             // just left.
@@ -3466,7 +3490,71 @@ mod host {
                     let viewer = self.control_viewer.clone();
                     self.host_event(kind, viewer, reason);
                 }
+                FeatureRequest::Copy(copy) => self.send_copy(copy, now),
             }
+        }
+
+        /// What was just copied at the machine, to everyone whose path is up. A
+        /// large one goes through the room when they all take it that way. It
+        /// takes the place of one still crossing.
+        fn send_copy(&mut self, copy: Payload, now: Instant) {
+            self.copies += 1;
+            self.end_copy();
+            let here = |v: &&Viewer| v.served() && v.ice.down_for(now).is_none();
+            let to: Vec<String> = self.viewers.iter().filter(here).map(|v| v.id.clone()).collect();
+            let key = room::fresh_key().filter(|_| {
+                copy.bytes.len() as u64 > CLIPBOARD_AUDIT_BYTES
+                    && self.socket.is_open()
+                    && !to.is_empty()
+                    && self.viewers.iter().filter(here).all(|v| v.clip_room)
+            });
+            let Some(key) = key else {
+                self.send_copy_here(self.copies, &copy);
+                return;
+            };
+            let (copy, announce) = RoomCopy::new(self.copies, copy, &key, &to, now);
+            for viewer in &to {
+                self.write_json(viewer, Channel::SwoopControl, &announce);
+            }
+            self.copy = Some(copy);
+        }
+
+        fn send_copy_here(&mut self, seq: u32, copy: &Payload) {
+            for feature in self.features.iter_mut() {
+                feature.send_copy(seq, copy);
+            }
+        }
+
+        /// The copy crossing the room: its next chunk, one a turn, and once nobody
+        /// waits on it, the other way for whoever did not get it.
+        fn pump_copy(&mut self) {
+            let Some(copy) = self.copy.as_mut() else {
+                return;
+            };
+            let now = Instant::now();
+            if !copy.over(now) {
+                if self.socket.is_open() {
+                    if let Some(chunk) = copy.chunk(now) {
+                        self.send(&chunk);
+                    }
+                }
+                return;
+            }
+            if let Some(copy) = self.end_copy().filter(|copy| !copy.missed.is_empty()) {
+                self.send_copy_here(copy.seq, &copy.copy);
+            }
+        }
+
+        /// Nothing more of the copy crossing the room. Whoever missed it gets the
+        /// next ones the other way.
+        fn end_copy(&mut self) -> Option<RoomCopy> {
+            let copy = self.copy.take()?;
+            for viewer in &copy.missed {
+                if let Some(v) = self.viewer_mut(viewer) {
+                    v.clip_room = false;
+                }
+            }
+            Some(copy)
         }
 
         /// The service's answer to a `sas_request`, routed to the feature that
@@ -3828,10 +3916,26 @@ mod host {
                     self.write_json(viewer, Channel::SwoopControl, &ready);
                     return false;
                 }
+                ControlMessage::ClipRoom => {
+                    if let Some(v) = self.viewer_mut(viewer) {
+                        v.clip_room = true;
+                    }
+                    return false;
+                }
+                ControlMessage::ClipGot { seq, bytes } => {
+                    if let Some(copy) = self.copy.as_mut() {
+                        copy.got(viewer, seq, bytes, Instant::now());
+                    }
+                    return false;
+                }
+                ControlMessage::ClipDone { seq, ok } => {
+                    if let Some(copy) = self.copy.as_mut() {
+                        copy.done(viewer, seq, ok);
+                    }
+                    return false;
+                }
                 // Host → viewer types, which a viewer may not send.
                 ControlMessage::HelloHost { .. }
-                | ControlMessage::ClipGot { .. }
-                | ControlMessage::ClipDone { .. }
                 | ControlMessage::SasResult { .. }
                 | ControlMessage::LeaseOk { .. }
                 | ControlMessage::Ended { .. } => {

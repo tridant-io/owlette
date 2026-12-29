@@ -54,6 +54,8 @@ export const HOST_COLOUR: readonly [number, number, number] = [32, 160, 96];
 const SUBPROTOCOL = 'owlette.swoop.v1';
 const PROTOCOL_VERSION = 1;
 const LEASE_MS = 5 * 60 * 1000;
+/** how much of a clip one frame through the room carries. */
+const CLIP_CHUNK_BYTES = 45 * 1024;
 
 /** the size of the picture the fake host paints and sends. */
 interface FrameSize {
@@ -480,6 +482,7 @@ export class FakeSwoopHost {
   private readonly sockets = new Set<RoomSocket>();
   /** the clip a `clip-key` announced, and what of it has come through the room. */
   private clip: { seq: number; totalBytes: number; key: Buffer; parts: Buffer[] } | null = null;
+  private copies = 0;
   /** the session the host is streaming, once its command landed; null when none is. */
   private hostSid: string | null = null;
   private readonly admitted = new Set<string>();
@@ -512,7 +515,7 @@ export class FakeSwoopHost {
    * streamer back until the page has offered into the empty room, the order a
    * real first join takes: the ring spawns the streamer, and the page is faster.
    * `displays` is the roster its `hello-host` names, sent as each viewer's control channel opens.
-   * with `clipRoom` that frame says the host takes large clips through the room, and it does.
+   * with `clipRoom` that frame says large clips go through the room, and they do, both ways (`copy`).
    */
   static async start(args: {
     browser: Browser;
@@ -875,6 +878,28 @@ export class FakeSwoopHost {
     // a png's size, from its header
     this.clips.push({ inputsBefore: this.inputs.length, width: image.readUInt32BE(16), height: image.readUInt32BE(20) });
     this.toControl(viewer, { t: 'clip-done', seq: clip.seq, ok: true });
+  }
+
+  /**
+   * an image copied at the machine: to every viewer through the room, as
+   * `agent/swoop/src/clipboard/room.rs` sends it, and done once one has it.
+   */
+  async copy(image: Buffer): Promise<void> {
+    const seq = (this.copies += 1);
+    const key = crypto.randomBytes(32);
+    const announce = { t: 'clip-key', seq, fmt: 'png', totalBytes: image.length, key: key.toString('base64') };
+    for (const { id } of this.sockets) this.toControl(id, announce);
+    const said = (t: string) => this.controls.find((message) => message.t === t && message.seq === seq);
+    await expect.poll(() => said('clip-got')).toMatchObject({ bytes: 0 });
+    for (let chunk = 0; chunk * CLIP_CHUNK_BYTES < image.length; chunk += 1) {
+      const iv = Buffer.alloc(12);
+      iv.writeUInt32BE(chunk, 8);
+      const seal = crypto.createCipheriv('aes-256-gcm', key, iv);
+      const part = image.subarray(chunk * CLIP_CHUNK_BYTES, (chunk + 1) * CLIP_CHUNK_BYTES);
+      const data = Buffer.concat([seal.update(part), seal.final(), seal.getAuthTag()]).toString('base64');
+      this.toViewers({ type: 'clip', seq, chunk, data });
+    }
+    await expect.poll(() => said('clip-done')).toMatchObject({ ok: true });
   }
 
   /**

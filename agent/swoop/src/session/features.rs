@@ -29,7 +29,8 @@
 //! - The same outbox carries [`FeatureRequest`]s — the only way to reach a
 //!   worker thread, the service or the audit route, all of which belong to the
 //!   session. `Sas` is answered on [`Feature::on_sas_result`], routed back to
-//!   whichever feature asked for it and to nothing else.
+//!   whichever feature asked for it and to nothing else. `Copy` comes back on
+//!   [`Feature::send_copy`] unless every viewer got it through the room.
 //! - [`Feature::status`] is *pulled* once per §6 `status` event, whether or not
 //!   a viewer is connected, and each feature fills only its own field of
 //!   [`FeatureStatus`].

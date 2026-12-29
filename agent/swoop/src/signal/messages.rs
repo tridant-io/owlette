@@ -188,7 +188,7 @@ pub enum Message {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         server_time_ms: Option<i64>,
     },
-    /// Viewer only: one sealed chunk of a large clip (`clipboard::room`).
+    /// Viewer or host: one sealed chunk of a large clip (`clipboard::room`).
     Clip {
         seq: u32,
         chunk: u32,
@@ -263,9 +263,9 @@ pub fn check_send_right_for_type(sender: Role, type_name: &str) -> Result<(), Re
                 Err(Refusal::ForbiddenType)
             }
         }
-        "offer" | "clip" => sender == Role::Viewer,
+        "offer" => sender == Role::Viewer,
         "answer" | "host-ready" => sender == Role::Host,
-        "candidate" | "bye" => matches!(sender, Role::Viewer | Role::Host),
+        "candidate" | "clip" | "bye" => matches!(sender, Role::Viewer | Role::Host),
         _ => return Err(Refusal::UnknownType),
     };
     if allowed {
@@ -487,15 +487,17 @@ pub mod channel {
         /// §10's silent renewal, carried through the browser so there is no
         /// server→host push path and no second verification code path.
         Lease { token: String },
-        /// viewer → host, requires `ctl`: a large clip is about to cross the
-        /// signaling room, sealed with this key.
+        /// viewer → host: it takes a large copy through the signaling room.
+        ClipRoom,
+        /// Either way, and from a viewer it requires `ctl`: a large clip is about
+        /// to cross the room, sealed with this key.
         ClipKey { seq: u32, fmt: ClipFormat, total_bytes: u64, key: String },
-        /// host → viewer: how much of that clip it holds. The first, of none,
-        /// says it is ready for the chunks.
+        /// The answer: how much of that clip is there. The first, of none, says
+        /// the chunks may come.
         ClipGot { seq: u32, bytes: u64 },
-        /// host → viewer: with `ok`, a clip that came through the room is on its
-        /// way to the clipboard, so the keystroke that pastes it may follow.
-        /// Without, it did not arrive whole or its viewer has lost control.
+        /// And the last word. From the host, `ok` puts the clip on its way to the
+        /// clipboard, so the keystroke that pastes it may follow. Without `ok` it
+        /// did not arrive whole, or its viewer has lost control.
         ClipDone { seq: u32, ok: bool },
         SasResult { ok: bool },
         LeaseOk { expires_at: i64 },

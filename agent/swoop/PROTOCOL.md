@@ -74,7 +74,7 @@ the room only enforces who may send what, and to whom.
 | `answer` | host only | the named viewer (`to`) |
 | `host-ready` | host only | the named viewer, or all viewers when `to` is absent |
 | `candidate` | viewer or host | viewer → the host; host → the named viewer, or all viewers |
-| `clip` | viewer only, with `ctl` in its token (`not_permitted` without) | the host |
+| `clip` | viewer with `ctl` in its token (`not_permitted` without), or host | viewer → the host; host → all viewers |
 | `bye` | viewer or host | same direction rule as `candidate` |
 
 refusals, each an `error` frame carrying a code and nothing else:
@@ -354,46 +354,65 @@ picture's size.
   host still holds the clipboard before it, and would paste that.
 - file lists are never carried. there is no file transfer in this protocol.
 - transfers above 64 KiB are reported to `POST /api/agent/swoop/events` for the audit trail, as a
-  `host_event` with `kind: "clipboard_audit"`. the content never is.
+  `host_event` with `kind: "clipboard_audit"`. the content never is. the host also logs one of that size once it
+  is across, with its size and whether it went through the session or the room.
 
 **through the room.** the session's channels share one congestion window, which halves at every lost packet and
 grows back by about a packet a round trip: europe to portland carries about 130 KB/s, and input waits behind a
-clip. so a viewer sends one above 64 KiB as `clip` frames on its signaling socket (section 2) when the room's
-`hello` says `clips` and `hello-host` says `clipRoom`. sixteen peer connections of their own did this in 4.2.20.
-from a real Mac none of them opened and the session dropped, so nothing here opens a connection.
+clip. so one above 64 KiB goes as `clip` frames on the sender's signaling socket (section 2), either way, when
+the room's `hello` to the viewer says `clips` and `hello-host` says `clipRoom`. sixteen peer connections of their
+own did this in 4.2.20. from a real Mac none of them opened and the session dropped, so nothing here opens a
+connection. both ways:
 
-- the room must not be able to read a clipboard. `clip-key` (`seq`, `fmt`, `totalBytes`, `key`) goes to the host
-  on `swoop-control`, between peers that have verified each other, and requires `ctl`. `key` is 32 random bytes
-  in base64, made for this one clip. `totalBytes` is checked against the caps before anything is buffered.
-- the host answers `clip-got` (`seq`, `bytes`) with 0 bytes when it is ready, and again after every chunk with
-  what it holds, which is the progress the viewer shows. it answers `clip-done` with `ok` false when it refuses
-  the clip or has lost the room.
+- the room must not be able to read a clipboard. `clip-key` (`seq`, `fmt`, `totalBytes`, `key`) goes to the
+  receiver on `swoop-control`, between peers that have verified each other, and from a viewer it requires `ctl`.
+  `key` is 32 random bytes in base64, made for this one clip. `totalBytes` is checked against the caps before
+  anything is buffered.
+- the receiver answers `clip-got` (`seq`, `bytes`) with 0 bytes when it is ready, and again after every chunk with
+  what it holds. it answers `clip-done` (`seq`, `ok`) with `ok` true once it has all of it, and false when it
+  refuses the clip or the clip did not arrive whole.
 - a chunk is 45 KiB of the clip, the last one shorter, sealed with AES-256-GCM: the nonce is 8 zero bytes and the
   chunk's number as a big-endian `u32`, there is no associated data, and the 16-byte tag is at the end. `data` is
-  that in base64, so the frame with the room's own fields on it stays under 64 KiB. chunks come in order over
-  tcp, and one that is past the next, not the length it should be or not sealed with the key ends the clip.
-- a viewer whose socket closes under a clip, as the room closes one whose token runs out, carries on over a
-  new one from the host's last `clip-got`. the host passes over a chunk it already holds.
-- `clip-done` (`seq`, `ok`) with `ok` true says the host has set the clipboard, which is when the paste keystroke
-  follows. `ok` is false when the clip did not arrive whole or the viewer no longer holds `ctl`.
-- a clip that fails, or of which the host takes nothing more for 6 s, goes as `clip` on `swoop-control`, and so
-  does every later one of that session.
+  that in base64, so the frame with the room's own fields on it stays under 64 KiB. one that is not the length it
+  should be or not sealed with the key ends the clip. a chunk the receiver already holds is passed over.
+- a sender whose socket closes under a clip carries on over a new one from the receiver's last `clip-got`.
+- a clip that fails, or of which the receiver takes nothing more for 6 s, goes as `clip` on `swoop-control`, and
+  so does every later one of that session.
 - golden vector: `signaling/signal-clip.json`, with the key and the bytes it opens to.
+
+a paste, viewer → host: `clip-got` is the progress the viewer shows. `clip-done` with `ok` true says the host has
+set the clipboard, which is when the paste keystroke follows; `ok` is also false when the viewer no longer holds
+`ctl`. chunks come in order over tcp, so one past the next ends the clip.
+
+a copy, host → viewers: the room hands each chunk to every viewer, so they share one key, and only a served viewer
+gets it.
+
+- a viewer asks for copies this way with `clip-room`, after a `hello-host` that says `clipRoom`. the host sends one
+  this way only when every viewer whose path is up has asked and none of them has missed one. otherwise it goes as
+  `clip` on `swoop-control` to all of them.
+- the host keeps at most 8 chunks ahead of the viewer that holds the least. more would crowd the picture off the
+  uplink they share. it drops that viewer from the clip after 6 s with nothing more taken, and the rest go on.
+- a viewer may lose what was on its way to a socket that closed, so it passes over a chunk past the next, and says
+  its last `clip-got` again at each `hello`. one that says no more than the last sends the host back to there.
+- the host numbers its copies in `seq`, one count for both ways. a newer copy ends one still crossing. a copy that
+  some viewer missed goes to all of them again with the same `seq`, and one that has it already ignores it.
 
 ### control — `swoop-control`, both directions
 
 viewer → host: `quality` (`preset`, `maxBitrateKbps`, `maxFps` — per viewer, allowed for watchers),
 `display` (`index` — shared state, requires `ctl`), `idr`, `sas` (ctrl+alt+del, requires `ctl`),
-`mute` (`on`), `lease` (`token`, section 10), `clip-key` (`seq`, `fmt`, `totalBytes`, `key` — requires `ctl`).
+`mute` (`on`), `lease` (`token`, section 10), `clip-key` (`seq`, `fmt`, `totalBytes`, `key` — requires `ctl`),
+`clip-room`, `clip-got` (`seq`, `bytes`), `clip-done` (`seq`, `ok`).
 
 host → viewer: `hello-host` (`codec`, `width`, `height`, `displays[]`, `streamerEpoch`, `protocolVersion`,
 `clipboardReads`, `clipRoom`), `sas-result` (`ok`), `lease-ok` (`expiresAt`), `ended` (`reason`), `roster`
-(`viewers[]` of `{id, name, ctl}`, `tsUs`), `clip-got` (`seq`, `bytes`), `clip-done` (`seq`, `ok`).
+(`viewers[]` of `{id, name, ctl}`, `tsUs`), `clip-key`, `clip-got` and `clip-done`, each as a viewer sends it.
 
 `clipboardReads` says whether the host reads its own clipboard, so what is copied there reaches a viewer:
 false on a Mac whose pasteboard access is not *allow* (decision 17), when only the viewer's clips cross. A
 viewer takes an older host's silence as true. `clipRoom` says whether the host takes large clips through the
-room (clipboard, above); a viewer takes silence as false.
+room (clipboard, above); a viewer takes silence as false. a 4.2.21 host says it and sends none that way: it
+passes over `clip-room`.
 
 `roster` is who is connected and who holds control, sent **whole on every change** rather than as a delta —
 this channel is ordered and reliable, but a viewer that joined late has no earlier state to apply a delta to.

@@ -5,17 +5,19 @@
 import { TextDecoder, TextEncoder } from 'node:util';
 
 import { attach, swoopClipboard, type SwoopPaste } from '@/lib/swoop/clipboard';
-import { createClipRoom, type RoomClip } from '@/lib/swoop/clipRoom';
+import { createClipRoom, receiveClip, type RoomClip } from '@/lib/swoop/clipRoom';
 import type { SwoopSession } from '@/lib/swoop/features';
 import {
   encodeControlMessage,
   type ClipboardMessage,
   type ControlChannelMessage,
+  type SignalingMessage,
 } from '@/lib/swoop/protocol';
 
 jest.mock('@/lib/swoop/clipRoom', () => ({
   ...jest.requireActual('@/lib/swoop/clipRoom'),
   createClipRoom: jest.fn(),
+  receiveClip: jest.fn(),
 }));
 
 // jsdom ships neither, and clipboard.ts uses both the way every browser has
@@ -56,6 +58,8 @@ interface Harness {
   order: string[];
   /** one inbound `swoop-control` frame, as the data channel delivers it. */
   deliver(frame: ControlChannelMessage): void;
+  /** one message off the signaling socket. */
+  signal(message: SignalingMessage): void;
   detach(): void;
   session: SwoopSession;
 }
@@ -71,6 +75,7 @@ function harness(options: { ctl?: boolean; buffering?: boolean; front?: { value:
   const forwarded: KeyboardEvent[] = [];
   const order: string[] = [];
   let handler: ((data: unknown) => void) | null = null;
+  let onSignal: ((message: SignalingMessage) => void) | null = null;
 
   // stands in for the input capture: a bubble-phase listener on the stage,
   // which is exactly where `attachInputCapture` binds.
@@ -101,6 +106,12 @@ function harness(options: { ctl?: boolean; buffering?: boolean; front?: { value:
         handler = null;
       };
     },
+    onSignal: (incoming: (message: SignalingMessage) => void) => {
+      onSignal = incoming;
+      return () => {
+        onSignal = null;
+      };
+    },
   } as unknown as SwoopSession;
 
   const detach = attach(session);
@@ -111,6 +122,7 @@ function harness(options: { ctl?: boolean; buffering?: boolean; front?: { value:
     forwarded,
     order,
     deliver: (frame) => handler?.(encodeControlMessage(frame)),
+    signal: (message) => onSignal?.(message),
     detach,
     session,
   };
@@ -131,11 +143,13 @@ const key = (code: string, type = 'keydown', init: KeyboardEventInit = {}): Keyb
 
 const pasteKey = (): KeyboardEvent => key('KeyV', 'keydown', { key: 'v', ctrlKey: true });
 
-const toHost = (data: string): ClipboardMessage => ({
+let copies = 0;
+/** what the host sends for a copy made on it. it numbers them. */
+const fromHost = (data: string): ClipboardMessage => ({
   t: 'clip',
   dir: 'to-viewer',
   fmt: 'text',
-  seq: 1,
+  seq: (copies += 1),
   chunk: 0,
   chunks: 1,
   totalBytes: new TextEncoder().encode(data).length,
@@ -198,7 +212,7 @@ describe('paste interception', () => {
 
   it('does not push a clip the host just sent, so a copy made on the host is not pasted over', async () => {
     const h = attached();
-    h.deliver(toHost('copied on the host'));
+    h.deliver(fromHost('copied on the host'));
     await flush();
 
     pasteWith(h, { text: 'copied on the host' });
@@ -229,7 +243,7 @@ describe('paste interception', () => {
     const h = attached();
     pasteWith(h, { text: 'mine' });
     await flush();
-    h.deliver(toHost('copied on the host'));
+    h.deliver(fromHost('copied on the host'));
     await flush();
 
     pasteWith(h, { text: 'mine' });
@@ -560,6 +574,125 @@ describe('a large clip to a host that takes it through the room', () => {
   });
 });
 
+describe('a large copy from a host that sends it through the signaling room', () => {
+  const hello = (clips?: boolean) => ({ type: 'hello', clips }) as SignalingMessage;
+  const helloHost = {
+    t: 'hello-host',
+    codec: 'h264',
+    width: 1920,
+    height: 1080,
+    displays: [],
+    streamerEpoch: 1,
+    protocolVersion: 1,
+    clipRoom: true,
+  } as ControlChannelMessage;
+  const clipKey = (seq: number, totalBytes = 100_000): ControlChannelMessage => ({
+    t: 'clip-key',
+    seq,
+    fmt: 'png',
+    totalBytes,
+    key: 'a key',
+  });
+
+  const arrivals: { take: jest.Mock; say: jest.Mock; close: jest.Mock; whole(bytes: Uint8Array): void }[] = [];
+  const texts: string[] = [];
+  const images: number[] = [];
+  beforeEach(() => {
+    arrivals.length = 0;
+    texts.length = 0;
+    images.length = 0;
+    jest.mocked(receiveClip).mockReset();
+    jest.mocked(receiveClip).mockImplementation((_clip, _tell, onWhole) => {
+      const arrival = { take: jest.fn(), say: jest.fn(), close: jest.fn(), whole: onWhole };
+      arrivals.push(arrival);
+      return arrival;
+    });
+    Object.assign(globalThis, {
+      ClipboardItem: class {
+        constructor(readonly parts: Record<string, Blob>) {}
+      },
+    });
+    withClipboard({
+      writeText: async (text: string) => void texts.push(text),
+      write: async ([item]: ClipboardItems) => {
+        images.push((item as unknown as { parts: Record<string, Blob> }).parts['image/png'].size);
+      },
+    });
+  });
+
+  it.each([
+    ['is asked for', true, ['{"t":"clip-room"}']],
+    ['is not asked for where the room carries none', undefined, []],
+  ])('%s', (_name, clips, asked) => {
+    const h = attached();
+    h.signal(hello(clips));
+    h.deliver(helloHost);
+    expect(h.sent).toEqual(asked);
+  });
+
+  it('lands in the clipboard, and a paste of it is not sent back', async () => {
+    const h = attached();
+    h.deliver(clipKey(1));
+    const chunk = { type: 'clip', seq: 1, chunk: 0, data: 'sealed' } as SignalingMessage;
+    h.signal(chunk);
+    expect(arrivals[0].take).toHaveBeenCalledWith(chunk);
+    // a new socket: the host hears what is here, and goes on from there
+    h.signal(hello(true));
+    expect(arrivals[0].say).toHaveBeenCalledTimes(1);
+
+    const image = new Uint8Array(100_000).fill(7);
+    arrivals[0].whole(image);
+    await flush();
+    expect(images).toEqual([100_000]);
+
+    pasteWith(h, { image });
+    await flush();
+    expect(h.sent).toHaveLength(0);
+    expect(h.forwarded.map((event) => event.code)).toEqual(['KeyV']);
+  });
+
+  it('gives way to a newer one, and neither it nor one that is here already is written after that', async () => {
+    const h = attached();
+    const text = (seq: number, data: string) => h.deliver({ ...fromHost(data), seq });
+    h.deliver(clipKey(1));
+    text(2, 'copied while the image was on its way');
+    await flush();
+    expect(arrivals[0].close).toHaveBeenCalled();
+    expect(texts).toEqual(['copied while the image was on its way']);
+
+    // the host sends one again on the session when another viewer has missed it
+    text(2, 'copied while the image was on its way');
+    text(1, 'older');
+    h.deliver(clipKey(1));
+    await flush();
+    expect(texts).toHaveLength(1);
+    expect(arrivals).toHaveLength(1);
+  });
+
+  it('comes on the session where the room did not get it here', async () => {
+    const h = attached();
+    h.deliver(clipKey(1));
+    h.deliver({ ...fromHost('the same copy'), seq: 1 });
+    await flush();
+    expect(arrivals[0].close).toHaveBeenCalled();
+    expect(texts).toEqual(['the same copy']);
+  });
+
+  it('is refused above the cap, before there is room made for it', () => {
+    const h = attached();
+    h.deliver(clipKey(1, 15 * 1024 * 1024 + 1));
+    expect(receiveClip).not.toHaveBeenCalled();
+    expect(h.sent).toEqual(['{"t":"clip-done","seq":1,"ok":false}']);
+  });
+
+  it('ends with the session', () => {
+    const h = harness();
+    h.deliver(clipKey(1));
+    h.detach();
+    expect(arrivals[0].close).toHaveBeenCalled();
+  });
+});
+
 describe('applying the host clipboard', () => {
   it('writes inside the next user activation when the first attempt is refused', async () => {
     const writes: string[] = [];
@@ -573,7 +706,7 @@ describe('applying the host clipboard', () => {
     });
     const h = attached();
 
-    h.deliver(toHost('copied on the machine'));
+    h.deliver(fromHost('copied on the machine'));
     await flush();
     expect(writes).toHaveLength(0);
 
@@ -600,7 +733,7 @@ describe('applying the host clipboard', () => {
     });
     const h = attached();
 
-    h.deliver(toHost('straight through'));
+    h.deliver(fromHost('straight through'));
     await flush();
     expect(writes).toEqual(['straight through']);
   });
@@ -652,7 +785,7 @@ describe('applying the host clipboard', () => {
     });
     const h = attached();
 
-    h.deliver({ ...toHost('our own push'), dir: 'to-host' });
+    h.deliver({ ...fromHost('our own push'), dir: 'to-host' });
     h.deliver({ t: 'idr' });
     await flush();
     expect(writes).toHaveLength(0);
@@ -695,7 +828,7 @@ describe('a copy the browser refuses', () => {
     store?.subscribe(changed);
     expect(store?.held()).toBe(false);
 
-    h.deliver(toHost('copied on the machine'));
+    h.deliver(fromHost('copied on the machine'));
     await flush();
     expect(store?.held()).toBe(true);
     expect(changed).toHaveBeenCalledTimes(1);
@@ -717,7 +850,7 @@ describe('a copy the browser refuses', () => {
     withClipboard(undefined as unknown as Partial<Clipboard>);
     const h = attached();
 
-    h.deliver(toHost('copied on the machine'));
+    h.deliver(fromHost('copied on the machine'));
     await flush();
     expect(swoopClipboard(h.session)?.held()).toBe(false);
   });
@@ -739,7 +872,7 @@ describe('a session tab behind another', () => {
     const changed = jest.fn();
     store?.subscribe(changed);
 
-    h.deliver(toHost('copied while behind'));
+    h.deliver(fromHost('copied while behind'));
     await flush();
     expect(writes).toHaveLength(0);
     expect(store?.held()).toBe(false);
@@ -751,7 +884,7 @@ describe('a session tab behind another', () => {
     expect(writes).toHaveLength(0);
 
     // in front, the next copy is written as ever
-    h.deliver(toHost('copied in front'));
+    h.deliver(fromHost('copied in front'));
     await flush();
     expect(writes).toEqual(['copied in front']);
   });

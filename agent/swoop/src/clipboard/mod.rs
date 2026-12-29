@@ -47,7 +47,8 @@
 //! message. A push from a viewer without it is dropped and reported once, the
 //! way §5 asks. Transfers above 64 KiB are reported for the audit trail as a
 //! `clipboard_audit` `host_event`; the content never is, and nothing in this
-//! module ever logs clipboard content, not even truncated.
+//! module ever logs clipboard content, not even truncated. One of that size is
+//! also logged once it is across, with the way it went.
 //!
 //! Hardware tests are `#[ignore]`d — see [`listener`] for what they do to the
 //! real clipboard. With the working directory `agent/swoop`:
@@ -124,6 +125,7 @@ impl Feature for ClipboardFeature {
 
     fn on_first_viewer(&mut self) {
         let _ = self.listener.as_ref().and_then(Listener::take_update);
+        self.outgoing = Outgoing::default();
     }
 
     fn on_message(&mut self, channel: Channel, ctl: bool, payload: &[u8]) -> anyhow::Result<()> {
@@ -166,9 +168,7 @@ impl Feature for ClipboardFeature {
                     self.audit(HostEventKind::ClipboardAudit, AUDIT_TO_HOST);
                 }
                 if let Some(payload) = done {
-                    if let Some(listener) = self.listener.as_ref() {
-                        listener.write(payload);
-                    }
+                    self.paste(payload, "came through the session");
                 }
                 Ok(())
             }
@@ -183,13 +183,19 @@ impl Feature for ClipboardFeature {
         if clip.bytes.len() as u64 > CLIPBOARD_AUDIT_BYTES {
             self.audit(HostEventKind::ClipboardAudit, AUDIT_TO_HOST);
         }
-        if let Some(listener) = self.listener.as_ref() {
-            listener.write(clip.clone());
-        }
+        self.paste(clip.clone(), "came through the room");
+    }
+
+    fn send_copy(&mut self, seq: u32, copy: &Payload) {
+        self.outgoing.queue(seq, copy.clone());
     }
 
     fn poll(&mut self, _now: Instant, out: &mut Outbox) {
-        self.collect_updates();
+        // The machine's clipboard, if it has changed since the last turn. Ahead
+        // of the audit rows, so there is always room for the request.
+        if let Some(copy) = self.listener.as_ref().and_then(Listener::take_update) {
+            self.copied(copy, out);
+        }
         // Requests first: a transfer's audit row should not wait behind the
         // transfer it describes.
         while let Some((kind, reason)) = self.audits.front().copied() {
@@ -208,25 +214,34 @@ impl Feature for ClipboardFeature {
                 // paste, where a refused one is only a slower one.
                 break;
             }
-            self.outgoing.sent();
+            if let Some(line) = self
+                .outgoing
+                .sent()
+                .and_then(|copy| clip_line("copy", copy.bytes.len(), "went out on the session"))
+            {
+                ::log::info!("{line}");
+            }
         }
     }
 }
 
 impl ClipboardFeature {
-    /// The machine's clipboard, if it has changed since the last turn.
-    fn collect_updates(&mut self) {
-        let Some(payload) = self.listener.as_ref().and_then(|l| l.take_update()) else {
-            return;
-        };
-        self.queue_to_viewer(payload);
+    /// A viewer's whole clip, onto this machine's clipboard.
+    fn paste(&self, payload: Payload, route: &str) {
+        if let Some(line) = clip_line("paste", payload.bytes.len(), route) {
+            ::log::info!("{line}");
+        }
+        if let Some(listener) = self.listener.as_ref() {
+            listener.write(payload);
+        }
     }
 
-    fn queue_to_viewer(&mut self, payload: Payload) {
-        if payload.bytes.len() as u64 > CLIPBOARD_AUDIT_BYTES {
+    /// The session picks the way it goes, and hands it back for `swoop-control`.
+    fn copied(&mut self, copy: Payload, out: &mut Outbox) {
+        if copy.bytes.len() as u64 > CLIPBOARD_AUDIT_BYTES {
             self.audit(HostEventKind::ClipboardAudit, AUDIT_TO_VIEWER);
         }
-        self.outgoing.queue(payload);
+        out.request(FeatureRequest::Copy(copy));
     }
 
     /// §5: a viewer without `ctl` that sends something gated is dropped and the
@@ -249,6 +264,12 @@ impl ClipboardFeature {
         }
         self.audits.push_back((kind, reason));
     }
+}
+
+/// What the log says of a paste or a copy. A small one is left out: it can be a
+/// password, and even its length says something about it.
+fn clip_line(what: &str, bytes: usize, route: &str) -> Option<String> {
+    (bytes as u64 > CLIPBOARD_AUDIT_BYTES).then(|| format!("swoop: a {what} of {bytes} bytes {route}"))
 }
 
 // --------------------------------------------------------------- inbound ---
@@ -355,24 +376,23 @@ impl Assembly {
 /// §5's send half: whole payloads in, one chunk per outbox allowance out.
 #[derive(Debug, Default)]
 struct Outgoing {
-    queue: VecDeque<Payload>,
+    queued: Option<Sending>,
     sending: Option<Sending>,
-    seq: u64,
 }
 
 #[derive(Debug)]
 struct Sending {
+    seq: u32,
     payload: Payload,
     next: u32,
 }
 
 impl Outgoing {
-    fn queue(&mut self, payload: Payload) {
+    fn queue(&mut self, seq: u32, payload: Payload) {
         // A clipboard supersedes the one before it; a backlog of them is old
         // data. The transfer already in flight is not disturbed, because the
         // viewer is mid-reassembly of it.
-        self.queue.clear();
-        self.queue.push_back(payload);
+        self.queued = Some(Sending { seq, payload, next: 0 });
     }
 
     /// The next record to offer the outbox, or `None` when there is nothing to
@@ -381,15 +401,13 @@ impl Outgoing {
     /// re-encode and never a chunk.
     fn record(&mut self) -> Option<Vec<u8>> {
         if self.sending.is_none() {
-            let payload = self.queue.pop_front()?;
-            self.seq += 1;
-            self.sending = Some(Sending { payload, next: 0 });
+            self.sending = self.queued.take();
         }
         let sending = self.sending.as_ref()?;
         let clip = Clipboard::Clip {
             dir: ClipDirection::ToViewer,
             fmt: sending.payload.fmt,
-            seq: self.seq,
+            seq: u64::from(sending.seq),
             chunk: sending.next,
             chunks: sending.payload.chunks(),
             total_bytes: sending.payload.bytes.len() as u64,
@@ -398,15 +416,15 @@ impl Outgoing {
         serde_json::to_vec(&clip).ok()
     }
 
-    /// The outbox took the record [`Outgoing::record`] built.
-    fn sent(&mut self) {
-        let Some(sending) = self.sending.as_mut() else {
-            return;
-        };
+    /// The outbox took the record [`Outgoing::record`] built. The payload, once
+    /// that was the last of it.
+    fn sent(&mut self) -> Option<Payload> {
+        let sending = self.sending.as_mut()?;
         sending.next += 1;
-        if sending.next >= sending.payload.chunks() {
-            self.sending = None;
+        if sending.next < sending.payload.chunks() {
+            return None;
         }
+        self.sending.take().map(|sending| sending.payload)
     }
 }
 
@@ -466,13 +484,19 @@ mod tests {
         };
 
         copy(&feature, "copied behind everyone's back");
+        feature.send_copy(1, &Payload::text("still on its way to the last viewer as it left"));
         feature.on_first_viewer();
-        feature.collect_updates();
-        assert!(feature.outgoing.queue.is_empty(), "it was not theirs to see");
+        assert!(feature.outgoing.record().is_none(), "neither was theirs to see");
+        let mut out = Outbox::new(Instant::now());
+        feature.poll(Instant::now(), &mut out);
+        assert_eq!(out.take_requests(), []);
 
         copy(&feature, "copied while they watch");
-        feature.collect_updates();
-        assert_eq!(feature.outgoing.queue, [Payload::text("copied while they watch")]);
+        feature.poll(Instant::now(), &mut out);
+        assert_eq!(
+            out.take_requests(),
+            [FeatureRequest::Copy(Payload::text("copied while they watch"))]
+        );
         feature.stop();
     }
 
@@ -582,6 +606,16 @@ mod tests {
     }
 
     #[test]
+    fn only_a_large_clip_is_logged() {
+        let limit = CLIPBOARD_AUDIT_BYTES as usize;
+        assert_eq!(clip_line("paste", limit, "came through the room"), None);
+        assert_eq!(
+            clip_line("paste", limit + 1, "came through the room").as_deref(),
+            Some("swoop: a paste of 65537 bytes came through the room")
+        );
+    }
+
+    #[test]
     fn a_payload_on_another_channel_is_not_ours() {
         let mut feature = ClipboardFeature::default();
         let payload = serde_json::to_vec(&text_clip(1, "pasted")).expect("a clip");
@@ -616,7 +650,7 @@ mod tests {
     #[test]
     fn the_largest_legal_record_fits_the_outbox_burst() {
         let mut outgoing = Outgoing::default();
-        outgoing.queue(Payload::png(vec![0xabu8; 2 * CLIPBOARD_CHUNK_MAX_BYTES as usize]));
+        outgoing.queue(1, Payload::png(vec![0xabu8; 2 * CLIPBOARD_CHUNK_MAX_BYTES as usize]));
         let record = outgoing.record().expect("a record");
         assert!(
             record.len() <= OUTBOX_BURST_BYTES,
@@ -629,11 +663,11 @@ mod tests {
     #[test]
     fn a_refused_chunk_is_offered_again_unchanged() {
         let mut outgoing = Outgoing::default();
-        outgoing.queue(Payload::png(vec![3u8; 40 * 1024]));
+        outgoing.queue(1, Payload::png(vec![3u8; 40 * 1024]));
         let first = outgoing.record().expect("a record");
         // the outbox refused it: nothing advanced, so the same chunk comes back.
         assert_eq!(outgoing.record().expect("the same record"), first);
-        outgoing.sent();
+        assert_eq!(outgoing.sent(), None);
         assert_ne!(outgoing.record().expect("the next record"), first);
     }
 
@@ -641,10 +675,11 @@ mod tests {
     fn a_transfer_refused_mid_flight_still_arrives_whole_and_in_order() {
         let body: Vec<u8> = (0..40u32 * 1024).map(|i| (i % 251) as u8).collect();
         let mut outgoing = Outgoing::default();
-        outgoing.queue(Payload::png(body.clone()));
+        outgoing.queue(1, Payload::png(body.clone()));
 
         let mut assembly = Assembly::default();
         let mut done = None;
+        let mut all = None;
         let mut offered = 0;
         while let Some(record) = outgoing.record() {
             offered += 1;
@@ -652,7 +687,7 @@ mod tests {
             if offered % 2 == 0 {
                 continue;
             }
-            outgoing.sent();
+            all = outgoing.sent();
             let mut clip: Clipboard = serde_json::from_slice(&record).expect("our own record");
             // §5's receive half only ever sees to-host frames; the viewer's
             // reassembly is the same state machine, so flip the direction and
@@ -662,17 +697,17 @@ mod tests {
             done = assembly.accept(&clip).expect("a chunk the viewer takes");
         }
         assert_eq!(done, Some(Payload::png(body)));
+        assert_eq!(all, done, "said once the last of it has gone");
     }
 
     #[test]
     fn a_newer_clipboard_supersedes_one_still_queued_but_never_one_in_flight() {
         let mut outgoing = Outgoing::default();
-        outgoing.queue(Payload::png(vec![1u8; 40 * 1024]));
+        outgoing.queue(1, Payload::png(vec![1u8; 40 * 1024]));
         let first = outgoing.record().expect("a record");
         outgoing.sent();
-        outgoing.queue(Payload::text("copied while the image was going out"));
-        outgoing.queue(Payload::text("and again"));
-        assert_eq!(outgoing.queue.len(), 1, "only the newest is kept");
+        outgoing.queue(2, Payload::text("copied while the image was going out"));
+        outgoing.queue(3, Payload::text("and again"));
         // the image keeps the channel until its last chunk.
         let second = outgoing.record().expect("the image's next chunk");
         assert_ne!(second, first);
@@ -684,18 +719,19 @@ mod tests {
         let clip: Clipboard = serde_json::from_slice(&text).expect("our own record");
         let Clipboard::Clip { fmt, seq, .. } = clip;
         assert_eq!(fmt, ClipFormat::Text);
-        assert_eq!(seq, 2, "a new transfer, a new sequence number");
+        assert_eq!(seq, 3, "only the newest is kept");
     }
 
     #[test]
     fn a_transfer_above_the_audit_size_is_reported_once() {
         let mut feature = ClipboardFeature::default();
-        feature.queue_to_viewer(Payload::png(vec![0u8; CLIPBOARD_AUDIT_BYTES as usize + 1]));
+        let mut out = Outbox::new(Instant::now());
+        feature.copied(Payload::png(vec![0u8; CLIPBOARD_AUDIT_BYTES as usize + 1]), &mut out);
         assert_eq!(feature.audits.len(), 1);
         assert_eq!(feature.audits[0], (HostEventKind::ClipboardAudit, AUDIT_TO_VIEWER));
 
         let mut feature = ClipboardFeature::default();
-        feature.queue_to_viewer(Payload::png(vec![0u8; CLIPBOARD_AUDIT_BYTES as usize]));
+        feature.copied(Payload::png(vec![0u8; CLIPBOARD_AUDIT_BYTES as usize]), &mut out);
         assert!(feature.audits.is_empty(), "the cap is inclusive");
     }
 
@@ -747,7 +783,6 @@ mod tests {
     #[test]
     fn audits_reach_the_session_through_the_outbox_it_lends() {
         let mut feature = ClipboardFeature::default();
-        feature.queue_to_viewer(Payload::text("a paste worth recording"));
         feature.audit(HostEventKind::ClipboardAudit, AUDIT_TO_HOST);
         let mut out = Outbox::new(Instant::now());
         feature.poll(Instant::now(), &mut out);
@@ -757,7 +792,7 @@ mod tests {
     #[test]
     fn nothing_is_sent_past_the_allowance_and_nothing_is_lost() {
         let mut feature = ClipboardFeature::default();
-        feature.queue_to_viewer(Payload::png(vec![4u8; 200 * 1024]));
+        feature.send_copy(1, &Payload::png(vec![4u8; 200 * 1024]));
         let mut out = Outbox::new(Instant::now());
         feature.poll(Instant::now(), &mut out);
         assert!(out.refused() > 0, "the burst is the bound");

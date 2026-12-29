@@ -2,8 +2,8 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createClipRoom, ROOM_CHUNK_BYTES, sealChunk, type ClipRoom } from '@/lib/swoop/clipRoom';
-import { MAX_SIGNALING_BYTES, type ControlMessage } from '@/lib/swoop/protocol';
+import { createClipRoom, receiveClip, ROOM_CHUNK_BYTES, sealChunk, type ClipRoom } from '@/lib/swoop/clipRoom';
+import { MAX_SIGNALING_BYTES, type ControlMessage, type SignalClip } from '@/lib/swoop/protocol';
 import type { SwoopSocket } from '@/lib/swoop/signaling';
 
 const KEY: ControlMessage['t'] = 'clip-key';
@@ -80,11 +80,22 @@ it('never seals two clips with one key', async () => {
   expect(host.announced!.key).not.toBe(first);
 });
 
-it('seals the golden clip as the host opens it', async () => {
+it('seals and opens the golden clip as the host does', async () => {
   const path = join(__dirname, '../../../../agent/swoop/testdata/protocol/signaling/signal-clip.json');
-  const vector = JSON.parse(readFileSync(path, 'utf8')) as { key: string; plain: string; message: { data: string } };
-  const key = await crypto.subtle.importKey('raw', Buffer.from(vector.key, 'base64'), 'AES-GCM', false, ['encrypt']);
-  expect(await sealChunk(key, 0, Uint8Array.from(Buffer.from(vector.plain, 'base64')))).toBe(vector.message.data);
+  const { key: raw, plain, message } = JSON.parse(readFileSync(path, 'utf8')) as {
+    key: string;
+    plain: string;
+    message: SignalClip;
+  };
+  const bytes = Uint8Array.from(Buffer.from(plain, 'base64'));
+  const key = await crypto.subtle.importKey('raw', Buffer.from(raw, 'base64'), 'AES-GCM', false, ['encrypt']);
+  expect(await sealChunk(key, 0, bytes)).toBe(message.data);
+
+  const opened = await new Promise((resolve) => {
+    const clip = { t: 'clip-key' as const, seq: message.seq, fmt: 'png' as const, totalBytes: bytes.length, key: raw };
+    receiveClip(clip, () => {}, resolve).take(message);
+  });
+  expect(opened).toEqual(bytes);
 });
 
 it('waits while the socket is full, so a restart gets its offer out', async () => {
@@ -152,4 +163,73 @@ describe('gives up, for the clip to go the other way,', () => {
     expect(await host.room.send(clip, () => {})).toBe(false);
     expect(performance.now() - from).toBeGreaterThan(5900);
   }, 10_000);
+});
+
+describe('a copy from the host', () => {
+  const RAW = Buffer.alloc(32, 7);
+
+  /** the page's side of one copy of `bytes`, what it told the host, and the frames that carry it. */
+  async function arriving(bytes: Uint8Array) {
+    const key = await crypto.subtle.importKey('raw', RAW, 'AES-GCM', false, ['encrypt']);
+    const frame = async (chunk: number, part?: Uint8Array): Promise<SignalClip> => {
+      const at = chunk * ROOM_CHUNK_BYTES;
+      const plain = part ?? bytes.subarray(at, at + ROOM_CHUNK_BYTES);
+      return { type: 'clip', seq: 3, chunk, data: await sealChunk(key, chunk, Uint8Array.from(plain)) };
+    };
+    const told: string[] = [];
+    const whole: Uint8Array[] = [];
+    const clip = receiveClip(
+      { t: 'clip-key', seq: 3, fmt: 'png', totalBytes: bytes.length, key: RAW.toString('base64') },
+      (message) => told.push(message.t === 'clip-got' ? `got ${message.bytes}` : `done ${message.ok}`),
+      (copy) => whole.push(copy),
+    );
+    return { clip, frame, told, whole };
+  }
+  const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 50));
+
+  it('says how much of it is here, and passes over what it holds or cannot place', async () => {
+    const bytes = image(ROOM_CHUNK_BYTES * 2 + 5);
+    const { clip, frame, told, whole } = await arriving(bytes);
+    clip.take(await frame(0));
+    clip.take(await frame(0));
+    clip.take(await frame(2));
+    clip.take({ ...(await frame(1)), seq: 2 });
+    await settle();
+    expect(told).toEqual(['got 0', 'got 46080']);
+
+    clip.say();
+    clip.take(await frame(1));
+    clip.take(await frame(2));
+    await settle();
+    clip.say();
+    expect(told).toEqual(['got 0', 'got 46080', 'got 46080', 'got 92160', 'done true']);
+    expect(whole).toEqual([bytes]);
+  });
+
+  it('is given up on at a chunk that does not open, or is not as long as it should be', async () => {
+    const bytes = image(ROOM_CHUNK_BYTES * 2);
+    const forged = await arriving(bytes);
+    // sealed as the next chunk, so not with this one's nonce
+    forged.clip.take({ ...(await forged.frame(1)), chunk: 0 });
+    forged.clip.take(await forged.frame(0));
+    await settle();
+    expect(forged.told).toEqual(['got 0', 'done false']);
+
+    const short = await arriving(bytes);
+    short.clip.take(await short.frame(0, bytes.subarray(0, 9)));
+    await settle();
+    expect(short.told).toEqual(['got 0', 'done false']);
+    expect([...forged.whole, ...short.whole]).toEqual([]);
+  });
+
+  it('says nothing more once it is closed', async () => {
+    const { clip, frame, told, whole } = await arriving(image(9));
+    await settle();
+    clip.take(await frame(0));
+    clip.close();
+    clip.say();
+    await settle();
+    expect(told).toEqual(['got 0']);
+    expect(whole).toEqual([]);
+  });
 });

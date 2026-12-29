@@ -11,6 +11,10 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+### fixed
+
+- a large image copied on a far-away machine reaches your clipboard in seconds, not half a minute.
+
 ## [4.2.21] - 2026-12-28
 
 ### fixed

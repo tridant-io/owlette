@@ -114,6 +114,42 @@ async function copyImage(page: Page): Promise<void> {
   });
 }
 
+/** the image on the real clipboard, as base64; null when it holds none. */
+async function clipboardImage(page: Page): Promise<string | null> {
+  return page.evaluate(async () => {
+    const [item] = await navigator.clipboard.read();
+    if (!item?.types.includes('image/png')) return null;
+    const bytes = new Uint8Array(await (await item.getType('image/png')).arrayBuffer());
+    return btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''));
+  });
+}
+
+test('a large image copied at the machine lands in the clipboard here', async ({ page, context, browser }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const host = await FakeSwoopHost.start({
+    browser,
+    viewer: page,
+    siteId: SITE_ID,
+    machineId: MACHINE_ID,
+    clipRoom: true,
+  });
+  try {
+    await signIn(page);
+    await page.goto(`/swoop/${SITE_ID}/${MACHINE_ID}`);
+    await expect(page.getByRole('button', { name: /end session/i })).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => host.controls.some((message) => message.t === 'clip-room'), { timeout: 30_000 }).toBe(true);
+
+    await copyImage(page);
+    const image = await clipboardImage(page);
+    await page.evaluate(() => navigator.clipboard.writeText('something else'));
+    expect(await clipboardImage(page)).toBeNull();
+    await host.copy(Buffer.from(image!, 'base64'));
+    await expect.poll(() => clipboardImage(page)).toBe(image);
+  } finally {
+    await host.stop();
+  }
+});
+
 for (const clipRoom of [true, false]) {
   test(`a large image pasted to a host that ${clipRoom ? 'takes' : 'is too old to take'} it through the room is there before its ctrl+v`, async ({
     page,
