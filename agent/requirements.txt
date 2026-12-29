@@ -1,6 +1,6 @@
 pywin32==312 ; sys_platform == "win32"  # >=311 required by mcp 2.x (see the claude-agent-sdk note below)
 psutil==7.2.2
-cryptography==50.0.2
+cryptography==51.0.1
 # Pillow is a DIRECT dependency: screenshot_capture compresses captures to JPEG
 # with it. It used to arrive transitively through pystray, which
 # 3.0.0 dropped along with the rest of the python UI (customtkinter, CTkListbox,
