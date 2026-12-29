@@ -11,6 +11,8 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+## [4.2.21] - 2026-12-28
+
 ### fixed
 
 - pasting a large image into a far-away machine takes seconds and no longer drops the swoop session.
