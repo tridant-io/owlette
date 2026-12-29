@@ -1,7 +1,7 @@
 ---
 title: "hoot mcp"
 description: "hoot mcp lets an AI agent running on one of your machines act on the other machines of its site, with hoot's tools. the owlette agent already installed there is the MCP server, and the machine's pairing is the credential: no API key, no CLI."
-keywords: ["mcp", "model context protocol", "claude code", "ai agent", "mac", "macos", "let machines act on other machines", "machine to machine", "sender", "fleet", "ask_hoot", "list_machines", "fleet_status", "settings", "ai tools", "no api key", "tool not allowed", "machine not granted"]
+keywords: ["mcp", "model context protocol", "claude code", "ai agent", "mac", "macos", "let machines act on other machines", "machine to machine", "sender", "fleet", "ask_hoot", "list_machines", "fleet_status", "settings", "ai tools", "no api key", "tool not allowed", "machine not granted", "server disconnected", "hoot stopped running"]
 ---
 
 an AI agent on a paired machine (Claude Code, or any client that speaks [MCP](https://modelcontextprotocol.io)) connects to the owlette agent installed beside it and gets tools that act on other machines in the same site: read a machine's state, restart a process, change a setting, hand [hoot](/docs/dashboard/hoot) a task.
@@ -194,6 +194,8 @@ sequenceDiagram
 ## troubleshooting
 
 **the client lists only `fleet_status`.** the machine has no session. run `fleet_status`: it says whether the machine is not turned on, the site's switch is off, or the server refused it. after you turn a machine on, its agent asks for a session within a minute if the machine is online; one that was offline asks within the hour, or as soon as its owlette service starts. a client that was open when the machine was turned on keeps its old list: restart it.
+
+**the AI tool says hoot stopped or disconnected.** on Windows, updating owlette on the machine the AI tool runs on closes hoot's MCP server with the rest of owlette. if the AI tool does not start it again by itself, restart the tool.
 
 **a tool that was there is gone.** the machine's **how far** setting was lowered, or the tool needs a tier it does not have. the list is cut to the setting each time the client asks.
 

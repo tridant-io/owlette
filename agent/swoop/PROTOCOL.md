@@ -354,7 +354,8 @@ picture's size.
   host still holds the clipboard before it, and would paste that.
 - file lists are never carried. there is no file transfer in this protocol.
 - transfers above 64 KiB are reported to `POST /api/agent/swoop/events` for the audit trail, as a
-  `host_event` with `kind: "clipboard_audit"`. the content never is.
+  `host_event` with `kind: "clipboard_audit"`. the content never is. the host also logs a paste of that size
+  once it is all here, with its size and whether it came through the session or the room.
 
 **through the room.** the session's channels share one congestion window, which halves at every lost packet and
 grows back by about a packet a round trip: europe to portland carries about 130 KB/s, and input waits behind a

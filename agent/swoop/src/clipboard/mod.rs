@@ -47,7 +47,8 @@
 //! message. A push from a viewer without it is dropped and reported once, the
 //! way §5 asks. Transfers above 64 KiB are reported for the audit trail as a
 //! `clipboard_audit` `host_event`; the content never is, and nothing in this
-//! module ever logs clipboard content, not even truncated.
+//! module ever logs clipboard content, not even truncated. A paste of that size
+//! is also logged once it is all here, with the way it came.
 //!
 //! Hardware tests are `#[ignore]`d — see [`listener`] for what they do to the
 //! real clipboard. With the working directory `agent/swoop`:
@@ -166,9 +167,7 @@ impl Feature for ClipboardFeature {
                     self.audit(HostEventKind::ClipboardAudit, AUDIT_TO_HOST);
                 }
                 if let Some(payload) = done {
-                    if let Some(listener) = self.listener.as_ref() {
-                        listener.write(payload);
-                    }
+                    self.paste(payload, "the session");
                 }
                 Ok(())
             }
@@ -183,9 +182,7 @@ impl Feature for ClipboardFeature {
         if clip.bytes.len() as u64 > CLIPBOARD_AUDIT_BYTES {
             self.audit(HostEventKind::ClipboardAudit, AUDIT_TO_HOST);
         }
-        if let Some(listener) = self.listener.as_ref() {
-            listener.write(clip.clone());
-        }
+        self.paste(clip.clone(), "the room");
     }
 
     fn poll(&mut self, _now: Instant, out: &mut Outbox) {
@@ -214,6 +211,16 @@ impl Feature for ClipboardFeature {
 }
 
 impl ClipboardFeature {
+    /// A viewer's whole clip, onto this machine's clipboard.
+    fn paste(&self, payload: Payload, route: &str) {
+        if let Some(line) = paste_line(payload.bytes.len(), route) {
+            ::log::info!("{line}");
+        }
+        if let Some(listener) = self.listener.as_ref() {
+            listener.write(payload);
+        }
+    }
+
     /// The machine's clipboard, if it has changed since the last turn.
     fn collect_updates(&mut self) {
         let Some(payload) = self.listener.as_ref().and_then(|l| l.take_update()) else {
@@ -249,6 +256,13 @@ impl ClipboardFeature {
         }
         self.audits.push_back((kind, reason));
     }
+}
+
+/// What the log says of a paste. A small one is left out: it can be a password,
+/// and even its length says something about it.
+fn paste_line(bytes: usize, route: &str) -> Option<String> {
+    (bytes as u64 > CLIPBOARD_AUDIT_BYTES)
+        .then(|| format!("swoop: a paste of {bytes} bytes came through {route}"))
 }
 
 // --------------------------------------------------------------- inbound ---
@@ -578,6 +592,16 @@ mod tests {
         assert_eq!(
             feature.audits,
             [(HostEventKind::ClipboardAudit, AUDIT_TO_HOST)]
+        );
+    }
+
+    #[test]
+    fn only_a_large_paste_is_logged() {
+        let limit = CLIPBOARD_AUDIT_BYTES as usize;
+        assert_eq!(paste_line(limit, "the room"), None);
+        assert_eq!(
+            paste_line(limit + 1, "the room").as_deref(),
+            Some("swoop: a paste of 65537 bytes came through the room")
         );
     }
 
