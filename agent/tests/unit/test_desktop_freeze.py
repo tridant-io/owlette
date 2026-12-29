@@ -4,9 +4,9 @@ macOS suspended the app on a Mac that ran out of application memory and never
 resumed it (2026-11-21). The pid stayed and its state read as sleeping, so the
 watch goes by the one thing a suspended process cannot do: switch context.
 
-The suspended child here is a real one. `suspend()` is SIGSTOP off Windows,
-standing in for the system's own suspend: the kernel reports the two
-differently (`T` against `S`), and the watch reads neither.
+The suspended child here is a real one. `suspend()` is SIGSTOP, standing in
+for the system's own suspend: the kernel reports the two differently (`T`
+against `S`), and the watch reads neither.
 """
 
 import subprocess
@@ -52,6 +52,9 @@ class TestReadActivity:
         assert first[0] == last[0] == child.create_time()
         assert last[1] > first[1]
 
+    # windows wakes a suspended thread for work of its own (reading its context
+    # is enough), so the count moves there.
+    @pytest.mark.skipif(sys.platform != 'darwin', reason='the watch runs on macOS only')
     def test_a_suspended_process_stands_still(self, child):
         reads(child.pid, 2)
         child.suspend()
