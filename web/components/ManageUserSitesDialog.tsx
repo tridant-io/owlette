@@ -205,7 +205,7 @@ export function ManageUserSitesDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="border-border text-foreground sm:max-w-2xl">
+        <DialogContent className="flex flex-col border-border text-foreground sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle className="text-foreground">manage site access</DialogTitle>
             <DialogDescription className="text-muted-foreground">
@@ -252,7 +252,7 @@ export function ManageUserSitesDialog({
               <span className="ml-2 text-muted-foreground">loading sites...</span>
             </div>
           ) : (
-            <div className="space-y-6 py-4 max-h-[60vh] overflow-y-auto pr-2">
+            <div className="min-h-0 space-y-6 overflow-y-auto py-4 pr-2">
               {/* Assigned Sites */}
               <div>
                 <h3 className="text-sm font-semibold text-foreground mb-3">

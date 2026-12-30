@@ -75,7 +75,7 @@ export function ActiveHoursDeployConfirm({
 }: ActiveHoursDeployConfirmProps) {
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) onCancel(); }}>
-      <DialogContent className="border-border p-4 sm:p-6">
+      <DialogContent className="border-border">
         {/* inside the content, which unmounts on close, so a reason never outlives the dialog */}
         <ConfirmBody
           action={action}

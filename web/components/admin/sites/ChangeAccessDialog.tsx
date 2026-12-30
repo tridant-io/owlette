@@ -139,7 +139,7 @@ export function ChangeAccessDialog({
   return (
     // the members section mounts this only while open, so each open seeds from the row afresh
     <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+      <DialogContent>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <UserCog className="h-5 w-5 text-accent-cyan" />

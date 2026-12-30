@@ -191,7 +191,7 @@ export function VersionRow({
       data-version-id={version.versionId}
       data-version-number={version.versionNumber ?? ''}
       data-current-version={isCurrent ? 'true' : 'false'}
-      className="flex items-center gap-3 px-3 py-2 rounded border border-border/40 bg-background/50"
+      className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 rounded border border-border/40 bg-background/50 sm:flex-nowrap"
     >
       <div className="flex items-center gap-2 flex-shrink-0">
         {isCurrent && (
@@ -206,11 +206,12 @@ export function VersionRow({
         </span>
       </div>
 
-      <span className="flex-shrink-0 text-[11px] text-muted-foreground tabular-nums leading-none">
+      <span className="mr-auto flex-shrink-0 text-[11px] text-muted-foreground tabular-nums leading-none sm:mr-0">
         {relativeTime(version.createdAt)}
       </span>
 
-      <div className="min-w-0 flex-1">
+      {/* its own line on a phone, where the rest of the row leaves it a sliver */}
+      <div className="order-last min-w-0 basis-full sm:order-none sm:flex-1">
         {editing ? (
           <textarea
             ref={textareaRef}

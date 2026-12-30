@@ -231,7 +231,7 @@ export function ApiKeysManager({ compact = false }: Props) {
       {/* in the account settings dialog this nests a second modal; radix
           stacks them, so escape and the overlay close only this one. */}
       <Dialog open={creating} onOpenChange={setCreating}>
-        <DialogContent className="border-border text-foreground sm:max-w-xl max-h-[calc(100dvh-2rem)] overflow-y-auto">
+        <DialogContent className="border-border text-foreground sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>create api key</DialogTitle>
             <DialogDescription>

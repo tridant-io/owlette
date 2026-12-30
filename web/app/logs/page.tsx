@@ -1196,7 +1196,7 @@ export default function LogsPage() {
           <img
             src={screenshotModalUrl}
             alt="crash screenshot"
-            className="max-w-[90vw] max-h-[90vh] object-contain rounded-lg"
+            className="max-w-[90vw] max-h-[90dvh] object-contain rounded-lg"
             onClick={(e) => e.stopPropagation()}
           />
           <button

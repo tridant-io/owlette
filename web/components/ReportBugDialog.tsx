@@ -221,7 +221,7 @@ export function ReportBugDialog({ open, onOpenChange }: ReportBugDialogProps) {
       onOpenChange(isOpen);
     }}>
       <DialogContent
-        className="border-border sm:max-w-[480px] max-h-[calc(100dvh-2rem)] overflow-y-auto"
+        className="border-border sm:max-w-[480px]"
         onPaste={pasteScreenshots}
       >
         <DialogHeader>

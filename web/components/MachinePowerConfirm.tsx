@@ -135,7 +135,7 @@ export function MachinePowerConfirm({
 }: MachinePowerConfirmProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="border-border p-4 sm:p-6">
+      <DialogContent className="border-border">
         {/* inside the content, which unmounts on close, so a reason never outlives the dialog */}
         <ConfirmBody
           action={action}

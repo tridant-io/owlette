@@ -178,7 +178,7 @@ export function CreateWebhookDialog({
                   : 'select all'}
               </button>
             </div>
-            <div role="group" aria-labelledby="webhook-events-label" className="grid grid-cols-2 gap-2 max-h-56 overflow-y-auto border border-border rounded p-3">
+            <div role="group" aria-labelledby="webhook-events-label" className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:max-h-56 sm:overflow-y-auto border border-border rounded p-3">
               {ROOST_WEBHOOK_EVENTS.map((evt) => (
                 <label
                   key={evt}

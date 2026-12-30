@@ -429,7 +429,7 @@ export default function DeploymentDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="border-border text-foreground sm:max-w-3xl max-h-[90vh] overflow-y-auto overflow-x-hidden">
+      <DialogContent className="border-border text-foreground sm:max-w-3xl overflow-x-hidden">
         <DialogHeader>
           <DialogTitle className="text-foreground">deploy software</DialogTitle>
           <DialogDescription className="text-muted-foreground">
@@ -437,7 +437,7 @@ export default function DeploymentDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4 py-4 pr-2">
+        <div className="space-y-4 py-4">
           {/* Template — single row: dropdown/edit + pencil + save + trash */}
           <div className="space-y-2">
             <Label htmlFor="deployment-template" className="text-foreground">template</Label>
@@ -463,7 +463,7 @@ export default function DeploymentDialog({
                     {selectedItem ? (
                       <span className="truncate">{deploymentName || getSelectedLabel()}</span>
                     ) : (
-                      <span className="text-muted-foreground">select or create template...</span>
+                      <span className="truncate text-muted-foreground">select or create template...</span>
                     )}
                   </SelectTrigger>
                   <SelectContent className="border-border dark:bg-secondary">
@@ -758,7 +758,7 @@ export default function DeploymentDialog({
 
           {/* Target Machines */}
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <p id="target-machines-label" className="text-sm font-medium text-foreground">target machines ({selectedMachines.size} selected)</p>
               <div className="flex gap-2">
                 <Button

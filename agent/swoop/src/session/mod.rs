@@ -1335,6 +1335,11 @@ mod host {
     const STARTING_AFTER: Duration = Duration::from_secs(2);
     const STARTING_EVERY: Duration = Duration::from_secs(10);
 
+    /// How long a peer's bind waits for a STUN or TURN server whose name is still
+    /// being resolved. The session thread waits with it, so it is short; the
+    /// names have been resolving since the process started.
+    const SERVER_WAIT: Duration = Duration::from_millis(500);
+
     // ------------------------------------------------------------- clock ---
 
     fn qpc_now() -> i64 {
@@ -1531,6 +1536,13 @@ mod host {
             return (exit, ExitReason::Error);
         }
 
+        // Before the room is dialled: an offer that waited in the room while the
+        // capture opened is answered the moment the session starts, and a peer
+        // bound without these servers has no address a viewer off this network
+        // can reach (TEC-MBA, 2026-12-30: the names were in 12 and 32 ms after
+        // the peer was bound).
+        let (stun_rx, turn_rx) = resolve_servers(&bundle);
+
         // The room is dialled now, on a thread of its own, and its socket is
         // taken only once capture is open: the handshake is a round trip to
         // the room, about 110 ms on TEC-B4A, that used to start after the 290
@@ -1683,43 +1695,6 @@ mod host {
             .name("swoop-resolver".into())
             .spawn(move || resolver_thread(resolver_work, resolved_tx))
             .ok();
-
-        // Detached too, and started before the room is dialled, so the address
-        // is almost always in by the first offer. A peer bound before it simply
-        // gathers no server-reflexive candidate.
-        let (stun_tx, stun_rx) = bounded::<SocketAddr>(1);
-        let stun_url = bundle
-            .ice_servers
-            .iter()
-            .flat_map(|server| &server.urls)
-            .find_map(|url| stun::server_host_port(url));
-        match stun_url {
-            Some((host, port)) => {
-                let host = host.to_owned();
-                thread::Builder::new()
-                    .name("swoop-stun".into())
-                    .spawn(move || stun_thread(&host, port, stun_tx))
-                    .ok();
-            }
-            None => ::log::info!(
-                "swoop: no stun server in the bundle; peers gather host candidates only"
-            ),
-        }
-        // the relay the same way: the bundle carries it with its credentials
-        // only when the api minted some, and without one a peer gathers no
-        // relay candidate, which the log says once here.
-        let (turn_tx, turn_rx) = bounded::<TurnServer>(1);
-        match turn_server_in(&bundle) {
-            Some((urls, username, password)) => {
-                thread::Builder::new()
-                    .name("swoop-turn".into())
-                    .spawn(move || turn_thread(&urls, username, password, turn_tx))
-                    .ok();
-            }
-            None => ::log::info!(
-                "swoop: no relay in the bundle; a viewer behind a strict router cannot reach this machine"
-            ),
-        }
 
         let outcome = connect_and_serve(
             &bundle,
@@ -2131,11 +2106,11 @@ mod host {
         resolver_tx: Sender<ToResolver>,
         resolved_rx: Receiver<FromResolver>,
         /// The bundle's STUN server, once the stun thread has resolved it; read
-        /// through `Live::stun_server()`.
+        /// through [`resolved`].
         stun_rx: Receiver<SocketAddr>,
         stun_server: Option<SocketAddr>,
         /// The bundle's TURN server and credentials, once the turn thread has
-        /// resolved it; read through `Live::turn_server()`.
+        /// resolved it; read through [`resolved`].
         turn_rx: Receiver<TurnServer>,
         turn_server: Option<TurnServer>,
         /// The interface watcher (`NotifyIpInterfaceChange` on Windows, a
@@ -2694,24 +2669,6 @@ mod host {
             }
         }
 
-        /// The STUN server each new peer asks for its server-reflexive address:
-        /// `None` until the stun thread has resolved it, and for good when the
-        /// bundle names none or the name did not resolve.
-        fn stun_server(&mut self) -> Option<SocketAddr> {
-            if self.stun_server.is_none() {
-                self.stun_server = self.stun_rx.try_recv().ok();
-            }
-            self.stun_server
-        }
-
-        /// The TURN server each new peer allocates on, the same way.
-        fn turn_server(&mut self) -> Option<TurnServer> {
-            if self.turn_server.is_none() {
-                self.turn_server = self.turn_rx.try_recv().ok();
-            }
-            self.turn_server.clone()
-        }
-
         /// This viewer's first offer: pick its codec and bind its peer. Its tier
         /// waits for its first lease (`start_serving`). `false` means
         /// the viewer was refused and is already on its way out.
@@ -2749,8 +2706,8 @@ mod host {
             // yet keeps the session-wide address.
             let bind_addr = bind_addr_toward_offer(sdp).unwrap_or(self.bind_addr);
             ::log::info!("swoop: viewer {viewer} peer binds {bind_addr}");
-            let stun_server = self.stun_server();
-            let turn_server = self.turn_server();
+            let stun_server = resolved(&mut self.stun_server, &self.stun_rx);
+            let turn_server = resolved(&mut self.turn_server, &self.turn_rx);
             let peer = match RtcPeer::bind(PeerConfig {
                 bind_addr,
                 codec,
@@ -5283,6 +5240,56 @@ mod host {
         }
     }
 
+    /// The bundle's STUN and TURN servers, each resolved on a thread of its own.
+    /// Detached like the stdin thread. A thread that resolved nothing drops its
+    /// end, and so does this for a server the bundle does not name, so nobody
+    /// waits on either.
+    fn resolve_servers(bundle: &Bundle) -> (Receiver<SocketAddr>, Receiver<TurnServer>) {
+        let (stun_tx, stun_rx) = bounded::<SocketAddr>(1);
+        let stun_url = bundle
+            .ice_servers
+            .iter()
+            .flat_map(|server| &server.urls)
+            .find_map(|url| stun::server_host_port(url));
+        match stun_url {
+            Some((host, port)) => {
+                let host = host.to_owned();
+                thread::Builder::new()
+                    .name("swoop-stun".into())
+                    .spawn(move || stun_thread(&host, port, stun_tx))
+                    .ok();
+            }
+            None => ::log::info!(
+                "swoop: no stun server in the bundle; peers gather host candidates only"
+            ),
+        }
+        // the relay the same way: the bundle carries it with its credentials
+        // only when the api minted some, and without one a peer gathers no
+        // relay candidate, which the log says once here.
+        let (turn_tx, turn_rx) = bounded::<TurnServer>(1);
+        match turn_server_in(bundle) {
+            Some((urls, username, password)) => {
+                thread::Builder::new()
+                    .name("swoop-turn".into())
+                    .spawn(move || turn_thread(&urls, username, password, turn_tx))
+                    .ok();
+            }
+            None => ::log::info!(
+                "swoop: no relay in the bundle; a viewer behind a strict router cannot reach this machine"
+            ),
+        }
+        (stun_rx, turn_rx)
+    }
+
+    /// A server [`resolve_servers`] is resolving, waited for while it can still
+    /// come and kept once it is in.
+    fn resolved<T: Clone>(known: &mut Option<T>, resolving: &Receiver<T>) -> Option<T> {
+        if known.is_none() {
+            *known = resolving.recv_timeout(SERVER_WAIT).ok();
+        }
+        known.clone()
+    }
+
     /// The bundle's STUN server, resolved off the session thread for the same
     /// reason as the candidates: a name lookup blocks for as long as the
     /// system resolver takes. IPv4 only, because every peer binds IPv4.
@@ -5717,6 +5724,29 @@ mod host {
                 ]
             );
             assert_eq!(username, "FAKE-TURN-USERNAME");
+        }
+
+        /// The offer that waited in the room is answered at once, and its peer
+        /// asks these servers for its addresses only as it is bound.
+        #[test]
+        fn a_server_still_resolving_is_waited_for() {
+            let (tx, resolving) = bounded::<u16>(1);
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(50));
+                let _ = tx.send(3478);
+            });
+            let mut known = None;
+            assert_eq!(resolved(&mut known, &resolving), Some(3478));
+            assert_eq!(resolved(&mut known, &resolving), Some(3478), "kept for the next viewer");
+        }
+
+        #[test]
+        fn a_server_nobody_is_resolving_is_not_waited_for() {
+            let (tx, resolving) = bounded::<u16>(1);
+            drop(tx);
+            let asked = Instant::now();
+            assert_eq!(resolved(&mut None, &resolving), None);
+            assert!(asked.elapsed() < SERVER_WAIT / 2);
         }
 
         #[test]

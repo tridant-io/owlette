@@ -13,7 +13,7 @@ export function ProductTour({ children }: { children: ReactNode }) {
     <Dialog onOpenChange={setOpen}>
       <TourOpen.Provider value={open}>{children}</TourOpen.Provider>
       <DialogContent
-        className="gap-0 overflow-hidden p-0 sm:max-w-6xl sm:portrait:max-w-md"
+        className="gap-0 overflow-hidden p-0 sm:max-w-6xl sm:p-0 sm:portrait:max-w-md"
         // Both hero triggers open the same dialog. Return focus to the one used.
         onOpenAutoFocus={() => {
           opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;

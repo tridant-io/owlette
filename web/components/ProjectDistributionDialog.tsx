@@ -511,10 +511,9 @@ export default function ProjectDistributionDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {/* Mobile: near-full-viewport with a 4px inset so edge taps land; sm+
-          reverts to max-w-2xl. max-h-[90vh] + overflow-y keeps the footer
-          reachable on short viewports. by day the dialog is a white panel:
-          control paper would sit darker than the page it floats over. */}
-      <DialogContent className="border-border text-foreground w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] sm:max-w-2xl max-h-[90vh] overflow-y-auto overflow-x-hidden">
+          reverts to max-w-2xl. by day the dialog is a white panel: control
+          paper would sit darker than the page it floats over. */}
+      <DialogContent className="border-border text-foreground w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] sm:max-w-2xl overflow-x-hidden">
         <DialogHeader>
           <DialogTitle className="text-foreground">
             {isNewVersion

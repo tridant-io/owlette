@@ -1316,7 +1316,7 @@ export default function DashboardPage() {
 
       {/* Process Dialog (Create/Edit) */}
       <Dialog open={processDialogOpen} onOpenChange={setProcessDialogOpen}>
-        <DialogContent className="border-border text-foreground sm:max-w-3xl">
+        <DialogContent className="flex flex-col border-border text-foreground sm:max-w-3xl">
           <DialogHeader>
             <DialogTitle className="text-foreground">
               {processDialogMode === 'create' ? 'add process' : 'edit process'}
@@ -1333,7 +1333,7 @@ export default function DashboardPage() {
               overflows puts its footer (save/cancel) out of reach.
               a scroller clips both axes, so -ml-1 px-1 is a gutter for the
               fields' focus rings at its left edge. */}
-          <div ref={processFormRef} className="-ml-1 space-y-4 py-4 max-h-[70vh] overflow-y-auto px-1">
+          <div ref={processFormRef} className="-ml-1 min-h-0 space-y-4 overflow-y-auto px-1 py-4">
             {/* Name */}
             <div className="space-y-2">
               <Label htmlFor="edit-name" className="text-foreground">name</Label>

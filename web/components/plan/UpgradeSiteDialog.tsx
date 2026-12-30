@@ -128,7 +128,7 @@ export function UpgradeSiteDialog({ open, onOpenChange, site, current }: Upgrade
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       {/* the plans scroll under the actions, which stay in view on a phone */}
-      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col p-4 sm:max-w-2xl sm:p-6">
+      <DialogContent className="flex flex-col sm:max-w-2xl">
         <DialogBody>
           <DialogHeader>
             {/* a site name can be one unbroken word wider than a phone */}

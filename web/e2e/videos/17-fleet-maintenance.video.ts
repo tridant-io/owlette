@@ -218,7 +218,7 @@ test('episode 17 — keeping the fleet current', async ({ browser }) => {
           .first();
         await centerInView(page, tdRow);
         await clickWithCursor(page, tdRow.getByRole('checkbox'));
-        await expect(tdRow.getByText('current: v2.12.21', { exact: false })).toBeVisible();
+        await expect(tdRow.getByText('v2.12.21', { exact: false })).toBeVisible();
         await narrate(page, 'b04 one box, current → latest', 8);
         // Framed, never clicked: this dispatches a real update command.
         await highlight(page, updateDialog.getByRole('button', { name: /^update \d+ machine/i }), 2600);
@@ -229,7 +229,7 @@ test('episode 17 — keeping the fleet current', async ({ browser }) => {
         // command.
         await clickWithCursor(page, updateDialog.getByRole('button', { name: /^select all$/i }));
         const offlineRow = updateDialog
-          .getByText('must be online to receive an update', { exact: false })
+          .getByText('it has to be online to update', { exact: false })
           .first();
         await centerInView(page, offlineRow);
         await highlight(page, offlineRow, 2800);

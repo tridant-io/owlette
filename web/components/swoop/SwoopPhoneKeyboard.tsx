@@ -9,10 +9,11 @@
  * each change and sent as a us keyboard's keys (`lib/swoop/phoneKeyboard.ts`);
  * `input.ts` leaves the field's own key events alone.
  *
- * the key row rides the top of the phone's keyboard, on the visual viewport's
- * bottom edge: escape, tab, the arrows, and ctrl, alt and the system key,
- * which stay down for the next key and are lit while they do. its buttons
- * never take focus, which would close the keyboard under the finger.
+ * the key row rides the top of the phone's keyboard, where the page stops
+ * showing (`lib/swoop/phoneViewport.ts`): escape, tab, the arrows, and ctrl,
+ * alt and the system key, which stay down for the next key and are lit while
+ * they do. its buttons never take focus, which would close the keyboard under
+ * the finger.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -22,6 +23,7 @@ import { BarTooltip } from '@/components/swoop/BarTooltip';
 import type { MachineOsFamily } from '@/lib/machineOs';
 import { swoopInputCapture, type SwoopSession } from '@/lib/swoop/features';
 import { FIELD_SENTINEL, keysFor, textChange } from '@/lib/swoop/phoneKeyboard';
+import { visibleBottom } from '@/lib/swoop/phoneViewport';
 
 /** the field is put back to its sentinel past this, between words, so it never grows. */
 const FIELD_LIMIT = 64;
@@ -86,15 +88,11 @@ function useFieldFocused(session: SwoopSession | null): boolean {
   );
 }
 
-/** what of the page the phone's keyboard leaves: the visual viewport, in the layout viewport's css pixels. */
+/** what of the page the phone's keyboard leaves, in the layout viewport's css pixels. */
 interface VisibleArea {
   top: number;
   bottom: number;
-  /**
-   * the window's height, so a change of it alone pads the stage again. nothing is
-   * placed by it: chrome on android counts its address bar in it, and a key row
-   * measured up from it sat that bar's height above the keyboard.
-   */
+  /** the window's height, so a change of it alone pads the stage again. nothing is placed by it. */
   windowHeight: number;
 }
 
@@ -105,13 +103,21 @@ interface VisibleArea {
  */
 function useVisibleArea(open: boolean): VisibleArea | null {
   const [area, setArea] = useState<VisibleArea | null>(null);
+  const pageTop = useRef<number | null>(null);
+  useEffect(() => {
+    const onDown = (event: PointerEvent) => {
+      if (event.pointerType === 'touch') pageTop.current = event.screenY - event.clientY;
+    };
+    window.addEventListener('pointerdown', onDown, true);
+    return () => window.removeEventListener('pointerdown', onDown, true);
+  }, []);
   useEffect(() => {
     const viewport = window.visualViewport;
     if (!open || !viewport) return;
     const sync = () => {
       const next = {
         top: viewport.offsetTop,
-        bottom: viewport.offsetTop + viewport.height,
+        bottom: visibleBottom(viewport, pageTop.current),
         windowHeight: window.innerHeight,
       };
       setArea((held) =>
@@ -268,7 +274,9 @@ export function SwoopPhoneKeyboard({ session, osFamily }: { session: SwoopSessio
         <div
           ref={rowRef}
           data-testid="swoop-key-row"
-          className="fixed inset-x-0 z-30 border-t border-border bg-card"
+          // its surface runs on below it, under the keyboard: no picture shows in
+          // between on a phone that says the page ends higher than it does
+          className="fixed inset-x-0 z-30 border-t border-border bg-card after:absolute after:inset-x-0 after:top-full after:h-40 after:bg-card"
           style={visible ? { top: visible.bottom, transform: 'translateY(-100%)' } : { bottom: 0 }}
         >
           {note && <p className="px-3 pt-1.5 text-xs text-muted-foreground">{note}</p>}

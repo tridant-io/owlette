@@ -27,7 +27,7 @@ const SMOOTH_KEY = 'owlette.swoop.smooth';
 const listeners = new Set<() => void>();
 
 // chromium's client hints; the dom lib does not type them
-interface NavigatorUAData {
+export interface NavigatorUAData {
   brands: { brand: string }[];
   mobile: boolean;
 }
