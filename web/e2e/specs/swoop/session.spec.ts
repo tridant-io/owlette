@@ -1679,9 +1679,8 @@ test.describe('through a host, on a phone', () => {
       // the phone's keyboard comes up: chromium has none, so its visual viewport
       // shrinks the way a phone's does, the layout viewport staying as it was.
       // the picture moves up, centred between the bar and the key row, and the
-      // field sits at the top, where no keyboard covers it. chrome on android also
-      // reported a window 56 px taller than the page, its address bar's height,
-      // which left the key row that far above the keyboard
+      // field sits at the top, where no keyboard covers it. the window's own
+      // height is another number again on some phones, and places nothing
       const keyboardPx = 300;
       const keyboardCovers = (px: number) =>
         page.evaluate((cover) => {
@@ -1699,6 +1698,12 @@ test.describe('through a host, on a phone', () => {
         return { top: box.y, bottom: Math.round(box.y + box.height) };
       };
       await expect.poll(async () => (await rowEdges()).bottom).toBe(844 - keyboardPx);
+      // no picture between the row and the keyboard, should the page be told it
+      // ends higher than it does
+      for (const below of [1, 56, 120]) {
+        const y = 844 - keyboardPx + below;
+        expect(await page.evaluate((at) => document.elementFromPoint(195, at)?.closest('[data-testid]')?.getAttribute('data-testid'), y)).toBe('swoop-key-row');
+      }
       const rowTop = (await rowEdges()).top;
       // the video's box is the picture's, laid out in the middle of the area
       const pictureCentre = () =>
@@ -1719,7 +1724,30 @@ test.describe('through a host, on a phone', () => {
       await expect
         .poll(async () => Math.abs((await pictureCentre()) - (barBottom + (await rowEdges()).top) / 2))
         .toBeLessThanOrEqual(2);
+
+      // chrome's own row of buttons, hidden for the keyboard and still taken off
+      // the page's height: the key row sits on the keyboard, not that far above it
       await page.evaluate(() => {
+        const brands = [{ brand: 'Chromium' }, { brand: 'Google Chrome' }];
+        Object.defineProperty(navigator, 'userAgentData', { configurable: true, value: { mobile: true, brands } });
+        // the page, the hidden row, and the strip with the site's name
+        const between = document.documentElement.clientHeight + 48 + 29;
+        Object.defineProperty(window.screen, 'availTop', { configurable: true, value: 0 });
+        Object.defineProperty(window.screen, 'availHeight', { configurable: true, value: between });
+      });
+      await keyboardCovers(keyboardPx);
+      await expect.poll(async () => (await rowEdges()).bottom).toBe(844 - keyboardPx + 48);
+      await expect
+        .poll(async () => Math.abs((await pictureCentre()) - (barBottom + (await rowEdges()).top) / 2))
+        .toBeLessThanOrEqual(2);
+      await test.info().attach('keyboard up, chrome buttons hidden', { body: await page.screenshot(), contentType: 'image/png' });
+
+      await page.evaluate(() => {
+        for (const held of [navigator, window.screen]) {
+          for (const name of ['userAgentData', 'availTop', 'availHeight']) {
+            delete (held as unknown as Record<string, unknown>)[name];
+          }
+        }
         const viewport = window.visualViewport!;
         delete (viewport as unknown as Record<string, unknown>).height;
         Object.defineProperty(window, 'innerHeight', {
