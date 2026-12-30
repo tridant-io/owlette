@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -18,7 +19,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Checkbox } from '@/components/ui/checkbox';
-import { RefreshCw, AlertCircle, AlertTriangle, CheckCircle2, Loader2, X } from 'lucide-react';
+import { RefreshCw, AlertTriangle, CheckCircle2, Loader2, X } from 'lucide-react';
 import { useOwletteUpdates } from '@/hooks/useOwletteUpdates';
 import { Machine } from '@/hooks/useFirestore';
 import { RELEASE_NOTES_HREF } from '@/lib/installerPlatform';
@@ -177,7 +178,8 @@ export function UpdateOwletteButton({ siteId, machines, compact }: UpdateOwlette
       </Button>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="sm:max-w-2xl">
+        {/* the machines scroll under the actions, which stay in view on a phone */}
+        <DialogContent className="flex flex-col sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>update owlette agents</DialogTitle>
             <DialogDescription>
@@ -195,30 +197,18 @@ export function UpdateOwletteButton({ siteId, machines, compact }: UpdateOwlette
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4">
-            {/* Info banner */}
-            <div className="bg-accent-cyan/10 border border-accent-cyan/30 rounded-lg p-4">
-              <div className="flex items-start gap-3">
-                <AlertCircle className="h-5 w-5 text-accent-cyan mt-0.5 flex-shrink-0" />
-                <div className="text-sm text-foreground">
-                  <p className="font-medium mb-1">what happens during an update:</p>
-                  <ul className="list-disc list-inside space-y-1 text-muted-foreground">
-                    <li>the owlette service will stop automatically</li>
-                    <li>the new version will install silently</li>
-                    <li>the owlette service will restart automatically</li>
-                    <li>the machine will appear online again within 1-2 minutes</li>
-                  </ul>
-                </div>
-              </div>
-            </div>
+          <DialogBody>
+            <p className="text-sm text-muted-foreground">
+              each machine goes offline while it installs, and is back within 1-2 minutes.
+            </p>
 
             {/* Machine selection */}
             <div>
-              <div className="flex items-center justify-between mb-3">
+              <div className="mb-2 flex items-center justify-between gap-2">
                 <h3 className="text-sm font-medium">
-                  select machines to update ({selectedMachines.size} of {outdatedMachines.length} selected)
+                  {selectedMachines.size} of {outdatedMachines.length} selected
                 </h3>
-                <div className="flex gap-2">
+                <div className="flex shrink-0">
                   <Button
                     type="button"
                     variant="ghost"
@@ -240,7 +230,7 @@ export function UpdateOwletteButton({ siteId, machines, compact }: UpdateOwlette
                 </div>
               </div>
 
-              <div className="border rounded-lg divide-y max-h-96 overflow-y-auto">
+              <div className="border rounded-lg divide-y">
                 {outdatedMachines.map((machine) => {
                   const isSelected = selectedMachines.has(machine.machineId);
                   const isMachineUpdating = updatingMachines.has(machine.machineId);
@@ -250,7 +240,7 @@ export function UpdateOwletteButton({ siteId, machines, compact }: UpdateOwlette
                   return (
                     <label
                       key={machine.machineId}
-                      className={`flex items-center gap-4 p-4 ${
+                      className={`flex items-center gap-3 p-3 sm:gap-4 sm:p-4 ${
                         isSelectable
                           ? 'hover:bg-muted cursor-pointer'
                           : 'cursor-not-allowed opacity-75'
@@ -268,11 +258,11 @@ export function UpdateOwletteButton({ siteId, machines, compact }: UpdateOwlette
                           </span>
                         </div>
                         <div className="text-sm text-muted-foreground">
-                          current: {machine.agent_version ? `v${machine.agent_version}` : '< v2.0.8'} → latest: v{latestVersion}
+                          {machine.agent_version ? `v${machine.agent_version}` : '< v2.0.8'} → v{latestVersion}
                         </div>
                         {!machine.online && (
                           <div className="text-sm text-muted-foreground mt-0.5">
-                            offline — must be online to receive an update
+                            it has to be online to update
                           </div>
                         )}
                       </div>
@@ -344,7 +334,7 @@ export function UpdateOwletteButton({ siteId, machines, compact }: UpdateOwlette
                 })}
               </div>
             </div>
-          </div>
+          </DialogBody>
 
           <DialogFooter>
             <Button

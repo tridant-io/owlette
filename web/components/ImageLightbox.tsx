@@ -37,7 +37,7 @@ export function ImageLightbox({ src, alt, onClose }: ImageLightboxProps) {
         onClick={(e) => {
           if (e.target === e.currentTarget) onClose();
         }}
-        className="top-0 left-0 flex h-dvh w-screen max-w-none translate-x-0 translate-y-0 items-center justify-center rounded-none border-0 bg-black/90 p-0 shadow-none sm:max-w-none"
+        className="top-0 left-0 flex h-dvh max-h-none w-screen max-w-none translate-x-0 translate-y-0 items-center justify-center rounded-none border-0 bg-black/90 p-0 shadow-none sm:max-w-none"
       >
         <DialogTitle className="sr-only">{alt}</DialogTitle>
         {/* no tooltip: radix focuses this on open, and an open tooltip would take the

@@ -54,10 +54,7 @@ test('description placeholder renders, edits round-trip null → set → null', 
   await page.locator(`[data-roost-row="${ROOST_ID}"]`).click();
   await expect(page.getByRole('button', { name: 'version history' })).toBeVisible();
 
-  // Walk from the `#1` cell up to the VersionRow wrapper.
-  const row = page
-    .locator('span.font-mono', { hasText: '#1' })
-    .locator('xpath=ancestor::div[contains(@class, "items-center") and contains(@class, "gap-3")][1]');
+  const row = page.locator('[data-version-number="1"]');
   await expect(row).toBeVisible();
 
   /* ----- Case A — placeholder renders in muted italic ----- */

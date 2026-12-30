@@ -243,14 +243,14 @@ export function ShareChatDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      {/* A flex column capped at 90vh: every section keeps its natural height
+      {/* A flex column no taller than the screen: every section keeps its natural height
           and the preview absorbs the rest, so a link box, an error or a new
           row resizes the preview rather than scrolling the dialog. The
           container's own overflow only engages on a viewport too short for
           even the minimums, where the footer must stay reachable. The gap is
           tighter than shadcn's for the same reason: on a 768p laptop every
           section's spacing comes out of the preview. */}
-      <DialogContent className="flex max-h-[90vh] flex-col gap-2 overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="flex flex-col gap-2 sm:max-w-2xl">
         {/* The two inventories open on demand. Everything a reader gets is in
             the preview below, and leading with four lists of small print buried
             that — the summary sentence plus a "more" is the same promise in one
@@ -327,7 +327,7 @@ export function ShareChatDialog({
           role="region"
           aria-label="share preview"
           tabIndex={0}
-          className="max-h-[40vh] min-h-20 shrink-0 overflow-y-auto rounded-lg border border-border bg-card p-4 sm:max-h-none sm:shrink-1000"
+          className="max-h-[40dvh] min-h-20 shrink-0 overflow-y-auto rounded-lg border border-border bg-card p-4 sm:max-h-none sm:shrink-1000"
         >
           <SharedConversation messages={snapshot.messages} variant="preview" />
         </div>

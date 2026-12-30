@@ -346,7 +346,7 @@ export function ScreenshotDialog({
               {!isCapturing && error && (
                 <div className="flex flex-col items-center gap-3 py-12 text-muted-foreground">
                   <AlertTriangle className="h-8 w-8 text-warning" />
-                  <p className="text-sm text-center max-w-md">{error}</p>
+                  <p className="px-4 text-sm text-center max-w-md">{error}</p>
                 </div>
               )}
 

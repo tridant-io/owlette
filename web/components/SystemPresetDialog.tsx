@@ -216,7 +216,7 @@ export default function SystemPresetDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="border-border text-foreground sm:max-w-2xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className="border-border text-foreground sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{isEditMode ? 'edit template' : 'create template'}</DialogTitle>
           <DialogDescription className="text-muted-foreground">

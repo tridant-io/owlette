@@ -67,8 +67,14 @@ function DialogContent({
           // scroll-py-1 on the dialog and everything in it: tabbing scrolls a
           // control in flush with its scroller's edge, padding or not, which
           // cuts off the control's focus ring. scroll padding makes it land
-          // 4px inside instead, and does nothing on a box that doesn't scroll
-          "bg-raised data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border p-6 shadow-lg duration-200 scroll-py-1 **:scroll-py-1 sm:max-w-lg",
+          // 4px inside instead, and does nothing on a box that doesn't scroll.
+          // the bottom scroll padding clears the pinned DialogFooter, which brings
+          // the dialog's bottom padding itself: chrome pins above that padding.
+          // grid-cols-1: an auto column grows to its widest row's min-content,
+          // which on a phone pushes everything past the dialog's edge.
+          // no taller than the screen: dvh, not vh, which on a phone counts the
+          // strip under the browser's address bar and put the buttons there
+          "bg-raised data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 fixed top-[50%] left-[50%] z-50 grid grid-cols-1 max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 overflow-y-auto rounded-lg border p-4 shadow-lg duration-200 scroll-pt-1 scroll-pb-28 **:scroll-py-1 has-data-[slot=dialog-footer]:pb-0 sm:p-6 sm:scroll-pb-20 sm:max-w-lg",
           className
         )}
         {...props}
@@ -100,7 +106,7 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
 
 /**
  * the part of a dialog that scrolls, so the DialogFooter after it stays in
- * view. the DialogContent around it takes `flex flex-col` and a max height.
+ * view. the DialogContent around it takes `flex flex-col`.
  * its 4px gutter keeps a focus ring at its edge from being clipped.
  */
 function DialogBody({ className, ...props }: React.ComponentProps<"div">) {
@@ -113,12 +119,16 @@ function DialogBody({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
+/**
+ * the dialog's actions, pinned to its bottom edge while the rest scrolls. it
+ * spans DialogContent's side padding, so nothing shows beside it.
+ */
 function DialogFooter({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-footer"
       className={cn(
-        "flex flex-col-reverse gap-2 sm:flex-row sm:justify-end",
+        "bg-raised sticky bottom-0 z-10 -mx-4 -mt-2 flex flex-col-reverse gap-2 px-4 pt-2 pb-4 sm:-mx-6 sm:flex-row sm:justify-end sm:px-6 sm:pb-6",
         className
       )}
       {...props}

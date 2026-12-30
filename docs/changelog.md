@@ -11,6 +11,10 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+### fixed
+
+- on a phone, windows such as update owlette keep their buttons on the screen.
+
 ## [4.2.22] - 2026-12-29
 
 ### fixed

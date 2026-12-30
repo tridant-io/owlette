@@ -329,8 +329,8 @@ export function CreateSiteDialog({
       {/* the form scrolls under the actions, which stay in view however tall the plan step is */}
       <DialogContent
         className={cn(
-          'flex max-h-[calc(100dvh-2rem)] flex-col border-border text-foreground',
-          freeSite && 'p-4 sm:max-w-2xl sm:p-6',
+          'flex flex-col border-border text-foreground',
+          freeSite && 'sm:max-w-2xl',
         )}
       >
         <DialogBody>

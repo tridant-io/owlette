@@ -231,7 +231,7 @@ function FolderBrowser({ warning, start, onCancel, onPick, listFolder }: FolderB
       </div>
       <ul
         aria-label="folder entries"
-        className="max-h-[40vh] min-h-24 overflow-y-auto rounded-md border border-border"
+        className="max-h-[40dvh] min-h-24 overflow-y-auto rounded-md border border-border"
       >
         {folders.map((name) => (
           <EntryRow

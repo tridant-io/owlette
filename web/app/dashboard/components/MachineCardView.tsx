@@ -961,7 +961,7 @@ const MachineCard = memo(function MachineCard({
                       />
                     )}
                   </div>
-                  <div className="h-[160px] border border-border/30 bg-card rounded-b-lg sm:rounded-bl-none sm:rounded-tr-lg overflow-hidden flex flex-col justify-center gap-1.5 px-3 text-xs text-muted-foreground">
+                  <div className="sm:h-[160px] border border-border/30 bg-card rounded-b-lg sm:rounded-bl-none sm:rounded-tr-lg overflow-hidden flex flex-col justify-center gap-1.5 px-3 py-2 text-xs text-muted-foreground">
                     {displayMonitors.map((m, i) => {
                       // Post-rotation dims, matching Windows and the canvas
                       // rect: a 4K panel at 270° reads 2160×3840.

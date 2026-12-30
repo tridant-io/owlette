@@ -242,7 +242,7 @@ export default function UninstallDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto overflow-x-hidden">
+      <DialogContent className="sm:max-w-lg overflow-x-hidden">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Trash2 className="h-5 w-5" />
@@ -256,7 +256,7 @@ export default function UninstallDialog({
         <div className="space-y-6 py-4 max-w-full overflow-hidden">
           {/* Step 1: Select Machines */}
           <div className="space-y-3 max-w-full">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <Label className="text-base font-semibold">1. select target machines</Label>
               <div className="flex gap-2">
                 <Button

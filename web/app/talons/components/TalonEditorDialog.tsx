@@ -309,7 +309,7 @@ export function TalonEditorDialog({
           `max-w-*` at sm+ — width overrides must be breakpoint-qualified. */}
       <DialogContent
         data-testid="talon-editor"
-        className="border-border sm:max-w-5xl lg:max-w-6xl max-h-[90dvh] overflow-y-auto"
+        className="border-border sm:max-w-5xl lg:max-w-6xl"
       >
         {/* Header renders inside the form — see the comment there. */}
         <TalonEditorForm
@@ -751,10 +751,10 @@ function TalonEditorForm({ siteId, machines, talon, isSiteAdmin, onClose }: Talo
     <form onSubmit={handleSubmit} noValidate className="space-y-4">
       {/* The header lives here rather than in the dialog shell so the template
           controls can sit beside the title without lifting their state out of
-          this component. `pr-10` keeps the cluster clear of the dialog's own
+          this component. `sm:pr-10` keeps the cluster clear of the dialog's own
           close button, which is absolutely positioned in the same corner. */}
-      <DialogHeader className="pr-10">
-        <div className="flex items-start justify-between gap-4">
+      <DialogHeader className="sm:pr-10">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
           <div className="space-y-1.5">
             <DialogTitle>{talon ? 'edit talon' : 'new talon'}</DialogTitle>
             <DialogDescription className="text-muted-foreground">
@@ -768,13 +768,13 @@ function TalonEditorForm({ siteId, machines, talon, isSiteAdmin, onClose }: Talo
               one. Picker and save sit together so the disk icon is obviously
               "save THIS as one of those". */}
           {isCreate && (
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex items-center gap-2 sm:shrink-0">
               <Select value={templateId} onValueChange={applyTemplate} disabled={busy}>
                 <SelectTrigger
                   id="talon-template"
                   data-testid="talon-template-picker"
                   aria-label="start from a template"
-                  className="h-9 w-56 min-w-0 bg-background border-border"
+                  className="h-9 w-full min-w-0 bg-background border-border sm:w-56"
                 >
                   <SelectValue placeholder="start from a template…" />
                 </SelectTrigger>
@@ -872,7 +872,7 @@ function TalonEditorForm({ siteId, machines, talon, isSiteAdmin, onClose }: Talo
 
       {/* a scroller clips both axes: -ml-1 px-1 is a gutter for the focus
           rings of the fields at its left edge */}
-      <div ref={bodyRef} className="-ml-1 max-h-[65vh] overflow-y-auto space-y-5 px-1">
+      <div ref={bodyRef} className="-mx-1 space-y-5 px-1 sm:mr-0 sm:max-h-[65dvh] sm:overflow-y-auto">
         {isCreate && (
           <div className="space-y-2">
 

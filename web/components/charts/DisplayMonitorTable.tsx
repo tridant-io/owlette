@@ -233,7 +233,7 @@ function DisplayMonitorTableImpl({
   return (
     // overflow-auto, not overflow-hidden: at phone width the seven columns are wider
     // than the panel and scroll sideways instead of being clipped
-    <div className="rounded-r-lg border border-border bg-secondary h-[280px] overflow-auto">
+    <div className="rounded-r-lg border border-border bg-secondary max-h-[280px] md:h-[280px] overflow-auto">
       <table className="w-full text-xs">
         <thead className="text-[10px] text-muted-foreground bg-card sticky top-0 z-10">
           <tr className="border-b border-border">

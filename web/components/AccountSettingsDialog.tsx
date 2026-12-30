@@ -370,7 +370,7 @@ export function AccountSettingsDialog({ open, onOpenChange, initialSection }: Ac
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
-        className="border-border text-foreground sm:max-w-4xl p-0 gap-0 max-h-[90dvh] outline-none"
+        className="border-border text-foreground sm:max-w-4xl p-0 sm:p-0 gap-0 max-h-[90dvh] outline-none"
         // radix would focus the first section row, and chromium draws that as keyboard
         // focus even when a click opened the dialog: the dialog takes focus itself, so
         // nothing shows, and tab still starts at the nav
