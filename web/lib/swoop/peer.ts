@@ -45,7 +45,8 @@
  *    when it is needed (a network that blocks udp outright, where only turn
  *    over tcp or tls gets through). the issue-328 hotspot was the other case:
  *    udp fine on both ends, no inbound path to either, and no relay on the
- *    host's side to meet in the middle.
+ *    host's side to meet in the middle. the exception is `relayOnly`: a direct
+ *    route that just froze is not tried again, and the bytes are paid for.
  * 3. **one promotion attempt.** a relayed pair still selected at
  *    `RELAY_PROBE_MS` is usually a direct path that gathered late; one restart
  *    is worth it and a second never is.
@@ -264,6 +265,12 @@ export interface SwoopPeerOptions {
    * and a change needs a new session. absent is `auto`.
    */
   codec?: SwoopCodecChoice;
+  /**
+   * go over this browser's relay and nothing else, because the direct route
+   * was up and useless (`routeStore.ts`). without a relay server in
+   * `iceServers` it changes nothing.
+   */
+  relayOnly?: boolean;
   playoutDelay?: PlayoutDelay;
   relayProbeMs?: number;
   disconnectedGraceMs?: number;
@@ -460,19 +467,24 @@ export class SwoopPeer {
     const { direct, relay } = partitionIceServers(options.iceServers);
     this.directServers = direct;
     this.relayServers = relay;
+    const relayOnly = options.relayOnly === true && relay.length > 0;
+    // both stages are taken already: the relay is in, and a promotion would
+    // ask for the very route this session is here to avoid.
+    this.browserRelayAdded = relayOnly;
+    this.promotionUsed = relayOnly;
 
     const factory = options.factory ?? defaultFactory();
     this.pc = new factory({
       certificates: [options.identity.certificate],
       // stage 1 is peer-to-peer plus whatever relay the host itself holds; the
       // browser's own allocation is stage 2 and costs egress we are billed for.
-      iceServers: this.directServers,
+      iceServers: relayOnly ? [...direct, ...relay] : direct,
       // one pool entry is enough to have a candidate ready at offer time
       // without holding a pile of relay allocations open.
       iceCandidatePoolSize: 1,
       // named rather than left to the default, because it is a decision: a
       // relay-only session is the fallback and never the policy.
-      iceTransportPolicy: 'all',
+      iceTransportPolicy: relayOnly ? 'relay' : 'all',
       bundlePolicy: 'max-bundle',
       rtcpMuxPolicy: 'require',
     });

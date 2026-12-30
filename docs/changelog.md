@@ -14,6 +14,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 ### fixed
 
 - on a phone, windows such as update owlette keep their buttons on the screen.
+- swoop reconnects over the relay when the direct route freezes the picture.
 - swoop retries by itself when the first try finds no route to the machine.
 - swoop's key row sits on the phone's keyboard in Chrome, with no gap between them.
 

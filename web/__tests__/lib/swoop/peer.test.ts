@@ -272,6 +272,7 @@ function peerHarness(
   state = newState(),
   iceServers: RTCIceServer[] = [STUN],
   codec?: SwoopCodecChoice,
+  relayOnly?: boolean,
 ): PeerHarness {
   const sent: SignalingMessage[] = [];
   const errors: SwoopPeerError[] = [];
@@ -298,6 +299,7 @@ function peerHarness(
     leaseToken: async () => `viewer.jwt.${(counters.leases += 1)}`,
     factory: factoryFor(state, IDENTITY.certificate),
     codec,
+    relayOnly,
   });
   openPeers.push(peer);
 
@@ -776,6 +778,26 @@ describe('swoop peer — stage-2 browser turn', () => {
     // the one that carries the video unbilled (plan.md D13). the browser's
     // relay servers are held back until the host says it has none.
     expect(pc.configuration.iceServers).toEqual([STUN]);
+    expect(h.peer.diagnostics().browserRelayAdded).toBe(false);
+  });
+
+  it('told the direct route is bad, goes over the relay from the first offer and never asks for a direct one', async () => {
+    jest.useFakeTimers();
+    const h = peerHarness(newState(), [STUN, TURN], undefined, true);
+    await h.peer.start();
+    const pc = h.peer.connection as unknown as FakePeerConnection;
+    expect(pc.configuration.iceServers).toEqual([STUN, TURN]);
+    expect(pc.configuration.iceTransportPolicy).toBe('relay');
+
+    await h.peer.handleSignal({ type: 'answer', to: VIEWER_ID, sdp: answerSdp(), mac: HOST_MAC });
+    await jest.advanceTimersByTimeAsync(RELAY_PROBE_MS * 3);
+    expect(h.state.restarts).toBe(0);
+  });
+
+  it('with no relay to go over, a bad direct route is still the only one', () => {
+    const h = peerHarness(newState(), [STUN], undefined, true);
+    const pc = h.peer.connection as unknown as FakePeerConnection;
+    expect(pc.configuration.iceTransportPolicy).toBe('all');
     expect(h.peer.diagnostics().browserRelayAdded).toBe(false);
   });
 

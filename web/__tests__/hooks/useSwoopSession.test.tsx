@@ -169,6 +169,7 @@ jest.mock('@/lib/swoop/features', () => ({
 
 import { useSwoopSession, type UseSwoopSession } from '@/hooks/useSwoopSession';
 import { smoothActive } from '@/hooks/useSwoopView';
+import { avoidsDirect } from '@/lib/swoop/routeStore';
 import { STEP_UP_WINDOW_OPEN } from '@/lib/swoop/stepUp';
 
 const SITE = 'site-1';
@@ -2185,6 +2186,67 @@ describe('useSwoopSession — a picture that froze', () => {
     // the picture coming back on its own takes the alert away.
     await show(2);
     expect(swoop.stats.stall.recovery).toBe('none');
+  });
+
+  it('clears the notice when the picture is back after the watchdog started again', async () => {
+    await open();
+    await connect();
+    await reconnectedOnce();
+    await reconnectedOnce();
+    await freeze(5);
+    expect(swoop.stats.stall.recovery).toBe('frozen');
+
+    // the person looks at another app and comes back to a moving picture
+    setVisibility('hidden');
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    await advance(2000);
+    setVisibility('visible');
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    await show(5);
+    expect(swoop.stats.stall.recovery).toBe('none');
+  });
+
+  describe('the route after a picture whose frames stopped arriving', () => {
+    it('goes over the relay next, and keeps to it across a reload for ten minutes', async () => {
+      await open();
+      expect(wired.peer!.relayOnly).toBe(false);
+      await connect();
+      await reconnectedOnce();
+      expect(swoop.stats.stall.kind).toBe('nothing');
+      expect(wired.peer!.relayOnly).toBe(true);
+
+      expect(avoidsDirect(SITE, MACHINE)).toBe(true);
+      expect(avoidsDirect(SITE, 'machine-2')).toBe(false);
+      await advance(10 * 60_000);
+      expect(avoidsDirect(SITE, MACHINE)).toBe(false);
+    });
+
+    it('goes back to every route when the relay froze too', async () => {
+      await open();
+      await connect();
+      await reconnectedOnce();
+      await reconnectedOnce();
+      expect(wired.peer!.relayOnly).toBe(false);
+    });
+
+    it('goes back to every route when the relay finds no path', async () => {
+      await open();
+      await connect();
+      await reconnectedOnce();
+      act(() => wired.peer!.onNoPath!({ relayConfigured: true, hostRelay: false, browserRelay: false }));
+      act(() => swoop.reconnect());
+      await flush();
+      expect(wired.peer!.relayOnly).toBe(false);
+    });
+
+    it('is left alone by a picture that arrived and was not decoded', async () => {
+      picture.stats = [...HEVC_DECODE_STATS];
+      await open();
+      await connect();
+      await reconnectedOnce();
+      expect(swoop.stats.stall.kind).toBe('decode');
+      expect(wired.peer!.relayOnly).toBe(false);
+    });
   });
 
   it('does not count a reattach toward the cap', async () => {
