@@ -16,6 +16,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 - on a phone, windows such as update owlette keep their buttons on the screen.
 - swoop retries by itself when the first try finds no route to the machine.
 - swoop's key row sits on the phone's keyboard in Chrome, with no gap between them.
+- swoop sends its picture more evenly, and slows down when wifi drops packets.
 
 ## [4.2.22] - 2026-12-29
 

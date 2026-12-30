@@ -60,7 +60,7 @@
 //! be re-planned, is false for every one of them; it is true only when a
 //! preset change ([`Governor::set_ceiling`]) moves the resolution.
 //!
-//! # Why the trigger is timing and never loss
+//! # Why the trigger is timing first, and loss only when it is heavy
 //!
 //! Spike 0.2 §7 measured str0m's own pacer holding **1015.6 ms p50 / 1437.3 p95
 //! / 1521 max** of queue (peak 1,633,528 bytes, 1,498 packets) — 87% of the
@@ -76,7 +76,13 @@
 //! signal measured at 45% of the source rate on an unimpaired path is not worth
 //! building against until the step-response experiments exist.
 //!
-//! # Where its three inputs come from
+//! Timing alone has the opposite blind spot. TEC-MBA to a phone on the same
+//! wifi (2026-12-30) lost a third of its packets with a 7 ms round trip: a full
+//! wifi queue drops and does not grow, and the target sat at its 80 Mbps
+//! ceiling while the picture froze every few seconds. So a receiver report of
+//! [`LOSS_TRIGGER_PERMILLE`] or more cuts too, to the share that got through.
+//!
+//! # Where its four inputs come from
 //!
 //! 1. **Delay rise**, from `swoop-feedback` `fb` samples at 2 Hz. PROTOCOL §5's
 //!    `fb` carries raw stamps and the wire type is `deny_unknown_fields`, so
@@ -92,6 +98,8 @@
 //!    and the frames its peer withheld after one until the keyframe
 //!    ([`Governor::on_frame_withheld`]). Each is a gap at the viewer the host
 //!    made itself, matched against the viewer's count and never cut for.
+//! 4. **Heavy loss**, from the viewer's RTCP receiver reports
+//!    ([`Governor::on_loss`]).
 //!
 //! Two fields `stats` also carries are read by nothing here, on purpose.
 //! `rttMs` is a real measurement (`feedback.ts` refuses to send one before a
@@ -113,7 +121,7 @@
 //! - **Anything below the trigger.** Standing bufferbloat of 20–40 ms is
 //!   invisible by design; the trigger is set above the 30.7 ms p95 the
 //!   bake-off measured end to end so ordinary scheduling noise is not a cut.
-//! - **Loss.** NACK/RTX hides it and the measured counters were zero anyway.
+//! - **Light loss.** NACK/RTX repairs it, and it is not a reason to cut.
 //! - **Whether a rung it gave up helped.** The ladder has no feedback of its
 //!   own: nothing measures the picture after a rung change, so a descent that
 //!   made no difference is indistinguishable from one that saved the session.
@@ -246,6 +254,10 @@ const CLIMB_FACTOR: f64 = 1.05;
 /// picture stuttered where the path was fine. Real loss is many frames a
 /// window, and real congestion is a delay rise, which rule 1 catches alone.
 const GAP_CUT_THRESHOLD: u64 = 3;
+
+/// The loss a receiver report has to show before it cuts: above what a working
+/// wifi loses and NACK repairs, and where GoogCC starts to cut as well.
+const LOSS_TRIGGER_PERMILLE: u16 = 100;
 
 /// A viewer's reported clock offset moving by more than this invalidates the
 /// reference: the subtraction only cancels a *constant* bias, so a step in the
@@ -443,6 +455,9 @@ pub struct Governor {
     unmatched_refusals: u64,
     /// Set by anything degrading between reports, cleared by each evaluation.
     degraded: bool,
+    /// The share of the packets that arrived, when a report since the last
+    /// evaluation said too few did.
+    arrived: Option<f64>,
     hold_until: Option<Instant>,
     /// The preset's ladder, richest first, rebuilt whenever the preset moves.
     rungs: Vec<QualityRung>,
@@ -480,6 +495,7 @@ impl Governor {
             pending_gap_rise: 0,
             unmatched_refusals: 0,
             degraded: false,
+            arrived: None,
             hold_until: None,
             rungs,
             rung: 0,
@@ -643,8 +659,10 @@ impl Governor {
         }
     }
 
-    /// Record a frame's send stamp so its feedback can be joined later. Called
-    /// for every frame handed to the transport, not only sampled ones.
+    /// Record a frame's send stamp so its feedback can be joined later: when its
+    /// last packet leaves, so the time the peer spreads it over is not read as
+    /// the path's. Called for every frame handed to the transport, not only
+    /// sampled ones.
     pub fn on_frame_sent(&mut self, frame_id: u32, send_us: u64) {
         if self.sent.len() == SEND_RING {
             self.sent.pop_front();
@@ -690,6 +708,14 @@ impl Governor {
         }
     }
 
+    /// The fraction lost in the viewer's newest receiver reports, in thousandths.
+    pub fn on_loss(&mut self, permille: u16) {
+        if permille >= LOSS_TRIGGER_PERMILLE {
+            self.degraded = true;
+            self.arrived = Some(1.0 - f64::from(permille.min(1000)) / 1000.0);
+        }
+    }
+
     /// Evaluate one report window and return the new target, or `None` when it
     /// did not move. `pacer` is the peer's current counters — the delta in
     /// [`PacerStats::dropped_over_budget`] is the host's own congestion signal.
@@ -720,6 +746,7 @@ impl Governor {
         }
 
         let degraded = std::mem::take(&mut self.degraded);
+        let cut = self.arrived.take().map_or(CUT_FACTOR, |arrived| arrived.min(CUT_FACTOR));
         // Counted on every report, the held ones included: the quiet run the
         // ladder recovers on is a statement about the path, and the path does
         // not stop being quiet because the encoder is still complying.
@@ -738,7 +765,7 @@ impl Governor {
 
         let previous = self.target_bps;
         if degraded {
-            self.target_bps = self.scale(CUT_FACTOR);
+            self.target_bps = self.scale(cut);
             self.hold_until = Some(now + self.cfg.hold);
             self.stats.cuts += 1;
         } else {
@@ -1070,6 +1097,34 @@ mod tests {
         assert_eq!(f.report(GOOD), None, "at the ceiling there is nowhere to go");
         assert_eq!(f.report(RISEN), Some(16_000_000));
         assert_eq!(f.governor.stats().cuts, 1);
+    }
+
+    #[test]
+    fn heavy_loss_cuts_to_the_share_that_arrived() {
+        let mut f = Fixture::new();
+        f.report(GOOD);
+        f.governor.on_loss(400);
+        assert_eq!(f.report(GOOD), Some(12_000_000));
+        // answered once: the next quiet window past the hold climbs again
+        f.now += HOLD;
+        assert_eq!(f.report(GOOD), Some(12_600_000));
+    }
+
+    #[test]
+    fn loss_cuts_from_a_tenth_on_and_never_by_less_than_a_delay_rise() {
+        let mut f = Fixture::new();
+        f.report(GOOD);
+        f.governor.on_loss(99);
+        assert_eq!(f.report(GOOD), None);
+        f.governor.on_loss(100);
+        assert_eq!(f.report(GOOD), Some(16_000_000));
+    }
+
+    #[test]
+    fn total_loss_stops_at_the_floor() {
+        let mut f = Fixture::new();
+        f.governor.on_loss(1_000);
+        assert_eq!(f.report(GOOD), Some(CONFIGURED / DEFAULT_FLOOR_FRACTION));
     }
 
     #[test]

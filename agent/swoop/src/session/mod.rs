@@ -3065,6 +3065,7 @@ mod host {
             for at in members {
                 let v = &mut self.viewers[at];
                 let changed = v.last_size.is_some_and(|last| last != size);
+                let mut leaves_in = Duration::ZERO;
                 let outcome = match v.peer.as_mut() {
                     None => Outcome::Skipped,
                     Some(peer) if peer.state() != PeerState::Connected => Outcome::Skipped,
@@ -3082,6 +3083,7 @@ mod host {
                     Some(peer) if peer.wants_irap() && !frame.is_irap => Outcome::NeedsIrap,
                     Some(peer) => {
                         let before = peer.stats().frames_written;
+                        leaves_in = peer.leaves_in(frame.data.len());
                         match peer.send(&frame) {
                             // A hole the peer now holds every delta behind.
                             Err(e) => {
@@ -3109,7 +3111,7 @@ mod host {
 
                 v.last_size = Some(size);
                 answered |= frame.is_irap;
-                v.governor.on_frame_sent(frame_id, send_us);
+                v.governor.on_frame_sent(frame_id, send_us + leaves_in.as_micros() as u64);
 
                 let mut header =
                     FrameHeader::meta_record(frame_codec(frame.codec), frame_id, rtp, size, stamps);
@@ -4240,10 +4242,13 @@ mod host {
         /// messages to capture.
         fn report(&mut self, now: Instant) {
             for at in 0..self.viewers.len() {
-                let Some(pacer) = self.viewers[at].peer.as_ref().map(|p| p.stats().pacer) else {
+                let Some(stats) = self.viewers[at].peer.as_ref().map(|p| p.stats()) else {
                     continue;
                 };
-                if let Some(bps) = self.viewers[at].governor.on_report(now, pacer) {
+                if let Some(loss) = stats.video_egress.loss_permille {
+                    self.viewers[at].governor.on_loss(loss);
+                }
+                if let Some(bps) = self.viewers[at].governor.on_report(now, stats.pacer) {
                     if let Some(peer) = self.viewers[at].peer.as_mut() {
                         peer.set_bitrate_ceiling(bps);
                     }
@@ -4377,8 +4382,13 @@ mod host {
                     self.status_logged = now;
                     let rung = v.governor.rung();
                     let window = std::mem::replace(&mut self.window, Window::new(now));
+                    let lost = v
+                        .peer
+                        .as_ref()
+                        .and_then(|p| p.stats().video_egress.loss_permille)
+                        .map_or_else(|| "unknown".to_owned(), |l| format!("{}.{}%", l / 10, l % 10));
                     ::log::info!(
-                        "swoop: {fps} fps sent, {bitrate_kbps} kbps on the wire, target {target_kbps} kbps, rung {}fps/{}, {} cuts, {} gaps, governor {:?}; in {} s: {} keyframes forced, {} requested by viewers, {} asked by the page, {} pacer refusals, {} capture drops, longest turn {} ms, longest stdout write {} ms",
+                        "swoop: {fps} fps sent, {bitrate_kbps} kbps on the wire, target {target_kbps} kbps, rung {}fps/{}, {} cuts, {} gaps, {lost} lost, governor {:?}; in {} s: {} keyframes forced, {} requested by viewers, {} asked by the page, {} pacer refusals, {} capture drops, longest turn {} ms, longest stdout write {} ms",
                         rung.fps,
                         rung.resolution.wire_name(),
                         stats.cuts,

@@ -105,14 +105,14 @@ use str0m::change::SdpOffer;
 use str0m::channel::ChannelId;
 use str0m::format::Codec as Str0mCodec;
 use str0m::media::{MediaAdded, MediaKind, MediaTime, Mid, Pt};
-use str0m::net::{Protocol, Receive};
+use str0m::net::{Protocol, Receive, Transmit};
 use str0m::rtp::{Extension, ExtensionMap};
 use str0m::{Candidate, CandidateKind, Event, IceConnectionState, Input, Output, Rtc, RtcConfig};
 
 use crate::encode::{Codec, EncodedFrame};
 use crate::signal::messages::channel::Channel;
 use crate::transport::ice_policy::{self, IceEvent};
-use crate::transport::pacer::{Admission, PacerStats, SendPacer};
+use crate::transport::pacer::{Admission, PacerStats, SendPacer, Spread};
 use crate::transport::stun::{self, Binding};
 use crate::transport::turn::{self, Allocation, Race, TurnServer};
 use crate::transport::VideoSink;
@@ -161,6 +161,9 @@ const BWE_HEADROOM: u64 = 3;
 /// The poll loop never sleeps past this even when str0m has nothing to do, so
 /// a caller that passes a generous budget still comes back to look for frames.
 const MIN_POLL_WAIT: Duration = Duration::from_micros(200);
+
+/// The wait between two groups of a frame's packets.
+const SPREAD_TURN: Duration = Duration::from_millis(1);
 
 /// How many of the viewer's relay candidates are remembered, for the one
 /// question [`crate::transport::ice_policy`] asks about the selected pair. A
@@ -641,6 +644,7 @@ pub struct RtcPeer {
     audio: AudioLeg,
     buf: Vec<u8>,
     pacer: SendPacer,
+    spread: Spread<Transmit>,
     out: OutQueue,
     channels: Vec<(ChannelId, Channel)>,
     /// Channels the transport closed under the browser. The browser owns the
@@ -794,6 +798,7 @@ impl RtcPeer {
             audio: AudioLeg::default(),
             buf: vec![0u8; RECV_BUF_BYTES],
             pacer: SendPacer::new(Instant::now(), u64::from(cfg.bitrate_bps), cfg.fps),
+            spread: Spread::new(Instant::now()),
             out: OutQueue::default(),
             channels: Vec::new(),
             closed_channels: Vec::new(),
@@ -1125,27 +1130,10 @@ impl RtcPeer {
             let deadline = loop {
                 match self.rtc.poll_output().context("poll_output")? {
                     Output::Timeout(t) => break t,
-                    Output::Transmit(t) => {
-                        let destination = t.destination;
-                        // RFC 7983's demultiplexer: 0..=3 is STUN, which goes to
-                        // every pair still being checked. Everything above it —
-                        // DTLS, SRTP, SCTP — goes only to the pair ICE nominated,
-                        // which is what makes its destination a pair report.
-                        let nominated = t.contents.first().is_some_and(|first| *first > 3);
-                        let sent = if self.relay.is_some_and(|relay| relay == t.source) {
-                            self.send_relayed(destination, &t.contents, events)
-                        } else {
-                            send_datagram(&self.socket, &mut self.stats, &t.contents, destination)
-                                .then_some(t.contents.len())
-                        };
-                        let Some(len) = sent else {
-                            continue;
-                        };
-                        self.pacer.record_sent(now, len);
-                        if nominated {
-                            self.on_send_addr(t.source, destination, events);
-                        }
+                    Output::Transmit(t) if self.is_picture(&t.contents) => {
+                        self.spread.push(t.contents.len(), t)
                     }
+                    Output::Transmit(t) => self.transmit(now, &t, events),
                     Output::Event(e) => self.handle_event(e, events),
                 }
             };
@@ -1162,6 +1150,10 @@ impl RtcPeer {
             return Ok(());
         }
 
+        while let Some(t) = self.spread.next(now, self.pacer.ceiling_bps()) {
+            self.transmit(now, &t, events);
+        }
+
         // a stun retransmit, and the allocation's refreshes and retransmits,
         // are timers str0m does not know about
         let deadline = self
@@ -1176,10 +1168,7 @@ impl RtcPeer {
             .saturating_duration_since(now)
             .min(budget)
             .max(MIN_POLL_WAIT);
-        self.socket
-            .set_read_timeout(Some(wait))
-            .context("set_read_timeout")?;
-        match self.socket.recv_from(&mut self.buf) {
+        match self.receive(wait)? {
             Ok((n, source)) if self.is_server(source) => self.on_server_datagram(n, source, events)?,
             Ok((n, source)) => match self.buf[..n].try_into() {
                 Ok(contents) => {
@@ -1209,6 +1198,68 @@ impl RtcPeer {
                 .context("handle_input timeout")?,
         }
         Ok(())
+    }
+
+    /// One datagram off the socket, waiting up to `wait` for it. While a frame's
+    /// packets are still leaving, a sleep and not a read timeout: Windows rounds
+    /// that one up to its 15.6 ms clock tick, which would hold the frame back.
+    fn receive(&mut self, wait: Duration) -> Result<std::io::Result<(usize, SocketAddr)>> {
+        if self.spread.is_empty() {
+            self.socket
+                .set_read_timeout(Some(wait))
+                .context("set_read_timeout")?;
+            return Ok(self.socket.recv_from(&mut self.buf));
+        }
+        self.socket.set_nonblocking(true).context("set_nonblocking")?;
+        let received = self.socket.recv_from(&mut self.buf);
+        self.socket.set_nonblocking(false).context("set_nonblocking")?;
+        if received.is_err() {
+            std::thread::sleep(wait.min(SPREAD_TURN));
+        }
+        Ok(received)
+    }
+
+    /// Whether a datagram is one of the picture's own, retransmissions included.
+    /// RTP starts with 128..=191 (RFC 7983); RTCP shares that and has 192..=223
+    /// for its type (RFC 5761). Sound, input and the rest never wait behind a
+    /// keyframe.
+    fn is_picture(&self, contents: &[u8]) -> bool {
+        #[cfg(feature = "audio-opus")]
+        let audio = self.audio.pt.map(|pt| *pt);
+        #[cfg(not(feature = "audio-opus"))]
+        let audio = None;
+        matches!(contents, [128..=191, kind, ..]
+            if !(192..=223).contains(kind) && Some(kind & 0x7f) != audio)
+    }
+
+    /// How long a frame of `bytes`, written now, takes to leave: the spread's
+    /// own time, which is not the path's.
+    pub fn leaves_in(&self, bytes: usize) -> Duration {
+        self.spread.holds(bytes, self.pacer.ceiling_bps())
+    }
+
+    /// Put one of str0m's datagrams on the wire, through the relay when that is
+    /// where it comes from.
+    fn transmit(&mut self, now: Instant, t: &Transmit, events: &mut Vec<PeerEvent>) {
+        let destination = t.destination;
+        // RFC 7983's demultiplexer: 0..=3 is STUN, which goes to every pair
+        // still being checked. Everything above it — DTLS, SRTP, SCTP — goes
+        // only to the pair ICE nominated, which is what makes its destination a
+        // pair report.
+        let nominated = t.contents.first().is_some_and(|first| *first > 3);
+        let sent = if self.relay.is_some_and(|relay| relay == t.source) {
+            self.send_relayed(destination, &t.contents, events)
+        } else {
+            send_datagram(&self.socket, &mut self.stats, &t.contents, destination)
+                .then_some(t.contents.len())
+        };
+        let Some(len) = sent else {
+            return;
+        };
+        self.pacer.record_sent(now, len);
+        if nominated {
+            self.on_send_addr(t.source, destination, events);
+        }
     }
 
     /// Mark the peer closed. str0m 0.26.0's `disconnect` only sets its state:
@@ -3372,6 +3423,68 @@ mod tests {
             };
             self.rtc.handle_input(input).expect("viewer handle_input");
         }
+    }
+
+    /// A wifi access point's queue for one phone: it empties at the air's rate,
+    /// and a packet that finds it full is gone.
+    struct AccessPoint {
+        packets_per_second: f64,
+        room: f64,
+        waiting: f64,
+        at: Instant,
+        dropped: f64,
+    }
+
+    impl AccessPoint {
+        fn takes(&mut self, now: Instant, packets: u64) {
+            let gone = now.saturating_duration_since(self.at).as_secs_f64() * self.packets_per_second;
+            self.at = now;
+            self.waiting = (self.waiting - gone).max(0.0) + packets as f64;
+            self.dropped += (self.waiting - self.room).max(0.0);
+            self.waiting = self.waiting.min(self.room);
+        }
+    }
+
+    /// TEC-MBA to a phone on the same wifi, 2026-12-30: a third of the packets
+    /// lost at a few megabits a second. A 280 KB keyframe is some 240 packets,
+    /// and one `poll` put them all on the wire. What one `poll` sends counts as
+    /// one instant here, as it nearly is in a release build.
+    #[test]
+    fn a_keyframe_leaves_no_faster_than_a_wifi_queue_takes_it() {
+        let mut host = RtcPeer::bind(loopback_config()).expect("bind host");
+        let mut viewer = LoopViewer::new();
+        viewer.negotiate(&mut host, false);
+        let mut ev = events();
+        let until = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < until && !(host.state() == PeerState::Connected && viewer.connected) {
+            host.poll(Instant::now(), Duration::from_millis(1), &mut ev).expect("host poll");
+            viewer.turn();
+        }
+
+        let keyframe = EncodedFrame { data: vec![0u8; 280_000], ..loopback_frame(0, true) };
+        host.send(&keyframe).expect("write the keyframe");
+        // 100 Mbps of 1200-byte packets, twice what the peer spreads them at
+        let mut wifi = AccessPoint {
+            packets_per_second: 100_000_000.0 / 8.0 / 1200.0,
+            room: 64.0,
+            waiting: 0.0,
+            at: Instant::now(),
+            dropped: 0.0,
+        };
+        let (before, began) = (host.stats().datagrams_sent, Instant::now());
+        let mut sent = 0;
+        while sent < 230 && began.elapsed() < Duration::from_secs(5) {
+            let now = Instant::now();
+            host.poll(now, Duration::from_millis(1), &mut ev).expect("host poll");
+            let total = host.stats().datagrams_sent - before;
+            if total > sent {
+                wifi.takes(now, total - sent);
+                sent = total;
+            }
+        }
+
+        assert!(sent >= 230, "{sent} packets is not the whole keyframe");
+        assert_eq!(wifi.dropped, 0.0, "of {sent} packets");
     }
 
     fn loopback_frame(frame_id: u64, is_irap: bool) -> EncodedFrame {

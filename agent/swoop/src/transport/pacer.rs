@@ -32,18 +32,20 @@
 //!
 //! What it has not got, stated plainly: no congestion control. It does not
 //! probe, does not measure the path, and does not discover the ceiling — the
-//! ceiling is handed to it and is only ever as right as whoever set it. It
-//! also cannot smooth *within* a frame: under G1's arm B str0m owns
-//! packetization, so the smallest unit this sees is a whole access unit, and
-//! sub-frame spreading would mean either str0m's pacer (measured unusable) or
-//! a queue of our own in front of the socket — which is the same 1015 ms
-//! queue with our name on it. **Task 4.7's governor is where a real control
-//! loop has to land**, and until it does the product's congestion response is
-//! this gate plus whatever the viewer reports on `swoop-feedback`.
+//! ceiling is handed to it and is only ever as right as whoever set it. The
+//! gate also cannot smooth *within* a frame: under G1's arm B str0m owns
+//! packetization, so the smallest unit it sees is a whole access unit. What
+//! str0m made of one is spaced by [`Spread`], in front of the socket: it runs
+//! well above the rate the gate admits, so it holds a keyframe for some tens of
+//! milliseconds and never the 1015 ms queue above. **Task 4.7's governor is
+//! where a real control loop has to land**, and until it does the product's
+//! congestion response is the gate, plus what the viewer reports on
+//! `swoop-feedback` and in its receiver reports.
 //!
 //! Dropping before the transport is deliberate: a frame refused here costs one
 //! frame, a frame queued somewhere costs every frame behind it.
 
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 /// How many frame intervals the bucket holds: the burst a screen change or an
@@ -240,6 +242,80 @@ impl SendPacer {
     }
 }
 
+/// How far over the encoder's target a frame's packets leave: past
+/// [`HEADROOM`], so what the gate admits never piles up here.
+const SPREAD: f64 = 2.5;
+
+/// What one turn may let out, as time at the spread's rate.
+const SPREAD_BURST: Duration = Duration::from_millis(2);
+
+/// Or this share of what waits, when that is more: a caller whose every turn is
+/// late then falls behind by a bounded amount rather than for good.
+const SPREAD_SHARE: f64 = 1.0 / 8.0;
+
+/// Spaces the picture's packets on their way to the socket.
+///
+/// A keyframe is a few hundred packets, and all of them in one instant is more
+/// than a wifi access point queues for one phone: TEC-MBA to a phone on the
+/// same wifi lost a third of its packets that way, at a few megabits a second
+/// (2026-12-30), and every loss asked for another keyframe.
+///
+/// A late turn is not paid back: the session's can run 57 ms late (TEC-MBA, the
+/// same day), and what it owes by then is the burst this exists to prevent.
+#[derive(Debug)]
+pub struct Spread<T> {
+    waiting: VecDeque<(usize, T)>,
+    waiting_bytes: usize,
+    credit: f64,
+    at: Instant,
+}
+
+impl<T> Spread<T> {
+    pub fn new(now: Instant) -> Self {
+        Self {
+            waiting: VecDeque::new(),
+            waiting_bytes: 0,
+            credit: 0.0,
+            at: now,
+        }
+    }
+
+    pub fn push(&mut self, bytes: usize, packet: T) {
+        self.waiting_bytes += bytes;
+        self.waiting.push_back((bytes, packet));
+    }
+
+    /// How long `bytes` more would take to leave, behind what waits already.
+    pub fn holds(&self, bytes: usize, target_bps: u64) -> Duration {
+        Duration::from_secs_f64((self.waiting_bytes + bytes) as f64 / rate(target_bps))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.waiting.is_empty()
+    }
+
+    /// The next packet due by `now` for an encoder aiming at `target_bps`.
+    pub fn next(&mut self, now: Instant, target_bps: u64) -> Option<T> {
+        let rate = rate(target_bps);
+        let turn = (rate * SPREAD_BURST.as_secs_f64()).max(self.waiting_bytes as f64 * SPREAD_SHARE);
+        self.credit += now.saturating_duration_since(self.at).as_secs_f64() * rate;
+        self.credit = self.credit.min(turn);
+        self.at = self.at.max(now);
+        if self.credit <= 0.0 {
+            return None;
+        }
+        let (bytes, packet) = self.waiting.pop_front()?;
+        self.waiting_bytes -= bytes;
+        self.credit -= bytes as f64;
+        Some(packet)
+    }
+}
+
+/// Bytes a second the spread lets out for an encoder aiming at `target_bps`.
+fn rate(target_bps: u64) -> f64 {
+    target_bps.max(1) as f64 / 8.0 * SPREAD
+}
+
 fn interval_at(fps: u32) -> Duration {
     Duration::from_secs_f64(1.0 / f64::from(fps.max(1)))
 }
@@ -255,6 +331,57 @@ mod tests {
     const FPS: u32 = 60;
     const INTERVAL: Duration = Duration::from_nanos(16_666_667);
     const BUDGET: usize = 16_667;
+
+    /// 20 Mbps is spread at 50: 6,250 bytes a millisecond.
+    #[test]
+    fn a_keyframe_is_spread_at_its_rate_and_a_late_turn_is_no_burst() {
+        let start = Instant::now();
+        let mut spread = Spread::new(start);
+        for packet in 0..240 {
+            spread.push(1_200, packet);
+        }
+        // 288,000 bytes, and one packet behind them
+        assert_eq!(spread.holds(1_200, 20_000_000), Duration::from_micros(46_272));
+        let mut leaves = |ms: u64| {
+            let now = start + Duration::from_millis(ms);
+            std::iter::from_fn(|| spread.next(now, 20_000_000)).count()
+        };
+        assert_eq!(leaves(0), 0);
+        assert_eq!(leaves(1), 6);
+        assert_eq!(leaves(2), 5);
+        // 18 ms late, an eighth of the 229 that wait and not the 94 it owes
+        assert_eq!(leaves(20), 29);
+    }
+
+    #[test]
+    fn a_caller_whose_every_turn_is_late_falls_behind_by_a_bounded_amount() {
+        let start = Instant::now();
+        let mut spread = Spread::new(start);
+        let mut most = 0;
+        // 80 Mbps written and 15 ms turns, for 15 seconds
+        for turn in 1..=1_000 {
+            for _ in 0..125 {
+                spread.push(1_200, ());
+            }
+            let now = start + Duration::from_millis(15) * turn;
+            while spread.next(now, 80_000_000).is_some() {}
+            most = most.max(spread.waiting_bytes);
+        }
+        assert!(most < 1_200_000, "{most} bytes waiting is over 120 ms of picture");
+    }
+
+    #[test]
+    fn a_quiet_spread_saves_up_one_burst_and_no_more() {
+        let start = Instant::now();
+        let mut spread = Spread::new(start);
+        let later = start + Duration::from_secs(5);
+        assert!(spread.next(later, 20_000_000).is_none());
+        for packet in 0..240 {
+            spread.push(1_200, packet);
+        }
+        let left = std::iter::from_fn(|| spread.next(later, 20_000_000)).count();
+        assert_eq!(left, 11);
+    }
 
     fn pacer(now: Instant) -> SendPacer {
         SendPacer::new(now, CEILING, FPS)
