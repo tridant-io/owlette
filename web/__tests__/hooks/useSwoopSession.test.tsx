@@ -2429,6 +2429,62 @@ describe('useSwoopSession — a picture that froze', () => {
     });
   });
 
+  /**
+   * the machine let the viewer in and no path between them came up. it had not
+   * yet looked up the servers its own candidates come from, so that session
+   * could never connect, and the page waited on it (tec-mba from a phone on
+   * mobile data, 2026-12-30: 40 s of connecting).
+   */
+  describe('a session with no path to the machine', () => {
+    const NO_PATH = { relayConfigured: true, hostRelay: false, browserRelay: null };
+    const noPath = (value: typeof NO_PATH | null) => act(() => wired.peer!.onNoPath!(value));
+
+    it('is replaced once, at once, with no notice and no countdown', async () => {
+      await open();
+      expect(wired.peer!.noPathMs).toBe(10_000);
+      noPath(NO_PATH);
+      await flush();
+      expect(mints()).toHaveLength(2);
+      expect(deletes()).toHaveLength(0);
+      expect(swoop.state).toBe('connecting');
+      expect(swoop.retryIn).toBeNull();
+      expect(swoop.noPath).toBeNull();
+    });
+
+    it('says so when the second finds none either, and keeps that session trying', async () => {
+      await open();
+      noPath(NO_PATH);
+      await flush();
+      // the peer's own, longer wait before it is said
+      expect(wired.peer!.noPathMs).toBeUndefined();
+      noPath(NO_PATH);
+      await flush();
+      expect(mints()).toHaveLength(2);
+      expect(swoop.noPath).toEqual(NO_PATH);
+      noPath(null);
+      expect(swoop.noPath).toBeNull();
+    });
+
+    it('is replaced again after a picture, or on the operator’s reconnect', async () => {
+      await open();
+      noPath(NO_PATH);
+      await flush();
+      act(() => swoop.reconnect());
+      await flush();
+      expect(mints()).toHaveLength(3);
+      expect(wired.peer!.noPathMs).toBe(10_000);
+      noPath(NO_PATH);
+      await flush();
+      expect(mints()).toHaveLength(4);
+      await connect();
+      expect(swoop.state).toBe('connected');
+      act(() => wired.peer!.onError!('peer_failed'));
+      await advance(30_000);
+      expect(mints()).toHaveLength(5);
+      expect(wired.peer!.noPathMs).toBe(10_000);
+    });
+  });
+
   /** one of several sessions in a page of session tabs: in front or behind, as the tabs host says. */
   describe('a session tab', () => {
     interface TabProps {

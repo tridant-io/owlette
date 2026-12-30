@@ -188,6 +188,16 @@ const NO_FIRST_PICTURE = 'no picture showed from this machine, so swoop stopped 
 const RETURN_ANSWER_MS = 3_000;
 
 /**
+ * how long after the machine's first answer a session with no media path is
+ * replaced by a fresh one, once. a path over the relay is up within seven
+ * seconds; a machine still starting can answer before it knows the servers its
+ * own candidates come from, and that session never finds one (tec-mba from a
+ * phone on mobile data, 2026-12-30). the next joins the same streamer, which
+ * knows them by then, and is given the peer's own `NO_PATH_MS`.
+ */
+const FIRST_NO_PATH_MS = 10_000;
+
+/**
  * how old the first lease may be when `swoop-control` opens, whether the grant
  * carried it or it was asked for at the grant. a viewer token lives 60 s
  * (PROTOCOL.md §8), and its age is counted from the ask that brought it rather
@@ -492,6 +502,8 @@ export function useSwoopSession(
    * retry, so a machine that keeps failing is still asked on the ladder.
    */
   const leftLiveRef = useRef(false);
+  /** a session with no path was replaced, and no picture has shown since. */
+  const noPathReplacedRef = useRef(false);
 
   // the dialog's answer in flight: the create it rides on settles it, and the
   // dialog stays open until then, so a refusal is said there and not on a page.
@@ -569,6 +581,7 @@ export function useSwoopSession(
   const reconnect = useCallback(() => {
     stallReconnectsRef.current = [];
     silentSinceRef.current = null;
+    noPathReplacedRef.current = false;
     abandonRef.current();
     startNext();
   }, [startNext]);
@@ -1237,8 +1250,17 @@ export function useSwoopSession(
         send: (message) => signaling?.send(message),
         refreshToken: () => signaling?.refresh() ?? Promise.resolve(),
         leaseToken: () => firstLease(identity.fingerprint),
+        noPathMs: noPathReplacedRef.current ? undefined : FIRST_NO_PATH_MS,
         onNoPath: (value) => {
-          if (!disposed) setNoPath(value);
+          if (disposed) return;
+          if (value === null || noPathReplacedRef.current) {
+            setNoPath(value);
+            return;
+          }
+          noPathReplacedRef.current = true;
+          // nobody has seen a picture yet, so there is no end to count down from
+          leftLiveRef.current = true;
+          finish('peer_failed');
         },
         onTrack: (stream, rtpReceiver) => {
           // two tracks arrive now, and only one of them is a picture: audio is
@@ -1259,6 +1281,7 @@ export function useSwoopSession(
             connected = true;
             for (const timer of recordWatch) clearTimeout(timer);
             silentSinceRef.current = null;
+            noPathReplacedRef.current = false;
             setRestarting(false);
             setState('connected');
             // a picture clears the machine's record: the next failure is a first one

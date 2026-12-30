@@ -14,6 +14,7 @@ All notable changes to owlette are documented here. The format is based on [Keep
 ### fixed
 
 - on a phone, windows such as update owlette keep their buttons on the screen.
+- swoop retries by itself when the first try finds no route to the machine.
 
 ## [4.2.22] - 2026-12-29
 
