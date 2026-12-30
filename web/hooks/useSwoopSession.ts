@@ -53,6 +53,7 @@ import { probeClientCaps } from '@/lib/swoop/clientCaps';
 import { clearThisMachine, markThisMachine } from '@/lib/swoop/thisMachine';
 import { readContinuity, writeContinuity } from '@/lib/swoop/continuityStore';
 import { readCodecChoice, writeCodecChoice } from '@/lib/swoop/codecStore';
+import { avoidsDirect, setAvoidsDirect } from '@/lib/swoop/routeStore';
 import {
   base64UrlDecode,
   type SignalingMessage,
@@ -1181,7 +1182,8 @@ export function useSwoopSession(
       let suspectStats: Promise<InboundVideoStats | null> | null = null;
       let stallEpisode = false;
       // past the cap: the session is up, the picture is not, and the operator decides.
-      let frozen = false;
+      // what had been shown by then, to tell a picture that came back by.
+      let frozen: ReturnType<typeof presentedMark> | null = null;
       // the element has counted a frame of this stream at least once.
       let counted = false;
       let rvfcWarned = false;
@@ -1240,6 +1242,7 @@ export function useSwoopSession(
         return;
       }
 
+      const relayOnly = avoidsDirect(siteId, machineId);
       peer = createSwoopPeer({
         identity,
         sid: grant.sid,
@@ -1247,12 +1250,14 @@ export function useSwoopSession(
         viewerKey,
         iceServers: grant.iceServers,
         codec: readCodecChoice(siteId, machineId),
+        relayOnly,
         send: (message) => signaling?.send(message),
         refreshToken: () => signaling?.refresh() ?? Promise.resolve(),
         leaseToken: () => firstLease(identity.fingerprint),
         noPathMs: noPathReplacedRef.current ? undefined : FIRST_NO_PATH_MS,
         onNoPath: (value) => {
           if (disposed) return;
+          if (value !== null) setAvoidsDirect(siteId, machineId, false);
           if (value === null || noPathReplacedRef.current) {
             setNoPath(value);
             return;
@@ -1515,7 +1520,7 @@ export function useSwoopSession(
             fail(NO_FIRST_PICTURE, false);
             return;
           }
-          frozen = true;
+          frozen = presentedMark();
           setStall({ recovery: 'frozen' });
           return;
         }
@@ -1645,6 +1650,9 @@ export function useSwoopSession(
         // the operator's, offers h.264 alone.
         const hevc = after?.codecMimeType?.toLowerCase() === 'video/h265' || diagnostics.codec === 'hevc';
         if (kind === 'decode' && hevc) writeCodecChoice(siteId, machineId, 'h264');
+        // the link was up and no whole frame came through it: the next session
+        // goes the other way round.
+        if (kind === 'nothing') setAvoidsDirect(siteId, machineId, !relayOnly);
 
         // before the first picture there is no playing element to reload, and a
         // reload would abort the play the first picture waits on
@@ -1689,18 +1697,19 @@ export function useSwoopSession(
           rvfcWarned = true;
           receiver?.rearmFrameCallback();
         }
+        // a frozen picture that came back on its own: the alert goes, and the
+        // next freeze is judged afresh. a watchdog that started again since
+        // (`rebaseline`) has forgotten the freeze and never says `cleared`.
+        if (frozen && (tick.change === 'cleared' || (tick.phase === 'ok' && recoveredSince(frozen)))) {
+          frozen = null;
+          stallEpisode = false;
+          setStall({ recovery: 'none' });
+        }
         // `getStats()` is read only around a stall, never on every tick.
         if (tick.change === 'suspect') {
           suspectStats = receiver?.inboundStats() ?? null;
         } else if (tick.change === 'cleared') {
           suspectStats = null;
-          // a frozen picture that came back on its own: the alert goes, and
-          // the next freeze is judged afresh.
-          if (frozen) {
-            frozen = false;
-            stallEpisode = false;
-            setStall({ recovery: 'none' });
-          }
         } else if (tick.change === 'stalled' && tick.evidence) {
           void declareStall(tick.evidence, diagnostics);
         }
