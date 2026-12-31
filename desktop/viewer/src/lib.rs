@@ -5,6 +5,7 @@
 
 #[cfg(windows)]
 mod edge_windows;
+mod frame;
 #[cfg(target_os = "macos")]
 mod keys_macos;
 mod launch;
@@ -223,9 +224,10 @@ fn on_window_event(window: &Window, event: &WindowEvent) {
       window.state::<PageStates>().forget(window.label());
     }
     // the os's theme, or the one the page set for its window
-    #[cfg(windows)]
     WindowEvent::ThemeChanged(theme) => {
-      edge_windows::paint(window, *theme);
+      if let Some(window) = window.get_webview_window(window.label()) {
+        frame::paint(&window, *theme);
+      }
     }
     _ => {}
   }

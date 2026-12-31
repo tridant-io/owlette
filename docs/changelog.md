@@ -11,6 +11,10 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+### fixed
+
+- owlette swoop opens in your theme's color instead of flashing white while it loads.
+
 ## [4.2.23] - 2026-12-30
 
 ### fixed

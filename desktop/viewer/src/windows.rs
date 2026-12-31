@@ -18,6 +18,7 @@ use tauri::{
   AppHandle, LogicalPosition, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 
+use crate::frame;
 use crate::origin;
 use crate::page_state::{self, PageStates};
 
@@ -284,7 +285,11 @@ fn build(
   let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
     .title(TITLE)
     .inner_size(width, height)
-    .min_inner_size(MIN_SIZE.0, MIN_SIZE.1);
+    .min_inner_size(MIN_SIZE.0, MIN_SIZE.1)
+    // hidden until it is painted below: only a built window knows the os theme.
+    // the color is set here too, or webkit on macos starts out white
+    .visible(false)
+    .background_color(frame::DARK_BACKGROUND);
   let builder = match position {
     Some(at) => builder.position(at.x, at.y),
     None => builder.center(),
@@ -320,14 +325,11 @@ fn build(
   // the clipboard without webview2's prompt (permissions_windows.rs)
   #[cfg(windows)]
   crate::permissions_windows::attach(&window);
-  // the edge in the os theme's colours, dark when it reports none, until the
-  // page sets its own theme on load (edge_windows.rs). not pinned here: a page
-  // from a web deploy without that call would leave the window pinned for good
-  #[cfg(windows)]
-  crate::edge_windows::paint(
-    &window.as_ref().window(),
-    window.theme().unwrap_or(tauri::Theme::Dark),
-  );
+  // in the os theme's colours, dark when it reports none, until the page sets
+  // its own theme on load (frame.rs). not pinned here: a page from a web deploy
+  // without that call would leave the window pinned for good
+  frame::paint(&window, window.theme().unwrap_or(tauri::Theme::Dark));
+  window.show()?;
   Ok(window)
 }
 
