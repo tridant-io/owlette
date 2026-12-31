@@ -11,6 +11,8 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+## [4.2.24] - 2026-12-31
+
 ### added
 
 - in owlette swoop, ctrl+shift+[ and ] switch tabs (cmd+shift+[ and ] on a Mac).
