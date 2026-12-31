@@ -170,6 +170,16 @@ pub fn open_home(app: &AppHandle, url: Url) -> tauri::Result<()> {
   }
 }
 
+// the picker in the window in front, for one whose first page never loaded
+#[cfg(target_os = "macos")]
+pub fn load_home(app: &AppHandle, url: Url) -> tauri::Result<()> {
+  let mut windows = app.webview_windows().into_values();
+  match windows.find(|window| window.is_focused().unwrap_or(false)) {
+    Some(window) => window.navigate(url),
+    None => Ok(()),
+  }
+}
+
 fn open_session(app: &AppHandle, label: &str, page: &str, url: Url) -> tauri::Result<()> {
   let Some(window) = app.get_webview_window(label) else {
     let (step, position) = next_in_cascade(app);

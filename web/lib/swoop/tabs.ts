@@ -54,6 +54,17 @@ export function closeTab(
   return { tabs: rest, front: (rest[index] ?? rest[index - 1])?.key ?? null };
 }
 
+/**
+ * the tab one step along the strip from the one in front, round its ends; from
+ * the main menu (`null`) the first or the last. null when there is no other.
+ */
+export function tabBeside(tabs: readonly SwoopTab[], front: string | null, step: 1 | -1): string | null {
+  const from = tabs.findIndex((tab) => tab.key === front);
+  const to = from < 0 ? (step === 1 ? 0 : tabs.length - 1) : (from + step + tabs.length) % tabs.length;
+  const key = tabs[to]?.key ?? null;
+  return key === front ? null : key;
+}
+
 /** a tab put at another place in the strip, no further than either end; the same list when nothing moves. */
 export function moveTab(tabs: readonly SwoopTab[], key: string, to: number): readonly SwoopTab[] {
   const from = tabs.findIndex((tab) => tab.key === key);

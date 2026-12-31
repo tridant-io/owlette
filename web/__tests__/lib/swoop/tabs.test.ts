@@ -5,6 +5,7 @@ import {
   openTab,
   readStoredTabs,
   restoreTabs,
+  tabBeside,
   tabFromPath,
   tabKey,
   tabNote,
@@ -72,6 +73,29 @@ describe('closeTab', () => {
 
   it('changes nothing for a key that is not open', () => {
     expect(closeTab(three, 'default_site/zz', tab('a').key)).toEqual({ tabs: three, front: tab('a').key });
+  });
+});
+
+describe('tabBeside', () => {
+  const three = [tab('a'), tab('b'), tab('c')];
+  const [a, b, c] = keys(three);
+
+  it('is the next tab along the strip either way, and goes round at the ends', () => {
+    expect(tabBeside(three, a, 1)).toBe(b);
+    expect(tabBeside(three, b, -1)).toBe(a);
+    expect(tabBeside(three, c, 1)).toBe(a);
+    expect(tabBeside(three, a, -1)).toBe(c);
+  });
+
+  it('from the main menu is the first tab or the last', () => {
+    expect(tabBeside(three, null, 1)).toBe(a);
+    expect(tabBeside(three, null, -1)).toBe(c);
+  });
+
+  it('is null with nowhere to go', () => {
+    expect(tabBeside([], null, 1)).toBeNull();
+    expect(tabBeside(three.slice(0, 1), a, 1)).toBeNull();
+    expect(tabBeside(three.slice(0, 1), a, -1)).toBeNull();
   });
 });
 

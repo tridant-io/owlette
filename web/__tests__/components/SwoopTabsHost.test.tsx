@@ -95,7 +95,7 @@ function CloseWindow() {
   );
 }
 
-const tree = (children: React.ReactNode, platform: 'windows' | null = 'windows') => (
+const tree = (children: React.ReactNode, platform: 'windows' | 'mac' | null = 'windows') => (
   <ViewerAppProvider platform={platform} nativeKeys={false} version={null}>
     <TooltipProvider>
       <SwoopTabsHost>{children}</SwoopTabsHost>
@@ -147,6 +147,74 @@ beforeEach(() => {
 
 afterEach(() => {
   replaceState.mockRestore();
+});
+
+describe('the shortcut between tabs', () => {
+  // what the machine would be sent: the stage's own listener, on an element inside the page
+  const press = (init: KeyboardEventInit) => {
+    const stage = box('a').querySelector('button')!;
+    const reached = jest.fn();
+    stage.addEventListener('keydown', reached);
+    const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+    act(() => void stage.dispatchEvent(event));
+    stage.removeEventListener('keydown', reached);
+    return { reached: reached.mock.calls.length > 0, prevented: event.defaultPrevented };
+  };
+  const swallowed = { reached: false, prevented: true };
+  const left = { reached: true, prevented: false };
+  const next = { code: 'BracketRight', shiftKey: true };
+  const previous = { code: 'BracketLeft', shiftKey: true };
+
+  function open(platform: 'windows' | 'mac', machines: string[]) {
+    render(tree(<SwoopMenuRoute />, platform));
+    for (const machine of machines) openFromMenu(machine);
+  }
+
+  it.each([
+    ['ctrl on windows', 'windows', { ctrlKey: true }],
+    ['cmd on a mac', 'mac', { metaKey: true }],
+  ] as const)('with %s, shift and a bracket steps through the tabs, round the ends, and the machine gets nothing', (_, platform, held) => {
+    open(platform, ['a', 'b', 'c']);
+    expect(press({ ...next, ...held })).toEqual(swallowed);
+    expect(frontMachine()).toBe('s/a');
+    expect(press({ ...next, ...held })).toEqual(swallowed);
+    expect(frontMachine()).toBe('s/b');
+    expect(press({ ...previous, ...held })).toEqual(swallowed);
+    expect(press({ ...previous, ...held })).toEqual(swallowed);
+    expect(frontMachine()).toBe('s/c');
+  });
+
+  it('works from the main menu', () => {
+    open('windows', ['a', 'b']);
+    fireEvent.click(screen.getByRole('button', { name: 'new session' }));
+    expect(frontMachine()).toBeNull();
+    expect(press({ ...previous, ctrlKey: true })).toEqual(swallowed);
+    expect(frontMachine()).toBe('s/b');
+  });
+
+  it('switches once however long it is held', () => {
+    open('windows', ['a', 'b', 'c']);
+    expect(press({ ...next, ctrlKey: true })).toEqual(swallowed);
+    expect(press({ ...next, ctrlKey: true, repeat: true })).toEqual(swallowed);
+    expect(frontMachine()).toBe('s/a');
+  });
+
+  it('leaves every other combination, and a lone tab, to the machine', () => {
+    open('mac', ['a', 'b']);
+    for (const other of [
+      { ...next, ctrlKey: true },
+      { ...next, metaKey: true, altKey: true },
+      { ...next, metaKey: true, ctrlKey: true },
+      { ...next, metaKey: true, shiftKey: false },
+      { ...next, metaKey: true, code: 'KeyT' },
+      next,
+    ]) {
+      expect(press(other)).toEqual(left);
+    }
+    expect(frontMachine()).toBe('s/b');
+    closeByX('b');
+    expect(press({ ...next, metaKey: true })).toEqual(left);
+  });
 });
 
 describe('tabs', () => {

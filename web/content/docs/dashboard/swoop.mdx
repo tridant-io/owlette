@@ -246,7 +246,7 @@ each session in a window is a tab in the session bar, named after its machine, w
 - **with the bar down a side**, the tabs run down it. the picker's bar is always along the top
 - **a reload** of the window brings its tabs back, each reconnecting by itself. a tab whose session had ended comes back only if it was in front, and then reconnects too. the tabs last as long as the window: quitting the app forgets them
 - **to put the tabs in another order**, drag one along the bar, or press shift with an arrow key on a focused tab. the sessions keep running, and a reload keeps the order. a tab cannot be dragged out into a window of its own
-- there is no keyboard shortcut to switch tabs
+- **from the keyboard**: ctrl+shift+[ and ctrl+shift+] (cmd+shift+[ and cmd+shift+] on a Mac) bring the tab before or after to the front, and go round at the ends. swoop takes them before the machine does, in fullscreen too; with one tab open they go to the machine
 
 closing a window that holds a live session asks first: **leave lobby-01 and close the window?** for one session, **leave 3 sessions and close the window?** for several. **close** takes only you out of each, and **cancel** keeps everything. a window with no live session closes at once, and closing the last window quits the app.
 
@@ -258,7 +258,7 @@ the session bar is the window's title bar: drag it to move the window and double
 
 **fullscreen with keyboard capture** works as in a browser, and holding `esc` for two seconds leaves it; a reminder says so for a few seconds as you go in. what else reaches the machine depends on your computer:
 
-- **macOS**: in fullscreen the Dock hides and switching apps is off, and cmd+q, cmd+w, cmd+h and cmd+m go to the machine instead of quitting, closing, hiding or minimizing the app. cmd+tab switches nothing but does not reach the machine either, because macOS keeps it; send it from the keyboard menu. cmd+space, Mission Control, ctrl+arrows and ctrl+cmd+q (lock) stay with macOS. the mouse is never captured: WebKit gives the app no pointer lock, so a game or a 3D view that wants raw mouse motion does not get it. outside fullscreen the app behaves like any other Mac app
+- **macOS**: in fullscreen the Dock hides and switching apps is off, and cmd+q, cmd+w, cmd+h and cmd+m go to the machine instead of quitting, closing, hiding or minimizing the app. cmd+tab switches nothing but does not reach the machine either, because macOS keeps it; send it from the keyboard menu. cmd+space, Mission Control, ctrl+arrows and ctrl+cmd+q (lock) stay with macOS. the mouse is never captured: WebKit gives the app no pointer lock, so a game or a 3D view that wants raw mouse motion does not get it. outside fullscreen the app behaves like any other Mac app. **View › Hard Reload** in the menu bar loads the page in front again from the server, skipping what the app has cached; its sessions reconnect by themselves
 - **Windows**: the app captures no shortcuts of its own yet. fullscreen asks WebView2 for keyboard lock, as Chrome does, but how much of it takes effect in the app has not been measured yet; the keyboard menu sends the rest. win+l and ctrl+alt+del always stay with Windows. a lone `alt` tap puts the window into its menu mode until you press `esc`
 
 ### signing in

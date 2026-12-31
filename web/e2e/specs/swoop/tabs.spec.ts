@@ -428,6 +428,41 @@ test.describe('session tabs inside owlette swoop', () => {
     }
   });
 
+  test('ctrl+shift+[ and ] switch tabs, the machines get neither bracket nor a held key, and typing goes to the new tab', async ({ page, browser }) => {
+    const [hostA, hostB] = await startHosts(page, browser, [A, B]);
+    try {
+      await signIn(page, await seedOperator('tab-shortcut'));
+      await openFromMenu(page, A);
+      await expectPicture(viewOf(page, A));
+      await openAnother(page, B);
+      await expectPicture(viewOf(page, B));
+      await frontView(page).getByTestId('swoop-stage').click();
+      await page.waitForTimeout(500);
+      hostA.inputs.length = 0;
+      hostB.inputs.length = 0;
+
+      await page.keyboard.press('Control+Shift+BracketRight');
+      await expectTabs(page, [A, B], A);
+      await page.keyboard.press('Control+Shift+BracketLeft');
+      await expectTabs(page, [A, B], B);
+      await page.keyboard.press('Control+Shift+BracketLeft');
+      await expectTabs(page, [A, B], A);
+      await page.keyboard.type('a');
+      const downs = (host: FakeSwoopHost) => host.inputs.filter((m) => m.t === 'k' && m.down).map((m) => String(m.code));
+      await expect.poll(() => downs(hostA)).toContain('KeyA');
+      for (const host of [hostA, hostB]) {
+        expect(downs(host).filter((code) => code.startsWith('Bracket'))).toEqual([]);
+        const held = new Set<string>();
+        for (const m of host.inputs) if (m.t === 'k') held[m.down ? 'add' : 'delete'](String(m.code));
+        held.delete('KeyA');
+        expect([...held]).toEqual([]);
+      }
+      expect(downs(hostB)).not.toContain('KeyA');
+    } finally {
+      await stopHosts([hostA, hostB]);
+    }
+  });
+
   test('opening a machine that already has a tab brings its tab to front: no second tab, no second session', async ({
     page,
     browser,

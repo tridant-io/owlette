@@ -162,6 +162,14 @@ fn observe(name: &NSNotificationName, on_window: OnWindow) {
   std::mem::forget(observer);
 }
 
+// the webview of the window the person is in, webkit's fullscreen one included
+pub fn front_webview() -> Option<Retained<WKWebView>> {
+  let app = NSApplication::sharedApplication(MainThreadMarker::new()?);
+  let window = app.keyWindow().or_else(|| app.mainWindow())?;
+  let content = window.contentView()?;
+  find_webview(&content)
+}
+
 // the webview a window shows and the page it is on; webkit's fullscreen
 // window holds the webview it took somewhere below its content view
 fn webview_in(window: &NSWindow) -> Option<(Retained<WKWebView>, Url)> {

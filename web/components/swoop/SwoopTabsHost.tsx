@@ -51,6 +51,7 @@ import {
   openTab,
   readStoredTabs,
   restoreTabs,
+  tabBeside,
   tabFromPath,
   tabKey,
   tabPath,
@@ -280,6 +281,23 @@ function TabsHost({ platform, children }: { platform: ViewerAppPlatform; childre
     dispatch({ type: 'front', key });
   }, []);
   const menu = useCallback(() => select(null), [select]);
+  // cmd+shift+[ and ] on a mac, ctrl elsewhere. on the window as the event goes down, so the
+  // machine in front never gets it; with no other tab it is the machine's own shortcut
+  const onTabShortcut = useEffectEvent((event: KeyboardEvent) => {
+    const step = { BracketLeft: -1, BracketRight: 1 }[event.code] as 1 | -1 | undefined;
+    const [held, other] = platform === 'mac' ? [event.metaKey, event.ctrlKey] : [event.ctrlKey, event.metaKey];
+    if (!step || !routed || !held || !event.shiftKey || other || event.altKey) return;
+    const key = tabBeside(tabs, front, step);
+    if (key === null) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (!event.repeat) select(key);
+  });
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => onTabShortcut(event);
+    window.addEventListener('keydown', listener, true);
+    return () => window.removeEventListener('keydown', listener, true);
+  }, []);
   // the ✕, a middle click and the bar's end session alike: the person's own end, so the server
   // hears `closed` and the session is not resumed, where an unmount alone would keep it
   const close = useCallback((key: string) => {

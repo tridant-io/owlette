@@ -11,6 +11,11 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+### added
+
+- in owlette swoop, ctrl+shift+[ and ] switch tabs (cmd+shift+[ and ] on a Mac).
+- owlette swoop on a Mac has **Hard Reload** in its View menu.
+
 ### fixed
 
 - owlette swoop opens in your theme's color instead of flashing white while it loads.
