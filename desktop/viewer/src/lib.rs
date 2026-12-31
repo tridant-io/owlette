@@ -5,11 +5,14 @@
 
 #[cfg(windows)]
 mod edge_windows;
+mod frame;
 #[cfg(target_os = "macos")]
 mod keys_macos;
 mod launch;
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg(target_os = "macos")]
+mod menu_macos;
 mod origin;
 mod page_state;
 #[cfg(windows)]
@@ -62,7 +65,12 @@ const DEV_SERVER_PAGES: &str = "http://localhost:*/*";
 struct Ending(Mutex<HashSet<String>>);
 
 pub fn run() {
-  tauri::Builder::default()
+  let builder = tauri::Builder::default();
+  #[cfg(target_os = "macos")]
+  let builder = builder
+    .menu(menu_macos::build)
+    .on_menu_event(menu_macos::on_event);
+  builder
     // first: plugins init in order, and a second launch must hand over and exit
     // before anything opens a window
     .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
@@ -223,9 +231,10 @@ fn on_window_event(window: &Window, event: &WindowEvent) {
       window.state::<PageStates>().forget(window.label());
     }
     // the os's theme, or the one the page set for its window
-    #[cfg(windows)]
     WindowEvent::ThemeChanged(theme) => {
-      edge_windows::paint(window, *theme);
+      if let Some(window) = window.get_webview_window(window.label()) {
+        frame::paint(&window, *theme);
+      }
     }
     _ => {}
   }
