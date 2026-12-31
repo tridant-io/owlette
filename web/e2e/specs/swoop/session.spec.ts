@@ -63,6 +63,7 @@ const FRESH_ID = `mach-fresh-${SUFFIX}`;
 const LIVE_ID = `mach-live-${SUFFIX}`;
 const FIRST_PICTURE_ID = `mach-first-picture-${SUFFIX}`;
 const AWAY_ID = `mach-away-${SUFFIX}`;
+const LIMITS_ID = `mach-limits-${SUFFIX}`;
 const KILLED_ID = `mach-killed-${SUFFIX}`;
 const CURSOR_ID = `mach-cursor-${SUFFIX}`;
 const FIT_ID = `mach-fit-${SUFFIX}`;
@@ -238,6 +239,7 @@ test.beforeAll(async () => {
   await seedMachine(SITE_ID, LIVE_ID, { displayName: `live box ${SUFFIX}` });
   await seedMachine(SITE_ID, FIRST_PICTURE_ID, { displayName: `first picture box ${SUFFIX}` });
   await seedMachine(SITE_ID, AWAY_ID, { displayName: `away box ${SUFFIX}` });
+  await seedMachine(SITE_ID, LIMITS_ID, { displayName: `limits box ${SUFFIX}` });
   await seedMachine(SITE_ID, KILLED_ID, { displayName: `killed box ${SUFFIX}` });
   await seedMachine(SITE_ID, CURSOR_ID, { displayName: `cursor box ${SUFFIX}` });
   await seedMachine(SITE_ID, FIT_ID, { displayName: `fit box ${SUFFIX}` });
@@ -878,6 +880,39 @@ test.describe('through a host', () => {
       await secondGrant;
       await expectHostPicture(page);
       await expect(page.getByText(/picture stalled|connecting/)).toHaveCount(0);
+      expect(host.problems).toEqual([]);
+    } finally {
+      await host.stop();
+    }
+  });
+
+  // a drop used to put the picture back to auto, so a limit chosen for a phone's plan was gone with it.
+  test('the bandwidth chosen for a machine is asked of its next session too', async ({ page, browser }) => {
+    const host = await FakeSwoopHost.start({
+      browser,
+      viewer: page,
+      siteId: SITE_ID,
+      machineId: LIMITS_ID,
+      displays: [{ index: 0, width: 640, height: 360, primary: true }],
+    });
+    const limits = () => host.controls.filter((message) => message.t === 'quality');
+    const five = { t: 'quality', preset: 'native', maxBitrateKbps: 5_000, maxFps: 60 };
+    try {
+      await signIn(page, watcher);
+      await page.goto(`/swoop/${SITE_ID}/${LIMITS_ID}`);
+      await expectHostPicture(page);
+      expect(limits()).toEqual([]);
+
+      await page.getByRole('button', { name: 'quality and display' }).click();
+      await page.getByRole('menuitem', { name: /^bandwidth/ }).click();
+      await page.getByRole('menuitemradio', { name: '5 mbps', exact: true }).click();
+      await expect.poll(limits).toEqual([five]);
+
+      await page.reload();
+      await expectHostPicture(page);
+      await expect.poll(limits).toEqual([five, five]);
+      await page.getByRole('button', { name: 'quality and display' }).click();
+      await expect(page.getByRole('menuitem', { name: /^bandwidth/ })).toHaveText(/^bandwidth\s*5 mbps$/);
       expect(host.problems).toEqual([]);
     } finally {
       await host.stop();
