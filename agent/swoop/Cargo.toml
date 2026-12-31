@@ -232,7 +232,10 @@ audiopus_sys = { version = "=0.2.2", optional = true, features = ["static"] }
 # (which is how playout-delay is set). No [patch] table: arm A's sctp-proto
 # patches are not on the chosen path and stay in the spike.
 # 0.26.0 exactly, a port of the 0.23.1 configuration the bake-off measured end
-# to end against Chrome 153: BWE off, DTLS in `dimpl`, SCTP on the pin above.
+# to end against Chrome 153: DTLS in `dimpl`, SCTP on the pin above. BWE was off
+# there and is on now (ADR 0024). `src/transport/estimate.rs` leans on two of
+# this version's internals, which a bump has to check: `TwccSendRegister::new(1000)`
+# and one packet let go per timeout. `tests/media_bad_path.rs` shows it if they moved.
 # 0.26.0 has not been re-measured on the LAN row. Exit condition: the standing
 # dependency-currency review, a move re-measured on the LAN row.
 #
@@ -249,9 +252,6 @@ audiopus_sys = { version = "=0.2.2", optional = true, features = ["static"] }
 # "crypto error: decryption failed" (spike 0.2 §13.4). str0m PR #1038 (0.24)
 # removed SChannel and kept `wincrypto-dimpl` only as another name for this.
 #
-# Carried forward, not solved here: str0m's pacer is unusable as configured —
-# BWE on measured 1015.6 ms p50 of pacer queue with zero loss, PLI or NACK, so
-# it presents as latency and never as loss. That lands on Tasks 3.8 and 4.7.
 str0m = { version = "=0.26.0", default-features = false, features = ["wincrypto"] }
 
 # Every Win32 subsystem this crate's modules use, declared up front because a
@@ -309,8 +309,8 @@ windows = { version = "=0.62.2", features = [
 moq-nvenc = { version = "=0.1.2", optional = true }
 
 [target.'cfg(not(windows))'.dependencies]
-# str0m off Windows: the version, the default-features reasoning and the pacer
-# note are the Windows line's. The provider is `rust-crypto`, one backend for
+# str0m off Windows: the version, the default-features reasoning and what a bump
+# has to check are the Windows line's. The provider is `rust-crypto`, one backend for
 # macOS and Linux alike, and DTLS is str0m's own `dimpl` here exactly as under
 # `wincrypto`, so the handshake Chrome sees is the one the bake-off
 # measured. It is not pure Rust: str0m-rust-crypto 0.7.0 turns on dimpl's

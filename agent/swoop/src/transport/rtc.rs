@@ -37,18 +37,20 @@
 //!   0.6% of a 20 Mbps video target and a dropped packet is an audible gap, so
 //!   audio is written straight to str0m.
 //!
-//! # BWE is off, and that is a disclosure rather than a default
+//! # The estimator, and driving its pacer
 //!
-//! [`PeerConfig::enable_bwe`] defaults to false because str0m installs its
-//! leaky-bucket pacer only when BWE is on, and spike 0.2 §7 measured that
-//! pacer holding 1015.6 ms p50 of queue with zero loss, zero PLI, zero NACK
-//! and zero freezes — it presents as latency and no loss-based check catches
-//! it. Off, str0m uses a null pacer and sends when told to. The cost of off is
-//! that there is **no bandwidth estimate at all**: [`PeerEvent::BitrateEstimate`]
-//! never fires, and the only congestion signals the product has are
-//! [`SendPacer`]'s ledger and the viewer's own `swoop-feedback`. See
-//! [`crate::transport::pacer`], and Task 4.7 for where a real control loop has
-//! to land.
+//! With [`PeerConfig::enable_bwe`] str0m estimates the path (GoogCC) and paces
+//! what it sends to the estimate. [`PathEstimate`] keeps the host's own count of
+//! the same reports beside it. The session turns it on for every viewer whose
+//! offer has transport-wide reports, which is every current browser; a page that
+//! leaves `transport-cc` out of its offer gets the peer without either, governed
+//! by [`crate::transport::governor`]'s delay rule alone.
+//!
+//! str0m's pacer lets **one packet go per `Input::Timeout`** and asks to be woken
+//! a microsecond later for the next. Spike 0.2 §7 ran one timeout per turn, read
+//! the result as "GoogCC settles at 8.9 Mbps on loopback with a second of
+//! queue", and left the estimator off for it. [`RtcPeer::poll`] therefore runs
+//! every timeout that is due before it returns.
 //!
 //! # What is not here yet, on purpose
 //!
@@ -101,18 +103,21 @@ use std::net::{SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context, Result};
+use str0m::bwe::{Bitrate, BweKind};
 use str0m::change::SdpOffer;
 use str0m::channel::ChannelId;
 use str0m::format::Codec as Str0mCodec;
 use str0m::media::{MediaAdded, MediaKind, MediaTime, Mid, Pt};
-use str0m::net::{Protocol, Receive, Transmit};
-use str0m::rtp::{Extension, ExtensionMap};
+use str0m::net::{Protocol, Receive};
+use str0m::rtp::rtcp::Rtcp;
+use str0m::rtp::{Extension, ExtensionMap, RawPacket};
 use str0m::{Candidate, CandidateKind, Event, IceConnectionState, Input, Output, Rtc, RtcConfig};
 
 use crate::encode::{Codec, EncodedFrame};
 use crate::signal::messages::channel::Channel;
+use crate::transport::estimate::{PathEstimate, START_BPS};
 use crate::transport::ice_policy::{self, IceEvent};
-use crate::transport::pacer::{Admission, PacerStats, SendPacer, Spread};
+use crate::transport::pacer::{Admission, PacerStats, SendPacer};
 use crate::transport::stun::{self, Binding};
 use crate::transport::turn::{self, Allocation, Race, TurnServer};
 use crate::transport::VideoSink;
@@ -154,16 +159,24 @@ pub const OUT_QUEUE_FEATURE_BYTES: usize = OUT_QUEUE_HIGH_WATERMARK / 2;
 /// One datagram. str0m's target MTU is well under this.
 const RECV_BUF_BYTES: usize = 2048;
 
-/// How far above the encoder's target a bandwidth estimate would start, if one
-/// were enabled. Only ever used with [`PeerConfig::enable_bwe`].
-const BWE_HEADROOM: u64 = 3;
+/// How far past what the encoder may use the estimator looks, so it can tell
+/// that the whole of it is there.
+const PROBE_PAST: f64 = 1.1;
 
-/// The poll loop never sleeps past this even when str0m has nothing to do, so
-/// a caller that passes a generous budget still comes back to look for frames.
-const MIN_POLL_WAIT: Duration = Duration::from_micros(200);
+/// What a lost packet can be sent again from: a second at the highest rate.
+/// str0m's own 1,024 packets are 120 ms of it, less than an overseas round trip.
+const RESEND_PACKETS: usize = 8192;
+const RESEND_FOR: Duration = Duration::from_secs(3);
+/// Past this share of resends str0m drops those it has queued. Its own 15% gave
+/// up exactly when a wifi burst needed them.
+const RESEND_SHARE: f32 = 0.5;
 
-/// The wait between two groups of a frame's packets.
-const SPREAD_TURN: Duration = Duration::from_millis(1);
+/// The most of either kind one turn handles, so neither can hold the session's
+/// other viewers up.
+const MOST_DATAGRAMS_A_TURN: usize = 256;
+const MOST_TIMEOUTS_A_TURN: usize = 512;
+/// A timeout due within this is run now rather than a turn later.
+const SOON: Duration = Duration::from_micros(50);
 
 /// How many of the viewer's relay candidates are remembered, for the one
 /// question [`crate::transport::ice_policy`] asks about the selected pair. A
@@ -200,10 +213,8 @@ pub struct PeerConfig {
     /// rate rather than this module guessing at one; see
     /// [`crate::platform::clock::hz`].
     pub qpc_hz: i64,
-    /// Leave false. Turning it on installs str0m's leaky-bucket pacer, which
-    /// the bake-off measured at 1015.6 ms p50 of queue. It exists so the
-    /// step-response experiments spike 0.2 §7 did not run can be run without
-    /// editing this file.
+    /// Whether the viewer sends transport-wide reports, so its path can be
+    /// estimated ([`crate::transport::estimate`]).
     pub enable_bwe: bool,
     /// The IPv4 STUN server this peer asks for its server-reflexive address.
     /// `None` gathers the host candidate alone.
@@ -244,9 +255,6 @@ pub enum PeerEvent {
     /// PLI or FIR. The session coalesces keyframes across viewers and asks the
     /// encoder once (plan.md D14) — this is never forwarded straight through.
     KeyframeRequest,
-    /// str0m's GoogCC estimate. Only ever fires with
-    /// [`PeerConfig::enable_bwe`] on, which it is not by default.
-    BitrateEstimate(u64),
     ChannelOpen(Channel),
     ChannelClose(Channel),
     ChannelData {
@@ -257,9 +265,9 @@ pub enum PeerEvent {
     /// A channel whose label is not one of PROTOCOL §3's five. Never wired up,
     /// never written to, and the label is reported so the refusal is visible.
     ChannelRefused(String),
-    /// The pacer refused a delta frame. With BWE off this and the viewer's own
-    /// feedback are the *only* congestion signals the product has, so it is an
-    /// event and not just a counter.
+    /// The pacer refused a delta frame. Without an estimate this and the
+    /// viewer's own feedback are the only congestion signals there are, so it
+    /// is an event and not just a counter.
     FrameDropped {
         frame_id: u64,
         bytes: usize,
@@ -644,7 +652,9 @@ pub struct RtcPeer {
     audio: AudioLeg,
     buf: Vec<u8>,
     pacer: SendPacer,
-    spread: Spread<Transmit>,
+    /// `None` for a viewer that sends no transport-wide reports.
+    estimate: Option<PathEstimate>,
+    most_wanted: u32,
     out: OutQueue,
     channels: Vec<(ChannelId, Channel)>,
     /// Channels the transport closed under the browser. The browser owns the
@@ -712,9 +722,6 @@ impl RtcPeer {
     pub fn bind(cfg: PeerConfig) -> Result<Self> {
         let socket = UdpSocket::bind(cfg.bind_addr)
             .with_context(|| format!("bind {} for udp", cfg.bind_addr))?;
-        socket
-            .set_nonblocking(false)
-            .context("the poll loop reads with a timeout, not non-blocking")?;
         let local_addr = socket.local_addr().context("local_addr")?;
 
         let mut exts = ExtensionMap::standard();
@@ -726,7 +733,9 @@ impl RtcPeer {
             .clear_codecs()
             .enable_h264(cfg.codec == Codec::H264)
             .enable_h265(cfg.codec == Codec::H265)
-            .set_extension_map(exts);
+            .set_extension_map(exts)
+            // the viewer's reports, which `estimate` counts for itself
+            .enable_raw_packets(cfg.enable_bwe);
         // str0m's own `enable_opus` sets `minptime` and `useinbandfec` but
         // leaves stereo and DTX to the defaults — mono, and DTX the receiver's
         // choice. §3's fmtp names all four, so the payload type is configured
@@ -750,20 +759,12 @@ impl RtcPeer {
                 ..Default::default()
             },
         );
-        // `enable_bwe` seeds only the *initial* estimate; without a desired
-        // bitrate the probe controller has nothing to aim at and the estimate
-        // never climbs. 3× the encoder target is the headroom the bake-off
-        // measured — and what it measured was unusable.
-        let desired = str0m::bwe::Bitrate::bps(u64::from(cfg.bitrate_bps) * BWE_HEADROOM);
+        let start = Bitrate::bps(u64::from(START_BPS));
         if cfg.enable_bwe {
-            builder = builder.enable_bwe(Some(desired));
+            // smoothing holds a drop back for seconds, which is the queue it is about
+            builder = builder.enable_bwe(Some(start)).set_bwe_smoothing(false);
         }
-        let mut rtc = builder.build(Instant::now());
-        if cfg.enable_bwe {
-            // zero is the minimum 0.23's `set_desired_bitrate` implied: str0m
-            // pads at its own 50 kbps target, never at a rate of ours.
-            rtc.bwe().set_bitrate(str0m::bwe::Bitrate::ZERO, desired);
-        }
+        let rtc = builder.build(Instant::now());
 
         // started at bind and not on the first offer: the mapping has to be
         // this socket's, and nothing in it depends on the offer. the session
@@ -798,7 +799,10 @@ impl RtcPeer {
             audio: AudioLeg::default(),
             buf: vec![0u8; RECV_BUF_BYTES],
             pacer: SendPacer::new(Instant::now(), u64::from(cfg.bitrate_bps), cfg.fps),
-            spread: Spread::new(Instant::now()),
+            estimate: cfg
+                .enable_bwe
+                .then(|| PathEstimate::new(Instant::now(), START_BPS)),
+            most_wanted: 0,
             out: OutQueue::default(),
             channels: Vec::new(),
             closed_channels: Vec::new(),
@@ -846,6 +850,62 @@ impl RtcPeer {
     pub fn set_bitrate_ceiling(&mut self, bitrate_bps: u32) {
         self.pacer
             .set_ceiling(Instant::now(), u64::from(bitrate_bps));
+    }
+
+    /// The most this viewer may ever be sent, which is as far as the estimator
+    /// looks for more.
+    pub fn set_most_wanted(&mut self, bps: u32) {
+        // told again, str0m probes again: only a change is worth that
+        if self.estimate.is_some() && self.most_wanted != bps {
+            self.most_wanted = bps;
+            let desired = Bitrate::from(f64::from(bps) * PROBE_PAST);
+            // zero: str0m pads at its own 50 kbps, never at a rate of ours
+            self.rtc.bwe().set_bitrate(Bitrate::ZERO, desired);
+        }
+    }
+
+    /// The rate the path to this viewer carries, for a viewer whose reports say.
+    pub fn path_bps(&self) -> Option<u32> {
+        self.estimate.as_ref().map(PathEstimate::carries_bps)
+    }
+
+    /// The path in words, for the rate line.
+    pub fn path(&self) -> String {
+        let pair = self
+            .pair_kinds()
+            .map_or_else(|| "none".to_owned(), |(ours, theirs)| format!("{ours}-{theirs}"));
+        let carries = self.estimate.as_ref().map_or_else(
+            || "not estimated".to_owned(),
+            |path| format!("carries {} kbps at rtt {} ms", path.carries_bps() / 1000, path.rtt().as_millis()),
+        );
+        format!("pair {pair}, path {carries}; {}", self.stats.video_egress)
+    }
+
+    /// Whether the path has room for another frame now. One that is not encoded
+    /// costs nothing; one encoded and lost costs a keyframe.
+    pub fn has_room(&mut self) -> bool {
+        let (target, queued) = (self.pacer.ceiling_bps(), self.queued_bytes_on_track());
+        self.estimate.as_ref().is_none_or(|path| path.has_room(target, queued))
+    }
+
+    /// Whether the path is so full that a frame encoded for someone else on the
+    /// same tier would only wait in the queue behind it.
+    pub fn is_choked(&mut self) -> bool {
+        let (target, queued) = (self.pacer.ceiling_bps(), self.queued_bytes_on_track());
+        self.estimate.as_ref().is_some_and(|path| path.used(target, queued) > 2.0)
+    }
+
+    /// What str0m's pacer has yet to let go of on the picture's track, resends
+    /// included.
+    fn queued_bytes_on_track(&mut self) -> usize {
+        let Some(mid) = self.mid else {
+            return 0;
+        };
+        self.rtc
+            .direct_api()
+            .stream_tx_by_mid(mid, None)
+            .and_then(|stream| stream.queue_info().map(|info| info.byte_size()))
+            .unwrap_or(0)
     }
 
     /// The frame rate this peer's tier is encoded at, which sizes the pacer's
@@ -1063,6 +1123,9 @@ impl RtcPeer {
         {
             return;
         }
+        if self.sending_to.is_some() {
+            self.restart_estimate();
+        }
         self.sending_to = Some(destination);
         self.sending_from = Some(source);
         if self.relay == Some(source) {
@@ -1080,6 +1143,15 @@ impl RtcPeer {
         }
     }
 
+    /// Another pair is another path, and what the last one carried says nothing
+    /// about it.
+    fn restart_estimate(&mut self) {
+        if let Some(path) = self.estimate.as_mut() {
+            *path = PathEstimate::new(Instant::now(), START_BPS);
+            self.rtc.bwe().reset(Bitrate::bps(u64::from(START_BPS)));
+        }
+    }
+
     /// Queue one record for a channel. Never blocks and never writes straight
     /// through: [`poll`](Self::poll) drains the queue so one refusal cannot
     /// stall the caller.
@@ -1094,64 +1166,29 @@ impl RtcPeer {
         self.out.bytes
     }
 
-    /// Drive I/O and timers for at most `budget`, appending what it learned to
-    /// `events`.
-    ///
-    /// The budget rather than str0m's own deadline, because the caller also
-    /// has to notice the next encoded frame: a socket read that blocked until
-    /// the next timer would add that wait to every frame.
+    /// One turn: everything that has arrived, then everything that is due,
+    /// appending what it learned to `events`. It never waits on the socket: a
+    /// peer with nothing to read would hold up the session's others, and Windows
+    /// rounds a read timeout up to its 15.6 ms clock tick. `wait` is how long to
+    /// sleep afterwards when nothing is due sooner.
     pub fn poll(
         &mut self,
         now: Instant,
-        budget: Duration,
+        wait: Duration,
         events: &mut Vec<PeerEvent>,
     ) -> Result<()> {
         events.extend(self.pending_events.drain(..));
+        self.receive(events)?;
         self.drain_out(events);
         self.send_stun(now);
         self.tend_relay(now);
         self.send_turn(now);
-
-        // str0m does not packetise on `write`: a write is queued per media
-        // and ONE queued write per media is packetised by each
-        // `handle_input(Timeout)`, never by `poll_output`. A queue past 100
-        // (512 since str0m 0.25) is refused as "Consecutive calls to write()
-        // without poll_output() in between" — the wording is about polling,
-        // the rule is about timeouts. Audio arrives at 100 frames a second
-        // and this poll ran one timeout per call, so the audio queue grew
-        // until every write was refused (B4A, 2026-09-24). So each round here
-        // is: a timeout at `now` to packetise what is queued — the session's
-        // video frame and the last audio frame — then the outputs, then the
-        // next audio frame, until the audio queue is empty.
-        let deadline = loop {
-            self.rtc
-                .handle_input(Input::Timeout(now))
-                .context("handle_input timeout")?;
-            let deadline = loop {
-                match self.rtc.poll_output().context("poll_output")? {
-                    Output::Timeout(t) => break t,
-                    Output::Transmit(t) if self.is_picture(&t.contents) => {
-                        self.spread.push(t.contents.len(), t)
-                    }
-                    Output::Transmit(t) => self.transmit(now, &t, events),
-                    Output::Event(e) => self.handle_event(e, events),
-                }
-            };
-            #[cfg(feature = "audio-opus")]
-            let wrote_audio = self.drain_audio(now);
-            #[cfg(not(feature = "audio-opus"))]
-            let wrote_audio = false;
-            if !wrote_audio {
-                break deadline;
-            }
-        };
-
-        if self.state == PeerState::Closed {
-            return Ok(());
+        if let Some(path) = self.estimate.as_mut() {
+            path.tick(now);
         }
-
-        while let Some(t) = self.spread.next(now, self.pacer.ceiling_bps()) {
-            self.transmit(now, &t, events);
+        let deadline = self.run_due(now, events)?;
+        if self.state == PeerState::Closed || wait.is_zero() {
+            return Ok(());
         }
 
         // a stun retransmit, and the allocation's refreshes and retransmits,
@@ -1164,18 +1201,113 @@ impl RtcPeer {
             .chain(self.turn.as_ref().and_then(Allocation::deadline))
             .chain(self.race.as_ref().and_then(Race::deadline))
             .fold(deadline, Instant::min);
-        let wait = deadline
-            .saturating_duration_since(now)
-            .min(budget)
-            .max(MIN_POLL_WAIT);
-        match self.receive(wait)? {
-            Ok((n, source)) if self.is_server(source) => self.on_server_datagram(n, source, events)?,
-            Ok((n, source)) => match self.buf[..n].try_into() {
+        std::thread::sleep(deadline.saturating_duration_since(Instant::now()).min(wait));
+        Ok(())
+    }
+
+    /// Every timeout str0m has due, and when the next one is.
+    ///
+    /// str0m does not packetise on `write`: a write is queued per media and ONE
+    /// queued write per media is packetised by each `handle_input(Timeout)`,
+    /// never by `poll_output`. A queue past 100 (512 since str0m 0.25) is
+    /// refused as "Consecutive calls to write() without poll_output() in
+    /// between" — the wording is about polling, the rule is about timeouts.
+    /// Audio arrives at 100 frames a second and this ran one timeout per call,
+    /// so the audio queue grew until every write was refused (B4A, 2026-09-24).
+    /// So another audio frame is another timeout, and so is each packet the
+    /// pacer has let go.
+    fn run_due(&mut self, turn: Instant, events: &mut Vec<PeerEvent>) -> Result<Instant> {
+        let entered = Instant::now();
+        let mut deadline = turn;
+        for _ in 0..MOST_TIMEOUTS_A_TURN {
+            let now = turn + entered.elapsed();
+            self.rtc
+                .handle_input(Input::Timeout(now))
+                .context("handle_input timeout")?;
+            deadline = self.drain(now, events)?;
+            #[cfg(feature = "audio-opus")]
+            let wrote_audio = self.drain_audio(now);
+            #[cfg(not(feature = "audio-opus"))]
+            let wrote_audio = false;
+            if !wrote_audio && deadline > now + SOON {
+                break;
+            }
+        }
+        Ok(deadline)
+    }
+
+    /// Everything str0m answers one input with, and when it wants the next. Every
+    /// input is drained before another: one on top of an undrained one loses the
+    /// packets of the first.
+    fn drain(&mut self, now: Instant, events: &mut Vec<PeerEvent>) -> Result<Instant> {
+        loop {
+            match self.rtc.poll_output().context("poll_output")? {
+                Output::Timeout(t) => return Ok(t),
+                Output::Transmit(t) => {
+                    let destination = t.destination;
+                    // RFC 7983's demultiplexer: 0..=3 is STUN, which goes to
+                    // every pair still being checked. Everything above it —
+                    // DTLS, SRTP, SCTP — goes only to the pair ICE nominated,
+                    // which is what makes its destination a pair report.
+                    let nominated = t.contents.first().is_some_and(|first| *first > 3);
+                    let sent = if self.relay.is_some_and(|relay| relay == t.source) {
+                        self.send_relayed(destination, &t.contents, events)
+                    } else {
+                        send_datagram(&self.socket, &mut self.stats, &t.contents, destination)
+                            .then_some(t.contents.len())
+                    };
+                    let Some(len) = sent else {
+                        continue;
+                    };
+                    self.pacer.record_sent(now, len);
+                    if nominated {
+                        self.on_send_addr(t.source, destination, events);
+                    }
+                }
+                Output::Event(e) => self.handle_event(e, events),
+            }
+        }
+    }
+
+    /// Every datagram already on the socket. It is non-blocking only while it
+    /// is read: a send that finds the buffer full waits for it, not fails.
+    fn receive(&mut self, events: &mut Vec<PeerEvent>) -> Result<()> {
+        self.socket.set_nonblocking(true).context("set_nonblocking")?;
+        let mut received = Ok(());
+        for _ in 0..MOST_DATAGRAMS_A_TURN {
+            let (n, source) = match self.socket.recv_from(&mut self.buf) {
+                Ok(datagram) => datagram,
+                // Windows reports an ICMP port-unreachable from a *previous*
+                // send on the next receive: routine while ICE is still probing,
+                // never fatal, and what is behind it still counts.
+                Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => continue,
+                Err(_) => break,
+            };
+            received = self.on_datagram(n, source, events);
+            if received.is_err() {
+                break;
+            }
+        }
+        self.socket.set_nonblocking(false).context("set_nonblocking")?;
+        received
+    }
+
+    fn on_datagram(
+        &mut self,
+        n: usize,
+        source: SocketAddr,
+        events: &mut Vec<PeerEvent>,
+    ) -> Result<()> {
+        let now = Instant::now();
+        if self.is_server(source) {
+            self.on_server_datagram(n, source, events)?;
+        } else {
+            match self.buf[..n].try_into() {
                 Ok(contents) => {
                     self.stats.datagrams_received += 1;
                     self.rtc
                         .handle_input(Input::Receive(
-                            Instant::now(),
+                            now,
                             Receive {
                                 proto: Protocol::Udp,
                                 source,
@@ -1188,78 +1320,9 @@ impl RtcPeer {
                 // the socket takes whatever reaches its port, and a packet
                 // nothing here can demultiplex never reached the association.
                 Err(error) => drop_datagram(&mut self.stats, error, events),
-            },
-            // Anything else is a timeout, a would-block, or Windows reporting
-            // an ICMP port-unreachable from a *previous* send on the next
-            // receive — routine while ICE is still probing, never fatal.
-            Err(_) => self
-                .rtc
-                .handle_input(Input::Timeout(Instant::now()))
-                .context("handle_input timeout")?,
+            }
         }
-        Ok(())
-    }
-
-    /// One datagram off the socket, waiting up to `wait` for it. While a frame's
-    /// packets are still leaving, a sleep and not a read timeout: Windows rounds
-    /// that one up to its 15.6 ms clock tick, which would hold the frame back.
-    fn receive(&mut self, wait: Duration) -> Result<std::io::Result<(usize, SocketAddr)>> {
-        if self.spread.is_empty() {
-            self.socket
-                .set_read_timeout(Some(wait))
-                .context("set_read_timeout")?;
-            return Ok(self.socket.recv_from(&mut self.buf));
-        }
-        self.socket.set_nonblocking(true).context("set_nonblocking")?;
-        let received = self.socket.recv_from(&mut self.buf);
-        self.socket.set_nonblocking(false).context("set_nonblocking")?;
-        if received.is_err() {
-            std::thread::sleep(wait.min(SPREAD_TURN));
-        }
-        Ok(received)
-    }
-
-    /// Whether a datagram is one of the picture's own, retransmissions included.
-    /// RTP starts with 128..=191 (RFC 7983); RTCP shares that and has 192..=223
-    /// for its type (RFC 5761). Sound, input and the rest never wait behind a
-    /// keyframe.
-    fn is_picture(&self, contents: &[u8]) -> bool {
-        #[cfg(feature = "audio-opus")]
-        let audio = self.audio.pt.map(|pt| *pt);
-        #[cfg(not(feature = "audio-opus"))]
-        let audio = None;
-        matches!(contents, [128..=191, kind, ..]
-            if !(192..=223).contains(kind) && Some(kind & 0x7f) != audio)
-    }
-
-    /// How long a frame of `bytes`, written now, takes to leave: the spread's
-    /// own time, which is not the path's.
-    pub fn leaves_in(&self, bytes: usize) -> Duration {
-        self.spread.holds(bytes, self.pacer.ceiling_bps())
-    }
-
-    /// Put one of str0m's datagrams on the wire, through the relay when that is
-    /// where it comes from.
-    fn transmit(&mut self, now: Instant, t: &Transmit, events: &mut Vec<PeerEvent>) {
-        let destination = t.destination;
-        // RFC 7983's demultiplexer: 0..=3 is STUN, which goes to every pair
-        // still being checked. Everything above it — DTLS, SRTP, SCTP — goes
-        // only to the pair ICE nominated, which is what makes its destination a
-        // pair report.
-        let nominated = t.contents.first().is_some_and(|first| *first > 3);
-        let sent = if self.relay.is_some_and(|relay| relay == t.source) {
-            self.send_relayed(destination, &t.contents, events)
-        } else {
-            send_datagram(&self.socket, &mut self.stats, &t.contents, destination)
-                .then_some(t.contents.len())
-        };
-        let Some(len) = sent else {
-            return;
-        };
-        self.pacer.record_sent(now, len);
-        if nominated {
-            self.on_send_addr(t.source, destination, events);
-        }
+        self.drain(now, events).map(drop)
     }
 
     /// Mark the peer closed. str0m 0.26.0's `disconnect` only sets its state:
@@ -1611,6 +1674,7 @@ impl RtcPeer {
         match event {
             Event::Connected => {
                 self.state = PeerState::Connected;
+                self.keep_for_resends();
                 events.push(PeerEvent::Connected);
             }
             // ICE reached a pair. `Completed` restates it once gathering is
@@ -1678,16 +1742,51 @@ impl RtcPeer {
                 self.stats.keyframe_requests += 1;
                 events.push(PeerEvent::KeyframeRequest);
             }
-            Event::EgressBitrateEstimate(kind) => {
-                let bitrate = match kind {
-                    str0m::bwe::BweKind::Twcc { estimate, .. } => estimate,
-                    str0m::bwe::BweKind::Remb { estimate, .. } => estimate,
-                    // BweKind is #[non_exhaustive].
-                    _ => return,
-                };
-                events.push(PeerEvent::BitrateEstimate(bitrate.as_u64()));
+            Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. }) => {
+                if let Some(path) = self.estimate.as_mut() {
+                    path.estimated(estimate.as_u64());
+                }
+            }
+            Event::RawPacket(packet) => self.count(*packet),
+            _ => {}
+        }
+    }
+
+    /// A packet as str0m sent it, or a report as the viewer did.
+    fn count(&mut self, packet: RawPacket) {
+        let Some(path) = self.estimate.as_mut() else {
+            return;
+        };
+        let now = Instant::now();
+        match packet {
+            RawPacket::RtpTx(header, payload) => {
+                #[cfg(feature = "audio-opus")]
+                let sound = Some(header.payload_type) == self.audio.pt;
+                #[cfg(not(feature = "audio-opus"))]
+                let sound = false;
+                if let Some(seq) = header.ext_vals.transport_cc {
+                    let resend = !sound && Some(header.payload_type) != self.pt;
+                    path.sent(now, seq, payload.len(), resend);
+                }
+            }
+            RawPacket::RtcpRx(Rtcp::Twcc(report)) => {
+                // one delta for each packet that arrived
+                let arrived = report.delta.len();
+                let restart = path.report(now, report.base_seq, report.status_count, arrived);
+                if let Some(bps) = restart {
+                    self.rtc.bwe().reset(Bitrate::bps(bps));
+                }
             }
             _ => {}
+        }
+    }
+
+    fn keep_for_resends(&mut self) {
+        let (Some(mid), Some(_)) = (self.mid, self.estimate.as_ref()) else {
+            return;
+        };
+        if let Some(stream) = self.rtc.direct_api().stream_tx_by_mid(mid, None) {
+            stream.set_rtx_cache(RESEND_PACKETS, RESEND_FOR, Some(RESEND_SHARE));
         }
     }
 
@@ -1811,7 +1910,8 @@ impl VideoSink for RtcPeer {
             return Ok(());
         };
         let now = Instant::now();
-        if !self.admit(now, frame) {
+        // an estimated path was asked for room before this frame was encoded
+        if self.estimate.is_none() && !self.admit(now, frame) {
             return Ok(());
         }
 
@@ -2070,8 +2170,8 @@ mod tests {
             matches!(
                 ev.as_slice(),
                 [
-                    PeerEvent::Ice(IceEvent::Checking),
-                    PeerEvent::DatagramDropped { dropped: 1, .. }
+                    PeerEvent::DatagramDropped { dropped: 1, .. },
+                    PeerEvent::Ice(IceEvent::Checking)
                 ]
             ),
             "the first drop is reported and the second only counted: {ev:?}"
@@ -3400,6 +3500,12 @@ mod tests {
         fn turn(&mut self) {
             loop {
                 match self.rtc.poll_output().expect("viewer poll_output") {
+                    // its reports are timers, and packets may never pause for one
+                    Output::Timeout(due) if due <= Instant::now() => {
+                        self.rtc
+                            .handle_input(Input::Timeout(Instant::now()))
+                            .expect("viewer timeout");
+                    }
                     Output::Timeout(_) => break,
                     Output::Transmit(t) => {
                         let _ = self.socket.send_to(&t.contents, t.destination);
@@ -3423,68 +3529,6 @@ mod tests {
             };
             self.rtc.handle_input(input).expect("viewer handle_input");
         }
-    }
-
-    /// A wifi access point's queue for one phone: it empties at the air's rate,
-    /// and a packet that finds it full is gone.
-    struct AccessPoint {
-        packets_per_second: f64,
-        room: f64,
-        waiting: f64,
-        at: Instant,
-        dropped: f64,
-    }
-
-    impl AccessPoint {
-        fn takes(&mut self, now: Instant, packets: u64) {
-            let gone = now.saturating_duration_since(self.at).as_secs_f64() * self.packets_per_second;
-            self.at = now;
-            self.waiting = (self.waiting - gone).max(0.0) + packets as f64;
-            self.dropped += (self.waiting - self.room).max(0.0);
-            self.waiting = self.waiting.min(self.room);
-        }
-    }
-
-    /// TEC-MBA to a phone on the same wifi, 2026-12-30: a third of the packets
-    /// lost at a few megabits a second. A 280 KB keyframe is some 240 packets,
-    /// and one `poll` put them all on the wire. What one `poll` sends counts as
-    /// one instant here, as it nearly is in a release build.
-    #[test]
-    fn a_keyframe_leaves_no_faster_than_a_wifi_queue_takes_it() {
-        let mut host = RtcPeer::bind(loopback_config()).expect("bind host");
-        let mut viewer = LoopViewer::new();
-        viewer.negotiate(&mut host, false);
-        let mut ev = events();
-        let until = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < until && !(host.state() == PeerState::Connected && viewer.connected) {
-            host.poll(Instant::now(), Duration::from_millis(1), &mut ev).expect("host poll");
-            viewer.turn();
-        }
-
-        let keyframe = EncodedFrame { data: vec![0u8; 280_000], ..loopback_frame(0, true) };
-        host.send(&keyframe).expect("write the keyframe");
-        // 100 Mbps of 1200-byte packets, twice what the peer spreads them at
-        let mut wifi = AccessPoint {
-            packets_per_second: 100_000_000.0 / 8.0 / 1200.0,
-            room: 64.0,
-            waiting: 0.0,
-            at: Instant::now(),
-            dropped: 0.0,
-        };
-        let (before, began) = (host.stats().datagrams_sent, Instant::now());
-        let mut sent = 0;
-        while sent < 230 && began.elapsed() < Duration::from_secs(5) {
-            let now = Instant::now();
-            host.poll(now, Duration::from_millis(1), &mut ev).expect("host poll");
-            let total = host.stats().datagrams_sent - before;
-            if total > sent {
-                wifi.takes(now, total - sent);
-                sent = total;
-            }
-        }
-
-        assert!(sent >= 230, "{sent} packets is not the whole keyframe");
-        assert_eq!(wifi.dropped, 0.0, "of {sent} packets");
     }
 
     fn loopback_frame(frame_id: u64, is_irap: bool) -> EncodedFrame {
@@ -3572,6 +3616,58 @@ mod tests {
         stream_for(&mut host, &mut viewer, Duration::from_millis(1_500), &mut ev);
         assert!(host.stats().frames_written > 0);
         assert!(viewer.media > 0, "the picture never reached the viewer after the restart");
+    }
+
+    /// Spike 0.2 §7 found str0m's estimator at 8.9 Mbps on loopback with a
+    /// second of queue, and it stayed off for it. That was one pacer wake a
+    /// turn; here is the whole of a retina preset, and next to no queue. 6 s.
+    #[test]
+    fn an_estimated_path_reaches_the_ceiling_and_queues_nothing() {
+        const CEILING: u32 = 80_000_000;
+        let frame_every = Duration::from_micros(16_667);
+        let mut host = RtcPeer::bind(PeerConfig { enable_bwe: true, ..loopback_config() }).expect("bind host");
+        let mut viewer = LoopViewer::new();
+        viewer.negotiate(&mut host, false);
+        let done = std::sync::atomic::AtomicBool::new(false);
+        let (mut rate, mut skipped, mut longest) = (0, 0, Duration::ZERO);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    viewer.turn();
+                }
+            });
+            let mut ev = events();
+            let began = Instant::now();
+            let mut next_frame = began;
+            while began.elapsed() < Duration::from_secs(6) {
+                host.poll(Instant::now(), Duration::from_millis(2), &mut ev).expect("host poll");
+                if host.state() != PeerState::Connected || Instant::now() < next_frame {
+                    continue;
+                }
+                next_frame = Instant::now().max(next_frame + frame_every);
+                host.set_most_wanted(CEILING);
+                rate = host.path_bps().expect("an estimated peer").min(CEILING);
+                host.set_bitrate_ceiling(rate);
+                let settled = began.elapsed() > Duration::from_secs(3);
+                if settled {
+                    let waiting = host.queued_bytes_on_track() as f64 * 8.0 / f64::from(rate);
+                    longest = longest.max(Duration::from_secs_f64(waiting));
+                }
+                if host.has_room() {
+                    let id = host.stats().frames_written;
+                    let mut frame = loopback_frame(id, id == 0);
+                    frame.data.resize(rate as usize / 8 / 60, 0);
+                    host.send(&frame).expect("write the frame");
+                } else {
+                    skipped += u32::from(settled);
+                }
+            }
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        println!("{} mbps, {skipped} skipped, waited {longest:?} at most, {}", rate / 1_000_000, host.path());
+        assert!(rate > 60_000_000, "settled at {rate}");
+        assert!(longest < Duration::from_millis(50), "queued {longest:?}");
+        assert!(viewer.media > 250, "{} frames arrived", viewer.media);
     }
 
     /// Audio arrives faster than the session polls: five 10 ms frames per
