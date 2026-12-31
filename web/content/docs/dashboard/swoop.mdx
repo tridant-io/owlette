@@ -158,7 +158,7 @@ the **quality and display** menu has one row per setting. it opens once the sess
 | size | **fit** or **sharp** | at once |
 | smooth scaling | on or off | at once |
 
-bandwidth, resolution and frame rate are upper limits: the machine goes below them when the connection needs it. from agent 4.2.0 a slow connection costs frame rate and bitrate and never resolution; an older agent also lowers the resolution, down to 720p, once the frame rate is down. **auto** bandwidth starts a source above 2.5 megapixels, such as a 1440p or 4K-class display, at 80 Mbps, and anything smaller at 20 Mbps. a new session starts back at the defaults: auto, native, 60 fps.
+bandwidth, resolution and frame rate are upper limits: the machine goes below them when the connection needs it. from agent 4.2.23 it measures what the connection carries, several times a second, and fits the picture to that: every session starts at about 10 Mbps and climbs within a few seconds. from agent 4.2.0 a slow connection costs frame rate and bitrate and never resolution; an older agent also lowers the resolution, down to 720p, once the frame rate is down. **auto** bandwidth starts a source above 2.5 megapixels, such as a 1440p or 4K-class display, at 80 Mbps, and anything smaller at 20 Mbps; on a phone or tablet it is 20 Mbps for either. what you choose holds for that machine until the tab or window closes, reconnects included.
 
 size and smooth scaling only change how the picture is drawn on your screen. they are never sent to the machine, and they stay as you set them in this browser, or in owlette swoop, from one session to the next.
 

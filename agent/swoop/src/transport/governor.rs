@@ -1,6 +1,15 @@
 //! Rate governor: viewer feedback in, a bitrate target and a quality rung out.
 //!
-//! # What this is, and what it is not
+//! # Two sources for one target
+//!
+//! A viewer whose path is estimated ([`crate::transport::estimate`]), which is
+//! every current browser, gets the estimate: [`Governor::on_path_rate`] sets the
+//! target, inside the same preset, relay cap and uplink share as always, and
+//! moves the ladder only for a path that cannot carry [`PATH_FLOOR_BPS`]. The
+//! rest of this page is the rule for a viewer without one, and it goes when the
+//! estimator has carried a release in the field.
+//!
+//! # What the delay rule is, and what it is not
 //!
 //! It is the one-way-delay-rise rule moonlight-web ships: every frame carries
 //! the host's send stamp, the viewer reports when the frame arrived, and the
@@ -62,19 +71,11 @@
 //!
 //! # Why the trigger is timing and never loss
 //!
-//! Spike 0.2 §7 measured str0m's own pacer holding **1015.6 ms p50 / 1437.3 p95
-//! / 1521 max** of queue (peak 1,633,528 bytes, 1,498 packets) — 87% of the
-//! 1165.9 ms end-to-end figure — while GoogCC settled at **8.9 Mbps on
-//! loopback against a 20 Mbps encoder**, delivering 46 of 60 fps.
-//! `packetsLost`, `pliCount`, `nackCount` and `freezeCount` were **zero in both
-//! columns**. The failure presents purely as latency, so a loss-based health
-//! check would have called that configuration healthy while the viewer watched
-//! a second-old desktop. [`crate::transport::rtc::PeerConfig::enable_bwe`] is
-//! therefore false, which also means `PeerEvent::BitrateEstimate` never fires:
-//! plan.md D3's "the governor arbitrates over GoogCC on arm B" has no estimate
-//! to arbitrate with, and this is the primary controller. Arbitrating over a
-//! signal measured at 45% of the source rate on an unimpaired path is not worth
-//! building against until the step-response experiments exist.
+//! Spike 0.2 §7 measured a pacer holding a second of queue, 87% of the end-to-end
+//! delay, with `packetsLost`, `pliCount`, `nackCount` and `freezeCount` all
+//! **zero**. That failure presents purely as latency, so a loss-based health
+//! check would have called it healthy while the viewer watched a second-old
+//! desktop.
 //!
 //! # Where its three inputs come from
 //!
@@ -109,7 +110,7 @@
 //! - **Congestion that outlives the reference window.** A queue that builds and
 //!   *stays* for more than 30 seconds becomes the new baseline and the rise
 //!   goes to zero. That is inherited from the algorithm, not a defect in this
-//!   implementation, and it is the reason a real estimator is still owed.
+//!   implementation.
 //! - **Anything below the trigger.** Standing bufferbloat of 20–40 ms is
 //!   invisible by design; the trigger is set above the 30.7 ms p95 the
 //!   bake-off measured end to end so ordinary scheduling noise is not a cut.
@@ -120,14 +121,6 @@
 //!   It walks back up on quiet reports either way.
 //! - **A viewer whose own decoder is behind.** That is what `decodeQueue` would
 //!   say, and on arm B it says nothing (above).
-//!
-//! # What remains before this is congestion control
-//!
-//! The step-response runs research/05 §7 asks for and spike 0.2 did not do
-//! (50 → 5 → 50 Mbps: time to first cut, overshoot, recovery time), a capacity
-//! estimate of some kind, and a decision about a viewer gone silent. The ladder
-//! adds one more: a measurement that a rung change is worth its cost, since
-//! today it is reasoned about rather than measured.
 //!
 //! # Applying the target, and the rung
 //!
@@ -260,6 +253,18 @@ const SEND_RING: usize = 600;
 /// failure the viewer should see as a disconnect, not as a slideshow.
 const MIN_FLOOR_BPS: u32 = 500_000;
 
+/// The least an estimated path is asked to carry. An eighth of an 80 Mbps preset
+/// is twice what a hotel's wifi has, so the estimate gets a floor of its own;
+/// under it the ladder and the skipped frames take over.
+pub const PATH_FLOOR_BPS: u32 = 1_500_000;
+
+/// How far the estimate has to move the target before the encoder is told.
+const PATH_STEP: f64 = 0.03;
+
+/// Consecutive evaluations under [`PATH_FLOOR_BPS`] before a rung is given up:
+/// two seconds, so a path that dropped for a moment does not cost an encoder.
+const PATH_SHORT_REPORTS: u32 = 4;
+
 /// The floor, when the caller does not name one: a rate cut this far has not
 /// been rescued by cutting further.
 const DEFAULT_FLOOR_FRACTION: u32 = 8;
@@ -380,20 +385,20 @@ pub struct GovernorStats {
 /// The rolling minimum, as a monotonic deque: the front is the smallest sample
 /// still inside the window, maintained in amortised O(1).
 #[derive(Debug)]
-struct MinWindow {
+pub(crate) struct MinWindow {
     window: Duration,
     samples: VecDeque<(Instant, i64)>,
 }
 
 impl MinWindow {
-    fn new(window: Duration) -> Self {
+    pub(crate) fn new(window: Duration) -> Self {
         Self {
             window,
             samples: VecDeque::new(),
         }
     }
 
-    fn push(&mut self, now: Instant, value: i64) {
+    pub(crate) fn push(&mut self, now: Instant, value: i64) {
         while self.samples.back().is_some_and(|&(_, v)| v >= value) {
             self.samples.pop_back();
         }
@@ -407,7 +412,7 @@ impl MinWindow {
         }
     }
 
-    fn min(&self) -> Option<i64> {
+    pub(crate) fn min(&self) -> Option<i64> {
         self.samples.front().map(|&(_, v)| v)
     }
 
@@ -427,6 +432,10 @@ pub struct Governor {
     path: Option<PathProfile>,
     /// This viewer's slice of the host's shared uplink.
     share_bps: Option<u32>,
+    /// What the path carries, for a viewer whose reports say.
+    path_bps: Option<u32>,
+    /// Consecutive evaluations with the path under the floor.
+    short_reports: u32,
     target_bps: u32,
     /// `(frame_id, send_us)`, oldest first. `send_us` is §4's stamp:
     /// microseconds since `streamerEpoch`.
@@ -471,6 +480,8 @@ impl Governor {
             cfg,
             path: None,
             share_bps: None,
+            path_bps: None,
+            short_reports: 0,
             target_bps: cfg.ceiling.bitrate_bps,
             sent: VecDeque::with_capacity(SEND_RING),
             reference: MinWindow::new(cfg.reference_window),
@@ -557,7 +568,7 @@ impl Governor {
         }
         self.share_bps = Some(bps);
         let ceiling = self.ceiling().bitrate_bps;
-        self.target_bps = self.target_bps.clamp(self.cfg.floor_bps.min(ceiling), ceiling);
+        self.target_bps = self.target_bps.clamp(self.floor_bps().min(ceiling), ceiling);
     }
 
     /// This viewer's share of the host uplink, if one has been allocated.
@@ -584,7 +595,7 @@ impl Governor {
         if self.target_bps >= self.ceiling().bitrate_bps {
             return GovernorState::Ceiling;
         }
-        if self.target_bps <= self.cfg.floor_bps {
+        if self.target_bps <= self.floor_bps() {
             return GovernorState::Pinned;
         }
         GovernorState::Climbing
@@ -630,7 +641,7 @@ impl Governor {
         let ceiling = self.ceiling();
         self.target_bps = self
             .target_bps
-            .clamp(self.cfg.floor_bps.min(ceiling.bitrate_bps), ceiling.bitrate_bps);
+            .clamp(self.floor_bps().min(ceiling.bitrate_bps), ceiling.bitrate_bps);
         self.rungs = ceiling.rungs();
         self.rung = 0;
         self.rung_moved_at = None;
@@ -690,6 +701,34 @@ impl Governor {
         }
     }
 
+    fn floor_bps(&self) -> u32 {
+        match self.path_bps {
+            Some(_) => PATH_FLOOR_BPS,
+            None => self.cfg.floor_bps,
+        }
+    }
+
+    /// What the path to this viewer carries now, as often as it is known. The new
+    /// target, or `None` when it did not move enough to tell the encoder.
+    pub fn on_path_rate(&mut self, bps: u32) -> Option<u32> {
+        let measured = self.path_bps.replace(bps).is_some();
+        let ceiling = self.ceiling().bitrate_bps;
+        let target = bps.clamp(PATH_FLOOR_BPS.min(ceiling), ceiling);
+        let previous = f64::from(self.target_bps);
+        let moved = (f64::from(target) - previous).abs();
+        // the ceiling itself is always reached, or the state never says so
+        if moved == 0.0 || (target != ceiling && moved < previous * PATH_STEP) {
+            return None;
+        }
+        if measured && f64::from(target) <= previous * CUT_FACTOR {
+            self.stats.cuts += 1;
+        } else if target > self.target_bps {
+            self.stats.climbs += 1;
+        }
+        self.target_bps = target;
+        Some(target)
+    }
+
     /// Evaluate one report window and return the new target, or `None` when it
     /// did not move. `pacer` is the peer's current counters — the delta in
     /// [`PacerStats::dropped_over_budget`] is the host's own congestion signal.
@@ -720,6 +759,13 @@ impl Governor {
         }
 
         let degraded = std::mem::take(&mut self.degraded);
+        if let Some(path_bps) = self.path_bps {
+            let short = path_bps < PATH_FLOOR_BPS;
+            self.short_reports = if short { self.short_reports.saturating_add(1) } else { 0 };
+            self.quiet_reports = if short { 0 } else { self.quiet_reports.saturating_add(1) };
+            self.evaluate_ladder(now, self.short_reports >= PATH_SHORT_REPORTS);
+            return None;
+        }
         // Counted on every report, the held ones included: the quiet run the
         // ladder recovers on is a statement about the path, and the path does
         // not stop being quiet because the encoder is still complying.
@@ -764,9 +810,12 @@ impl Governor {
             return;
         }
         let ceiling_bps = self.ceiling().bitrate_bps;
-        let pinned = self.target_bps <= self.cfg.floor_bps.min(ceiling_bps);
-        let recovered =
-            f64::from(self.target_bps) >= f64::from(ceiling_bps) * LADDER_RECOVER_SHARE;
+        let pinned = self.target_bps <= self.floor_bps().min(ceiling_bps);
+        let recovered = match self.path_bps {
+            // twice the frames need twice the floor
+            Some(path_bps) => path_bps >= PATH_FLOOR_BPS * 2,
+            None => f64::from(self.target_bps) >= f64::from(ceiling_bps) * LADDER_RECOVER_SHARE,
+        };
         let down = if degraded && pinned && self.rung + 1 < self.rungs.len() {
             true
         } else if !degraded
@@ -1063,6 +1112,61 @@ mod tests {
 
     const GOOD: i64 = 5_000;
     const RISEN: i64 = 5_000 + 60_000;
+
+    /// The estimate moves the target at once and in one step, down to a floor of
+    /// its own (an eighth of this preset would be 2.5 mbps) and up to the ceiling.
+    #[test]
+    fn an_estimated_path_sets_the_target_between_its_floor_and_the_ceiling() {
+        let mut f = Fixture::new();
+        assert_eq!(f.governor.on_path_rate(9_200_000), Some(9_200_000));
+        assert_eq!(f.governor.stats().cuts, 0, "the first measurement is no cut");
+        assert_eq!(f.governor.on_path_rate(9_300_000), None, "too little to tell the encoder");
+        assert_eq!(f.governor.on_path_rate(4_600_000), Some(4_600_000));
+        assert_eq!(f.governor.stats().cuts, 1);
+        assert_eq!(f.governor.on_path_rate(200_000), Some(PATH_FLOOR_BPS));
+        assert_eq!(f.governor.on_path_rate(19_800_000), Some(19_800_000));
+        assert_eq!(f.governor.on_path_rate(90_000_000), Some(CONFIGURED), "all of it, however near");
+        f.governor.set_path_profile(PathProfile::from_relayed(true));
+        assert!(f.governor.target_bps() <= f.governor.ceiling().bitrate_bps);
+    }
+
+    /// One controller at a time: the delay rule neither cuts nor climbs a target
+    /// the path has set.
+    #[test]
+    fn an_estimated_path_is_the_only_word_on_the_rate() {
+        let mut f = Fixture::new();
+        f.governor.on_path_rate(10_000_000);
+        f.report(GOOD);
+        for _ in 0..10 {
+            assert_eq!(f.report(RISEN), None);
+        }
+        assert_eq!(f.governor.target_bps(), 10_000_000);
+    }
+
+    /// Frames are given up only for a path that stays too small for all of them,
+    /// and come back once it has room for twice as much.
+    #[test]
+    fn an_estimated_path_under_the_floor_costs_a_rung_until_it_recovers() {
+        let mut f = Fixture::new();
+        f.governor.on_path_rate(1_000_000);
+        for _ in 1..PATH_SHORT_REPORTS {
+            f.report(GOOD);
+            assert_eq!(f.governor.take_ladder(), None);
+        }
+        f.report(GOOD);
+        let down = f.governor.take_ladder().expect("two seconds under the floor");
+        assert!(down.rung.fps < down.previous.fps);
+
+        f.governor.on_path_rate(2_000_000);
+        for _ in 0..20 {
+            f.report(GOOD);
+        }
+        assert_eq!(f.governor.take_ladder(), None, "enough for this rung and not the next");
+        f.governor.on_path_rate(4_000_000);
+        f.report(GOOD);
+        let up = f.governor.take_ladder().expect("room for it again");
+        assert_eq!(up.rung, down.previous);
+    }
 
     #[test]
     fn a_delay_rise_cuts_the_target_by_twenty_percent() {

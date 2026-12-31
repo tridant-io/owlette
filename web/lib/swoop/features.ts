@@ -37,6 +37,7 @@ import { attach as attachLease } from '@/lib/swoop/lease';
 import { attach as attachClipboard } from '@/lib/swoop/clipboard';
 import { attach as attachAudio } from '@/lib/swoop/audio';
 import { attach as attachDisplays } from '@/lib/swoop/displays';
+import { attach as attachQuality } from '@/lib/swoop/quality';
 import { attach as attachActivity } from '@/lib/swoop/activity';
 import { attach as attachPresence } from '@/lib/swoop/presence';
 import { attach as attachCursor } from '@/lib/swoop/cursor';
@@ -242,6 +243,7 @@ const feedbackFeature: SwoopFeature = {
 export const SWOOP_FEATURES: readonly SwoopFeature[] = [
   { name: 'lease', attach: attachLease },
   feedbackFeature,
+  { name: 'quality', attach: attachQuality },
   inputFeature,
   // after input, whose capture it drives; a watcher's is null, and still zooms
   { name: 'touch', attach: (session) => attachTouch(session, swoopInputCapture(session)) },

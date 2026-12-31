@@ -20,9 +20,9 @@
  * codec preference is not a control message at all. the streamer picks the
  * codec once, from the browser's first **offer** (`session::pick_codec`), so a
  * choice is stored for this tab and machine (`lib/swoop/codecStore.ts`) and
- * applied by a new session, which the menu starts in place of this one. it is
- * per machine rather than per session, unlike the ceilings: a picture that froze
- * on a dead hevc decoder writes `h264` there too, and the row shows it.
+ * applied by a new session, which the menu starts in place of this one. a
+ * picture that froze on a dead hevc decoder writes `h264` there too, and the row
+ * shows it.
  * the options come from `probeClientCaps`, never from a webcodecs probe: spike
  * 2.12 measured edge exposing no `video/H265` to `RTCRtpReceiver` on the same
  * box where it decodes hevc happily through webcodecs, and offering hevc there
@@ -53,7 +53,8 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { probeClientCaps } from '@/lib/swoop/clientCaps';
 import { readCodecChoice, writeCodecChoice, type SwoopCodecChoice } from '@/lib/swoop/codecStore';
-import { encodeControlMessage, type SwoopCodec } from '@/lib/swoop/protocol';
+import type { SwoopCodec } from '@/lib/swoop/protocol';
+import { NO_CEILING, readCeiling, sendCeiling, writeCeiling, type SwoopCeiling } from '@/lib/swoop/quality';
 import type { SwoopSession } from '@/lib/swoop/features';
 import type { SwoopSize } from '@/lib/swoop/view';
 import { readSize, readSmooth, setSize, setSmooth, subscribeView } from '@/lib/swoop/viewStore';
@@ -77,15 +78,6 @@ const BANDWIDTH: { value: number; label: string }[] = [
 const RESOLUTION = ['native', '1440p', '1080p', '720p'] as const;
 
 const FRAME_RATE = [60, 30];
-
-interface Ceiling {
-  /** kbps on the wire; `0` is "unstated" and the streamer takes its own default. */
-  bandwidth: number;
-  resolution: string;
-  fps: number;
-}
-
-const DEFAULTS: Ceiling = { bandwidth: 0, resolution: 'native', fps: 60 };
 
 const SIZE: SwoopSize[] = ['fit', 'sharp'];
 
@@ -116,7 +108,9 @@ export interface SwoopQualityMenuProps {
 
 export function SwoopQualityMenu({ session }: SwoopQualityMenuProps) {
   const menuPlacement = useBarMenuPlacement();
-  const [ceiling, setCeiling] = useState<Ceiling>(DEFAULTS);
+  const [ceiling, setCeiling] = useState<SwoopCeiling>(() =>
+    session ? readCeiling(session.siteId, session.machineId) : NO_CEILING,
+  );
   const [codec, setCodec] = useState<SwoopCodecChoice>(() =>
     session ? readCodecChoice(session.siteId, session.machineId) : 'auto',
   );
@@ -126,13 +120,12 @@ export function SwoopQualityMenu({ session }: SwoopQualityMenuProps) {
   const smooth = useSyncExternalStore(subscribeView, readSmooth, onServer);
   const canDraw = useSyncExternalStore(subscribeNever, smoothCanDraw, onServer);
 
-  // a new session starts at the streamer's own default, so the menu does too
-  // rather than showing a ceiling the streamer was never told about; the codec
-  // is the one that session offered. adjusted in render rather than in an
-  // effect, which would render the stale values first.
+  // a new session is told what this tab chose for the machine
+  // (`lib/swoop/quality.ts`), and the codec is the one it offered. adjusted in
+  // render rather than in an effect, which would render the stale values first.
   if (owner !== session) {
     setOwner(session);
-    setCeiling(DEFAULTS);
+    setCeiling(session ? readCeiling(session.siteId, session.machineId) : NO_CEILING);
     setCodec(session ? readCodecChoice(session.siteId, session.machineId) : 'auto');
   }
 
@@ -146,19 +139,12 @@ export function SwoopQualityMenu({ session }: SwoopQualityMenuProps) {
     };
   }, []);
 
-  const update = (next: Partial<Ceiling>) => {
+  const update = (next: Partial<SwoopCeiling>) => {
     const merged = { ...ceiling, ...next };
     setCeiling(merged);
     if (!session) return;
-    session.send(
-      'swoop-control',
-      encodeControlMessage({
-        t: 'quality',
-        preset: merged.resolution,
-        maxBitrateKbps: merged.bandwidth,
-        maxFps: merged.fps,
-      }),
-    );
+    writeCeiling(session.siteId, session.machineId, merged);
+    sendCeiling(session, merged);
   };
 
   // `auto` also clears the h.264 a frozen hevc picture fell back to.

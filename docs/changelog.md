@@ -11,9 +11,13 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+## [4.2.23] - 2026-12-30
+
 ### fixed
 
 - on a phone, windows such as update owlette keep their buttons on the screen.
+- swoop fits its picture to what the network carries, so weak wifi freezes it far less.
+- swoop keeps your bandwidth, resolution and frame rate when it reconnects.
 - swoop reconnects over the relay when the direct route freezes the picture.
 - swoop retries by itself when the first try finds no route to the machine.
 - swoop's key row sits on the phone's keyboard in Chrome, with no gap between them.

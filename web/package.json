@@ -1,6 +1,6 @@
 {
   "name": "web",
-  "version": "4.2.22",
+  "version": "4.2.23",
   "private": true,
   "packageManager": "npm@10.9.0",
   "engines": {
@@ -123,7 +123,7 @@
       "uuid": "^11.1.1"
     },
     "@firebase/firestore": {
-      "@grpc/grpc-js": "^1.14.5"
+      "@grpc/grpc-js": "^1.14.6"
     },
     "minimatch@>=7.0.0 <11.0.1": "^11.0.1",
     "@sentry/bundler-plugins": {

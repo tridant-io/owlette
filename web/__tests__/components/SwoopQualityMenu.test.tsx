@@ -199,7 +199,7 @@ describe('SwoopQualityMenu', () => {
     expect(localStorage.getItem('owlette.swoop.smooth')).toBeNull();
   });
 
-  it('a new session keeps size and smooth scaling, and resets the ceilings', async () => {
+  it('a new session keeps size, smooth scaling and the limits', async () => {
     const user = userEvent.setup();
     setSmooth(true);
     const { rerender } = render(<SwoopQualityMenu session={liveSession() as unknown as SwoopSession} />, {
@@ -217,6 +217,6 @@ describe('SwoopQualityMenu', () => {
     await user.click(trigger);
     expect(await screen.findByRole('menuitem', { name: /^size/ })).toHaveTextContent('sizesharp');
     expect(screen.getByRole('menuitemcheckbox', { name: 'smooth scaling' })).not.toBeChecked();
-    expect(row(/^bandwidth/)).toHaveTextContent('bandwidthauto');
+    expect(row(/^bandwidth/)).toHaveTextContent('bandwidth20 mbps');
   });
 });

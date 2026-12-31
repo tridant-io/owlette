@@ -10,6 +10,7 @@
 use crate::encode::EncodedFrame;
 
 pub mod budget;
+pub mod estimate;
 pub mod framing;
 pub mod governor;
 pub mod ice_policy;

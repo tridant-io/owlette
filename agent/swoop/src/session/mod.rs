@@ -670,6 +670,9 @@ pub struct FloorTimer {
     recent: [Option<Instant>; 3],
     /// The end of the refinement window the last motion opened.
     refine_until: Option<Instant>,
+    /// The screen moved while every viewer's path was full, so what is on it
+    /// has not gone out.
+    owed: bool,
 }
 
 impl FloorTimer {
@@ -715,17 +718,28 @@ impl FloorTimer {
 /// screen's motion before it is the gate's, so it is recorded before the rate
 /// gate decides; a repeat is the floor's, or with `refine` (NVENC only) a
 /// refining one. The caller marks the floor fed once the encoder took it.
+///
+/// Nothing is handed over while the path of everyone on the tier is `full`: a
+/// frame encoded then only waits behind what is already there, and one never
+/// encoded leaves no hole. What the screen became meanwhile goes out first.
 pub fn feeds(
     floor: &mut FloorTimer,
     gate: &mut RateGate,
     fresh: bool,
+    full: bool,
     now: Instant,
     interval: Duration,
     refine: bool,
 ) -> bool {
-    if fresh {
+    if full {
+        floor.owed |= fresh;
+        return false;
+    }
+    if fresh || floor.owed {
         floor.fresh(now);
-        return gate.admit(now, interval);
+        let admitted = gate.admit(now, interval);
+        floor.owed &= !admitted;
+        return admitted;
     }
     floor.due(now) || (refine && floor.refine_due(now, interval))
 }
@@ -1285,8 +1299,8 @@ mod host {
     use super::quality::{auto_bitrate_bps, Ceiling};
     use super::tiers::{TierKeyframes, TierPlan, TierViewer};
 
-    /// One turn of the session loop. It is the peer's socket-read timeout, so
-    /// it is also the worst case an encoded frame waits in the channel before
+    /// One turn of the session loop, slept through when nothing is due sooner,
+    /// so it is also the worst case an encoded frame waits in the channel before
     /// it is sent — small enough not to matter next to an 8 ms acquire, large
     /// enough that an idle session is not a spin.
     const TICK: Duration = Duration::from_millis(2);
@@ -1294,6 +1308,10 @@ mod host {
     /// How often the governor evaluates. The viewer reports `fb` at 2 Hz and
     /// `stats` at 1 Hz, so anything faster only re-reads the same window.
     const REPORT_INTERVAL: Duration = Duration::from_millis(500);
+
+    /// How often the encoder's rate follows an estimated path. The viewer's
+    /// reports are 50 to 250 ms apart.
+    const PATH_INTERVAL: Duration = Duration::from_millis(100);
 
     /// How often the `status` event goes to the service.
     const STATUS_INTERVAL: Duration = Duration::from_secs(2);
@@ -1314,6 +1332,20 @@ mod host {
     /// get in means the session is already in trouble — and the next frame is
     /// then an IRAP, so the gap cannot dangle.
     const WORKER_QUEUE: usize = 64;
+
+    /// What the session and the capture thread share besides their queues.
+    #[derive(Debug, Default)]
+    struct CaptureShared {
+        /// Encoded frames the capture thread had no room for in the worker
+        /// queue, counted there and taken by the rate line.
+        drops: AtomicU64,
+        /// Per tier (its [`Codec`] is the index), whether the path of everyone
+        /// on it is full. A frame encoded then would only wait behind what is
+        /// already there; one never encoded leaves no hole.
+        full: [AtomicBool; 2],
+        /// Frames left out for that.
+        skipped: AtomicU64,
+    }
 
     /// How long to wait for the capture thread's first word. The source bounds
     /// its own open, a re-duplication on Windows at 10 s, so this only has to
@@ -1611,7 +1643,7 @@ mod host {
         );
 
         let stop = Arc::new(AtomicBool::new(false));
-        let capture_drops = Arc::new(AtomicU64::new(0));
+        let shared = Arc::new(CaptureShared::default());
         let (worker_tx, worker_rx) = bounded::<FromWorker>(WORKER_QUEUE);
         let (capture_tx, capture_rx) = bounded::<ToCapture>(8);
         let (input_tx, input_rx) = bounded::<ToInput>(256);
@@ -1622,11 +1654,11 @@ mod host {
         let spawned = {
             let tx = worker_tx.clone();
             let stop = Arc::clone(&stop);
-            let drops = Arc::clone(&capture_drops);
+            let shared = Arc::clone(&shared);
             let output = output.clone();
             thread::Builder::new()
                 .name("swoop-capture".into())
-                .spawn(move || capture_thread(output, caps, clock, tx, capture_rx, stop, drops))
+                .spawn(move || capture_thread(output, caps, clock, tx, capture_rx, stop, shared))
         };
         let capture_handle = match spawned {
             Ok(handle) => handle,
@@ -1708,7 +1740,7 @@ mod host {
                 encoder_budget,
                 worker_rx,
                 capture_tx: capture_tx.clone(),
-                capture_drops,
+                shared,
                 input_tx: input_tx.clone(),
                 service_rx,
                 resolver_tx,
@@ -1870,7 +1902,7 @@ mod host {
         encoder_budget: u32,
         worker_rx: Receiver<FromWorker>,
         capture_tx: Sender<ToCapture>,
-        capture_drops: Arc<AtomicU64>,
+        shared: Arc<CaptureShared>,
         input_tx: Sender<ToInput>,
         service_rx: Receiver<FromService>,
         resolver_tx: Sender<ToResolver>,
@@ -1953,7 +1985,7 @@ mod host {
             codec_caps: w.codec_caps,
             leases: LeaseLedger::from_bundle(bundle),
             capture_tx: w.capture_tx,
-            capture_drops: w.capture_drops,
+            shared: w.shared,
             input_tx: w.input_tx,
             worker_rx: w.worker_rx,
             service_rx: w.service_rx,
@@ -1978,6 +2010,7 @@ mod host {
             capture: CaptureGate::open(),
             denials: Denials::default(),
             last_report: w.started,
+            last_path: w.started,
             last_status: w.started,
             status_logged: w.started,
             cuts_logged: 0,
@@ -2097,9 +2130,7 @@ mod host {
         /// what this session owes a lease that did.
         leases: LeaseLedger,
         capture_tx: Sender<ToCapture>,
-        /// Encoded frames the capture thread had no room for in the worker
-        /// queue, counted there and taken here by the rate line.
-        capture_drops: Arc<AtomicU64>,
+        shared: Arc<CaptureShared>,
         input_tx: Sender<ToInput>,
         worker_rx: Receiver<FromWorker>,
         service_rx: Receiver<FromService>,
@@ -2123,6 +2154,7 @@ mod host {
         capture: CaptureGate,
         denials: Denials,
         last_report: Instant,
+        last_path: Instant,
         last_status: Instant,
         /// When the rate story was last logged, and the cuts it reported.
         status_logged: Instant,
@@ -2714,10 +2746,7 @@ mod host {
                 fps: TARGET_FPS,
                 bitrate_bps: self.viewers[at].governor.target_bps(),
                 qpc_hz: self.clock.hz,
-                // Off, and it stays off: str0m installs its leaky-bucket
-                // pacer with it, which the bake-off measured holding
-                // 1015 ms p50 of queue with every loss counter at zero.
-                enable_bwe: false,
+                enable_bwe: reports_arrivals(sdp),
                 stun_server,
                 turn_server,
             }) {
@@ -3062,9 +3091,11 @@ mod host {
 
             let mut answered = false;
             let mut needs_irap = false;
+            let shared = members.len() > 1;
             for at in members {
                 let v = &mut self.viewers[at];
                 let changed = v.last_size.is_some_and(|last| last != size);
+                let choked = shared && v.peer.as_mut().is_some_and(RtcPeer::is_choked);
                 let outcome = match v.peer.as_mut() {
                     None => Outcome::Skipped,
                     Some(peer) if peer.state() != PeerState::Connected => Outcome::Skipped,
@@ -3076,10 +3107,23 @@ mod host {
                         peer.hold_for_irap();
                         Outcome::Skipped
                     }
-                    // Never the first thing a decoder sees: a delta whose
-                    // references it never had is a black stream, not a lost
-                    // frame. One IRAP answers every viewer waiting on one.
-                    Some(peer) if peer.wants_irap() && !frame.is_irap => Outcome::NeedsIrap,
+                    // Encoded because somebody else on the tier had room. This
+                    // one starts again on a keyframe once it has some.
+                    Some(peer) if choked => {
+                        peer.hold_for_irap();
+                        Outcome::Skipped
+                    }
+                    Some(peer) if peer.wants_irap() && !frame.is_irap => {
+                        // Never the first thing a decoder sees: a delta whose
+                        // references it never had is a black stream, not a lost
+                        // frame. One IRAP answers every viewer waiting on one,
+                        // and one with no room for it waits until it has some.
+                        if peer.has_room() {
+                            Outcome::NeedsIrap
+                        } else {
+                            Outcome::Skipped
+                        }
+                    }
                     Some(peer) => {
                         let before = peer.stats().frames_written;
                         match peer.send(&frame) {
@@ -3141,11 +3185,9 @@ mod host {
             }
         }
 
-        /// Every peer's turn. The loop's [`TICK`] is **shared** between them, not
-        /// spent on each: a peer's poll blocks in a socket read for its budget,
-        /// so N of them at a full tick each would make the turn N × 2 ms and put
-        /// that wait in front of every encoded frame. `RtcPeer` floors its own
-        /// wait, so a share too small to divide costs nothing.
+        /// Every peer's turn. Only the last one sleeps out the loop's [`TICK`]: a
+        /// wait in each would make the turn N × 2 ms and put it in front of every
+        /// encoded frame.
         fn pump_peers(&mut self) -> Option<(Exit, ExitReason)> {
             let live = self.viewers.iter().filter(|v| v.peer.is_some()).count();
             if live == 0 {
@@ -3153,15 +3195,17 @@ mod host {
                 thread::sleep(TICK);
                 return None;
             }
-            let budget = TICK / live as u32;
+            let mut left = live;
             let mut collected: Vec<(String, PeerEvent)> = Vec::new();
             let mut failed: Vec<String> = Vec::new();
             for v in self.viewers.iter_mut() {
                 let Some(peer) = v.peer.as_mut() else {
                     continue;
                 };
+                left -= 1;
+                let wait = if left == 0 { TICK } else { Duration::ZERO };
                 let mut events = Vec::new();
-                if let Err(e) = peer.poll(Instant::now(), budget, &mut events) {
+                if let Err(e) = peer.poll(Instant::now(), wait, &mut events) {
                     // `:#` for the chain: the outer context alone read as
                     // "poll_output" in #328 and said nothing about why
                     ::log::error!("swoop: viewer {} peer poll failed: {e:#}", v.id);
@@ -3179,7 +3223,21 @@ mod host {
             for (viewer, event) in collected {
                 self.on_peer_event(&viewer, event);
             }
+            self.mark_full_tiers();
             None
+        }
+
+        /// Tell the capture thread which tiers nobody has room for.
+        fn mark_full_tiers(&mut self) {
+            for codec in [Codec::H265, Codec::H264] {
+                let mut watched = false;
+                let mut room = false;
+                for v in self.viewers.iter_mut().filter(|v| v.codec == codec && v.served()) {
+                    watched = true;
+                    room |= v.peer.as_mut().is_some_and(RtcPeer::has_room);
+                }
+                self.shared.full[codec as usize].store(watched && !room, Ordering::Relaxed);
+            }
         }
 
         /// One candidate the viewer trickled.
@@ -3672,8 +3730,6 @@ mod host {
                 PeerEvent::DatagramDropped { dropped, reason } => ::log::warn!(
                     "swoop: dropped a datagram for {viewer} ({reason}); {dropped} dropped so far"
                 ),
-                // Never fires: BWE is off. Named so it is not a silent arm.
-                PeerEvent::BitrateEstimate(_) => {}
                 PeerEvent::FirstKeyframe { bytes, rtp_90k } => ::log::info!(
                     "swoop: viewer {viewer}: first keyframe written, {bytes} bytes at rtp {rtp_90k}"
                 ),
@@ -4215,6 +4271,10 @@ mod host {
 
         fn tick(&mut self) {
             let now = Instant::now();
+            if now.duration_since(self.last_path) >= PATH_INTERVAL {
+                self.last_path = now;
+                self.follow_paths();
+            }
             if now.duration_since(self.last_report) >= REPORT_INTERVAL {
                 self.last_report = now;
                 self.report(now);
@@ -4227,6 +4287,26 @@ mod host {
                     self.settle = None;
                     self.request_idr(codec);
                 }
+            }
+        }
+
+        /// Each viewer's rate goes where its path does. [`Self::report`] is twice
+        /// a second, which is a long time to send 50 Mbps into a path that now
+        /// carries five.
+        fn follow_paths(&mut self) {
+            let mut moved = false;
+            for v in self.viewers.iter_mut() {
+                let Some(peer) = v.peer.as_mut() else {
+                    continue;
+                };
+                peer.set_most_wanted(v.governor.ceiling().bitrate_bps);
+                if let Some(bps) = peer.path_bps().and_then(|bps| v.governor.on_path_rate(bps)) {
+                    peer.set_bitrate_ceiling(bps);
+                    moved = true;
+                }
+            }
+            if moved {
+                self.retier();
             }
         }
 
@@ -4378,7 +4458,7 @@ mod host {
                     let rung = v.governor.rung();
                     let window = std::mem::replace(&mut self.window, Window::new(now));
                     ::log::info!(
-                        "swoop: {fps} fps sent, {bitrate_kbps} kbps on the wire, target {target_kbps} kbps, rung {}fps/{}, {} cuts, {} gaps, governor {:?}; in {} s: {} keyframes forced, {} requested by viewers, {} asked by the page, {} pacer refusals, {} capture drops, longest turn {} ms, longest stdout write {} ms",
+                        "swoop: {fps} fps sent, {bitrate_kbps} kbps on the wire, target {target_kbps} kbps, rung {}fps/{}, {} cuts, {} gaps, governor {:?}; in {} s: {} keyframes forced, {} requested by viewers, {} asked by the page, {} pacer refusals, {} capture drops, {} left out for a full path, longest turn {} ms, longest stdout write {} ms; {}",
                         rung.fps,
                         rung.resolution.wire_name(),
                         stats.cuts,
@@ -4389,15 +4469,18 @@ mod host {
                         window.keyframes_requested,
                         window.keyframes_asked_by_page,
                         window.pacer_refusals,
-                        self.capture_drops.swap(0, Ordering::Relaxed),
+                        self.shared.drops.swap(0, Ordering::Relaxed),
+                        self.shared.skipped.swap(0, Ordering::Relaxed),
                         window.longest_turn.as_millis(),
-                        window.longest_emit.as_millis()
+                        window.longest_emit.as_millis(),
+                        v.peer.as_ref().map_or_else(String::new, RtcPeer::path)
                     );
                 }
             } else {
                 // Nobody watching: the next viewer's first line starts here.
                 self.window = Window::new(now);
-                self.capture_drops.store(0, Ordering::Relaxed);
+                self.shared.drops.store(0, Ordering::Relaxed);
+                self.shared.skipped.store(0, Ordering::Relaxed);
             }
             let denials = self.denials.count() + self.input.denials();
             let dropped = self.input.dropped();
@@ -4569,7 +4652,7 @@ mod host {
         tx: Sender<FromWorker>,
         rx: Receiver<ToCapture>,
         stop: Arc<AtomicBool>,
-        drops: Arc<AtomicU64>,
+        shared: Arc<CaptureShared>,
     ) {
         // Attached before the duplication is opened, and its first result is
         // dropped: `follow` reports "the desktop changed" on the initial
@@ -4586,7 +4669,7 @@ mod host {
             tx,
             rx,
             stop,
-            drops,
+            shared,
             watcher,
             wanted: Vec::new(),
             reported: None,
@@ -4622,8 +4705,7 @@ mod host {
         tx: Sender<FromWorker>,
         rx: Receiver<ToCapture>,
         stop: Arc<AtomicBool>,
-        /// Encoded frames `tx` had no room for, for the session's rate line.
-        drops: Arc<AtomicU64>,
+        shared: Arc<CaptureShared>,
         /// Not `Send`: a desktop association belongs to the thread that made
         /// it, so it is created on this thread and never leaves it.
         watcher: DesktopWatcher,
@@ -4980,7 +5062,11 @@ mod host {
                 // a CBR encoder handed every frame just spends the same budget
                 // on all of them
                 let interval = frame_interval(tier.want.fps);
-                if !feeds(&mut tier.floor, &mut tier.gate, fresh, now, interval, refine) {
+                let full = ctx.shared.full[tier.want.codec as usize].load(Ordering::Relaxed);
+                if full && fresh {
+                    ctx.shared.skipped.fetch_add(1, Ordering::Relaxed);
+                }
+                if !feeds(&mut tier.floor, &mut tier.gate, fresh, full, now, interval, refine) {
                     continue;
                 }
 
@@ -5041,8 +5127,8 @@ mod host {
                             // hands them straight to the session; the rest
                             // answer them from `encode` below.
                             let tx = ctx.tx.clone();
-                            let drops = Arc::clone(&ctx.drops);
-                            created.set_sink(Box::new(move |frame| hand_over(&tx, &drops, frame)));
+                            let shared = Arc::clone(&ctx.shared);
+                            created.set_sink(Box::new(move |frame| hand_over(&tx, &shared.drops, frame)));
                             created.share_encode_time(count);
                             tier.encoder = Some(created);
                             tier.unproven = Some(backend);
@@ -5086,7 +5172,7 @@ mod host {
                         if let Some(encoded) = encoded {
                             // The next one is an IRAP, so the gap a dropped
                             // frame leaves cannot dangle.
-                            if !hand_over(&ctx.tx, &ctx.drops, encoded) {
+                            if !hand_over(&ctx.tx, &ctx.shared.drops, encoded) {
                                 tier.force_irap = true;
                             }
                         }
@@ -5637,6 +5723,13 @@ mod host {
         }
     }
 
+    /// Whether the viewer says which packets arrived, so its path can be
+    /// estimated. A page that leaves it out of the offer is governed without: the
+    /// way back from the site if the estimator ever does harm in the field.
+    fn reports_arrivals(sdp: &str) -> bool {
+        sdp.contains(" transport-cc") && sdp.contains("transport-wide-cc")
+    }
+
     /// The path an ICE edge says media is on, when it can say: only once the
     /// peer has seen a datagram on the nominated pair. ICE connects before
     /// DTLS sends one, so the first `Connected` carries a default, and the
@@ -5669,6 +5762,17 @@ mod host {
             assert_eq!(path_to_report(IceEvent::PairChanged { relayed: false }, true), Some(false));
             assert_eq!(path_to_report(IceEvent::Disconnected, true), None);
             assert_eq!(path_to_report(IceEvent::Checking, true), None);
+        }
+
+        /// The site can send a viewer back to the delay rule by leaving either
+        /// line out of its offer, and a browser without them gets it anyway.
+        #[test]
+        fn a_path_is_estimated_only_for_a_viewer_that_says_what_arrived() {
+            let ext = "a=extmap:4 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\r\n";
+            let feedback = "a=rtcp-fb:96 transport-cc\r\n";
+            assert!(reports_arrivals(&format!("v=0\r\n{ext}{feedback}")));
+            assert!(!reports_arrivals(&format!("v=0\r\n{ext}a=rtcp-fb:96 nack\r\n")));
+            assert!(!reports_arrivals(&format!("v=0\r\n{feedback}")));
         }
 
         const OFFER_WITH_CANDIDATES: &str = "v=0\r\n\
@@ -5980,6 +6084,7 @@ mod host {
             assert!(feeds(
                 &mut tier.floor,
                 &mut tier.gate,
+                false,
                 false,
                 now,
                 frame_interval(want.fps),
@@ -7745,7 +7850,7 @@ mod tests {
         let (mut frames, mut repeats) = (Vec::new(), Vec::new());
         for at in ticks {
             let is_fresh = fresh.binary_search(&at).is_ok();
-            if feeds(&mut floor, &mut gate, is_fresh, t0 + at, interval, refine) {
+            if feeds(&mut floor, &mut gate, is_fresh, false, t0 + at, interval, refine) {
                 floor.fed(t0 + at);
                 if is_fresh {
                     frames.push(at);
@@ -7857,6 +7962,29 @@ mod tests {
         for gap in gaps(&repeats) {
             assert!(gap >= RUNG_30 && gap <= RUNG_30 + Duration::from_millis(1), "a {gap:?} gap");
         }
+    }
+
+    /// A full path costs frames and never the last picture: what the screen
+    /// became while there was no room goes out on the first turn there is, once.
+    #[test]
+    fn a_change_made_while_the_path_was_full_goes_out_when_there_is_room() {
+        let t0 = Instant::now();
+        let (mut floor, mut gate) = (FloorTimer::default(), RateGate::default());
+        let mut fed_at = |ms: u64, fresh: bool, full: bool| {
+            let now = t0 + Duration::from_millis(ms);
+            let fed = feeds(&mut floor, &mut gate, fresh, full, now, RUNG_60, false);
+            if fed {
+                floor.fed(now);
+            }
+            fed
+        };
+        assert!(fed_at(0, true, false));
+        assert!(!fed_at(17, true, true));
+        assert!(!fed_at(34, true, true));
+        // the screen is still from here, and the floor is due while it is full
+        assert!(!fed_at(600, false, true));
+        assert!(fed_at(608, false, false), "the last change never went out");
+        assert!(!fed_at(616, false, false), "and went out twice");
     }
 
     /// Every backend but NVENC keeps the floor as it was.

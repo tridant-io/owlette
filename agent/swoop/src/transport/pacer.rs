@@ -1,24 +1,8 @@
 //! Send pacing and the per-viewer byte ledger.
 //!
-//! # Why this module exists, and what it does not do
-//!
-//! str0m's own pacer is unusable as configured. Spike 0.2 §7 measured it
-//! directly out of `StreamTx::queue_info()` on arm B, 20 Mbps encoder,
-//! loopback: with BWE on and a desired bitrate of 3× the encoder target the
-//! leaky bucket held **1015.6 ms p50 / 1437.3 p95 / 1521 max** of queue,
-//! peaking at 1,633,528 bytes and 1,498 packets — **87% of the 1165.9 ms
-//! end-to-end figure** — while GoogCC settled at **8.9 Mbps on a path with no
-//! capacity limit at all** and delivered 46 of 60 fps. `packetsLost`,
-//! `pliCount`, `nackCount` and `freezeCount` were **zero in both columns**, so
-//! the failure presents purely as latency and **no loss-based health check
-//! will ever catch it**. str0m installs the leaky bucket only when BWE is on
-//! (`session.rs:171-175` in 0.26.0); with BWE off it uses a null pacer and
-//! sends when told to, which is the configuration every latency row in the
-//! bake-off was measured in and the configuration [`crate::transport::rtc`]
-//! ships.
-//!
-//! So this is **not** a wrapper over `LeakyBucketPacer` and not a bandwidth
-//! estimator. It is the honest half of the job that can be done without one:
+//! str0m paces an estimated path itself ([`crate::transport::rtc`]). For the
+//! viewer without an estimate it sends when told to, and this is the honest half
+//! of the job that can be done for one:
 //!
 //! - an **admission gate** in front of the transport, a few frame intervals
 //!   deep at [`HEADROOM`] times a ceiling somebody else chooses, so a runaway
@@ -30,16 +14,10 @@
 //! - **counters for every refusal**, because a frame this drops is a frame the
 //!   viewer never sees and that must never be silent.
 //!
-//! What it has not got, stated plainly: no congestion control. It does not
-//! probe, does not measure the path, and does not discover the ceiling — the
-//! ceiling is handed to it and is only ever as right as whoever set it. It
-//! also cannot smooth *within* a frame: under G1's arm B str0m owns
-//! packetization, so the smallest unit this sees is a whole access unit, and
-//! sub-frame spreading would mean either str0m's pacer (measured unusable) or
-//! a queue of our own in front of the socket — which is the same 1015 ms
-//! queue with our name on it. **Task 4.7's governor is where a real control
-//! loop has to land**, and until it does the product's congestion response is
-//! this gate plus whatever the viewer reports on `swoop-feedback`.
+//! It is no congestion control: it does not measure the path, and the ceiling is
+//! only ever as right as whoever set it. An estimated path uses the ledger and
+//! the ceiling and never the gate, whose job [`crate::transport::estimate`] does
+//! before a frame is encoded.
 //!
 //! Dropping before the transport is deliberate: a frame refused here costs one
 //! frame, a frame queued somewhere costs every frame behind it.
