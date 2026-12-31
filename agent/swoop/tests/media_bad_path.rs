@@ -276,7 +276,7 @@ impl Resends {
     }
 }
 
-/// An rtcp NACK for `lost`, unencrypted as srtcp allows, under a tag only
+/// An rtcp NACK for `lost`, unencrypted as srtcp allows, under a tag that
 /// [`RigSrtp`] takes. Runs share an entry, as in chrome's.
 fn nack(ssrc: u32, lost: &[u64]) -> Vec<u8> {
     let mut words = vec![0u32, 1, ssrc];
@@ -290,15 +290,18 @@ fn nack(ssrc: u32, lost: &[u64]) -> Vec<u8> {
     }
     words[0] = 0x81CD_0000 | (words.len() as u32 - 1);
     let mut packet: Vec<u8> = words.iter().flat_map(|w| w.to_be_bytes()).collect();
-    packet.extend(RIG_TAG);
+    packet.extend([0; TAG]);
     packet.extend([0; 4]);
     packet
 }
 
-const RIG_TAG: [u8; 16] = *b"the bad path rig";
+/// What aes-gcm adds to a packet.
+const TAG: usize = 16;
 
-/// The host's srtp, which also takes what [`nack`] writes: str0m has no way to
-/// send a resend request of one's own. aes-256-gcm is what two str0m ends pick.
+/// Both ends' srtp: packets of the real size, not encrypted. str0m has no way to
+/// send a resend request of one's own, so the host has to take [`nack`]'s, and
+/// real aes in a debug build is most of this rig's time (all but a seventh of it
+/// with rust-crypto). aes-256-gcm is what two str0m ends pick.
 #[derive(Debug)]
 struct RigSrtp;
 
@@ -325,37 +328,33 @@ impl SrtpProvider for RigSrtp {
 }
 
 impl SupportedAeadAes256Gcm for RigSrtp {
-    fn create_cipher(&self, key: [u8; 32], encrypt: bool) -> Box<dyn AeadAes256GcmCipher> {
-        let real = real_srtp().aead_aes_256_gcm().create_cipher(key, encrypt);
-        Box::new(RigCipher(real))
+    fn create_cipher(&self, _: [u8; 32], _: bool) -> Box<dyn AeadAes256GcmCipher> {
+        Box::new(RigSrtp)
     }
 }
 
-#[derive(Debug)]
-struct RigCipher(Box<dyn AeadAes256GcmCipher>);
-
-impl AeadAes256GcmCipher for RigCipher {
+impl AeadAes256GcmCipher for RigSrtp {
     fn encrypt(
         &mut self,
-        iv: &[u8; 12],
-        aad: &[u8],
+        _iv: &[u8; 12],
+        _aad: &[u8],
         input: &[u8],
         output: &mut [u8],
     ) -> Result<(), CryptoError> {
-        self.0.encrypt(iv, aad, input, output)
+        output[..input.len()].copy_from_slice(input);
+        Ok(())
     }
 
     fn decrypt(
         &mut self,
-        iv: &[u8; 12],
-        aads: &[&[u8]],
+        _iv: &[u8; 12],
+        _aads: &[&[u8]],
         input: &[u8],
         output: &mut [u8],
     ) -> Result<usize, CryptoError> {
-        if input == RIG_TAG {
-            return Ok(0);
-        }
-        self.0.decrypt(iv, aads, input, output)
+        let len = input.len() - TAG;
+        output[..len].copy_from_slice(&input[..len]);
+        Ok(len)
     }
 }
 
@@ -474,19 +473,15 @@ impl End {
 fn config(viewer: bool, estimated: bool) -> RtcConfig {
     let mut exts = ExtensionMap::standard();
     exts.set(3, Extension::TransportSequenceNumber);
+    let mut crypto = str0m::crypto::from_feature_flags();
+    crypto.srtp_provider = &RigSrtp;
     let config = RtcConfig::new()
+        .set_crypto_provider(Arc::new(crypto))
         .clear_codecs()
         .enable_h264(true)
         .set_stats_interval(Some(Duration::from_millis(200)))
         .set_extension_map(exts)
         .enable_raw_packets(true);
-    let config = if viewer {
-        config
-    } else {
-        let mut crypto = str0m::crypto::from_feature_flags();
-        crypto.srtp_provider = &RigSrtp;
-        config.set_crypto_provider(Arc::new(crypto))
-    };
     if estimated && !viewer {
         config
             .enable_bwe(Some(Bitrate::bps(u64::from(START_BPS))))
