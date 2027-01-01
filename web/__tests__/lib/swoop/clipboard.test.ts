@@ -60,6 +60,8 @@ interface Harness {
   deliver(frame: ControlChannelMessage): void;
   /** one message off the signaling socket. */
   signal(message: SignalingMessage): void;
+  /** brings its tab to the front, or puts it behind. */
+  bring(active: boolean): void;
   detach(): void;
   session: SwoopSession;
 }
@@ -76,6 +78,7 @@ function harness(options: { ctl?: boolean; buffering?: boolean; front?: { value:
   const order: string[] = [];
   let handler: ((data: unknown) => void) | null = null;
   let onSignal: ((message: SignalingMessage) => void) | null = null;
+  let onActive: ((active: boolean) => void) | null = null;
 
   // stands in for the input capture: a bubble-phase listener on the stage,
   // which is exactly where `attachInputCapture` binds.
@@ -91,6 +94,12 @@ function harness(options: { ctl?: boolean; buffering?: boolean; front?: { value:
     ctl: options.ctl ?? true,
     stage,
     isActive: () => front?.value ?? true,
+    onActive: (listener: (active: boolean) => void) => {
+      onActive = listener;
+      return () => {
+        onActive = null;
+      };
+    },
     peer: { channel: (label: string) => (label === 'swoop-control' ? channel : null) },
     send: (label: string, data: string) => {
       if (label === 'swoop-control') {
@@ -123,6 +132,10 @@ function harness(options: { ctl?: boolean; buffering?: boolean; front?: { value:
     order,
     deliver: (frame) => handler?.(encodeControlMessage(frame)),
     signal: (message) => onSignal?.(message),
+    bring: (active) => {
+      if (front) front.value = active;
+      onActive?.(active);
+    },
     detach,
     session,
   };
@@ -887,5 +900,131 @@ describe('a session tab behind another', () => {
     h.deliver(fromHost('copied in front'));
     await flush();
     expect(writes).toEqual(['copied in front']);
+  });
+});
+
+describe('a copy made on one machine and pasted into another', () => {
+  const tabs = (): { from: Harness; to: Harness } => {
+    const from = harness({ front: { value: true } });
+    const to = harness({ front: { value: false } });
+    detaches.push(from, to);
+    return { from, to };
+  };
+  const switchTabs = ({ from, to }: { from: Harness; to: Harness }): void => {
+    from.bring(false);
+    to.bring(true);
+  };
+  /** what of it is not the host's answers: the clips pushed to it, as text. */
+  const pushed = (h: Harness): string[] =>
+    h.sent
+      .map((message) => JSON.parse(message) as ClipboardMessage)
+      .filter((message) => message.t === 'clip')
+      .map((message) => atob(message.data));
+  /** the first of two chunks, and the second. */
+  const halves = (data: string): ClipboardMessage[] => {
+    const whole = fromHost(data);
+    const half = data.length / 2;
+    return [0, 1].map((chunk) => ({ ...whole, chunk, chunks: 2, data: btoa(data.slice(chunk * half, (chunk + 1) * half)) }));
+  };
+  const refuse = () => withClipboard({ writeText: () => Promise.reject(new DOMException('denied', 'NotAllowedError')) });
+  const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it('is what the other machine gets while the browser has refused it, not the older one it hands over', async () => {
+    refuse();
+    const pair = tabs();
+    pair.from.deliver(fromHost('from the other machine'));
+    await flush();
+    switchTabs(pair);
+    expect(swoopClipboard(pair.to.session)?.held()).toBe(true);
+
+    pasteWith(pair.to, { text: 'what this computer had before' });
+    await flush();
+    expect(pushed(pair.to)).toEqual(['from the other machine']);
+    expect(pair.to.order).toEqual(['clip', 'key']);
+  });
+
+  it('goes to the clipboard on a click anywhere on the page, the tab it is switched with included', async () => {
+    refuse();
+    const pair = tabs();
+    pair.from.deliver(fromHost('from the other machine'));
+    await flush();
+    const writes: string[] = [];
+    withClipboard({ writeText: async (text: string) => void writes.push(text) });
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    await flush();
+    expect(writes).toEqual(['from the other machine']);
+
+    // the clipboard has it, so what the browser hands over is the newest again
+    switchTabs(pair);
+    pasteWith(pair.to, { text: 'copied here since' });
+    await flush();
+    expect(pushed(pair.to)).toEqual(['copied here since']);
+  });
+
+  it('is waited for when its tab went behind with it still on its way', async () => {
+    const writes: string[] = [];
+    withClipboard({ writeText: async (text: string) => void writes.push(text) });
+    const pair = tabs();
+    const [first, second] = halves('from the other machine');
+    pair.from.deliver(first);
+    switchTabs(pair);
+    pasteWith(pair.to, { text: 'what this computer had before' });
+    await wait(600);
+    expect(pair.to.order).toEqual([]);
+    expect(paste(pair.to)).toEqual({ percent: 0 });
+
+    pair.from.deliver(second);
+    await wait(100);
+    expect(pushed(pair.to)).toEqual(['from the other machine']);
+    expect(pair.to.order).toEqual(['clip', 'key']);
+    expect(paste(pair.to)).toBeNull();
+    expect(writes).toEqual(['from the other machine']);
+  });
+
+  it('is kept when it starts to come just after its tab went behind, and not long after', async () => {
+    const writes: string[] = [];
+    withClipboard({ writeText: async (text: string) => void writes.push(text) });
+    const pair = tabs();
+    switchTabs(pair);
+    pair.from.deliver(fromHost('copied just before the switch'));
+    await flush();
+    expect(writes).toEqual(['copied just before the switch']);
+
+    const later = performance.now() + 6000;
+    const clock = jest.spyOn(performance, 'now').mockReturnValue(later);
+    pair.from.deliver(fromHost('copied by someone else since'));
+    await flush();
+    clock.mockRestore();
+    expect(writes).toHaveLength(1);
+  });
+
+  it('pastes nothing, and says so, when its machine goes with it still on its way', async () => {
+    const pair = tabs();
+    pair.from.deliver(halves('from the other machine')[0]);
+    switchTabs(pair);
+    pasteWith(pair.to, { text: 'what this computer had before' });
+    pair.from.detach();
+    await wait(100);
+    expect(pair.to.order).toEqual([]);
+    expect(paste(pair.to)).toEqual({ failed: expect.stringContaining('did not reach the machine') });
+  });
+
+  it('is not waited for once nothing more of it has come in a while', async () => {
+    const pair = tabs();
+    pair.from.deliver(halves('from the other machine')[0]);
+    switchTabs(pair);
+    const clock = jest.spyOn(performance, 'now').mockReturnValue(performance.now() + 11_000);
+    pasteWith(pair.to, { text: 'copied here since' });
+    await flush();
+    clock.mockRestore();
+    expect(pushed(pair.to)).toEqual(['copied here since']);
+  });
+
+  it('pastes on its own machine at once, with nothing pushed over it', async () => {
+    const h = attached();
+    h.deliver(halves('copied on the host')[0]);
+    pasteWith(h, { text: 'what this computer had before' });
+    await flush();
+    expect(h.order).toEqual(['key']);
   });
 });

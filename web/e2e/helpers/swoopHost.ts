@@ -883,15 +883,18 @@ export class FakeSwoopHost {
   /**
    * an image copied at the machine: to every viewer through the room, as
    * `agent/swoop/src/clipboard/room.rs` sends it, and done once one has it.
+   * `midway` runs with the first half of it there.
    */
-  async copy(image: Buffer): Promise<void> {
+  async copy(image: Buffer, midway?: () => Promise<void>): Promise<void> {
     const seq = (this.copies += 1);
     const key = crypto.randomBytes(32);
     const announce = { t: 'clip-key', seq, fmt: 'png', totalBytes: image.length, key: key.toString('base64') };
     for (const { id } of this.sockets) this.toControl(id, announce);
     const said = (t: string) => this.controls.find((message) => message.t === t && message.seq === seq);
     await expect.poll(() => said('clip-got')).toMatchObject({ bytes: 0 });
-    for (let chunk = 0; chunk * CLIP_CHUNK_BYTES < image.length; chunk += 1) {
+    const chunks = Math.ceil(image.length / CLIP_CHUNK_BYTES);
+    for (let chunk = 0; chunk < chunks; chunk += 1) {
+      if (chunk === Math.floor(chunks / 2)) await midway?.();
       const iv = Buffer.alloc(12);
       iv.writeUInt32BE(chunk, 8);
       const seal = crypto.createCipheriv('aes-256-gcm', key, iv);

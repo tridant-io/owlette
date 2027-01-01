@@ -235,9 +235,11 @@ async function openAnother(page: Page, machine: string): Promise<void> {
   await openFromMenu(page, machine);
 }
 
-async function startHosts(page: Page, browser: Browser, machines: string[], displays?: readonly HostDisplay[]) {
+async function startHosts(page: Page, browser: Browser, machines: string[], displays?: readonly HostDisplay[], clipRoom?: boolean) {
   const hosts: FakeSwoopHost[] = [];
-  for (const machineId of machines) hosts.push(await FakeSwoopHost.start({ browser, viewer: page, siteId: SITE_ID, machineId, displays }));
+  for (const machineId of machines) {
+    hosts.push(await FakeSwoopHost.start({ browser, viewer: page, siteId: SITE_ID, machineId, displays, clipRoom }));
+  }
   return hosts;
 }
 
@@ -427,6 +429,75 @@ test.describe('session tabs inside owlette swoop', () => {
       await stopHosts([hostA, hostB]);
     }
   });
+
+  for (const [when, midway] of [
+    ['here before the tab switch', false],
+    ['still on its way here', true],
+  ] as const) {
+    test(`an image copied on one machine pastes into another, ${when}`, async ({ page, browser, context }) => {
+      await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+      // as webkit has it, so the app on a mac: a page writes the clipboard from a click or a key press and at no other time
+      await page.addInitScript(() => {
+        let gesture = false;
+        for (const type of ['pointerdown', 'keydown']) {
+          window.addEventListener(type, () => void ((gesture = true), setTimeout(() => (gesture = false))), true);
+        }
+        const write = navigator.clipboard?.write.bind(navigator.clipboard);
+        if (!write) return;
+        navigator.clipboard.write = (items) =>
+          gesture ? write(items) : Promise.reject(new DOMException('no gesture', 'NotAllowedError'));
+      });
+      const [hostA, hostB] = await startHosts(page, browser, [A, B], undefined, true);
+      try {
+        await signIn(page, await seedOperator(`copy-${midway ? 'midway' : 'here'}`));
+        await openFromMenu(page, B);
+        await expectPicture(viewOf(page, B));
+        await openAnother(page, A);
+        await expectPicture(viewOf(page, A));
+        for (const host of [hostA, hostB]) {
+          await expect.poll(() => host.controls.some((message) => message.t === 'clip-room')).toBe(true);
+        }
+        await frontView(page).getByTestId('swoop-stage').click();
+        await page.evaluate(() => navigator.clipboard.writeText('what this computer had before'));
+        // noise does not compress: a few hundred kilobytes, so it goes through the room
+        const image = await page.evaluate(() => {
+          const canvas = Object.assign(document.createElement('canvas'), { width: 480, height: 320 });
+          const paint = canvas.getContext('2d')!;
+          const noise = paint.createImageData(480, 320);
+          for (let at = 0; at < noise.data.length; at += 1) noise.data[at] = at % 4 === 3 ? 255 : Math.floor(Math.random() * 256);
+          paint.putImageData(noise, 0, 0);
+          return canvas.toDataURL('image/png').split(',')[1];
+        });
+
+        const pasteInB = async () => {
+          await tabButton(page, B).click();
+          await expectTabs(page, [B, A], B);
+          await frontView(page).getByTestId('swoop-stage').click();
+          await page.keyboard.press('Control+KeyV');
+        };
+        const pastedAt = () => hostB.inputs.findIndex((message) => message.code === 'KeyV' && message.down);
+        if (midway) {
+          await hostA.copy(Buffer.from(image, 'base64'), async () => {
+            await pasteInB();
+            await expect(frontView(page).getByTestId('paste-progress')).toBeVisible();
+            expect(pastedAt()).toBe(-1);
+          });
+        } else {
+          await hostA.copy(Buffer.from(image, 'base64'));
+          await pasteInB();
+        }
+
+        await expect.poll(pastedAt, { timeout: 15_000 }).toBeGreaterThan(-1);
+        expect(hostB.clips).toEqual([{ inputsBefore: expect.any(Number), width: 480, height: 320 }]);
+        expect(pastedAt()).toBeGreaterThanOrEqual(hostB.clips[0].inputsBefore);
+        await expect(frontView(page).getByTestId('paste-progress')).toHaveCount(0);
+        await expect(frontView(page).getByTestId('paste-failed-notice')).toHaveCount(0);
+        expect(hostA.clips).toEqual([]);
+      } finally {
+        await stopHosts([hostA, hostB]);
+      }
+    });
+  }
 
   test('ctrl+shift+[ and ] switch tabs, the machines get neither bracket nor a held key, and typing goes to the new tab', async ({ page, browser }) => {
     const [hostA, hostB] = await startHosts(page, browser, [A, B]);
