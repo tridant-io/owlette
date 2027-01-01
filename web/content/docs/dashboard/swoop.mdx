@@ -177,7 +177,9 @@ the clipboard is shared both ways: copy on the machine and paste on your compute
 
 a copy made on the machine reaches your clipboard at once when you have just clicked or pressed a key in the viewer. at any other time, such as a copy made at the machine itself, the browser first asks whether the site may use the clipboard (Chrome and Brave word it as "see text and images copied to the clipboard"): choose **allow**. if you close that question, the copy waits, the session bar says so, and your next click or key press in the picture takes it. if you chose **block**, change it in the site's settings, from the icon at the left of the address bar. the browser also takes a copy only while the viewer's tab is the one in front.
 
-in owlette swoop on Windows nothing asks: the app allows owlette's own pages to read the clipboard, so a copy on the machine reaches you whenever the window and that machine's tab are in front. a copy made on a machine whose tab is behind is dropped, not kept for later.
+in owlette swoop on Windows nothing asks: the app allows owlette's own pages to read the clipboard, so a copy on the machine reaches you whenever the window and that machine's tab are in front. on a Mac nothing asks either: a copy reaches your clipboard with your next click or key press in the window.
+
+in owlette swoop you can also copy on one machine and paste into another: copy, switch tabs and paste. a copy still on its way is waited for. what someone else copies on a machine whose tab is behind is dropped, not kept for later.
 
 ### UAC prompts, lock and sign-in screens (Windows)
 
@@ -239,7 +241,7 @@ a click on a card opens its session as a tab in the same window; choose **new wi
 each session in a window is a tab in the session bar, named after its machine, where a browser's viewer has the machine's name. **+** after the tabs shows the machine picker with the tabs still in the bar, and while the picker shows, **new session** takes the place of the **+**. hover a tab to read how its session stands: connecting, poor connection (more than half a second of lag, or a connection that dropped), needs a second factor or session ended.
 
 - **the tab in front** takes your keyboard, your clipboard, sound and fullscreen. switching tabs leaves fullscreen
-- **the tabs behind stay connected**, and in this version each keeps receiving its machine's picture as the tab in front does. a copy made on a machine whose tab is behind is dropped, not kept for later. a tab behind that needs the [second factor](#the-second-factor) shows a warning and asks when you bring it to the front
+- **the tabs behind stay connected**, and in this version each keeps receiving its machine's picture as the tab in front does. what is copied on a machine while its tab is behind is dropped, not kept for later. a tab behind that needs the [second factor](#the-second-factor) shows a warning and asks when you bring it to the front
 - **ending one**: the ✕ on a tab, a middle click on it, or **end session** in the bar ends that session and closes its tab, which takes only you out of it. when that tab was in front, the one to its right takes its place, else the one to its left, else the picker
 - **a session that ended some other way**, by the machine, a kick, a refusal or a failure, stays as a dimmed tab with its reason on screen and **reconnect** in its bar. its ✕ then reads **close tab**
 - **when the tabs need room**, the bar folds: first its controls move into **session controls**, the **…** button, then the people in the session become a count, and then the row of tabs scrolls, with a fade at each end that is cut off. a mouse wheel over the row scrolls it sideways. the bar folds by the window's size and the number of tabs, never by the tab in front, so it holds still as you switch

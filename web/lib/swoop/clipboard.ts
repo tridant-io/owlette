@@ -9,7 +9,7 @@
  * enforces that — `session.ctl` here only stops a watcher generating denials
  * nobody can act on.
  *
- * five things about this file are not obvious:
+ * six things about this file are not obvious:
  *
  * 1. **the clip comes from the `paste` event the real keystroke fires.** a
  *    capture-phase keydown on the window takes ctrl+v away from `input.ts`,
@@ -37,6 +37,12 @@
  * 5. **a clip that did not get there takes its keystroke with it.** the host
  *    still holds whatever it had before, and a ctrl+v would paste that without
  *    a word. the bar says the paste failed instead.
+ * 6. **a copy is made in one session tab and pasted in another.** webkit, so
+ *    the app on a mac, takes a clipboard write from a click or a key press and
+ *    at no other time, so every copy waits here for one. which copy waits is
+ *    therefore the page's, not a session's: a click in any tab hands it over,
+ *    and a paste in another tab takes it from here, over the older one the
+ *    browser would paste.
  */
 
 import {
@@ -76,6 +82,12 @@ const ROOM_FROM_BYTES = 64 * 1024;
 
 /** how long a paste may take before the bar says it is on its way. */
 const SLOW_PASTE_MS = 500;
+
+/** a copy that starts to come this soon after its tab went behind was made while it was in front. */
+const JUST_LEFT_MS = 5000;
+/** nothing more of a copy has come in this long: no paste waits for it. */
+const COPY_STALL_MS = 10_000;
+const COPY_TICK_MS = 50;
 
 const TOO_BIG = 'that is too big to paste: 15 MB for an image and 256 KB for text is the most.';
 const NOT_ARRIVED = 'the paste did not reach the machine, so nothing was pasted. try again.';
@@ -121,6 +133,27 @@ export interface SwoopClipboardStore {
 
 const stores = new WeakMap<SwoopSession, SwoopClipboardStore>();
 
+/** a copy made on a machine: its `clip` is null until all of it is here. */
+interface MachineCopy {
+  readonly from: SwoopSession;
+  clip: ClipPayload | null;
+  /** when the last of it came. */
+  heardAt: number;
+}
+
+const stalled = (copy: MachineCopy): boolean => performance.now() - copy.heardAt > COPY_STALL_MS;
+
+/** the newest machine copy on its way here. */
+let crossing: MachineCopy | null = null;
+/** the newest one here that the browser has not accepted yet. */
+let pending: { readonly from: SwoopSession; readonly clip: ClipPayload } | null = null;
+/** whether the browser refused that one, which now waits for a gesture. */
+let refused = false;
+const listeners = new Set<() => void>();
+const changed = (): void => {
+  for (const listener of listeners) listener();
+};
+
 /** the live clipboard store, or null before attach. */
 export const swoopClipboard = (session: SwoopSession | null): SwoopClipboardStore | null =>
   session ? (stores.get(session) ?? null) : null;
@@ -133,10 +166,7 @@ export function attach(session: SwoopSession): SwoopDetach {
   // what the host said about its own clipboard, for the toolbar's notice: a
   // mac that may not read its pasteboard never sends its copies here.
   let hostReads = true;
-  // and what the browser did with the machine's newest copy, for the other one.
-  let refused = false;
   let paste: SwoopPaste | null = null;
-  const listeners = new Set<() => void>();
   const store: SwoopClipboardStore = {
     subscribe(listener) {
       listeners.add(listener);
@@ -150,7 +180,7 @@ export function attach(session: SwoopSession): SwoopDetach {
   };
   const setPaste = (next: SwoopPaste | null): void => {
     paste = next;
-    for (const listener of listeners) listener();
+    changed();
   };
 
   let detached = false;
@@ -163,8 +193,9 @@ export function attach(session: SwoopSession): SwoopDetach {
   let roomCarries = false;
   /** the host numbers its copies: one below this is here already, or older than one that is. */
   let wanted = 0;
-  /** the newest host clipboard the browser has not accepted yet. */
-  let pendingWrite: ClipPayload | null = null;
+  /** the copy coming now, and null for one that is not wanted here. */
+  let mine: MachineCopy | null = null;
+  let leftAt = -Infinity;
   /** the last clip to cross, either way: what the host holds already. null when one may or may not have got there. */
   let onHost: ClipPayload | null = null;
   let waiting = false;
@@ -247,10 +278,11 @@ export function attach(session: SwoopSession): SwoopDetach {
       setPaste({ failed: TOO_BIG });
       return false;
     }
-    setPaste(null);
     seq += 1;
     let percent = 0;
-    let slow = false;
+    // up already for one that was waited for
+    let slow = paste !== null && 'percent' in paste;
+    if (!slow) setPaste(null);
     const timer = view.setTimeout(() => {
       slow = true;
       setPaste({ percent });
@@ -313,6 +345,39 @@ export function attach(session: SwoopSession): SwoopDetach {
     return Promise.resolve(text ? { fmt: 'text', bytes: new TextEncoder().encode(text) } : null);
   };
 
+  /** a copy from another machine once it is all here, or null when it is not coming. */
+  const arrival = async (copy: MachineCopy): Promise<ClipPayload | null> => {
+    const slow = view.setTimeout(() => setPaste({ percent: 0 }), SLOW_PASTE_MS);
+    while (copy === crossing && !detached && !stalled(copy)) {
+      await new Promise((resolve) => view.setTimeout(resolve, COPY_TICK_MS));
+    }
+    view.clearTimeout(slow);
+    return copy.clip;
+  };
+
+  /**
+   * gets what a paste here puts down to the host, and is false when it did not
+   * get there. a machine's copy the browser has yet to take is newer than what
+   * the browser handed over.
+   */
+  const bring = async (handed: Promise<ClipPayload | null>): Promise<boolean> => {
+    let clip: ClipPayload | null;
+    if (crossing && !stalled(crossing)) {
+      // made on this machine, which has it: the keystroke alone pastes it
+      if (crossing.from === session) return true;
+      clip = await arrival(crossing);
+      if (!clip) {
+        if (!detached) setPaste({ failed: NOT_ARRIVED });
+        return false;
+      }
+    } else {
+      clip = pending && pending.from !== session ? pending.clip : await handed;
+    }
+    if (clip && !hostHas(clip)) return sendPayload(clip);
+    if (paste) setPaste(null);
+    return true;
+  };
+
   // with no clip at the host to paste, only the releases go: the keys typed
   // after a paste were typed for what it would have put there.
   const forwardHeld = (pasted: boolean): void => {
@@ -361,21 +426,19 @@ export function attach(session: SwoopSession): SwoopDetach {
     event.stopPropagation();
     held.push(event);
     waiting = true;
-    pasteWait = view.setTimeout(() => settlePaste(null), PASTE_WAIT_MS);
+    pasteWait = view.setTimeout(() => settlePaste(Promise.resolve(null)), PASTE_WAIT_MS);
   };
 
   // the paste keystroke's wait is over: its clip, if any, goes first and the
   // held keys follow it.
-  const settlePaste = (payload: Promise<ClipPayload | null> | null): void => {
+  const settlePaste = (handed: Promise<ClipPayload | null>): void => {
     if (pasteWait === null) return;
     view.clearTimeout(pasteWait);
     pasteWait = null;
-    void (payload ?? Promise.resolve(null))
-      .then((clip) => (clip && !hostHas(clip) ? sendPayload(clip) : true))
-      .then((pasted) => {
-        waiting = false;
-        forwardHeld(pasted);
-      });
+    void bring(handed).then((pasted) => {
+      waiting = false;
+      forwardHeld(pasted);
+    });
   };
 
   const onCopyOrCut = (event: ClipboardEvent): void => {
@@ -394,9 +457,7 @@ export function attach(session: SwoopSession): SwoopDetach {
       return;
     }
     // a paste with no keystroke held for it, such as the browser's own edit menu.
-    void payload.then((clip) => {
-      if (clip && !detached && !hostHas(clip)) void sendPayload(clip);
-    });
+    void bring(payload);
   };
 
   // ----------------------------------------------------------- host → viewer
@@ -429,28 +490,41 @@ export function attach(session: SwoopSession): SwoopDetach {
    * chromium ask whether the site may use the clipboard, and a "block" or a
    * closed prompt would otherwise leave the copy waiting with nothing said.
    */
-  const applyOrHold = (payload: ClipPayload): void => {
-    pendingWrite = payload;
-    void applyToClipboard(payload).then((result) => {
+  const applyOrHold = (copy: NonNullable<typeof pending>): void => {
+    pending = copy;
+    void applyToClipboard(copy.clip).then((result) => {
       // a newer clip took its place, and that one's own attempt decides.
-      if (pendingWrite !== payload) return;
-      if (result === 'written') pendingWrite = null;
+      if (pending !== copy) return;
+      if (result !== 'refused') pending = null;
       if (refused === (result === 'refused')) return;
       refused = result === 'refused';
-      for (const listener of listeners) listener();
+      changed();
     });
   };
 
   const onActivation = (): void => {
-    if (detached || !pendingWrite) return;
+    if (detached || !pending || !session.isActive()) return;
     // called synchronously from the gesture's own handler, which is what keeps
     // the write inside the activation window.
-    applyOrHold(pendingWrite);
+    applyOrHold(pending);
+  };
+
+  const heard = (): void => {
+    if (mine) mine.heardAt = performance.now();
   };
 
   /** false for a copy that is not news. a newer one takes the place of one on its way, whichever way that is. */
   const begin = (id: number): boolean => {
     if (id < wanted) return false;
+    // one that starts over is the one a paste may be waiting for
+    if (!mine || id !== wanted) {
+      // a session behind another tab drops what is copied there: held for
+      // later, it would land long stale on a tab switch.
+      const kept = session.isActive() || performance.now() - leftAt < JUST_LEFT_MS;
+      mine = kept ? { from: session, clip: null, heardAt: 0 } : null;
+      if (mine) crossing = mine;
+    }
+    heard();
     wanted = id;
     inbound = null;
     arriving?.close();
@@ -458,12 +532,16 @@ export function attach(session: SwoopSession): SwoopDetach {
     return true;
   };
 
-  const received = (copy: ClipPayload): void => {
+  const received = (clip: ClipPayload): void => {
     wanted += 1;
-    onHost = copy;
-    // a session behind another tab drops it: held for later, it would land
-    // long stale on a tab switch.
-    if (session.isActive()) applyOrHold(copy);
+    onHost = clip;
+    const copy = mine;
+    mine = null;
+    // one made on another machine since is the newer
+    if (!copy || copy !== crossing) return;
+    copy.clip = clip;
+    crossing = null;
+    applyOrHold({ from: session, clip });
   };
 
   const tellHost = (message: ControlMessage): void =>
@@ -477,7 +555,7 @@ export function attach(session: SwoopSession): SwoopDetach {
     if (decoded.value.t === 'hello-host') {
       if (hostReads !== decoded.value.clipboardReads) {
         hostReads = decoded.value.clipboardReads;
-        for (const listener of listeners) listener();
+        changed();
       }
       if (decoded.value.clipRoom) {
         room ??= createClipRoom({ socket: () => session.clipSocket(), announce: tellHost });
@@ -530,6 +608,7 @@ export function attach(session: SwoopSession): SwoopDetach {
       inbound = null;
       return;
     }
+    heard();
     transfer.parts.push(bytes);
     transfer.size += bytes.length;
     transfer.next += 1;
@@ -547,7 +626,10 @@ export function attach(session: SwoopSession): SwoopDetach {
   };
 
   const onSignal = (message: SignalingMessage): void => {
-    if (message.type === 'clip') arriving?.take(message);
+    if (message.type === 'clip') {
+      heard();
+      arriving?.take(message);
+    }
     if (message.type !== 'hello') return;
     roomCarries = message.clips === true;
     // a new socket, and what was on its way to the old one is gone.
@@ -559,8 +641,13 @@ export function attach(session: SwoopSession): SwoopDetach {
   stage.addEventListener('copy', onCopyOrCut);
   stage.addEventListener('cut', onCopyOrCut);
   stage.addEventListener('paste', onPaste);
-  stage.addEventListener('pointerdown', onActivation, true);
-  stage.addEventListener('keydown', onActivation, true);
+  // the whole page's, for the click on another tab. not the window's: the paste
+  // keystroke stops there, and a write beside it would race the browser's read.
+  stage.ownerDocument.addEventListener('pointerdown', onActivation, true);
+  stage.ownerDocument.addEventListener('keydown', onActivation, true);
+  const offActive = session.onActive((active) => {
+    if (!active) leftAt = performance.now();
+  });
   const offSignal = session.onSignal(onSignal);
   const offControl = session.onChannelMessage('swoop-control', receiveChunk);
   stores.set(session, store);
@@ -569,7 +656,7 @@ export function attach(session: SwoopSession): SwoopDetach {
     if (detached) return;
     detached = true;
     stores.delete(session);
-    listeners.clear();
+    offActive();
     offSignal();
     offControl();
     view.removeEventListener('keydown', onKeyCapture, true);
@@ -577,14 +664,14 @@ export function attach(session: SwoopSession): SwoopDetach {
     stage.removeEventListener('copy', onCopyOrCut);
     stage.removeEventListener('cut', onCopyOrCut);
     stage.removeEventListener('paste', onPaste);
-    stage.removeEventListener('pointerdown', onActivation, true);
-    stage.removeEventListener('keydown', onActivation, true);
+    stage.ownerDocument.removeEventListener('pointerdown', onActivation, true);
+    stage.ownerDocument.removeEventListener('keydown', onActivation, true);
     if (pasteWait !== null) view.clearTimeout(pasteWait);
     pasteWait = null;
     held = [];
     room?.close();
     arriving?.close();
     inbound = null;
-    pendingWrite = null;
+    if (crossing?.from === session) crossing = null;
   };
 }

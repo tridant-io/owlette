@@ -11,6 +11,10 @@ All notable changes to owlette are documented here. The format is based on [Keep
 
 ## [Unreleased]
 
+### fixed
+
+- in owlette swoop, an image or text copied on one machine pastes into another.
+
 ## [4.2.24] - 2026-12-31
 
 ### added
